@@ -191,6 +191,15 @@ constexpr GLint GL_RGBA8UI = 0x8D7C;
 constexpr GLenum GL_RGBA_INTEGER = 0x8D99;
 constexpr GLenum GL_DEPTH_COMPONENT = 0x1902;
 constexpr GLenum GL_DEPTH_ATTACHMENT = 0x8D00;
+constexpr GLenum GL_DEPTH_STENCIL_ATTACHMENT = 0x821A;
+constexpr GLenum GL_DEPTH32F_STENCIL8 = 0x8CAD;
+constexpr GLenum GL_DEPTH_STENCIL = 0x84F9;
+constexpr GLenum GL_FLOAT_32_UNSIGNED_INT_24_8_REV = 0x8DAD;
+constexpr GLenum GL_STENCIL_INDEX = 0x1901;
+constexpr GLenum GL_STENCIL = 0x1802;
+constexpr GLenum GL_STENCIL_TEST = 0x0B90;
+constexpr GLenum GL_KEEP = 0x1E00;
+constexpr GLenum GL_REPLACE = 0x1E01;
 constexpr GLint GL_DEPTH_COMPONENT32F = 0x8CAC;
 constexpr GLenum GL_LESS = 0x0201;
 constexpr GLenum GL_GREATER = 0x0204;
@@ -256,6 +265,10 @@ using PFN_glDeleteFramebuffers = void(WINAPI *)(GLsizei, const GLuint *);
 using PFN_glBindFramebuffer = void(WINAPI *)(GLenum, GLuint);
 using PFN_glFramebufferTexture2D = void(WINAPI *)(GLenum, GLenum, GLenum, GLuint, GLint);
 using PFN_glCheckFramebufferStatus = GLenum(WINAPI *)(GLenum);
+using PFN_glStencilFunc = void(WINAPI *)(GLenum, GLint, GLuint);
+using PFN_glStencilOp = void(WINAPI *)(GLenum, GLenum, GLenum);
+using PFN_glStencilMask = void(WINAPI *)(GLuint);
+using PFN_glClearBufferiv = void(WINAPI *)(GLenum, GLint, const GLint *);
 using PFN_glFenceSync = GLsync(WINAPI *)(GLenum, GLbitfield);
 using PFN_glClientWaitSync = GLenum(WINAPI *)(GLsync, GLbitfield, GLuint64);
 using PFN_glDeleteSync = void(WINAPI *)(GLsync);
@@ -278,7 +291,8 @@ using PFN_glCopyImageSubData = void(WINAPI *)(GLuint, GLenum, GLint, GLint, GLin
     X(glCreateProgram) X(glAttachShader) X(glLinkProgram) X(glGetProgramiv) X(glGetProgramInfoLog)                      \
     X(glDeleteProgram) X(glUseProgram) X(glGetUniformLocation) X(glUniform2f)                                           \
     X(glGenFramebuffers) X(glDeleteFramebuffers) X(glBindFramebuffer) X(glFramebufferTexture2D)                         \
-    X(glCheckFramebufferStatus) X(glFenceSync) X(glClientWaitSync) X(glDeleteSync) X(glDepthFunc) X(glDepthMask) X(glActiveTexture) X(glCopyImageSubData)
+    X(glCheckFramebufferStatus) X(glFenceSync) X(glClientWaitSync) X(glDeleteSync) X(glDepthFunc) X(glDepthMask) X(glActiveTexture) X(glCopyImageSubData) \
+    X(glStencilFunc) X(glStencilOp) X(glStencilMask) X(glClearBufferiv)
 
 #define GS_GL_DECLARE_PROC(name) PFN_##name name = nullptr;
 struct GlApi
@@ -1380,6 +1394,8 @@ public:
         bool depthTest;
         GLenum depthFunc;
         bool depthMask;
+        // Marks covered pixels in the stencil buffer (Z-writing draws).
+        bool stencilWrite;
         // Blended draw: the frame texture is bound as the destination for the shader.
         bool blend;
     };
@@ -1477,7 +1493,7 @@ public:
     GLuint CopyActiveForSampling(uint8_t *vram, const TextureKey &key);
     bool BlendSupported() const { return m_api.glTextureBarrier != nullptr; }
     // Owner thread only: makes the active frame's depth mirror match Z buffer (zbp, zpsm).
-    bool PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm);
+    bool PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm, bool testsDepth);
     void MarkZWritten();
     GLuint FindValidTexture(const TextureKey &key);
     GLuint StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t pageHi, const uint8_t *texels);
@@ -1524,10 +1540,12 @@ private:
     GLint m_texInvSizeLocation = -1;
     size_t m_texRingUsed = 0;
     std::vector<float> m_depthStaging;
+    std::vector<uint8_t> m_stencilStaging;
     // Depth state last set on the GL context.
     GLenum m_depthFunc = GL_LESS;
     bool m_depthTestOn = false;
     bool m_depthMaskOn = true;
+    bool m_stencilWriteOn = false;
     bool m_destBound = false;
     // Program bound by the last draw, so unchanged state is not set again.
     GLuint m_boundProgram = 0;
@@ -1543,12 +1561,12 @@ private:
     };
     std::vector<CachedTexture> m_textures;
     void InvalidateTexturesOverlapping(uint32_t pageLo, uint32_t pageHi);
-    void UploadDepth(uint8_t *vram, Target &target, uint32_t zbp, uint8_t zpsm);
-    void UploadDepthRows(uint8_t *vram, Target &target, uint32_t y0, uint32_t y1);
+    void SetDepthMirror(Target &target, uint32_t zbp, uint8_t zpsm);
     void UploadStaleDepthRows(uint8_t *vram, Target &target);
     void UploadDepthRect(uint8_t *vram, Target &target, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h);
     // Writes the active frame's depth changes in rows [y0, y0 + rh) back to VRAM.
     void ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw, int32_t rh);
+    void ClearStencilRect(const Target &target, int32_t x0, int32_t y0, int32_t rw, int32_t rh);
     // Copies src into the ring of vbo and returns the first vertex index it occupies.
     size_t UploadRing(GLuint vbo, const std::vector<float> &src, size_t floatsPerVertex, size_t ringVertices, size_t &used);
 
@@ -1838,15 +1856,21 @@ int GlRenderer::CreateTarget(uint32_t base, uint32_t bw, uint32_t width, uint32_
     m_api.glBindTexture(GL_TEXTURE_2D, depth);
     m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    m_api.glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, static_cast<GLsizei>(width),
-                       static_cast<GLsizei>(height), 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    // Packed depth and stencil: the stencil marks GPU-written depth pixels (see ResolveDepth).
+    m_api.glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH32F_STENCIL8, static_cast<GLsizei>(width),
+                       static_cast<GLsizei>(height), 0, GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV, nullptr);
     m_api.glBindTexture(GL_TEXTURE_2D, 0);
 
     GLuint fbo = 0;
     m_api.glGenFramebuffers(1, &fbo);
     m_api.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     m_api.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
-    m_api.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
+    m_api.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
+    // New marks start empty. The clear is scissored, and draws set their own scissor later.
+    const GLint zeroStencil = 0;
+    m_api.glScissor(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
+    m_api.glStencilMask(0xFFu);
+    m_api.glClearBufferiv(GL_STENCIL, 0, &zeroStencil);
     const GLenum status = m_api.glCheckFramebufferStatus(GL_FRAMEBUFFER);
     m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (status != GL_FRAMEBUFFER_COMPLETE)
@@ -2059,6 +2083,21 @@ void GlRenderer::FlushPending()
             m_api.glDepthMask(range.depthMask ? GL_TRUE : GL_FALSE);
             m_depthMaskOn = range.depthMask;
         }
+        if (range.stencilWrite != m_stencilWriteOn)
+        {
+            if (range.stencilWrite)
+            {
+                m_api.glEnable(GL_STENCIL_TEST);
+                m_api.glStencilFunc(GL_ALWAYS, 1, 0xFFu);
+                m_api.glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+                m_api.glStencilMask(0xFFu);
+            }
+            else
+            {
+                m_api.glDisable(GL_STENCIL_TEST);
+            }
+            m_stencilWriteOn = range.stencilWrite;
+        }
         const size_t streamBase = range.textured ? texBase : base;
         m_api.glDrawArrays(GL_TRIANGLES, range.first + static_cast<GLint>(streamBase), range.count);
     }
@@ -2080,75 +2119,46 @@ void GlRenderer::MarkZWritten()
         m_targets[static_cast<size_t>(m_active)].zWritten = true;
 }
 
-// Loads the active frame's depth mirror from VRAM unless it already holds this Z buffer.
-// Pending depth writes go to VRAM first, so the reload cannot drop them.
-bool GlRenderer::PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm)
+// Points the active target's depth mirror at the Z buffer (zbp, zpsm) and prepares its pages
+// for a depth draw. Only a depth test reads mirror values, so VRAM is read only for depth tests
+// (testsDepth); a Z-writing draw overwrites what it covers and VRAM is read only when needed.
+// Returns false when pending GPU depth could not be written back, so the draw goes to the CPU.
+bool GlRenderer::PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm, bool testsDepth)
 {
     if (m_active < 0)
         return false;
+    if (!m_targets[static_cast<size_t>(m_active)].zValid || m_targets[static_cast<size_t>(m_active)].zbp != zbp ||
+        m_targets[static_cast<size_t>(m_active)].zpsm != zpsm)
     {
-        Target &current = m_targets[static_cast<size_t>(m_active)];
-        if (current.zValid && current.zbp == zbp && current.zpsm == zpsm)
-        {
-            if (std::any_of(current.zStalePages.begin(), current.zStalePages.end(), [](uint8_t f) { return f != 0u; }))
-                UploadStaleDepthRows(vram, current);
-            return true;
-        }
-    }
-    // Pending depth writes reach VRAM before the mirror is replaced from it.
-    if (m_targets[static_cast<size_t>(m_active)].zWritten)
-    {
-        ReadbackActive(vram, GlStat::ReadDepthPrepare);
+        // GPU depth writes reach VRAM under the old Z buffer before the mirror moves.
+        if (m_targets[static_cast<size_t>(m_active)].zWritten)
+            ReadbackActive(vram, GlStat::ReadDepthPrepare);
+        if (m_targets[static_cast<size_t>(m_active)].zWritten)
+            return false;
+        SetDepthMirror(m_targets[static_cast<size_t>(m_active)], zbp, zpsm);
     }
     Target &target = m_targets[static_cast<size_t>(m_active)];
-    UploadDepth(vram, target, zbp, zpsm);
+    if (testsDepth && std::any_of(target.zStalePages.begin(), target.zStalePages.end(), [](uint8_t f) { return f != 0u; }))
+    {
+        // Re-reading a page would overwrite GPU depth that is not in VRAM yet, so resolve first.
+        if (target.zWritten)
+            ReadbackActive(vram, GlStat::ReadDepthPrepare);
+        if (target.zWritten)
+            return false;
+        UploadStaleDepthRows(vram, target);
+    }
     return true;
 }
 
-void GlRenderer::UploadDepth(uint8_t *vram, Target &target, uint32_t zbp, uint8_t zpsm)
+// The mirror of Z buffer (zbp, zpsm) holds no VRAM copy yet, so every page is stale until a depth
+// test reads it.
+void GlRenderer::SetDepthMirror(Target &target, uint32_t zbp, uint8_t zpsm)
 {
     target.zbp = zbp;
     target.zpsm = zpsm;
     PageSpan(zbp, target.bw, target.zpsm, 0, static_cast<int32_t>(target.height) - 1, target.zPageLo, target.zPageHi);
-    UploadDepthRows(vram, target, 0, target.height - 1);
-    target.zStalePages.assign(target.zPageHi - target.zPageLo, 0u);
+    target.zStalePages.assign(target.zPageHi - target.zPageLo, 1u);
     target.zValid = true;
-}
-
-// Re-reads Z rows y0..y1 (inclusive) of the mirror from VRAM.
-void GlRenderer::UploadDepthRows(uint8_t *vram, Target &target, uint32_t y0, uint32_t y1)
-{
-    const GlStatClock start = GlStatStart();
-    const uint32_t rows = y1 - y0 + 1u;
-    m_depthStaging.resize(static_cast<size_t>(target.width) * rows);
-    for (uint32_t y = y0; y <= y1; ++y)
-    {
-        for (uint32_t x = 0; x < target.width; ++x)
-        {
-            // Stored Z values are below 2^24, so the division is exact in float.
-            const uint32_t z = ReadDepthValue(target.zpsm, vram, target.zbp, target.bw, x, y);
-            m_depthStaging[static_cast<size_t>(y - y0) * target.width + x] = static_cast<float>(z) / 16777216.0f;
-        }
-    }
-    m_api.glBindTexture(GL_TEXTURE_2D, target.depth);
-    m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLint>(y0), static_cast<GLsizei>(target.width),
-                          static_cast<GLsizei>(rows), GL_DEPTH_COMPONENT, GL_FLOAT, m_depthStaging.data());
-    m_api.glBindTexture(GL_TEXTURE_2D, 0);
-    GlStatAdd(GlStat::UploadDepth, start, rows, static_cast<uint64_t>(target.width) * rows * sizeof(float));
-    if (MmDbgOn())
-    {
-        MmDbgEntry e;
-        e.framed = true;
-        e.base = target.zbp;
-        e.bw = target.bw;
-        e.psm = target.zpsm;
-        e.y0 = static_cast<int32_t>(y0);
-        e.y1 = static_cast<int32_t>(y1);
-        std::ostringstream os;
-        os << "UPLOAD depth zbp=" << target.zbp << " zpsm=" << int(target.zpsm) << " rows " << y0 << ".." << y1;
-        e.text = os.str();
-        MmDbgPush(std::move(e));
-    }
 }
 
 // Re-reads only the Z pages that a write has covered since the last upload. A page is one
@@ -2178,36 +2188,48 @@ void GlRenderer::UploadStaleDepthRows(uint8_t *vram, Target &target)
 void GlRenderer::UploadDepthRect(uint8_t *vram, Target &target, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h)
 {
     const GlStatClock start = GlStatStart();
-    m_depthStaging.resize(static_cast<size_t>(w) * h);
+    // Two words per texel: the float depth, then the stencil word, which is zero. No stencil
+    // marks are pending here because callers resolve them before a re-read.
+    m_depthStaging.resize(static_cast<size_t>(w) * h * 2u);
     for (uint32_t y = 0; y < h; ++y)
     {
         for (uint32_t x = 0; x < w; ++x)
         {
             // Stored Z values are below 2^24, so the division is exact in float.
             const uint32_t z = ReadDepthValue(target.zpsm, vram, target.zbp, target.bw, x0 + x, y0 + y);
-            m_depthStaging[static_cast<size_t>(y) * w + x] = static_cast<float>(z) / 16777216.0f;
+            const size_t texel = (static_cast<size_t>(y) * w + x) * 2u;
+            m_depthStaging[texel] = static_cast<float>(z) / 16777216.0f;
+            m_depthStaging[texel + 1u] = 0.0f;
         }
     }
     m_api.glBindTexture(GL_TEXTURE_2D, target.depth);
     m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(x0), static_cast<GLint>(y0), static_cast<GLsizei>(w),
-                          static_cast<GLsizei>(h), GL_DEPTH_COMPONENT, GL_FLOAT, m_depthStaging.data());
+                          static_cast<GLsizei>(h), GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV,
+                          m_depthStaging.data());
     m_api.glBindTexture(GL_TEXTURE_2D, 0);
-    GlStatAdd(GlStat::UploadDepth, start, h, static_cast<uint64_t>(w) * h * sizeof(float));
+    GlStatAdd(GlStat::UploadDepth, start, h, static_cast<uint64_t>(w) * h * 2u * sizeof(float));
 }
 
 void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw, int32_t rh)
 {
     Target &target = m_targets[static_cast<size_t>(m_active)];
-    m_depthStaging.resize(static_cast<size_t>(rw) * rh);
+    const size_t count = static_cast<size_t>(rw) * static_cast<size_t>(rh);
+    m_depthStaging.resize(count);
+    m_stencilStaging.resize(count);
     m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
     m_api.glReadPixels(x0, y0, rw, rh, GL_DEPTH_COMPONENT, GL_FLOAT, m_depthStaging.data());
+    m_api.glReadPixels(x0, y0, rw, rh, GL_STENCIL_INDEX, GL_UNSIGNED_BYTE, m_stencilStaging.data());
     m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
     m_stateTarget = -1;
     for (int32_t r = 0; r < rh; ++r)
     {
         for (int32_t c = 0; c < rw; ++c)
         {
-            const float depth = m_depthStaging[static_cast<size_t>(r) * rw + c];
+            const size_t i = static_cast<size_t>(r) * rw + c;
+            // Unmarked pixels were not written by the GPU, so VRAM already holds their depth.
+            if (m_stencilStaging[i] == 0)
+                continue;
+            const float depth = m_depthStaging[i];
             const uint32_t z = static_cast<uint32_t>(depth * 16777216.0f + 0.5f);
             WriteDepthValue(target.zpsm, vram, target.zbp, target.bw, static_cast<uint32_t>(x0 + c),
                             static_cast<uint32_t>(y0 + r), z);
@@ -2228,8 +2250,21 @@ void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw,
         MmDbgPush(std::move(e));
     }
     target.zWritten = false;
+    ClearStencilRect(target, x0, y0, rw, rh);
     // The Z rows just written are VRAM truth, so other frames and textures over them are stale.
     InvalidateOverlapping(target.zbp, target.bw, target.zpsm, y0, y0 + rh - 1, m_active);
+}
+
+// Clears the stencil marks in a rectangle of the target, after ResolveDepth has consumed them.
+void GlRenderer::ClearStencilRect(const Target &target, int32_t x0, int32_t y0, int32_t rw, int32_t rh)
+{
+    const GLint zeroStencil = 0;
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    m_api.glScissor(x0, y0, rw, rh);
+    m_api.glStencilMask(0xFFu);
+    m_api.glClearBufferiv(GL_STENCIL, 0, &zeroStencil);
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    m_stateTarget = -1;
 }
 
 bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason)
@@ -3708,7 +3743,8 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
     if (policy.blend && !gl.BlendSupported())
         return false;
     const bool useTexStream = textured || policy.depthNeeded || policy.blend || state.prim.fge;
-    if (policy.depthNeeded && !gl.PrepareDepth(m_vram, GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), ctx.zbuf.psm))
+    if (policy.depthNeeded &&
+        !gl.PrepareDepth(m_vram, GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), ctx.zbuf.psm, policy.ztst != 1u))
         return false;
     if (textured)
     {
@@ -3784,6 +3820,7 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
     range.depthTest = policy.depthNeeded;
     range.depthFunc = DepthFuncFor(policy.ztst);
     range.depthMask = policy.zWrite;
+    range.stencilWrite = policy.zWrite;
     range.blend = policy.blend;
     if (policy.zWrite)
         gl.MarkZWritten();
