@@ -1,4 +1,4 @@
-data = open('../out/build/x64-Release-fresh/ps2xRecomp/KAIDO3/BUILD.TOC', 'rb').read()
+data = open('../game/BUILD.TOC', 'rb').read()
 print(f'Size: {len(data)} bytes')
 print(f'Non-zero bytes: {sum(1 for b in data if b != 0)}')
 print(f'First 128 bytes hex: {" ".join(f"{b:02x}" for b in data[:128])}')
