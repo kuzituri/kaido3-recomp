@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-PS2 用の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) をベースにした作業用リポジトリです。KAIDO-峠の伝説-（`SLPM_660.22`）を Windows 上でネイティブに動作させることを目的とし、そのためにランタイム・IOP・GS まわりの機能を追加しています。
+PS2 用の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) をベースにしたフォークです。KAIDO-峠の伝説-（`SLPM_660.22`）を Windows 上でネイティブに動作させることを目的とし、そのためにランタイム・IOP・GS まわりの機能を追加しています。
 
 PS2Recomp 本家の README は [PS2Recomp/README.md](PS2Recomp/README.md) にそのまま残しています。リコンパイラ自体の使い方（`ps2xAnalyzer`、`ps2xRecomp`、TOML による設定）については、そちらを参照してください。
 

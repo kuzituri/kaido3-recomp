@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-A working fork of [PS2Recomp](https://github.com/ran-j/PS2Recomp), the PlayStation 2 static recompiler. It is used to get one game, KAIDO -Touge no Densetsu- (KAIDO-峠の伝説-, `SLPM_660.22`), running natively on Windows. KAIDO is the Japanese release of the game known in North America as Tokyo Xtreme Racer: Drift 2. Along the way it adds runtime, IOP and GS features.
+A fork of [PS2Recomp](https://github.com/ran-j/PS2Recomp), the PlayStation 2 static recompiler, for getting one game, KAIDO -Touge no Densetsu- (KAIDO-峠の伝説-, `SLPM_660.22`), running natively on Windows. KAIDO is the Japanese release of the game known in North America as Tokyo Xtreme Racer: Drift 2. Along the way it adds runtime, IOP and GS features.
 
 The original upstream README is kept as [PS2Recomp/README.md](PS2Recomp/README.md). See it for the general recompiler workflow: `ps2xAnalyzer`, `ps2xRecomp` and the TOML configs.
 
