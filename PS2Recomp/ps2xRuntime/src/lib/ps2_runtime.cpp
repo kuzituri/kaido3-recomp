@@ -2561,7 +2561,8 @@ void PS2Runtime::run()
             }
             ++s_fpsWindowFrames;
             const double now = GetTime();
-            if (now - s_fpsWindowStart >= 0.5)
+            // 1 s window: with 0.5 s a single vsync of quantization shows as 58/62.
+            if (now - s_fpsWindowStart >= 1.0)
             {
                 const uint64_t vsync = memory().gs().vsyncTick.load(std::memory_order_acquire);
                 const double elapsed = now - s_fpsWindowStart;
