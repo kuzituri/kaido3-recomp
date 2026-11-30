@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-A private working fork of [PS2Recomp](https://github.com/ran-j/PS2Recomp), the PlayStation 2 static recompiler. It is used to get one game, KAIDO -Touge no Densetsu- (KAIDO-峠の伝説-, `SLPM_660.22`), running natively on Windows. Along the way it adds runtime, IOP and GS features.
+A working fork of [PS2Recomp](https://github.com/ran-j/PS2Recomp), the PlayStation 2 static recompiler. It is used to get one game, KAIDO -Touge no Densetsu- (KAIDO-峠の伝説-, `SLPM_660.22`), running natively on Windows. Along the way it adds runtime, IOP and GS features.
 
 The original upstream README is kept as [PS2Recomp/README.md](PS2Recomp/README.md). See it for the general recompiler workflow: `ps2xAnalyzer`, `ps2xRecomp` and the TOML configs.
 
@@ -52,6 +52,8 @@ Or run `powershell -NoProfile -File scripts/run.ps1`, which runs `game\SLPM_660.
 |---|---|
 | `PS2X_GS_BACKEND` | `cpu` (default) or `gl` (experimental OpenGL 4.3 renderer) |
 | `PS2X_GS_GL_SHADOW=1` | GL renderer only. A CPU shadow renderer checks every GPU result against VRAM; slow, for debugging |
+| `PS2X_GS_GL_STATS=1` | GL renderer only. Print readback counts and timings by reason every 5 s (`[GS-GL-STATS]`) |
+| `PS2X_GS_GL_MMDBG=1` | GL renderer only, with `PS2X_GS_GL_SHADOW=1`. On a mismatch, dump the recent GS operations that touched the mismatched pages |
 | `PS2X_SHOW_FPS=0` | Hide the FPS overlay. F3 also toggles it |
 | `PS2X_INPUT_SCRIPT` | Scripted pad input, `sec:button:holdMs[:repeat:count],...` |
 | `PS2X_INPUT_SCRIPT_VSYNC=1` | Script times count in emulated seconds (vsync/60), not wall-clock time |
@@ -62,8 +64,15 @@ Or run `powershell -NoProfile -File scripts/run.ps1`, which runs `game\SLPM_660.
 ## Status
 
 - Boot, the opening movie, the title, the menu, and the CONQUEST to GARAGE path work on the CPU renderer. Menu BGM plays and loops.
-- The GL renderer produces identical output, but it is still slower than the CPU renderer: about 24 vs 60 vsync/s in the movie. Readbacks for transfers and CLUT loads are the remaining cost.
-- The GARAGE screen drops to about 40 vsync/s on the CPU renderer because of its 3D rendering cost.
+- The GL renderer produces identical output (0 shadow mismatches in the movie and the GARAGE) and is now faster than the CPU renderer:
+
+  | Scene | gl (vsync/s) | cpu (vsync/s) |
+  |---|---|---|
+  | Opening movie | about 59 | about 53 |
+  | GARAGE | about 42 | about 40 |
+
+- GPU readbacks dropped from about 550/s to about 150/s after fixing false overlap hits (non-indexed CLUT loads, and depth buffers tested with the wrong page geometry).
+- The GARAGE is still below 60 vsync/s. Most of its remaining cost is draws that still fall back to the CPU (STQ textures, Z32, DATE).
 
 ## License and credits
 
