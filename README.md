@@ -54,6 +54,7 @@ Or run `powershell -NoProfile -File scripts/run.ps1`, which runs `game\SLPM_660.
 | `PS2X_GS_GL_SHADOW=1` | GL renderer only. A CPU shadow renderer checks every GPU result against VRAM; slow, for debugging |
 | `PS2X_GS_THREAD=0` | Run GS work on the game (EE) thread instead of the dedicated GS thread (on by default) |
 | `PS2X_GS_THREAD_VSYNC_AHEAD` | How many vblanks the game thread may run ahead of the GS thread (default 2) |
+| `PS2X_GS_SYNCPATH_DRAIN=1` | Make `sceGsSyncPath` wait until the GS thread has drained its queue (the old behaviour) |
 | `PS2X_FPS_LOG=1` | Print game and host FPS once per second (`[FPS]`) |
 | `PS2X_GS_GL_STATS=1` | GL renderer only. Print readback counts and timings by reason every 5 s (`[GS-GL-STATS]`) |
 | `PS2X_GS_GL_MMDBG=1` | GL renderer only, with `PS2X_GS_GL_SHADOW=1`. On a mismatch, dump the recent GS operations that touched the mismatched pages |
@@ -71,11 +72,13 @@ Or run `powershell -NoProfile -File scripts/run.ps1`, which runs `game\SLPM_660.
 
   | Scene | gl (vsync/s) | cpu (vsync/s) |
   |---|---|---|
-  | Opening movie | about 59 | about 53 |
-  | GARAGE | about 42 | about 40 |
+  | Opening movie | about 60 | about 53 |
+  | Main menu | about 60 | about 50 |
+  | GARAGE | about 60 | about 42 |
 
 - GPU readbacks dropped from about 550/s to about 150/s after fixing false overlap hits (non-indexed CLUT loads, and depth buffers tested with the wrong page geometry).
-- The GARAGE is still below 60 vsync/s. Most of its remaining cost is draws that still fall back to the CPU (STQ textures, Z32, DATE).
+- The GS runs on its own thread, and the game thread no longer waits for it in `sceGsSyncPath`. Decoded textures are cached by palette contents and revalidated against their source bytes.
+- Known issue: the 3D car view (GARAGE → PLAYER'S CAR) draws garbage geometry and drops to a few vsync/s on both renderers. The bad vertex data is produced by game code on the EE side; the root cause is still being investigated.
 
 ## License and credits
 
