@@ -2553,21 +2553,27 @@ void PS2Runtime::run()
             static double s_fpsWindowStart = GetTime();
             static uint64_t s_fpsWindowVsync = memory().gs().vsyncTick.load(std::memory_order_acquire);
             static float s_gameFps = 0.0f;
+            static float s_hostFps = 0.0f;
+            static uint64_t s_fpsWindowFrames = 0;
             if (IsKeyPressed(KEY_F3))
             {
                 s_showFps = !s_showFps;
             }
+            ++s_fpsWindowFrames;
             const double now = GetTime();
             if (now - s_fpsWindowStart >= 0.5)
             {
                 const uint64_t vsync = memory().gs().vsyncTick.load(std::memory_order_acquire);
-                s_gameFps = static_cast<float>(static_cast<double>(vsync - s_fpsWindowVsync) / (now - s_fpsWindowStart));
+                const double elapsed = now - s_fpsWindowStart;
+                s_gameFps = static_cast<float>(static_cast<double>(vsync - s_fpsWindowVsync) / elapsed);
+                s_hostFps = static_cast<float>(static_cast<double>(s_fpsWindowFrames) / elapsed);
                 s_fpsWindowStart = now;
                 s_fpsWindowVsync = vsync;
+                s_fpsWindowFrames = 0;
             }
             if (s_showFps)
             {
-                const char *text = TextFormat("Game %.0f fps  Host %d fps", s_gameFps, GetFPS());
+                const char *text = TextFormat("Game %.2f fps  Host %.2f fps", s_gameFps, s_hostFps);
                 DrawRectangle(4, 4, MeasureText(text, 20) + 12, 28, Fade(BLACK, 0.6f));
                 DrawText(text, 10, 8, 20, LIME);
             }
