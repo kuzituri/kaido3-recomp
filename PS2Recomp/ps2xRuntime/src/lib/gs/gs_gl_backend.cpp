@@ -154,6 +154,38 @@ inline void CountGpuRoute(bool onGpu)
         ++g_gpuFallback.cpu;
 }
 
+// Texture cache counters (PS2X_GS_GL_STATS). Owner thread, under the mutex.
+// A miss is classified by the closest cached entry: Invalid = same key, dropped by a VRAM write;
+// Clut = same texture with another palette (clutGen); Texa = same texture with other TEXA;
+// New = no entry (first use, or evicted).
+enum class TexMiss : size_t
+{
+    New,
+    Invalid,
+    Clut,
+    Texa,
+    Count
+};
+constexpr const char *kTexMissNames[] = {"new", "invalid", "clut", "texa"};
+static_assert(sizeof(kTexMissNames) / sizeof(kTexMissNames[0]) == static_cast<size_t>(TexMiss::Count),
+              "every TexMiss needs a name");
+
+struct GlTexStatsState
+{
+    uint64_t lookups = 0;
+    uint64_t hits = 0;
+    uint64_t decodes = 0;
+    uint64_t texels = 0;
+    uint64_t miss[static_cast<size_t>(TexMiss::Count)] = {};
+    uint64_t evicted = 0;
+    uint64_t revalHit = 0;
+    uint64_t revalDiff = 0;
+    uint64_t clutLoads = 0;
+    uint64_t clutChanges = 0;
+    uint64_t invalidated = 0;
+};
+GlTexStatsState g_texStats;
+
 // Prints the buckets accumulated since the last print, then clears them. Owner thread, under the mutex.
 void PrintGlStatsIfDue()
 {
@@ -198,6 +230,17 @@ void PrintGlStatsIfDue()
         std::cout << ' ' << kGpuRejectNames[i] << '=' << g_gpuFallback.reject[i];
     std::cout << " gpu=" << g_gpuFallback.gpu << " cpu=" << g_gpuFallback.cpu
               << " total=" << (g_gpuFallback.gpu + g_gpuFallback.cpu) << std::endl;
+    if (g_texStats.lookups != 0 || g_texStats.clutLoads != 0 || g_texStats.invalidated != 0)
+    {
+        const GlTexStatsState &t = g_texStats;
+        std::cout << "[GS-GL-TEX] lookups=" << t.lookups << " hits=" << t.hits << " decodes=" << t.decodes
+                  << " texels=" << t.texels << " miss_" << kTexMissNames[0] << '=' << t.miss[0];
+        for (size_t i = 1; i < static_cast<size_t>(TexMiss::Count); ++i)
+            std::cout << " miss_" << kTexMissNames[i] << '=' << t.miss[i];
+        std::cout << " evicted=" << t.evicted << " reval_hit=" << t.revalHit << " reval_diff=" << t.revalDiff << " clut_loads=" << t.clutLoads << " clut_changes=" << t.clutChanges
+                  << " invalidated=" << t.invalidated << std::endl;
+    }
+    g_texStats = GlTexStatsState{};
     g_gpuFallback = GpuFallbackState{};
     g_glStats = GlStatsState{};
     g_glStats.lastPrint = now;
@@ -1566,7 +1609,9 @@ public:
     bool PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm, bool testsDepth);
     void MarkZWritten();
     GLuint FindValidTexture(const TextureKey &key);
-    GLuint StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t pageHi, const uint8_t *texels);
+    GLuint RevalidateTexture(const TextureKey &key, const uint8_t *vram);
+    TexMiss ClassifyTextureMiss(const TextureKey &key) const;
+    GLuint StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t pageHi, const uint8_t *texels, const uint8_t *vram);
 
     std::vector<float> pendingVertices;
     std::vector<float> pendingTexVertices;
@@ -1628,6 +1673,8 @@ private:
         uint32_t pageHi = 0;
         bool valid = false;
         uint64_t lastUse = 0;
+        // VRAM bytes of [pageLo, pageHi) that the texels were decoded from. Empty when too large to keep.
+        std::vector<uint8_t> source;
     };
     std::vector<CachedTexture> m_textures;
     void InvalidateTexturesOverlapping(uint32_t pageLo, uint32_t pageHi);
@@ -2506,7 +2553,11 @@ void GlRenderer::InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uin
         for (CachedTexture &texture : m_textures)
         {
             if (texture.valid && FramePagesOverlap(base, bw, framePsm, y0, y1, texture.pageLo, texture.pageHi))
+            {
                 texture.valid = false;
+                if (g_glStatsOn)
+                    ++g_texStats.invalidated;
+            }
         }
     }
     else
@@ -2686,9 +2737,69 @@ GLuint GlRenderer::FindValidTexture(const TextureKey &key)
     return 0;
 }
 
+// Why FindValidTexture missed for key (PS2X_GS_GL_STATS only). See TexMiss.
+TexMiss GlRenderer::ClassifyTextureMiss(const TextureKey &key) const
+{
+    TexMiss cause = TexMiss::New;
+    for (const CachedTexture &texture : m_textures)
+    {
+        const TextureKey &have = texture.key;
+        if (have.clutGen == key.clutGen && have == key)
+        {
+            if (!texture.valid)
+                return TexMiss::Invalid;
+            continue;
+        }
+        TextureKey sameClut = have;
+        sameClut.clutGen = key.clutGen;
+        if (sameClut == key)
+        {
+            cause = TexMiss::Clut;
+            continue;
+        }
+        TextureKey sameTexa = sameClut;
+        sameTexa.ta0 = key.ta0;
+        sameTexa.ta1 = key.ta1;
+        sameTexa.aem = key.aem;
+        if (sameTexa == key && cause == TexMiss::New)
+            cause = TexMiss::Texa;
+    }
+    return cause;
+}
+
 // Uploads freshly decoded texels for key. An entry with the same key is reused; a full
 // cache evicts its least recently used entry.
-GLuint GlRenderer::StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t pageHi, const uint8_t *texels)
+// A texture whose pages were written since it was decoded is still exact when those bytes
+// read back the same: the decode depends only on them, the palette id and the key. Such an
+// entry is made valid again without a decode or an upload.
+GLuint GlRenderer::RevalidateTexture(const TextureKey &key, const uint8_t *vram)
+{
+    for (CachedTexture &texture : m_textures)
+    {
+        if (texture.valid || !(texture.key == key))
+            continue;
+        if (texture.source.empty())
+            return 0;
+        const size_t bytes = static_cast<size_t>(texture.pageHi - texture.pageLo) * GSMem::GS_PAGE_SIZE;
+        const bool same = std::memcmp(vram + static_cast<size_t>(texture.pageLo) * GSMem::GS_PAGE_SIZE,
+                                      texture.source.data(), bytes) == 0;
+        if (g_glStatsOn)
+        {
+            if (same)
+                ++g_texStats.revalHit;
+            else
+                ++g_texStats.revalDiff;
+        }
+        if (!same)
+            return 0;
+        texture.valid = true;
+        texture.lastUse = ++m_clock;
+        return texture.name;
+    }
+    return 0;
+}
+
+GLuint GlRenderer::StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t pageHi, const uint8_t *texels, const uint8_t *vram)
 {
     // Queued draws may still sample the texture object this call overwrites or
     // deletes, so they are submitted first.
@@ -2717,6 +2828,8 @@ GLuint GlRenderer::StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t
                 if (m_textures[i].lastUse < m_textures[victim].lastUse)
                     victim = i;
             }
+            if (g_glStatsOn)
+                ++g_texStats.evicted;
             m_api.glDeleteTextures(1, &m_textures[victim].name);
             m_textures.erase(m_textures.begin() + static_cast<std::ptrdiff_t>(victim));
         }
@@ -2742,6 +2855,14 @@ GLuint GlRenderer::StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t
     slot->pageHi = pageHi;
     slot->valid = true;
     slot->lastUse = ++m_clock;
+    // Spans above kMaxSourceBytes are not kept, so their invalid entries always re-decode.
+    constexpr size_t kMaxSourceBytes = size_t(1) << 20;
+    const size_t spanBytes = static_cast<size_t>(pageHi - pageLo) * GSMem::GS_PAGE_SIZE;
+    if (spanBytes <= kMaxSourceBytes)
+        slot->source.assign(vram + static_cast<size_t>(pageLo) * GSMem::GS_PAGE_SIZE,
+                            vram + static_cast<size_t>(pageLo) * GSMem::GS_PAGE_SIZE + spanBytes);
+    else
+        slot->source.clear();
     GlStatAdd(GlStat::TextureStore, start, key.height, static_cast<uint64_t>(key.width) * key.height * sizeof(uint32_t));
     return slot->name;
 }
@@ -2751,7 +2872,11 @@ void GlRenderer::InvalidateTexturesOverlapping(uint32_t pageLo, uint32_t pageHi)
     for (CachedTexture &texture : m_textures)
     {
         if (pageLo < texture.pageHi && texture.pageLo < pageHi)
+        {
+            if (texture.valid && g_glStatsOn)
+                ++g_texStats.invalidated;
             texture.valid = false;
+        }
     }
 }
 
@@ -3735,6 +3860,8 @@ void GSGlBackend::MirrorLoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texc
     if (!sixteenBit && !thirtyTwoBit)
         return;
 
+    if (g_glStatsOn)
+        ++g_texStats.clutLoads;
     const uint32_t entryCount = fourBit ? 16u : 256u;
     const uint32_t csaMask = sixteenBit ? 0x1Fu : 0x0Fu;
     const uint32_t destinationBase = (static_cast<uint32_t>(tex0.csa) & csaMask) << 4u;
@@ -3772,14 +3899,36 @@ void GSGlBackend::MirrorLoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texc
         }
     }
     if (m_clutMirror != before)
-        ++m_clutGen;
+    {
+        m_clutGen = InternClutPalette();
+        if (g_glStatsOn)
+            ++g_texStats.clutChanges;
+    }
+}
+
+// Returns the id of the current palette entries. A palette seen before gets its old id,
+// so textures decoded with it are still cached. The table is cleared when it grows large;
+// ids are never reused, so cleared palettes just stop matching.
+uint32_t GSGlBackend::InternClutPalette()
+{
+    constexpr size_t kMaxPalettes = 4096;
+    if (m_clutIds.size() >= kMaxPalettes)
+        m_clutIds.clear();
+    const auto found = m_clutIds.find(m_clutMirror);
+    if (found != m_clutIds.end())
+        return found->second;
+    const uint32_t id = m_clutNextId++;
+    m_clutIds.emplace(m_clutMirror, id);
+    return id;
 }
 
 void GSGlBackend::MirrorResetClut()
 {
     m_clutMirror.fill(0u);
     m_clutMirrorCbp.fill(0u);
-    ++m_clutGen;
+    m_clutGen = InternClutPalette();
+    if (g_glStatsOn)
+        ++g_texStats.clutChanges;
 }
 
 
@@ -3847,12 +3996,27 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
                 ++m_resolves;
             texture = gl.FindValidTexture(key);
             if (texture == 0)
+                texture = gl.RevalidateTexture(key, m_vram);
+            if (g_glStatsOn)
+            {
+                ++g_texStats.lookups;
+                if (texture != 0)
+                    ++g_texStats.hits;
+                else
+                    ++g_texStats.miss[static_cast<size_t>(gl.ClassifyTextureMiss(key))];
+            }
+            if (texture == 0)
             {
                 const GlStatClock decodeStart = GlStatStart();
+                if (g_glStatsOn)
+                {
+                    ++g_texStats.decodes;
+                    g_texStats.texels += static_cast<uint64_t>(key.width) * key.height;
+                }
                 DecodeTexture(m_texPages, m_vram, key, state.texa, m_clutMirror, m_texStaging);
                 GlStatAdd(GlStat::TextureDecode, decodeStart, key.height,
                           static_cast<uint64_t>(key.width) * key.height * sizeof(uint32_t));
-                texture = gl.StoreTexture(key, pageLo, pageHi, m_texStaging.data());
+                texture = gl.StoreTexture(key, pageLo, pageHi, m_texStaging.data(), m_vram);
             }
         }
         if (texture == 0)

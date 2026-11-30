@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -153,11 +154,15 @@ private:
     bool m_presentValid = false;
     void CopyVramForPresentation();
 
-    // CLUT mirror: entries, the CBP latch used by cld modes 4 and 5, and a generation
-    // that changes whenever the entries change (texture cache key).
+    // CLUT mirror: entries, the CBP latch used by cld modes 4 and 5, and the id of the
+    // current entries (texture cache key). Equal entries always share an id, so a
+    // palette that comes back hits the textures decoded with it.
     std::array<uint16_t, 512> m_clutMirror{};
     std::array<uint32_t, 2> m_clutMirrorCbp{};
     uint32_t m_clutGen = 0;
+    std::map<std::array<uint16_t, 512>, uint32_t> m_clutIds;
+    uint32_t m_clutNextId = 1;
+    uint32_t InternClutPalette();
     // Scratch for decoding VRAM textures on the owner thread.
     GSMem::TexturePageCache m_texPages;
     std::vector<uint8_t> m_texStaging;
