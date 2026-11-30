@@ -21,13 +21,10 @@ namespace GSMem
         // pointer is valid only until the next miss or invalidation.
         const uint8_t* Resolve(const uint8_t* vram, uint32_t byteAddress) noexcept
         {
-            const uint32_t pageBase = byteAddress & ~(kPageSize - 1u);
-            if (m_pageBase != pageBase)
-            {
-                std::memcpy(m_bytes.data(), vram + pageBase, kPageSize);
-                m_pageBase = pageBase;
-            }
-            return m_bytes.data() + (byteAddress & (kPageSize - 1u));
+            // VRAM is host memory already; read it in place. Copying a whole 8 KiB
+            // page on every page change made bilinear sampling across page
+            // boundaries (e.g. full-screen movie strips) extremely expensive.
+            return vram + byteAddress;
         }
 
     private:

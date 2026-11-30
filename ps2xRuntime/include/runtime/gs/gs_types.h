@@ -274,6 +274,16 @@ struct GSTransferSnapshot
     size_t localToHostPendingBytes = 0;
 };
 
+// Raw local-memory copy of the buffer that was scanned out for one field of an
+// interlaced display, taken when that field ended (see GS::captureDisplayedField).
+struct GSFieldCapture
+{
+    uint64_t dispfb = 0;
+    uint64_t display = 0;
+    uint32_t baseBytes = 0;
+    std::vector<uint8_t> bytes;
+};
+
 struct GSPresentationRequest
 {
     uint64_t pmode = 0;
@@ -288,6 +298,8 @@ struct GSPresentationRequest
     GSFrameReg preferredSource{};
     uint32_t preferredDestFbp = 0;
     bool hasPreferredSource = false;
+    // Even/odd field captures for interlaced field output; null when unavailable.
+    const GSFieldCapture *fieldCaptures = nullptr;
 };
 
 struct PresentationFrame
@@ -312,4 +324,7 @@ enum class GSSyncReason : uint8_t
     Presentation,
     DebugReadback,
     Reset,
+    // Start of vblank, before the displayed field is captured. GPU backends write
+    // their pending results to VRAM here; the CPU backend ignores it.
+    VSync,
 };

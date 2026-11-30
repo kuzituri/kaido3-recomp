@@ -10,12 +10,158 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 using namespace GSInternal;
+
+namespace
+{
+    // Small persistent worker pool used to rasterize large primitives row-parallel.
+    // Every worker takes part in every run, so no worker can still be touching a
+    // previous job when run() returns.
+    class RasterThreadPool
+    {
+    public:
+        static RasterThreadPool &instance()
+        {
+            static RasterThreadPool pool;
+            return pool;
+        }
+
+        size_t workerCount() const noexcept { return m_threads.size(); }
+
+        // Calls job(chunk) for chunk in [0, chunkCount) across the pool and the caller.
+        void run(int chunkCount, const std::function<void(int)> &job)
+        {
+            if (m_threads.empty() || chunkCount <= 1)
+            {
+                for (int i = 0; i < chunkCount; ++i)
+                    job(i);
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_job = &job;
+                m_chunkCount = chunkCount;
+                m_next.store(0, std::memory_order_relaxed);
+                m_finished = 0;
+                ++m_generation;
+            }
+            m_wake.notify_all();
+            work(job, chunkCount);
+            std::unique_lock<std::mutex> lock(m_mutex);
+            m_done.wait(lock, [this]()
+                        { return m_finished == m_threads.size(); });
+            m_job = nullptr;
+        }
+
+    private:
+        RasterThreadPool()
+        {
+            unsigned hw = std::thread::hardware_concurrency();
+            if (const char *env = std::getenv("PS2X_GS_THREADS"))
+                hw = static_cast<unsigned>(std::max(1, std::atoi(env)));
+            // Leave room for the EE/game thread, the presenter and audio.
+            const unsigned workers = hw > 4u ? std::min(hw - 3u, 8u) : 0u;
+            for (unsigned i = 0; i < workers; ++i)
+                m_threads.emplace_back([this]()
+                                       { workerLoop(); });
+        }
+
+        ~RasterThreadPool()
+        {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_stop = true;
+                ++m_generation;
+            }
+            m_wake.notify_all();
+            for (std::thread &t : m_threads)
+                t.join();
+        }
+
+        void work(const std::function<void(int)> &job, int chunkCount)
+        {
+            for (int i = m_next.fetch_add(1, std::memory_order_relaxed); i < chunkCount;
+                 i = m_next.fetch_add(1, std::memory_order_relaxed))
+                job(i);
+        }
+
+        void workerLoop()
+        {
+            uint64_t seen = 0;
+            for (;;)
+            {
+                const std::function<void(int)> *job = nullptr;
+                int chunkCount = 0;
+                {
+                    std::unique_lock<std::mutex> lock(m_mutex);
+                    m_wake.wait(lock, [&]()
+                                { return m_generation != seen; });
+                    seen = m_generation;
+                    if (m_stop)
+                        return;
+                    job = m_job;
+                    chunkCount = m_chunkCount;
+                }
+                if (job)
+                    work(*job, chunkCount);
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    ++m_finished;
+                }
+                m_done.notify_one();
+            }
+        }
+
+        std::vector<std::thread> m_threads;
+        std::mutex m_mutex;
+        std::condition_variable m_wake;
+        std::condition_variable m_done;
+        const std::function<void(int)> *m_job = nullptr;
+        int m_chunkCount = 0;
+        std::atomic<int> m_next{0};
+        size_t m_finished = 0;
+        uint64_t m_generation = 0;
+        bool m_stop = false;
+    };
+
+    // Runs rowFn(y) for every y in [y0, y1], splitting into interleaved row bands
+    // across the raster pool when the primitive is big enough to amortize it.
+    template <typename RowFn>
+    void forEachRow(int y0, int y1, uint64_t approxPixels, bool allowParallel, RowFn &&rowFn)
+    {
+        constexpr uint64_t kParallelPixelThreshold = 4096u;
+        const int rows = y1 - y0 + 1;
+        RasterThreadPool &pool = RasterThreadPool::instance();
+        if (!allowParallel || rows < 8 || approxPixels < kParallelPixelThreshold || pool.workerCount() == 0u)
+        {
+            for (int y = y0; y <= y1; ++y)
+                rowFn(y);
+            return;
+        }
+        constexpr int kRowsPerChunk = 4;
+        const int chunks = (rows + kRowsPerChunk - 1) / kRowsPerChunk;
+        const std::function<void(int)> job = [&](int chunk)
+        {
+            const int start = y0 + chunk * kRowsPerChunk;
+            const int end = std::min(y1, start + kRowsPerChunk - 1);
+            for (int y = start; y <= end; ++y)
+                rowFn(y);
+        };
+        pool.run(chunks, job);
+    }
+}
 
 namespace
 {
@@ -292,11 +438,64 @@ namespace
         return psm == GS_PSM_T8 || psm == GS_PSM_T8H;
     }
 
-    uint8_t lerpChannel(uint8_t c00, uint8_t c10, uint8_t c01, uint8_t c11, float fx, float fy)
+    // Bilinear blend of four packed RGBA8 texels with 8-bit fractional weights.
+    uint32_t bilinearRgba(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, uint32_t wx, uint32_t wy)
     {
-        const float top = static_cast<float>(c00) + (static_cast<float>(c10) - static_cast<float>(c00)) * fx;
-        const float bottom = static_cast<float>(c01) + (static_cast<float>(c11) - static_cast<float>(c01)) * fx;
-        return clampU8(static_cast<int>(std::lround(top + (bottom - top) * fy)));
+        const uint32_t w00 = (256u - wx) * (256u - wy);
+        const uint32_t w10 = wx * (256u - wy);
+        const uint32_t w01 = (256u - wx) * wy;
+        const uint32_t w11 = wx * wy;
+        uint32_t out = 0u;
+        for (uint32_t shift = 0u; shift < 32u; shift += 8u)
+        {
+            const uint32_t sum = ((c00 >> shift) & 0xFFu) * w00 + ((c10 >> shift) & 0xFFu) * w10 +
+                                 ((c01 >> shift) & 0xFFu) * w01 + ((c11 >> shift) & 0xFFu) * w11;
+            out |= ((sum + 32768u) >> 16) << shift;
+        }
+        return out;
+    }
+
+    // Rows of one primitive write disjoint pixels, so they may be rasterized
+    // concurrently unless the primitive samples the buffer it renders into
+    // (feedback effects depend on write order) or uses sub-byte framebuffer
+    // formats whose writes are read-modify-write on shared bytes.
+    bool canRasterizeRowsInParallel(const GSDrawState &state)
+    {
+        const auto &ctx = state.context;
+        switch (ctx.frame.psm)
+        {
+        case GS_PSM_CT32:
+        case GS_PSM_CT24:
+        case GS_PSM_CT16:
+        case GS_PSM_CT16S:
+            break;
+        default:
+            return false;
+        }
+        if (state.prim.tme)
+        {
+            // Conservative block ranges (32 blocks per page, pages at most 32 rows tall).
+            const uint32_t pageRows = static_cast<uint32_t>(std::max<int>(static_cast<int>(ctx.scissor.y1), 0)) / 32u + 1u;
+            const uint32_t fbBegin = GSInternal::framePageBaseToBlock(ctx.frame.fbp);
+            const uint32_t fbEnd = fbBegin + std::max<uint32_t>(ctx.frame.fbw, 1u) * pageRows * 32u;
+            const uint32_t zbBegin = GSInternal::framePageBaseToBlock(ctx.zbuf.zbp);
+            const uint32_t zbEnd = zbBegin + std::max<uint32_t>(ctx.frame.fbw, 1u) * pageRows * 32u;
+            const uint32_t texRows = static_cast<uint32_t>(std::max<int>(static_cast<int>(state.textureHeight), 1)) / 32u + 1u;
+            const uint32_t texBegin = ctx.tex0.tbp0;
+            const uint32_t texEnd = texBegin + std::max<uint32_t>(ctx.tex0.tbw, 1u) * texRows * 32u;
+            if (texBegin < fbEnd && fbBegin < texEnd)
+                return false;
+            const bool zWrites = ((ctx.test >> 16) & 1u) != 0u && !ctx.zbuf.zmask;
+            if (zWrites && texBegin < zbEnd && zbBegin < texEnd)
+                return false;
+        }
+        return true;
+    }
+
+    int fastFloorToInt(float value)
+    {
+        const int truncated = static_cast<int>(value);
+        return truncated - (value < static_cast<float>(truncated) ? 1 : 0);
     }
 }
 
@@ -330,6 +529,42 @@ namespace
         }
         outWidth = std::min<uint32_t>(outWidth, kHostFrameWidth);
         outHeight = std::min<uint32_t>(outHeight, kHostFrameHeight);
+    }
+
+    // Debug: dump presented frames as PPM when PS2X_FRAME_DUMP_DIR is set.
+    void debugDumpPresentedFrame(uint32_t presentIndex, const std::vector<uint8_t> &pixels,
+                                 uint32_t width, uint32_t height)
+    {
+        static const char *dir = std::getenv("PS2X_FRAME_DUMP_DIR");
+        static const uint32_t every = []()
+        {
+            const char *env = std::getenv("PS2X_FRAME_DUMP_EVERY");
+            return env ? static_cast<uint32_t>(std::max(1, std::atoi(env))) : 10u;
+        }();
+        static const uint32_t limit = []()
+        {
+            const char *env = std::getenv("PS2X_FRAME_DUMP_LIMIT");
+            return env ? static_cast<uint32_t>(std::max(1, std::atoi(env))) : UINT32_MAX;
+        }();
+        if (!dir || (presentIndex % every) != 0u || presentIndex >= limit || width == 0u || height == 0u)
+            return;
+        const size_t stride = static_cast<size_t>(kHostFrameWidth) * 4u;
+        if (pixels.size() < stride * height)
+            return;
+        if (stride < static_cast<size_t>(width) * 4u)
+            return;
+        char path[512];
+        std::snprintf(path, sizeof(path), "%s/frame_%05u.ppm", dir, presentIndex);
+        std::ofstream out(path, std::ios::binary);
+        if (!out)
+            return;
+        out << "P6\n" << width << " " << height << "\n255\n";
+        for (uint32_t y = 0; y < height; ++y)
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                const uint8_t *px = pixels.data() + y * stride + x * 4u;
+                out.put(static_cast<char>(px[0])).put(static_cast<char>(px[1])).put(static_cast<char>(px[2]));
+            }
     }
 
     GSFrameReg decodeDisplayFrame(uint64_t dispfb64)
@@ -394,20 +629,82 @@ namespace
         return {(smode2 & 0x1ull) != 0ull, ((smode2 >> 1) & 0x1ull) != 0ull};
     }
 
-    void applyFieldPresentation(std::vector<uint8_t> &pixels, uint32_t width, uint32_t height, bool oddField)
+    // Decoded even/odd field captures for the presentation in progress
+    // (filled by GSCpuBackend::Present on the presenting thread).
+    struct DecodedFieldPair
     {
-        if (pixels.empty() || width == 0u || height < 2u)
+        std::vector<uint8_t> rows[2];
+        uint32_t width = 0u;
+        uint32_t height = 0u;
+        bool valid = false;
+    };
+    thread_local DecodedFieldPair t_decodedFields;
+
+    // Interleave two decoded field images (kHostFrameWidth stride) into pixels.
+    void weaveFieldPair(std::vector<uint8_t> &pixels, const DecodedFieldPair &fields, uint32_t &height)
+    {
+        constexpr size_t stride = 640u * 4u;
+        const uint32_t fieldHeight = fields.height;
+        if (pixels.size() < stride * fieldHeight * 2u)
+            pixels.resize(stride * fieldHeight * 2u, 0u);
+        for (uint32_t y = 0; y < fieldHeight; ++y)
+        {
+            std::memcpy(pixels.data() + (2u * y) * stride, fields.rows[0].data() + y * stride, fields.width * 4u);
+            std::memcpy(pixels.data() + (2u * y + 1u) * stride, fields.rows[1].data() + y * stride, fields.width * 4u);
+        }
+        height = fieldHeight * 2u;
+    }
+
+    // Weave deinterlacing for interlaced output built from field-height buffers.
+    // Games that field-render (e.g. alternate buffers sampling even/odd source
+    // lines) rely on the TV showing the odd field half a line lower; presenting
+    // each field at the same position makes the picture bob up and down. Combine
+    // the current field with the previous one into a full-height frame instead.
+    void weaveInterlacedFields(std::vector<uint8_t> &pixels, uint32_t width, uint32_t &height,
+                               bool oddField, uint32_t fieldBufferFbp)
+    {
+        constexpr uint32_t kHostFrameWidthLocal = 640u;
+        constexpr uint32_t kHostFrameHeightLocal = 512u;
+        // Latest field of each parity. Weaving the two latest fields (rather than
+        // "current + previous") keeps the result stable when the same field is
+        // presented more than once.
+        struct StoredField
+        {
+            std::vector<uint8_t> rows;
+            uint32_t width = 0u;
+            uint32_t height = 0u;
+            bool valid = false;
+        };
+        static StoredField fields[2];
+        (void)fieldBufferFbp;
+
+        if (pixels.empty() || width == 0u || height == 0u || height * 2u > kHostFrameHeightLocal)
+        {
+            fields[0].valid = fields[1].valid = false;
             return;
-        const std::vector<uint8_t> source = pixels;
+        }
+
+        const size_t stride = static_cast<size_t>(kHostFrameWidthLocal) * 4u;
+        const size_t fieldBytes = stride * height;
+        StoredField &mine = fields[oddField ? 1 : 0];
+        mine.rows.assign(pixels.begin(), pixels.begin() + static_cast<std::ptrdiff_t>(fieldBytes));
+        mine.width = width;
+        mine.height = height;
+        mine.valid = true;
+
+        const StoredField &other = fields[oddField ? 0 : 1];
+        const bool canWeave = other.valid && other.width == width && other.height == height;
+        const StoredField &evenField = canWeave ? fields[0] : mine;
+        const StoredField &oddFieldRows = canWeave ? fields[1] : mine;
+
+        if (pixels.size() < stride * height * 2u)
+            pixels.resize(stride * height * 2u, 0u);
         for (uint32_t y = 0; y < height; ++y)
         {
-            uint32_t sourceY = ((y >> 1u) << 1u) + (oddField ? 1u : 0u);
-            if (sourceY >= height)
-                sourceY = height - 1u;
-            std::memcpy(pixels.data() + y * kHostFrameWidth * 4u,
-                        source.data() + sourceY * kHostFrameWidth * 4u,
-                        width * 4u);
+            std::memcpy(pixels.data() + (2u * y) * stride, evenField.rows.data() + y * stride, width * 4u);
+            std::memcpy(pixels.data() + (2u * y + 1u) * stride, oddFieldRows.rows.data() + y * stride, width * 4u);
         }
+        height *= 2u;
     }
 
     void normalizePresentationAlpha(std::vector<uint8_t> &pixels, uint32_t width, uint32_t height)
@@ -1120,43 +1417,19 @@ uint32_t GSCpuBackend::SampleTexture(const GSDrawState &state, float s, float t,
 
     const float sampleU = texUf - 0.5f;
     const float sampleV = texVf - 0.5f;
-    const int u0 = static_cast<int>(std::floor(sampleU));
-    const int v0 = static_cast<int>(std::floor(sampleV));
+    const int u0 = fastFloorToInt(sampleU);
+    const int v0 = fastFloorToInt(sampleV);
     const int u1 = u0 + 1;
     const int v1 = v0 + 1;
-    const float fx = sampleU - static_cast<float>(u0);
-    const float fy = sampleV - static_cast<float>(v0);
+    const uint32_t wx = static_cast<uint32_t>(clampInt(static_cast<int>((sampleU - static_cast<float>(u0)) * 256.0f + 0.5f), 0, 256));
+    const uint32_t wy = static_cast<uint32_t>(clampInt(static_cast<int>((sampleV - static_cast<float>(v0)) * 256.0f + 0.5f), 0, 256));
 
     const uint32_t c00 = samplePoint(u0, v0);
-    const uint32_t c10 = samplePoint(u1, v0);
-    const uint32_t c01 = samplePoint(u0, v1);
-    const uint32_t c11 = samplePoint(u1, v1);
+    const uint32_t c10 = wx != 0u ? samplePoint(u1, v0) : c00;
+    const uint32_t c01 = wy != 0u ? samplePoint(u0, v1) : c00;
+    const uint32_t c11 = (wx != 0u && wy != 0u) ? samplePoint(u1, v1) : (wx != 0u ? c10 : c01);
 
-    const uint8_t r = lerpChannel(static_cast<uint8_t>(c00 & 0xFFu),
-                                  static_cast<uint8_t>(c10 & 0xFFu),
-                                  static_cast<uint8_t>(c01 & 0xFFu),
-                                  static_cast<uint8_t>(c11 & 0xFFu),
-                                  fx, fy);
-    const uint8_t g = lerpChannel(static_cast<uint8_t>((c00 >> 8) & 0xFFu),
-                                  static_cast<uint8_t>((c10 >> 8) & 0xFFu),
-                                  static_cast<uint8_t>((c01 >> 8) & 0xFFu),
-                                  static_cast<uint8_t>((c11 >> 8) & 0xFFu),
-                                  fx, fy);
-    const uint8_t b = lerpChannel(static_cast<uint8_t>((c00 >> 16) & 0xFFu),
-                                  static_cast<uint8_t>((c10 >> 16) & 0xFFu),
-                                  static_cast<uint8_t>((c01 >> 16) & 0xFFu),
-                                  static_cast<uint8_t>((c11 >> 16) & 0xFFu),
-                                  fx, fy);
-    const uint8_t a = lerpChannel(static_cast<uint8_t>((c00 >> 24) & 0xFFu),
-                                  static_cast<uint8_t>((c10 >> 24) & 0xFFu),
-                                  static_cast<uint8_t>((c01 >> 24) & 0xFFu),
-                                  static_cast<uint8_t>((c11 >> 24) & 0xFFu),
-                                  fx, fy);
-
-    return static_cast<uint32_t>(r) |
-           (static_cast<uint32_t>(g) << 8) |
-           (static_cast<uint32_t>(b) << 16) |
-           (static_cast<uint32_t>(a) << 24);
+    return bilinearRgba(c00, c10, c01, c11, wx, wy);
 }
 
 void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
@@ -1166,26 +1439,58 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
     const GSVertex &v1 = batch.vertices[1];
     const auto &ctx = state.context;
 
-    int ofx = ctx.xyoffset.ofx >> 4;
-    int ofy = ctx.xyoffset.ofy >> 4;
-
-    int x0 = static_cast<int>(v0.x) - ofx;
-    int y0 = static_cast<int>(v0.y) - ofy;
-    int x1 = static_cast<int>(v1.x) - ofx;
-    int y1 = static_cast<int>(v1.y) - ofy;
+    // GS sprite coverage: vertex coordinates are 12.4 fixed point; a pixel x is
+    // covered when X0 <= x < X1 (pixel centres on integer coordinates), i.e.
+    // [ceil(X0), ceil(X1)). Truncating each vertex shifted half-pixel-offset
+    // sprites (common for 1:1 texture blits) by one pixel.
+    const float ofxF = static_cast<float>(ctx.xyoffset.ofx) / 16.0f;
+    const float ofyF = static_cast<float>(ctx.xyoffset.ofy) / 16.0f;
+    float ax = v0.x - ofxF;
+    float bx = v1.x - ofxF;
+    float ay = v0.y - ofyF;
+    float by = v1.y - ofyF;
     u32 z1 = static_cast<u32>(v1.z);
 
-    if (x0 > x1)
-        std::swap(x0, x1);
-    if (y0 > y1)
-        std::swap(y0, y1);
+    float u0f = 0.0f, v0f = 0.0f, u1f = 0.0f, v1f = 0.0f;
+    if (state.prim.tme)
+    {
+        if (state.prim.fst)
+        {
+            u0f = static_cast<float>(v0.u) / 16.0f;
+            v0f = static_cast<float>(v0.v) / 16.0f;
+            u1f = static_cast<float>(v1.u) / 16.0f;
+            v1f = static_cast<float>(v1.v) / 16.0f;
+        }
+        else
+        {
+            const int texW = state.textureWidth;
+            const int texH = state.textureHeight;
+            const float q0 = fabsQ(v0.q);
+            const float q1 = fabsQ(v1.q);
+            u0f = (v0.s / q0) * static_cast<float>(texW);
+            v0f = (v0.t / q0) * static_cast<float>(texH);
+            u1f = (v1.s / q1) * static_cast<float>(texW);
+            v1f = (v1.t / q1) * static_cast<float>(texH);
+        }
+    }
 
-    const int unclippedX0 = x0;
-    const int unclippedY0 = y0;
-    const int spanX = std::max(1, x1 - x0);
-    const int spanY = std::max(1, y1 - y0);
-    const int unclippedX1 = unclippedX0 + spanX - 1;
-    const int unclippedY1 = unclippedY0 + spanY - 1;
+    if (ax > bx)
+    {
+        std::swap(ax, bx);
+        std::swap(u0f, u1f);
+    }
+    if (ay > by)
+    {
+        std::swap(ay, by);
+        std::swap(v0f, v1f);
+    }
+
+    const int unclippedX0 = static_cast<int>(std::ceil(ax));
+    const int unclippedY0 = static_cast<int>(std::ceil(ay));
+    const int unclippedX1 = static_cast<int>(std::ceil(bx)) - 1;
+    const int unclippedY1 = static_cast<int>(std::ceil(by)) - 1;
+    if (unclippedX1 < unclippedX0 || unclippedY1 < unclippedY0)
+        return;
 
     // If the sprite rectangle is fully outside scissor, nothing should render.
     if (unclippedX1 < ctx.scissor.x0 || unclippedX0 > ctx.scissor.x1 ||
@@ -1197,52 +1502,24 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
     const int drawX1 = clampInt(unclippedX1, ctx.scissor.x0, ctx.scissor.x1);
     const int drawY1 = clampInt(unclippedY1, ctx.scissor.y0, ctx.scissor.y1);
 
-    const uint64_t alphaReg = ctx.alpha;
-    const uint8_t alphaMode = static_cast<uint8_t>(alphaReg & 0xFFu);
-    const uint8_t alphaFix = static_cast<uint8_t>((alphaReg >> 32) & 0xFFu);
-
     uint8_t r = v1.r, g = v1.g, b = v1.b, a = v1.a;
 
     if (state.prim.tme)
     {
         const auto &tex = ctx.tex0;
-        const int texW = state.textureWidth;
-        const int texH = state.textureHeight;
+        const float spanXF = std::max(bx - ax, 1.0f / 16.0f);
+        const float spanYF = std::max(by - ay, 1.0f / 16.0f);
+        const float dudx = (u1f - u0f) / spanXF;
+        const float dvdy = (v1f - v0f) / spanYF;
+        const uint64_t area = static_cast<uint64_t>(drawX1 - drawX0 + 1) * static_cast<uint64_t>(drawY1 - drawY0 + 1);
 
-        float u0f, v0f, u1f, v1f;
-        if (state.prim.fst)
+        forEachRow(drawY0, drawY1, area, canRasterizeRowsInParallel(state), [&](int y)
         {
-            u0f = static_cast<float>(v0.u >> 4);
-            v0f = static_cast<float>(v0.v >> 4);
-            u1f = static_cast<float>(v1.u >> 4);
-            v1f = static_cast<float>(v1.v >> 4);
-        }
-        else
-        {
-            const float q0 = fabsQ(v0.q);
-            const float q1 = fabsQ(v1.q);
-            u0f = (v0.s / q0) * static_cast<float>(texW);
-            v0f = (v0.t / q0) * static_cast<float>(texH);
-            u1f = (v1.s / q1) * static_cast<float>(texW);
-            v1f = (v1.t / q1) * static_cast<float>(texH);
-        }
-
-        float spriteW = static_cast<float>(spanX);
-        float spriteH = static_cast<float>(spanY);
-        if (spriteW < 1.0f)
-            spriteW = 1.0f;
-        if (spriteH < 1.0f)
-            spriteH = 1.0f;
-
-        for (int y = drawY0; y <= drawY1; ++y)
-        {
-            float ty = (static_cast<float>(y - unclippedY0) + 0.5f) / spriteH;
-            float texVf = v0f + (v1f - v0f) * ty;
+            const float texVf = v0f + (static_cast<float>(y) - ay) * dvdy;
 
             for (int x = drawX0; x <= drawX1; ++x)
             {
-                float tx = (static_cast<float>(x - unclippedX0) + 0.5f) / spriteW;
-                float texUf = u0f + (u1f - u0f) * tx;
+                const float texUf = u0f + (static_cast<float>(x) - ax) * dudx;
                 uint32_t texel = 0xFFFF00FFu;
                 if (state.prim.fst)
                 {
@@ -1254,7 +1531,8 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
                 }
                 else
                 {
-                    texel = SampleTexture(state, texUf / static_cast<float>(texW), texVf / static_cast<float>(texH), 1.0f, 0u, 0u);
+                    texel = SampleTexture(state, texUf / static_cast<float>(state.textureWidth),
+                                          texVf / static_cast<float>(state.textureHeight), 1.0f, 0u, 0u);
                 }
 
                 uint8_t tr = static_cast<uint8_t>(texel & 0xFF);
@@ -1265,13 +1543,16 @@ void GSCpuBackend::DrawSprite(const GSPrimitiveBatch &batch)
                 const TextureCombineResult color = combineTexture(tex, r, g, b, a, tr, tg, tb, ta);
                 WritePixel(state, x, y, z1, color.r, color.g, color.b, color.a, v1.fog);
             }
-        }
+        });
     }
     else
     {
-        for (int y = drawY0; y <= drawY1; ++y)
+        const uint64_t area = static_cast<uint64_t>(drawX1 - drawX0 + 1) * static_cast<uint64_t>(drawY1 - drawY0 + 1);
+        forEachRow(drawY0, drawY1, area, canRasterizeRowsInParallel(state), [&](int y)
+        {
             for (int x = drawX0; x <= drawX1; ++x)
                 WritePixel(state, x, y, z1, r, g, b, a, v1.fog);
+        });
     }
 }
 
@@ -1311,19 +1592,80 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch)
     const float invAbsDenom = 1.0f / std::fabs(denom);
     constexpr float kEdgeEpsilon = 1.0e-4f;
 
-    for (int y = minY; y <= maxY; ++y)
+    // Barycentric weights are linear in px along a row: w_i = a_i * px + b_i(py).
+    const float k = winding * invAbsDenom;
+    const float a0 = (fy1 - fy2) * k;
+    const float a1 = (fy2 - fy0) * k;
+    const float a2 = -(a0 + a1);
+    if (maxX < minX || maxY < minY)
+        return;
+
+    // Exact coverage test with the top-left fill rule. Vertex positions are
+    // 12.4 fixed point and sample points sit on half pixels, so the edge
+    // functions are exact in double precision: a pixel centre lying exactly on
+    // an edge shared by two triangles is drawn by exactly one of them (a fade
+    // quad drawn as two blended triangles must not double-blend its diagonal).
+    const double dx0 = fx0, dy0 = fy0, dx1 = fx1, dy1 = fy1, dx2 = fx2, dy2 = fy2;
+    const double dw = winding;
+    const double eA0 = (dy1 - dy2) * dw, eB0 = (dx2 - dx1) * dw;
+    const double eA1 = (dy2 - dy0) * dw, eB1 = (dx0 - dx2) * dw;
+    const double eA2 = (dy0 - dy1) * dw, eB2 = (dx1 - dx0) * dw;
+    auto isTopLeft = [](double ea, double eb) { return ea > 0.0 || (ea == 0.0 && eb > 0.0); };
+    const bool tl0 = isTopLeft(eA0, eB0);
+    const bool tl1 = isTopLeft(eA1, eB1);
+    const bool tl2 = isTopLeft(eA2, eB2);
+    auto covered = [](double e, bool topLeft) { return e > 0.0 || (e == 0.0 && topLeft); };
+    // Covered pixels are about half of the bounding box.
+    const uint64_t approxPixels = static_cast<uint64_t>(maxX - minX + 1) * static_cast<uint64_t>(maxY - minY + 1) / 2u;
+
+    forEachRow(minY, maxY, approxPixels, canRasterizeRowsInParallel(state), [&](int y)
     {
         float py = static_cast<float>(y) + 0.5f;
-        for (int x = minX; x <= maxX; ++x)
+
+        // Narrow the scan to the covered span of this row (+1 pixel slack on
+        // each side; the exact per-pixel edge test below stays authoritative).
+        const float b0 = ((fy1 - fy2) * (-fx2) + (fx2 - fx1) * (py - fy2)) * k;
+        const float b1 = ((fy2 - fy0) * (-fx2) + (fx0 - fx2) * (py - fy2)) * k;
+        const float b2 = 1.0f - b0 - b1;
+        float spanLo = -1.0e30f;
+        float spanHi = 1.0e30f;
+        bool rowEmpty = false;
+        auto constrain = [&](float a, float b)
+        {
+            if (a > 1.0e-12f)
+                spanLo = std::max(spanLo, (-kEdgeEpsilon - b) / a);
+            else if (a < -1.0e-12f)
+                spanHi = std::min(spanHi, (-kEdgeEpsilon - b) / a);
+            else if (b < -kEdgeEpsilon)
+                rowEmpty = true;
+        };
+        constrain(a0, b0);
+        constrain(a1, b1);
+        constrain(a2, b2);
+        if (rowEmpty || spanLo > spanHi)
+            return;
+        int rowX0 = minX;
+        int rowX1 = maxX;
+        if (spanLo > static_cast<float>(minX))
+            rowX0 = std::max(minX, static_cast<int>(spanLo - 0.5f) - 1);
+        if (spanHi < static_cast<float>(maxX))
+            rowX1 = std::min(maxX, static_cast<int>(spanHi - 0.5f) + 1);
+
+        for (int x = rowX0; x <= rowX1; ++x)
         {
             float px = static_cast<float>(x) + 0.5f;
 
-            float w0 = (((fy1 - fy2) * (px - fx2) + (fx2 - fx1) * (py - fy2)) * winding) * invAbsDenom;
-            float w1 = (((fy2 - fy0) * (px - fx2) + (fx0 - fx2) * (py - fy2)) * winding) * invAbsDenom;
-            float w2 = 1.0f - w0 - w1;
-
-            if (w0 < -kEdgeEpsilon || w1 < -kEdgeEpsilon || w2 < -kEdgeEpsilon)
+            const double dpx = static_cast<double>(x) + 0.5;
+            const double dpy = static_cast<double>(y) + 0.5;
+            const double e0 = eA0 * (dpx - dx2) + eB0 * (dpy - dy2);
+            const double e1 = eA1 * (dpx - dx2) + eB1 * (dpy - dy2);
+            const double e2 = eA2 * (dpx - dx0) + eB2 * (dpy - dy0);
+            if (!covered(e0, tl0) || !covered(e1, tl1) || !covered(e2, tl2))
                 continue;
+
+            float w0 = static_cast<float>(e0) * invAbsDenom;
+            float w1 = static_cast<float>(e1) * invAbsDenom;
+            float w2 = 1.0f - w0 - w1;
 
             double z = v0.z * w0 + v1.z * w1 + v2.z * w2;
 
@@ -1390,7 +1732,7 @@ void GSCpuBackend::DrawTriangle(const GSPrimitiveBatch &batch)
             const uint8_t fog = clampU8(static_cast<int>(v0.fog * w0 + v1.fog * w1 + v2.fog * w2));
             WritePixel(state, x, y, static_cast<u32>(z + 0.5), r, g, b, a, fog);
         }
-    }
+    });
 }
 
 void GSCpuBackend::DrawLine(const GSPrimitiveBatch &batch)
@@ -1854,6 +2196,38 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
 
     thread_local GSCpuBackend snapshotBackend;
     snapshotBackend.Initialize(snapshot.data(), static_cast<uint32_t>(snapshot.size()));
+
+    // Decode the buffers that were scanned out for the last even and odd field.
+    // Each capture is copied into the snapshot at its own address just before
+    // decoding, so both fields decode correctly even if they share a buffer.
+    t_decodedFields.valid = false;
+    if (request.fieldCaptures)
+    {
+        bool ok = true;
+        for (uint32_t f = 0; f < 2u && ok; ++f)
+        {
+            const GSFieldCapture &capture = request.fieldCaptures[f];
+            uint32_t width = 0u, height = 0u;
+            decodeDisplaySize(capture.display, width, height);
+            const GSFrameReg frame = decodeDisplayFrame(capture.dispfb);
+            const GSDisplayReadOrigin origin = decodeDisplayReadOrigin(capture.dispfb);
+            ok = !capture.bytes.empty() && width != 0u && height != 0u &&
+                 static_cast<size_t>(capture.baseBytes) + capture.bytes.size() <= snapshot.size() &&
+                 (f == 0u || (width == t_decodedFields.width && height == t_decodedFields.height));
+            if (!ok)
+                break;
+            std::memcpy(snapshot.data() + capture.baseBytes, capture.bytes.data(), capture.bytes.size());
+            ok = snapshotBackend.CopyFrameToHostRgba(frame, width, height, t_decodedFields.rows[f], false, true, true, origin.x, origin.y);
+            t_decodedFields.width = width;
+            t_decodedFields.height = height;
+        }
+        t_decodedFields.valid = ok && t_decodedFields.height * 2u <= kHostFrameHeight;
+        if (t_decodedFields.valid)
+        {
+            // Restore live memory for the regular presentation path.
+            SnapshotVram(snapshot);
+        }
+    }
     return snapshotBackend.PresentFromLocalMemory(request);
 }
 
@@ -1862,7 +2236,12 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
     PresentationFrame result{};
     const GSPmodeState pmode = decodePmode(request.pmode);
     const GSSmode2State smode2 = decodeSMode2(request.smode2);
-    const bool fieldMode = smode2.interlaced && !smode2.frameMode;
+    // Interlaced output from field-height buffers (<= 256 lines): each vsync
+    // shows one field, and the odd field sits half a line lower on a TV. Games
+    // commonly double-buffer such fields with a half-line offset even with
+    // FFMD=1, so weave both fields into a full-height frame (weave rejects
+    // buffers that are already frame height) to keep the picture from bobbing.
+    const bool fieldMode = smode2.interlaced;
     const bool oddField = (request.vsyncTick & 1ull) != 0ull;
     const GSFrameReg displayFrame1 = decodeDisplayFrame(request.dispfb1);
     const GSFrameReg displayFrame2 = decodeDisplayFrame(request.dispfb2);
@@ -1957,9 +2336,10 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
                 }
             normalizePresentationAlpha(result.pixels, result.width, result.height);
             if (fieldMode)
-                applyFieldPresentation(result.pixels, result.width, result.height, oddField);
+                weaveInterlacedFields(result.pixels, result.width, result.height, oddField, displayFrame1.fbp);
             result.displayFbp = displayFrame1.fbp;
             result.sourceFbp = selected1.fbp;
+            { static uint32_t s_dumpIdx = 0; debugDumpPresentedFrame(s_dumpIdx++, result.pixels, result.width, result.height); }
             return result;
         }
     }
@@ -1971,10 +2351,17 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
     GSFrameReg selected = displayFrame;
     if (!copySource(displayFrame, origin, result.width, result.height, true, false, selected, result.pixels, result.usedPreferred))
         return {};
-    if (fieldMode)
-        applyFieldPresentation(result.pixels, result.width, result.height, oddField);
     normalizePresentationAlpha(result.pixels, result.width, result.height);
+    if (fieldMode && t_decodedFields.valid && !result.usedPreferred &&
+        t_decodedFields.width == result.width && t_decodedFields.height == result.height)
+    {
+        weaveFieldPair(result.pixels, t_decodedFields, result.height);
+        normalizePresentationAlpha(result.pixels, result.width, result.height);
+    }
+    else if (fieldMode)
+        weaveInterlacedFields(result.pixels, result.width, result.height, oddField, displayFrame.fbp);
     result.displayFbp = displayFrame.fbp;
     result.sourceFbp = selected.fbp;
+    { static uint32_t s_dumpIdx = 0; debugDumpPresentedFrame(s_dumpIdx++, result.pixels, result.width, result.height); }
     return result;
 }

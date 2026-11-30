@@ -1,0 +1,3489 @@
+#include "runtime/gs/gs_gl_backend.h"
+
+#include "runtime/gs/ps2_gs_common.h"
+#include "runtime/gs/ps2_gs_memory.h"
+
+#include <algorithm>
+#include <cmath>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+
+
+// Raylib's context is captured on the main thread after InitWindow. Guarded
+// because GSGlCaptureHostContext and GlRenderer::Create can run on different threads.
+static std::mutex g_hostContextMutex;
+
+#if defined(_WIN32)
+static HDC g_hostDc = nullptr;
+static HGLRC g_hostRc = nullptr;
+
+// Only GL 4.3 core and the GL 1.1 entry points used here are needed. The GL
+// headers are deliberately not included: every entry point is fetched at
+// runtime so this file does not depend on raylib's internal glad loader.
+using GLenum = unsigned int;
+using GLbitfield = unsigned int;
+using GLuint = unsigned int;
+using GLint = int;
+using GLsizei = int;
+using GLfloat = float;
+using GLboolean = unsigned char;
+using GLchar = char;
+using GLsizeiptr = std::ptrdiff_t;
+using GLuint64 = unsigned long long;
+struct GLsyncObject;
+using GLsync = GLsyncObject *;
+
+constexpr GLenum GL_TRIANGLES = 0x0004;
+constexpr GLenum GL_TEXTURE_2D = 0x0DE1;
+constexpr GLenum GL_TEXTURE_BINDING_2D = 0x8069;
+constexpr GLenum GL_UNSIGNED_BYTE = 0x1401;
+constexpr GLenum GL_FLOAT = 0x1406;
+constexpr GLenum GL_RGBA = 0x1908;
+constexpr GLint GL_RGBA8 = 0x8058;
+constexpr GLint GL_NEAREST = 0x2600;
+constexpr GLenum GL_TEXTURE_MAG_FILTER = 0x2800;
+constexpr GLenum GL_TEXTURE_MIN_FILTER = 0x2801;
+constexpr GLenum GL_SCISSOR_TEST = 0x0C11;
+constexpr GLenum GL_DITHER = 0x0BD0;
+constexpr GLenum GL_BLEND = 0x0BE2;
+constexpr GLenum GL_DEPTH_TEST = 0x0B71;
+constexpr GLenum GL_CULL_FACE = 0x0B44;
+constexpr GLenum GL_ARRAY_BUFFER = 0x8892;
+constexpr GLenum GL_STREAM_DRAW = 0x88E0;
+constexpr GLenum GL_FRAMEBUFFER = 0x8D40;
+constexpr GLenum GL_COLOR_ATTACHMENT0 = 0x8CE0;
+constexpr GLenum GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
+constexpr GLenum GL_VERTEX_SHADER = 0x8B31;
+constexpr GLenum GL_FRAGMENT_SHADER = 0x8B30;
+constexpr GLenum GL_COMPILE_STATUS = 0x8B81;
+constexpr GLenum GL_LINK_STATUS = 0x8B82;
+constexpr GLenum GL_INFO_LOG_LENGTH = 0x8B84;
+constexpr GLenum GL_SYNC_GPU_COMMANDS_COMPLETE = 0x9117;
+constexpr GLbitfield GL_SYNC_FLUSH_COMMANDS_BIT = 0x00000001;
+constexpr GLenum GL_TIMEOUT_EXPIRED = 0x911B;
+constexpr GLenum GL_WAIT_FAILED = 0x911D;
+constexpr GLint GL_RGBA8UI = 0x8D7C;
+constexpr GLenum GL_RGBA_INTEGER = 0x8D99;
+constexpr GLenum GL_DEPTH_COMPONENT = 0x1902;
+constexpr GLenum GL_DEPTH_ATTACHMENT = 0x8D00;
+constexpr GLint GL_DEPTH_COMPONENT32F = 0x8CAC;
+constexpr GLenum GL_LESS = 0x0201;
+constexpr GLenum GL_GREATER = 0x0204;
+constexpr GLenum GL_GEQUAL = 0x0206;
+constexpr GLenum GL_ALWAYS = 0x0207;
+constexpr GLenum GL_NEVER = 0x0200;
+constexpr GLenum GL_TEXTURE0 = 0x84C0;
+constexpr GLenum GL_TEXTURE1 = 0x84C1;
+constexpr GLboolean GL_FALSE = 0;
+constexpr GLboolean GL_TRUE = 1;
+
+constexpr int WGL_CONTEXT_MAJOR_VERSION_ARB = 0x2091;
+constexpr int WGL_CONTEXT_MINOR_VERSION_ARB = 0x2092;
+constexpr int WGL_CONTEXT_FLAGS_ARB = 0x2094;
+constexpr int WGL_CONTEXT_PROFILE_MASK_ARB = 0x9126;
+constexpr int WGL_CONTEXT_CORE_PROFILE_BIT_ARB = 0x00000001;
+
+using PFN_wglCreateContextAttribsARB = HGLRC(WINAPI *)(HDC, HGLRC, const int *);
+
+using PFN_glEnable = void(WINAPI *)(GLenum);
+using PFN_glDisable = void(WINAPI *)(GLenum);
+using PFN_glViewport = void(WINAPI *)(GLint, GLint, GLsizei, GLsizei);
+using PFN_glScissor = void(WINAPI *)(GLint, GLint, GLsizei, GLsizei);
+using PFN_glReadPixels = void(WINAPI *)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+using PFN_glGetTexImage = void(WINAPI *)(GLenum, GLint, GLenum, GLenum, void *);
+using PFN_glGetIntegerv = void(WINAPI *)(GLenum, GLint *);
+using PFN_glDrawArrays = void(WINAPI *)(GLenum, GLint, GLsizei);
+using PFN_glColorMask = void(WINAPI *)(GLboolean, GLboolean, GLboolean, GLboolean);
+using PFN_glFlush = void(WINAPI *)(void);
+using PFN_glGenTextures = void(WINAPI *)(GLsizei, GLuint *);
+using PFN_glDeleteTextures = void(WINAPI *)(GLsizei, const GLuint *);
+using PFN_glBindTexture = void(WINAPI *)(GLenum, GLuint);
+using PFN_glTexImage2D = void(WINAPI *)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+using PFN_glTexSubImage2D = void(WINAPI *)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
+using PFN_glTexParameteri = void(WINAPI *)(GLenum, GLenum, GLint);
+using PFN_glGenVertexArrays = void(WINAPI *)(GLsizei, GLuint *);
+using PFN_glDeleteVertexArrays = void(WINAPI *)(GLsizei, const GLuint *);
+using PFN_glBindVertexArray = void(WINAPI *)(GLuint);
+using PFN_glGenBuffers = void(WINAPI *)(GLsizei, GLuint *);
+using PFN_glDeleteBuffers = void(WINAPI *)(GLsizei, const GLuint *);
+using PFN_glBindBuffer = void(WINAPI *)(GLenum, GLuint);
+using PFN_glBufferData = void(WINAPI *)(GLenum, GLsizeiptr, const void *, GLenum);
+using PFN_glBufferSubData = void(WINAPI *)(GLenum, GLsizeiptr, GLsizeiptr, const void *);
+using PFN_glEnableVertexAttribArray = void(WINAPI *)(GLuint);
+using PFN_glVertexAttribPointer = void(WINAPI *)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);
+using PFN_glCreateShader = GLuint(WINAPI *)(GLenum);
+using PFN_glShaderSource = void(WINAPI *)(GLuint, GLsizei, const GLchar *const *, const GLint *);
+using PFN_glCompileShader = void(WINAPI *)(GLuint);
+using PFN_glGetShaderiv = void(WINAPI *)(GLuint, GLenum, GLint *);
+using PFN_glGetShaderInfoLog = void(WINAPI *)(GLuint, GLsizei, GLsizei *, GLchar *);
+using PFN_glDeleteShader = void(WINAPI *)(GLuint);
+using PFN_glCreateProgram = GLuint(WINAPI *)(void);
+using PFN_glAttachShader = void(WINAPI *)(GLuint, GLuint);
+using PFN_glLinkProgram = void(WINAPI *)(GLuint);
+using PFN_glGetProgramiv = void(WINAPI *)(GLuint, GLenum, GLint *);
+using PFN_glGetProgramInfoLog = void(WINAPI *)(GLuint, GLsizei, GLsizei *, GLchar *);
+using PFN_glDeleteProgram = void(WINAPI *)(GLuint);
+using PFN_glUseProgram = void(WINAPI *)(GLuint);
+using PFN_glGetUniformLocation = GLint(WINAPI *)(GLuint, const GLchar *);
+using PFN_glUniform2f = void(WINAPI *)(GLint, GLfloat, GLfloat);
+using PFN_glGenFramebuffers = void(WINAPI *)(GLsizei, GLuint *);
+using PFN_glDeleteFramebuffers = void(WINAPI *)(GLsizei, const GLuint *);
+using PFN_glBindFramebuffer = void(WINAPI *)(GLenum, GLuint);
+using PFN_glFramebufferTexture2D = void(WINAPI *)(GLenum, GLenum, GLenum, GLuint, GLint);
+using PFN_glCheckFramebufferStatus = GLenum(WINAPI *)(GLenum);
+using PFN_glFenceSync = GLsync(WINAPI *)(GLenum, GLbitfield);
+using PFN_glClientWaitSync = GLenum(WINAPI *)(GLsync, GLbitfield, GLuint64);
+using PFN_glDeleteSync = void(WINAPI *)(GLsync);
+using PFN_glDepthFunc = void(WINAPI *)(GLenum);
+using PFN_glDepthMask = void(WINAPI *)(GLboolean);
+using PFN_glActiveTexture = void(WINAPI *)(GLenum);
+using PFN_glTextureBarrier = void(WINAPI *)(void);
+using PFN_glCopyImageSubData = void(WINAPI *)(GLuint, GLenum, GLint, GLint, GLint, GLint, GLuint, GLenum, GLint, GLint,
+                                               GLint, GLint, GLsizei, GLsizei, GLsizei);
+
+// X-macro over every entry point the renderer calls.
+#define GS_GL_PROCS(X)                                                                                                  \
+    X(glEnable) X(glDisable) X(glViewport) X(glScissor) X(glReadPixels) X(glGetTexImage) X(glGetIntegerv)               \
+    X(glDrawArrays) X(glColorMask) X(glFlush)                                                                           \
+    X(glGenTextures) X(glDeleteTextures) X(glBindTexture) X(glTexImage2D) X(glTexSubImage2D) X(glTexParameteri)         \
+    X(glGenVertexArrays) X(glDeleteVertexArrays) X(glBindVertexArray)                                                   \
+    X(glGenBuffers) X(glDeleteBuffers) X(glBindBuffer) X(glBufferData) X(glBufferSubData)                                                  \
+    X(glEnableVertexAttribArray) X(glVertexAttribPointer)                                                               \
+    X(glCreateShader) X(glShaderSource) X(glCompileShader) X(glGetShaderiv) X(glGetShaderInfoLog) X(glDeleteShader)     \
+    X(glCreateProgram) X(glAttachShader) X(glLinkProgram) X(glGetProgramiv) X(glGetProgramInfoLog)                      \
+    X(glDeleteProgram) X(glUseProgram) X(glGetUniformLocation) X(glUniform2f)                                           \
+    X(glGenFramebuffers) X(glDeleteFramebuffers) X(glBindFramebuffer) X(glFramebufferTexture2D)                         \
+    X(glCheckFramebufferStatus) X(glFenceSync) X(glClientWaitSync) X(glDeleteSync) X(glDepthFunc) X(glDepthMask) X(glActiveTexture) X(glCopyImageSubData)
+
+#define GS_GL_DECLARE_PROC(name) PFN_##name name = nullptr;
+struct GlApi
+{
+    GS_GL_PROCS(GS_GL_DECLARE_PROC)
+    // Optional: ARB_texture_barrier. Blended draws need it; without it they stay on the CPU.
+    PFN_glTextureBarrier glTextureBarrier = nullptr;
+};
+#undef GS_GL_DECLARE_PROC
+
+// wglGetProcAddress only resolves GL 1.2+ entry points. GL 1.1 functions live in
+// opengl32.dll itself, and wglGetProcAddress returns 0, 1, 2, 3 or -1 for some
+// failures, so fall back to GetProcAddress in those cases.
+static void *LoadGlProc(HMODULE module, const char *name)
+{
+    void *proc = reinterpret_cast<void *>(wglGetProcAddress(name));
+    const auto bits = reinterpret_cast<uintptr_t>(proc);
+    if (proc == nullptr || bits == 1u || bits == 2u || bits == 3u || bits == static_cast<uintptr_t>(-1))
+        proc = reinterpret_cast<void *>(GetProcAddress(module, name));
+    return proc;
+}
+
+static bool LoadGlApi(GlApi &api, HMODULE module, std::string &missing)
+{
+#define GS_GL_LOAD_PROC(name)                                                                  \
+    if (!(api.name = reinterpret_cast<PFN_##name>(LoadGlProc(module, #name))))                 \
+    {                                                                                          \
+        missing = #name;                                                                       \
+        return false;                                                                          \
+    }
+    GS_GL_PROCS(GS_GL_LOAD_PROC)
+#undef GS_GL_LOAD_PROC
+    api.glTextureBarrier = reinterpret_cast<PFN_glTextureBarrier>(LoadGlProc(module, "glTextureBarrier"));
+    return true;
+}
+
+// Makes a GL context current on this thread for the guard's lifetime and then
+// restores whatever was current before. Used only while creating contexts.
+class GlCurrentGuard
+{
+public:
+    GlCurrentGuard(HDC dc, HGLRC rc)
+        : m_prevDc(wglGetCurrentDC()), m_prevRc(wglGetCurrentContext())
+    {
+        m_ok = rc != nullptr && wglMakeCurrent(dc, rc) != FALSE;
+    }
+
+    ~GlCurrentGuard()
+    {
+        if (m_prevRc != nullptr)
+            wglMakeCurrent(m_prevDc, m_prevRc);
+        else
+            wglMakeCurrent(nullptr, nullptr);
+    }
+
+    GlCurrentGuard(const GlCurrentGuard &) = delete;
+    GlCurrentGuard &operator=(const GlCurrentGuard &) = delete;
+
+    bool ok() const { return m_ok; }
+
+private:
+    HDC m_prevDc;
+    HGLRC m_prevRc;
+    bool m_ok = false;
+};
+
+// Creates a hidden window with the host's pixel format and a GL 4.3 core context
+// that shares objects with `share`. The context is not made current.
+static bool CreateSharedWindowContext(HDC hostDc, HGLRC share, HWND &window, HDC &dc, HGLRC &rc, std::string &reason)
+{
+    const wchar_t *className = L"PS2XGlHiddenWindow";
+    WNDCLASSW windowClass{};
+    windowClass.lpfnWndProc = DefWindowProcW;
+    windowClass.hInstance = GetModuleHandleW(nullptr);
+    windowClass.lpszClassName = className;
+    RegisterClassW(&windowClass); // Fails harmlessly when the class already exists.
+    window = CreateWindowExW(0, className, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (window == nullptr)
+    {
+        reason = "CreateWindowExW failed, error " + std::to_string(GetLastError());
+        return false;
+    }
+    dc = GetDC(window);
+
+    // The pixel format is copied from the host so the contexts can share objects.
+    const int pixelFormat = GetPixelFormat(hostDc);
+    PIXELFORMATDESCRIPTOR pfd{};
+    if (pixelFormat == 0 || DescribePixelFormat(hostDc, pixelFormat, sizeof(pfd), &pfd) == 0 ||
+        !SetPixelFormat(dc, pixelFormat, &pfd))
+    {
+        reason = "could not copy the host pixel format, error " + std::to_string(GetLastError());
+        return false;
+    }
+
+    // wglCreateContextAttribsARB is only reachable through wglGetProcAddress on a
+    // current context, so bootstrap it from a legacy context first.
+    HGLRC bootstrap = wglCreateContext(dc);
+    if (bootstrap == nullptr)
+    {
+        reason = "wglCreateContext failed, error " + std::to_string(GetLastError());
+        return false;
+    }
+    PFN_wglCreateContextAttribsARB createAttribs = nullptr;
+    {
+        GlCurrentGuard guard(dc, bootstrap);
+        if (guard.ok())
+            createAttribs = reinterpret_cast<PFN_wglCreateContextAttribsARB>(wglGetProcAddress("wglCreateContextAttribsARB"));
+    }
+    wglDeleteContext(bootstrap);
+    if (createAttribs == nullptr)
+    {
+        reason = "wglCreateContextAttribsARB is not available";
+        return false;
+    }
+
+    const int attribs[] = {
+        WGL_CONTEXT_MAJOR_VERSION_ARB, 4,
+        WGL_CONTEXT_MINOR_VERSION_ARB, 3,
+        WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
+        WGL_CONTEXT_FLAGS_ARB, 0,
+        0,
+    };
+    rc = createAttribs(dc, share, attribs);
+    if (rc == nullptr)
+    {
+        reason = "wglCreateContextAttribsARB(4.3 core) failed, error " + std::to_string(GetLastError());
+        return false;
+    }
+    return true;
+}
+
+// Shader: positions are PS2 pixel units; the uniform maps them to clip space for
+// the bound target, so window pixel (x, y) is PS2 pixel (x, y) with no flip.
+static const char *const kVertexSource = R"(#version 430 core
+layout(location = 0) in vec2 aPosition;
+layout(location = 1) in vec4 aColor;
+uniform vec2 uInvTargetSize;
+out vec4 vColor;
+void main()
+{
+    gl_Position = vec4(aPosition * uInvTargetSize - vec2(1.0), 0.0, 1.0);
+    vColor = aColor;
+}
+)";
+static const char *const kFragmentSource = R"(#version 430 core
+in vec4 vColor;
+out vec4 fragColor;
+void main()
+{
+    fragColor = vColor;
+}
+)";
+
+// Textured draws carry their whole primitive in flat attributes, so every vertex
+// of a triangle or sprite sees the same values and the fragment shader can compute
+// the CPU backend's per-pixel maths exactly. Attribute 0 is the position; attributes
+// 1..14 are vec4 records laid out by FillTexState() and the Build*Attribs helpers.
+static const char *const kTexVertexSource = R"(#version 430 core
+layout(location = 0) in vec2 aPosition;
+layout(location = 1) in vec4 aP0;
+layout(location = 2) in vec4 aP1;
+layout(location = 3) in vec4 aC0;
+layout(location = 4) in vec4 aC1;
+layout(location = 5) in vec4 aC2;
+layout(location = 6) in vec4 aUV;
+layout(location = 7) in vec4 aUV2;
+layout(location = 8) in vec4 aMode;
+layout(location = 9) in vec4 aSize;
+layout(location = 10) in vec4 aWrap;
+layout(location = 11) in vec4 aWrap2;
+layout(location = 12) in vec4 aAlpha;
+layout(location = 13) in vec4 aZ;
+layout(location = 14) in vec4 aF;
+uniform vec2 uInvTargetSize;
+flat out vec4 vP0;
+flat out vec4 vP1;
+flat out vec4 vC0;
+flat out vec4 vC1;
+flat out vec4 vC2;
+flat out vec4 vUV;
+flat out vec4 vUV2;
+flat out vec4 vMode;
+flat out vec4 vSize;
+flat out vec4 vWrap;
+flat out vec4 vWrap2;
+flat out vec4 vAlpha;
+flat out vec4 vZ;
+flat out vec4 vF;
+void main()
+{
+    gl_Position = vec4(aPosition * uInvTargetSize - vec2(1.0), 0.0, 1.0);
+    vP0 = aP0;
+    vP1 = aP1;
+    vC0 = aC0;
+    vC1 = aC1;
+    vC2 = aC2;
+    vUV = aUV;
+    vUV2 = aUV2;
+    vMode = aMode;
+    vSize = aSize;
+    vWrap = aWrap;
+    vWrap2 = aWrap2;
+    vAlpha = aAlpha;
+    vZ = aZ;
+    vF = aF;
+}
+)";
+
+// Intermediates that the CPU computes in float are marked precise so the compiler
+// keeps the CPU's operation order and does not fuse multiply-adds.
+static const char *const kTexFragmentSource = R"(#version 430 core
+layout(binding = 0) uniform usampler2D uTexture;
+layout(binding = 1) uniform sampler2D uDest;
+flat in vec4 vP0;
+flat in vec4 vP1;
+flat in vec4 vC0;
+flat in vec4 vC1;
+flat in vec4 vC2;
+flat in vec4 vUV;
+flat in vec4 vUV2;
+flat in vec4 vMode;
+flat in vec4 vSize;
+flat in vec4 vWrap;
+flat in vec4 vWrap2;
+flat in vec4 vAlpha;
+flat in vec4 vZ;
+flat in vec4 vF;
+out vec4 fragColor;
+
+// Mirrors wrapTextureCoordinate() in gs_cpu_backend.cpp.
+int WrapCoord(int c, int size, int mode, int lo, int hi)
+{
+    if (mode == 0)
+        return c & (size - 1);
+    if (mode == 1)
+        return clamp(c, 0, size - 1);
+    if (mode == 2)
+        return min(max(c, lo), hi);
+    return (c & lo) | hi;
+}
+
+// Mirrors samplePoint() in SampleTexture(): the texel at an integer coordinate after wrapping.
+ivec4 FetchTexel(int u, int v)
+{
+    const int texW = int(vSize.x);
+    const int texH = int(vSize.y);
+    const int wu = WrapCoord(u, texW, int(vWrap.x), int(vWrap.z), int(vWrap.w));
+    const int wv = WrapCoord(v, texH, int(vWrap.y), int(vWrap2.x), int(vWrap2.y));
+    return ivec4(texelFetch(uTexture, ivec2(wu, wv), 0));
+}
+
+// Mirrors fastFloorToInt() in gs_cpu_backend.cpp.
+int FastFloor(float value)
+{
+    const int truncated = int(value);
+    return truncated - (value < float(truncated) ? 1 : 0);
+}
+
+// Mirrors SampleTexture() for FST coordinates; fu and fv are in texel units.
+ivec4 SampleTexel(float fu, float fv)
+{
+    if (vSize.z == 0.0)
+        return FetchTexel(int(fu), int(fv));
+    precise float su = fu - 0.5;
+    precise float sv = fv - 0.5;
+    const int u0 = FastFloor(su);
+    const int v0 = FastFloor(sv);
+    precise float fx = (su - float(u0)) * 256.0 + 0.5;
+    precise float fy = (sv - float(v0)) * 256.0 + 0.5;
+    const int wx = clamp(int(fx), 0, 256);
+    const int wy = clamp(int(fy), 0, 256);
+    const ivec4 c00 = FetchTexel(u0, v0);
+    const ivec4 c10 = FetchTexel(u0 + 1, v0);
+    const ivec4 c01 = FetchTexel(u0, v0 + 1);
+    const ivec4 c11 = FetchTexel(u0 + 1, v0 + 1);
+    const int w00 = (256 - wx) * (256 - wy);
+    const int w10 = wx * (256 - wy);
+    const int w01 = (256 - wx) * wy;
+    const int w11 = wx * wy;
+    // Mirrors bilinearRgba(): the weights sum to 65536, hence the rounded shift.
+    return (c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11 + 32768) >> 16;
+}
+
+// Mirrors combineTexture() in gs_cpu_backend.cpp. Colours are integers 0..255.
+ivec4 CombineTexture(ivec4 shade, ivec4 tex, int tfx, bool hasAlpha)
+{
+    ivec4 out4 = ivec4(tex.r, tex.g, tex.b, hasAlpha ? tex.a : shade.a);
+    if (tfx == 0)
+    {
+        out4.r = clamp((tex.r * shade.r) >> 7, 0, 255);
+        out4.g = clamp((tex.g * shade.g) >> 7, 0, 255);
+        out4.b = clamp((tex.b * shade.b) >> 7, 0, 255);
+        out4.a = hasAlpha ? clamp((tex.a * shade.a) >> 7, 0, 255) : shade.a;
+    }
+    else if (tfx == 2 || tfx == 3)
+    {
+        out4.r = clamp(((tex.r * shade.r) >> 7) + shade.a, 0, 255);
+        out4.g = clamp(((tex.g * shade.g) >> 7) + shade.a, 0, 255);
+        out4.b = clamp(((tex.b * shade.b) >> 7) + shade.a, 0, 255);
+        if (tfx == 2)
+            out4.a = hasAlpha ? clamp(tex.a + shade.a, 0, 255) : shade.a;
+        else
+            out4.a = hasAlpha ? tex.a : shade.a;
+    }
+    return out4;
+}
+
+// Mirrors pickRGB() in WritePixel(): selector 0 is the source, 1 the destination, else 0.
+int BlendSelect(int sel, int cs, int cd)
+{
+    if (sel == 0)
+        return cs;
+    if (sel == 1)
+        return cd;
+    return 0;
+}
+
+// Mirrors the ABE branch of WritePixel(): ((A - B) * C >> 7) + D, clamped to 0..255.
+int BlendChannel(int asel, int bsel, int dsel, int c, int cs, int cd)
+{
+    return clamp(((BlendSelect(asel, cs, cd) - BlendSelect(bsel, cs, cd)) * c >> 7) + BlendSelect(dsel, cs, cd), 0, 255);
+}
+
+void main()
+{
+    const int x = int(floor(gl_FragCoord.x));
+    const int y = int(floor(gl_FragCoord.y));
+    ivec4 shade;
+    float fu;
+    float fv;
+    int zi;
+    int fogv;
+    if (vMode.x == 0.0)
+    {
+        // Sprite: DrawSprite() computes coordinates linearly from the left/top edge.
+        precise float tu = vP1.x + (float(x) - vP0.x) * vP0.z;
+        precise float tv = vP1.y + (float(y) - vP0.y) * vP0.w;
+        fu = float(clamp(int(tu * 16.0 + 0.5), 0, 65535)) / 16.0;
+        fv = float(clamp(int(tv * 16.0 + 0.5), 0, 65535)) / 16.0;
+        shade = ivec4(vC0);
+        // Sprite Z and fog are the second vertex's values, as in DrawSprite().
+        zi = int(vZ.x);
+        fogv = int(vF.x);
+    }
+    else
+    {
+        // Triangle: DrawTriangle() takes barycentric weights from double edge functions.
+        const double dx0 = double(vP0.x);
+        const double dy0 = double(vP0.y);
+        const double dx1 = double(vP0.z);
+        const double dy1 = double(vP0.w);
+        const double dx2 = double(vP1.x);
+        const double dy2 = double(vP1.y);
+        const double dw = double(vP1.w);
+        const double eA0 = (dy1 - dy2) * dw;
+        const double eB0 = (dx2 - dx1) * dw;
+        const double eA1 = (dy2 - dy0) * dw;
+        const double eB1 = (dx0 - dx2) * dw;
+        const double dpx = double(x) + 0.5;
+        const double dpy = double(y) + 0.5;
+        const double e0 = eA0 * (dpx - dx2) + eB0 * (dpy - dy2);
+        const double e1 = eA1 * (dpx - dx2) + eB1 * (dpy - dy2);
+        const float invAbsDenom = vP1.z;
+        precise float w0 = float(e0) * invAbsDenom;
+        precise float w1 = float(e1) * invAbsDenom;
+        precise float w2 = 1.0 - w0 - w1;
+        if (vMode.y != 0.0)
+        {
+            // precise: a fused multiply-add would round differently from DrawTriangle().
+            precise float sr = vC0.r * w0 + vC1.r * w1 + vC2.r * w2;
+            precise float sg = vC0.g * w0 + vC1.g * w1 + vC2.g * w2;
+            precise float sb = vC0.b * w0 + vC1.b * w1 + vC2.b * w2;
+            precise float sa = vC0.a * w0 + vC1.a * w1 + vC2.a * w2;
+            shade.r = clamp(int(sr), 0, 255);
+            shade.g = clamp(int(sg), 0, 255);
+            shade.b = clamp(int(sb), 0, 255);
+            shade.a = clamp(int(sa), 0, 255);
+        }
+        else
+        {
+            shade = ivec4(vC2);
+        }
+        // Z is interpolated in double and rounded the way WritePixel's caller does.
+        precise double zd = double(vZ.x) * double(w0) + double(vZ.y) * double(w1) + double(vZ.z) * double(w2);
+        zi = int(zd + 0.5lf);
+        // Fog is interpolated in float and clamped, as in DrawTriangle().
+        precise float fogD = vF.x * w0 + vF.y * w1 + vF.z * w2;
+        fogv = clamp(int(fogD), 0, 255);
+        precise float iuF = vUV.x * w0 + vUV.z * w1 + vUV2.x * w2;
+        precise float ivF = vUV.y * w0 + vUV.w * w1 + vUV2.y * w2;
+        fu = float(int(iuF) & 0xFFFF) / 16.0;
+        fv = float(int(ivF) & 0xFFFF) / 16.0;
+    }
+
+    ivec4 color = shade;
+    if (vSize.w != 0.0)
+        color = CombineTexture(shade, SampleTexel(fu, fv), int(vMode.z), vMode.w != 0.0);
+
+    if (vAlpha.x != 0.0)
+    {
+        // Mirrors passesAlphaTest(). AFAIL 1 still writes the colour, while 0 and 2
+        // write nothing here (ZMSK is required on this path). RGB_ONLY stays on the CPU.
+        const int atst = int(vAlpha.y);
+        const int aref = int(vAlpha.z);
+        bool pass = true;
+        if (atst == 0)
+            pass = false;
+        else if (atst == 2)
+            pass = color.a < aref;
+        else if (atst == 3)
+            pass = color.a <= aref;
+        else if (atst == 4)
+            pass = color.a == aref;
+        else if (atst == 5)
+            pass = color.a >= aref;
+        else if (atst == 6)
+            pass = color.a > aref;
+        else if (atst == 7)
+            pass = color.a != aref;
+        if (!pass && int(vAlpha.w) != 1)
+            discard;
+    }
+
+    const int a = color.a;
+    int r = color.r;
+    int g = color.g;
+    int b = color.b;
+    // Fog mirrors applyFog() in WritePixel(): uint8 wrap, and alpha is untouched.
+    if (vF.w != 0.0)
+    {
+        const int inv = 255 - fogv;
+        const int fr = int(vWrap2.z);
+        const int fgc = int(vWrap2.w);
+        const int fbc = int(vUV2.z);
+        r = (((fogv * r) >> 8) + ((inv * fr) >> 8)) & 0xFF;
+        g = (((fogv * g) >> 8) + ((inv * fgc) >> 8)) & 0xFF;
+        b = (((fogv * b) >> 8) + ((inv * fbc) >> 8)) & 0xFF;
+    }
+
+    // The ABE branch of WritePixel(). vZ.w packs: bit 0 ABE, bit 1 PABE, bits 2..9 the
+    // ALPHA selectors (A, B, C, D), bits 10..17 FIX.
+    int outR = r;
+    int outG = g;
+    int outB = b;
+    const int bp = int(vZ.w);
+    if ((bp & 1) != 0)
+    {
+        const bool pabe = ((bp >> 1) & 1) != 0;
+        // PABE keeps the source colour where the source alpha MSB is clear.
+        if (!(pabe && (a & 0x80) == 0))
+        {
+            const int sel = (bp >> 2) & 0xFF;
+            const int fix = (bp >> 10) & 0xFF;
+            const int asel = sel & 3;
+            const int bsel = (sel >> 2) & 3;
+            const int csel = (sel >> 4) & 3;
+            const int dsel = (sel >> 6) & 3;
+            // The destination is the frame texel itself, read after the barrier in FlushPending.
+            const vec4 dv = texelFetch(uDest, ivec2(gl_FragCoord.xy), 0);
+            const ivec4 dst = ivec4(dv * 255.0 + 0.5);
+            const int cAlpha = csel == 0 ? a : (csel == 1 ? dst.a : fix);
+            outR = BlendChannel(asel, bsel, dsel, cAlpha, r, dst.r);
+            outG = BlendChannel(asel, bsel, dsel, cAlpha, g, dst.g);
+            outB = BlendChannel(asel, bsel, dsel, cAlpha, b, dst.b);
+        }
+    }
+
+    // WritePixel() stores Z as a 24-bit integer; the depth mirror holds it exactly.
+    gl_FragDepth = float(zi) / 16777216.0;
+    fragColor = vec4(ivec4(outR, outG, outB, a)) / 255.0;
+}
+)";
+
+static bool CompileShader(GlApi &api, GLenum type, const char *source, GLuint &shader, std::string &reason)
+{
+    shader = api.glCreateShader(type);
+    api.glShaderSource(shader, 1, &source, nullptr);
+    api.glCompileShader(shader);
+    GLint status = 0;
+    api.glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+    if (status == 0)
+    {
+        GLint length = 0;
+        api.glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
+        std::string log(static_cast<size_t>(std::max(length, 1)), '\0');
+        api.glGetShaderInfoLog(shader, length, nullptr, log.data());
+        reason = "shader compile failed: " + log;
+        api.glDeleteShader(shader);
+        shader = 0;
+        return false;
+    }
+    return true;
+}
+
+// Vertices are stored interleaved as x, y (PS2 pixel units) then r, g, b, a in [0, 1].
+constexpr size_t kFloatsPerVertex = 6;
+// Flush before the pending vertex buffer grows without bound.
+constexpr size_t kMaxPendingFloats = size_t(1) << 22;
+// Owner draws are batched and published at most every kMaxPendingDraws draws.
+constexpr size_t kMaxPendingDraws = 512;
+// Target height is capped by the GS VRAM rows a single frame can address.
+constexpr uint32_t kMaxTargetRows = 1024u;
+constexpr uint32_t kVramPageBytes = 8192u;
+constexpr uint32_t kPageRows = 32u;
+// Frames whose pages are all resident keep their textures; the rest are evicted.
+constexpr size_t kMaxTargets = 4;
+// The top-left fill rule decides pixel-centre ties on an edge, and CPU sprites
+// place their edges exactly on integer coordinates. Pulling the edges in by a
+// sixteenth of a pixel moves them off every pixel centre, so the rule never decides a sprite edge.
+constexpr float kSpriteEdgeBias = 1.0f / 32.0f;
+
+// Page span of a CT32 frame rectangle: frames are laid out in pages of 32 rows, with
+// bw pages per page row, so rows [y0, y1] cover the contiguous page range [lo, hi).
+static void PageSpan(uint32_t base, uint32_t bw, int32_t y0, int32_t y1, uint32_t &lo, uint32_t &hi)
+{
+    const uint32_t page0 = base >> 5u;
+    lo = page0 + (static_cast<uint32_t>(y0) / kPageRows) * bw;
+    hi = page0 + (static_cast<uint32_t>(y1) / kPageRows + 1u) * bw;
+}
+
+// VRAM page count (4 MiB of 8 KiB pages). Textures index pages the same way frames do.
+constexpr uint32_t kVramPageCount = 512u;
+// Texture cache capacity; the least recently used entry is evicted first.
+constexpr size_t kMaxTextures = 128;
+// Textured vertices: a position plus twelve vec4 attribute records (see kTexVertexSource).
+constexpr size_t kTexFloatsPerVertex = 2 + 14 * 4;
+constexpr size_t kTexRingVertices = size_t(1) << 16;
+
+// Everything that the decoded RGBA8 texels depend on. Wrap modes, filtering and TFX/TCC
+// are per-draw shader inputs and are not part of the key.
+struct TextureKey
+{
+    uint32_t tbp0 = 0;
+    uint32_t clutGen = 0;
+    uint16_t width = 0;
+    uint16_t height = 0;
+    uint8_t psm = 0;
+    uint8_t tbw = 0;
+    uint8_t cpsm = 0;
+    uint8_t csm = 0;
+    uint8_t csa = 0;
+    uint8_t ta0 = 0;
+    uint8_t ta1 = 0;
+    bool aem = false;
+
+    bool operator==(const TextureKey &o) const
+    {
+        return tbp0 == o.tbp0 && clutGen == o.clutGen && width == o.width && height == o.height && psm == o.psm &&
+               tbw == o.tbw && cpsm == o.cpsm && csm == o.csm && csa == o.csa && ta0 == o.ta0 && ta1 == o.ta1 &&
+               aem == o.aem;
+    }
+};
+
+// Conservative page span [lo, hi) of a texture. Texels take at most four bytes, so the
+// 32-bit footprint bounds every format. A span that runs past VRAM wraps, and is
+// reported as the whole of VRAM so that any write invalidates it.
+static void TexturePageSpan(const TextureKey &key, uint32_t &lo, uint32_t &hi)
+{
+    const uint64_t stride = std::max<uint64_t>(key.width, uint64_t(std::max<uint32_t>(key.tbw, 1u)) * 64u);
+    // Texels take the format's bits, so bytes = texels * bits / 8 (4-bit formats round up).
+    const uint64_t bits = stride * key.height * GSInternal::bitsPerPixel(key.psm);
+    const uint64_t pages = (bits / 8u + kVramPageBytes - 1u) / kVramPageBytes + 1u;
+    const uint64_t first = uint64_t(key.tbp0) >> 5u;
+    if (first + pages > kVramPageCount)
+    {
+        lo = 0;
+        hi = kVramPageCount;
+        return;
+    }
+    lo = static_cast<uint32_t>(first);
+    hi = static_cast<uint32_t>(first + pages);
+}
+
+static bool IsFourBitIndexedPsm(uint8_t psm)
+{
+    return psm == GS_PSM_T4 || psm == GS_PSM_T4HL || psm == GS_PSM_T4HH;
+}
+
+static bool IsEightBitIndexedPsm(uint8_t psm)
+{
+    return psm == GS_PSM_T8 || psm == GS_PSM_T8H;
+}
+
+// Mirrors swizzleClutIndexCSM1() in gs_cpu_backend.cpp.
+static uint32_t SwizzleClutIndexCsm1(uint32_t index)
+{
+    return (index & ~0x18u) | ((index & 0x08u) << 1u) | ((index & 0x10u) >> 1u);
+}
+
+// Mirrors Rgba5551ToRgba8888() in gs_cpu_backend.cpp.
+static uint32_t MirrorRgba5551ToRgba8888(uint16_t c)
+{
+    const uint32_t r = (static_cast<uint32_t>(c) & 0x1Fu) << 3u;
+    const uint32_t g = ((static_cast<uint32_t>(c) >> 5u) & 0x1Fu) << 3u;
+    const uint32_t b = ((static_cast<uint32_t>(c) >> 10u) & 0x1Fu) << 3u;
+    const uint32_t a = ((static_cast<uint32_t>(c) >> 15u) & 0x01u) << 7u;
+    return r | (g << 8u) | (b << 16u) | (a << 24u);
+}
+
+// Mirrors applyTexa() in gs_cpu_backend.cpp.
+static uint32_t MirrorApplyTexa(const GSTexaReg &texa, uint8_t psm, uint32_t texel)
+{
+    if (psm == GS_PSM_CT32)
+        return texel;
+
+    const uint8_t r = static_cast<uint8_t>(texel & 0xFFu);
+    const uint8_t g = static_cast<uint8_t>((texel >> 8) & 0xFFu);
+    const uint8_t b = static_cast<uint8_t>((texel >> 16) & 0xFFu);
+    const bool rgbZero = r == 0u && g == 0u && b == 0u;
+    uint8_t a = static_cast<uint8_t>((texel >> 24) & 0xFFu);
+
+    switch (psm)
+    {
+    case GS_PSM_CT24:
+        a = (texa.aem && rgbZero) ? 0u : texa.ta0;
+        break;
+    case GS_PSM_CT16:
+    case GS_PSM_CT16S:
+        if ((a & 0x80u) != 0u)
+            a = texa.ta1;
+        else
+            a = (texa.aem && rgbZero) ? 0u : texa.ta0;
+        break;
+    default:
+        break;
+    }
+
+    return (texel & 0x00FFFFFFu) | (static_cast<uint32_t>(a) << 24);
+}
+
+// Mirrors LookupCLUT() in gs_cpu_backend.cpp, reading the CLUT mirror instead of m_clut.
+static uint32_t MirrorLookupClut(const GSTexaReg &texa,
+                                 uint8_t index,
+                                 uint8_t cpsm,
+                                 uint8_t csm,
+                                 uint8_t csa,
+                                 uint8_t sourcePsm,
+                                 const std::array<uint16_t, 512> &clut)
+{
+    const bool sixteenBit = cpsm == GS_PSM_CT16 || cpsm == GS_PSM_CT16S;
+    const uint32_t csaMask = sixteenBit ? 0x1Fu : 0x0Fu;
+    const uint32_t clutBase = (static_cast<uint32_t>(csa) & csaMask) << 4u;
+    const uint32_t sourceIndex = IsFourBitIndexedPsm(sourcePsm) ? (static_cast<uint32_t>(index) & 0x0Fu)
+                                                                : static_cast<uint32_t>(index);
+
+    uint32_t clutIndex = (clutBase + sourceIndex) & (sixteenBit ? 0x1FFu : 0x0FFu);
+    if (!sixteenBit && csm == 0u && IsEightBitIndexedPsm(sourcePsm))
+    {
+        const uint32_t block = std::min((sourceIndex & 0xF0u) + clutBase, 240u);
+        clutIndex = block + (sourceIndex & 0x0Fu);
+    }
+
+    switch (cpsm)
+    {
+    case GS_PSM_CT32:
+    {
+        const uint32_t raw = static_cast<uint32_t>(clut[clutIndex]) | (static_cast<uint32_t>(clut[clutIndex + 256u]) << 16u);
+        return MirrorApplyTexa(texa, cpsm, raw);
+    }
+    case GS_PSM_CT24:
+    {
+        const uint32_t raw = static_cast<uint32_t>(clut[clutIndex]) | (static_cast<uint32_t>(clut[clutIndex + 256u]) << 16u);
+        return MirrorApplyTexa(texa, cpsm, raw & 0x00FFFFFFu);
+    }
+    case GS_PSM_CT16:
+    case GS_PSM_CT16S:
+        return MirrorApplyTexa(texa, cpsm, MirrorRgba5551ToRgba8888(clut[clutIndex]));
+    default:
+        break;
+    }
+    return 0xFFFF00FFu;
+}
+
+// Decodes a whole texture into row-major RGBA8 bytes. Each texel is the value that
+// SampleTexture() fetches for its integer coordinate, so the GPU copy holds exactly the
+// texels the CPU backend would read. Wrap modes are applied by the shader.
+static void DecodeTexture(GSMem::TexturePageCache &cache,
+                          const uint8_t *vram,
+                          const TextureKey &key,
+                          const GSTexaReg &texa,
+                          const std::array<uint16_t, 512> &clut,
+                          std::vector<uint8_t> &out)
+{
+    const uint32_t width = key.width;
+    const uint32_t height = key.height;
+    out.resize(static_cast<size_t>(width) * height * 4u);
+    for (uint32_t y = 0; y < height; ++y)
+    {
+        for (uint32_t x = 0; x < width; ++x)
+        {
+            const uint32_t raw = GSMem::ReadTexture(cache, vram, key.psm, key.tbp0, key.tbw, x, y);
+            uint32_t texel = 0xFFFF00FFu;
+            switch (key.psm)
+            {
+            case GS_PSM_CT32:
+            case GS_PSM_Z32:
+            case GS_PSM_CT24:
+            case GS_PSM_Z24:
+                texel = MirrorApplyTexa(texa, key.psm, raw);
+                break;
+            case GS_PSM_CT16:
+            case GS_PSM_CT16S:
+            case GS_PSM_Z16:
+            case GS_PSM_Z16S:
+                texel = MirrorApplyTexa(texa, key.psm, MirrorRgba5551ToRgba8888(static_cast<uint16_t>(raw)));
+                break;
+            case GS_PSM_T8:
+            case GS_PSM_T8H:
+            case GS_PSM_T4:
+            case GS_PSM_T4HL:
+            case GS_PSM_T4HH:
+                texel = MirrorLookupClut(texa, static_cast<uint8_t>(raw), key.cpsm, key.csm, key.csa, key.psm, clut);
+                break;
+            default:
+                break;
+            }
+            uint8_t *dst = &out[(static_cast<size_t>(y) * width + x) * 4u];
+            dst[0] = static_cast<uint8_t>(texel & 0xFFu);
+            dst[1] = static_cast<uint8_t>((texel >> 8) & 0xFFu);
+            dst[2] = static_cast<uint8_t>((texel >> 16) & 0xFFu);
+            dst[3] = static_cast<uint8_t>((texel >> 24) & 0xFFu);
+        }
+    }
+}
+
+// Z buffer access by format, mirroring the readers and writers in CPU ReadVramUnlocked/WriteVramUnlocked.
+static uint32_t ReadDepthValue(uint8_t psm, const uint8_t *vram, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y)
+{
+    switch (psm)
+    {
+    case GS_PSM_Z24:
+        return GSMem::ReadZ24(const_cast<uint8_t *>(vram), bp, bw, x, y);
+    case GS_PSM_Z16S:
+        return GSMem::ReadZ16S(const_cast<uint8_t *>(vram), bp, bw, x, y);
+    default:
+        return GSMem::ReadZ16(const_cast<uint8_t *>(vram), bp, bw, x, y);
+    }
+}
+
+static void WriteDepthValue(uint8_t psm, uint8_t *vram, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t value)
+{
+    switch (psm)
+    {
+    case GS_PSM_Z24:
+        GSMem::WriteZ24(vram, bp, bw, x, y, value);
+        break;
+    case GS_PSM_Z16S:
+        GSMem::WriteZ16S(vram, bp, bw, x, y, value);
+        break;
+    default:
+        GSMem::WriteZ16(vram, bp, bw, x, y, value);
+        break;
+    }
+}
+
+// Flat attribute records for one textured primitive. Every vertex of the primitive
+// carries all twelve records, so the shader sees the same values at every vertex.
+struct TexAttribs
+{
+    float a[14][4] = {};
+};
+
+static void SetRecord(TexAttribs &at, int index, float x, float y, float z, float w)
+{
+    at.a[index][0] = x;
+    at.a[index][1] = y;
+    at.a[index][2] = z;
+    at.a[index][3] = w;
+}
+
+// Record 7: kind (0 sprite, 1 triangle), iip, TFX, TCC. Record 8: texture size, linear
+// flag. Records 9 and 10: wrap modes and region bounds. Record 11: alpha test state.
+static void FillTexState(TexAttribs &at, const GSDrawState &state, float kind, bool iip)
+{
+    const GSContext &ctx = state.context;
+    const uint64_t clamp = ctx.clamp;
+    const uint64_t test = ctx.test;
+    SetRecord(at, 7, kind, iip ? 1.0f : 0.0f, static_cast<float>(ctx.tex0.tfx), ctx.tex0.tcc != 0u ? 1.0f : 0.0f);
+    SetRecord(at, 8, static_cast<float>(state.textureWidth), static_cast<float>(state.textureHeight),
+              state.linearFilter ? 1.0f : 0.0f, state.prim.tme ? 1.0f : 0.0f);
+    SetRecord(at, 9, static_cast<float>(clamp & 0x3u), static_cast<float>((clamp >> 2) & 0x3u),
+              static_cast<float>((clamp >> 4) & 0x3FFu), static_cast<float>((clamp >> 14) & 0x3FFu));
+    SetRecord(at, 10, static_cast<float>((clamp >> 24) & 0x3FFu), static_cast<float>((clamp >> 34) & 0x3FFu),
+              static_cast<float>(state.fogR), static_cast<float>(state.fogG));
+    // Record 6 has room for the blue fog colour; it is unused by sprites.
+    at.a[6][2] = static_cast<float>(state.fogB);
+    at.a[6][3] = 0.0f;
+    // Record 12 w packs: bit 0 ABE, bit 1 PABE, bits 2..9 the ALPHA selectors, bits 10..17 FIX.
+    const uint64_t alphaReg = ctx.alpha;
+    const uint32_t blendPack = (state.prim.abe ? 1u : 0u) | (state.pabe ? 2u : 0u) |
+                               (static_cast<uint32_t>(alphaReg & 0xFFu) << 2u) |
+                               (static_cast<uint32_t>((alphaReg >> 32u) & 0xFFu) << 10u);
+    at.a[12][3] = static_cast<float>(blendPack);
+    SetRecord(at, 11, static_cast<float>(test & 0x1u), static_cast<float>((test >> 1) & 0x7u),
+              static_cast<float>((test >> 4) & 0xFFu), static_cast<float>((test >> 12) & 0x3u));
+}
+
+static void AppendTexVertex(std::vector<float> &out, float x, float y, const TexAttribs &at)
+{
+    out.push_back(x);
+    out.push_back(y);
+    for (const auto &record : at.a)
+    {
+        out.push_back(record[0]);
+        out.push_back(record[1]);
+        out.push_back(record[2]);
+        out.push_back(record[3]);
+    }
+}
+
+// True when pages [lo, hi) meet the pages a frame (base, bw) uses in rows [y0, y1]. A frame
+// covers bw pages per page row, so its span has gaps that a plain [lo, hi) range would hit.
+static bool FramePagesOverlap(uint32_t base, uint32_t bw, int32_t y0, int32_t y1, uint32_t lo, uint32_t hi)
+{
+    const uint32_t page0 = base >> 5u;
+    const uint32_t rowFirst = static_cast<uint32_t>(y0) / kPageRows;
+    const uint32_t rowLast = static_cast<uint32_t>(y1) / kPageRows;
+    for (uint32_t row = rowFirst; row <= rowLast; ++row)
+    {
+        const uint32_t rowLo = page0 + row * bw;
+        const uint32_t rowHi = rowLo + bw;
+        if (lo < rowHi && rowLo < hi)
+            return true;
+    }
+    return false;
+}
+
+// Bit r is set when pages [lo, hi) meet page row r of frame (base, bw), for the rows the
+// frame's height covers. Frames are laid out in page rows of kPageRows, so 32 bits suffice.
+static uint32_t FrameRowsMeeting(uint32_t base, uint32_t bw, uint32_t height, uint32_t lo, uint32_t hi)
+{
+    const uint32_t page0 = base >> 5u;
+    const uint32_t rows = std::min<uint32_t>((height + kPageRows - 1u) / kPageRows, 32u);
+    uint32_t mask = 0;
+    for (uint32_t row = 0; row < rows; ++row)
+    {
+        const uint32_t rowLo = page0 + row * bw;
+        if (lo < rowLo + bw && rowLo < hi)
+            mask |= 1u << row;
+    }
+    return mask;
+}
+
+// True when the texture's own pages meet the pages of a frame (base, bw) in rows [y0, y1].
+// A texture uses pages of pageW x pageH texels, with tbw / 64 * pageW... columns per row
+// set by TBW in 64-texel units. Only the page rows the texture covers are tested.
+static bool TexturePagesMeetFrame(const TextureKey &key, uint32_t frameBase, uint32_t frameBw, int32_t y0, int32_t y1)
+{
+    uint32_t pageW = 64;
+    uint32_t pageH = 32;
+    switch (GSInternal::bitsPerPixel(key.psm))
+    {
+    case 16:
+        pageH = 64;
+        break;
+    case 8:
+        pageW = 128;
+        pageH = 64;
+        break;
+    case 4:
+        pageW = 128;
+        pageH = 128;
+        break;
+    default:
+        break;
+    }
+    const uint32_t tbw = std::max<uint32_t>(key.tbw, 1u);
+    const uint32_t pagesAcross = std::max<uint32_t>(1u, tbw * 64u / pageW);
+    const uint32_t texPage0 = key.tbp0 >> 5u;
+    const uint32_t texRows = (static_cast<uint32_t>(key.height) + pageH - 1u) / pageH;
+    const uint32_t framePage0 = frameBase >> 5u;
+    const uint32_t frameRowFirst = static_cast<uint32_t>(y0) / kPageRows;
+    const uint32_t frameRowLast = static_cast<uint32_t>(y1) / kPageRows;
+    for (uint32_t tr = 0; tr < texRows; ++tr)
+    {
+        const uint32_t lo = texPage0 + tr * pagesAcross;
+        const uint32_t hi = lo + pagesAcross;
+        for (uint32_t fr = frameRowFirst; fr <= frameRowLast; ++fr)
+        {
+            const uint32_t rowLo = framePage0 + fr * frameBw;
+            if (lo < rowLo + frameBw && rowLo < hi)
+                return true;
+        }
+    }
+    return false;
+}
+
+// Texel rectangle a draw can sample, from its vertex UVs (FST). Conservative: the UV bounds
+// are widened by one texel for bilinear, and a wrap mode that can reach beyond the texture
+// gives the whole texture.
+struct SampleRect
+{
+    int32_t u0 = 0;
+    int32_t u1 = 0;
+    int32_t v0 = 0;
+    int32_t v1 = 0;
+};
+
+static SampleRect SampledTexels(const GSDrawState &state, const GSPrimitiveBatch &batch)
+{
+    const uint32_t count = state.prim.type == GS_PRIM_SPRITE ? 2u : 3u;
+    float uMin = static_cast<float>(batch.vertices[0].u) / 16.0f;
+    float uMax = uMin;
+    float vMin = static_cast<float>(batch.vertices[0].v) / 16.0f;
+    float vMax = vMin;
+    for (uint32_t i = 1; i < count; ++i)
+    {
+        const float u = static_cast<float>(batch.vertices[i].u) / 16.0f;
+        const float v = static_cast<float>(batch.vertices[i].v) / 16.0f;
+        uMin = std::min(uMin, u);
+        uMax = std::max(uMax, u);
+        vMin = std::min(vMin, v);
+        vMax = std::max(vMax, v);
+    }
+    const int32_t w = state.textureWidth;
+    const int32_t h = state.textureHeight;
+    const uint64_t clamp = state.context.clamp;
+    const uint32_t wrapU = static_cast<uint32_t>(clamp & 0x3u);
+    const uint32_t wrapV = static_cast<uint32_t>((clamp >> 2) & 0x3u);
+    const int32_t minU = static_cast<int32_t>((clamp >> 4) & 0x3FFu);
+    const int32_t maxU = static_cast<int32_t>((clamp >> 14) & 0x3FFu);
+    const int32_t minV = static_cast<int32_t>((clamp >> 24) & 0x3FFu);
+    const int32_t maxV = static_cast<int32_t>((clamp >> 34) & 0x3FFu);
+
+    auto axis = [](float lo, float hi, int32_t size, uint32_t mode, int32_t regionMin, int32_t regionMax,
+                   int32_t &out0, int32_t &out1) {
+        int32_t a = static_cast<int32_t>(std::floor(lo)) - 1;
+        int32_t b = static_cast<int32_t>(std::ceil(hi)) + 1;
+        switch (mode & 0x3u)
+        {
+        case 0: // REPEAT: wraps, so only an in-range span keeps its bounds.
+            if (a < 0 || b >= size)
+            {
+                a = 0;
+                b = size - 1;
+            }
+            break;
+        case 1: // CLAMP: monotone, so the clamped endpoints bound the image.
+            a = std::min(std::max(a, 0), size - 1);
+            b = std::min(std::max(b, 0), size - 1);
+            break;
+        case 2: // REGION_CLAMP: monotone in the same way.
+            a = std::min(std::max(a, regionMin), regionMax);
+            b = std::min(std::max(b, regionMin), regionMax);
+            break;
+        default: // REGION_REPEAT: can reach anywhere in the region.
+            a = 0;
+            b = size - 1;
+            break;
+        }
+        out0 = std::min(a, b);
+        out1 = std::max(a, b);
+    };
+    SampleRect r;
+    axis(uMin, uMax, w, wrapU, minU, maxU, r.u0, r.u1);
+    axis(vMin, vMax, h, wrapV, minV, maxV, r.v0, r.v1);
+    return r;
+}
+
+class GlRenderer
+{
+public:
+    struct DrawRange
+    {
+        GLint first;
+        GLsizei count;
+        GLint x;
+        GLint y;
+        GLsizei width;
+        GLsizei height;
+        bool rgbOnly;
+        // Textured ranges index pendingTexVertices and sample `texture`.
+        bool textured;
+        GLuint texture;
+        // Depth state for this draw: test with depthFunc, write when depthMask is set.
+        bool depthTest;
+        GLenum depthFunc;
+        bool depthMask;
+        // Blended draw: the frame texture is bound as the destination for the shader.
+        bool blend;
+    };
+
+    struct Rect
+    {
+        int32_t x0 = 0;
+        int32_t x1 = -1;
+        int32_t y0 = 0;
+        int32_t y1 = -1;
+        bool empty() const { return x1 < x0 || y1 < y0; }
+    };
+
+    // A GPU mirror of one CT32 frame. `valid` means the texture equals VRAM over
+    // the whole frame; any CPU write that overlaps the frame's pages clears it.
+    struct Target
+    {
+        uint32_t base = 0;
+        uint32_t bw = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint32_t pageLo = 0;
+        uint32_t pageHi = 0;
+        GLuint fbo = 0;
+        GLuint texture = 0;
+        bool valid = false;
+        // Bit r: page row r (32 rows) of the texture no longer matches VRAM, so only that
+        // row needs an upload. Written by CPU writes that meet the row; cleared on upload.
+        uint32_t staleRows = 0;
+        uint64_t lastUse = 0;
+        // Depth mirror of the Z buffer at (zbp, zpsm). zValid means it equals VRAM over
+        // the Z pages. zWritten means GPU draws changed depth that VRAM does not hold yet.
+        GLuint depth = 0;
+        bool zValid = false;
+        bool zWritten = false;
+        // Bit r: page row r of the Z mirror no longer matches VRAM. Re-read on the next depth use.
+        uint32_t zStaleRows = 0;
+        uint32_t zbp = 0;
+        uint8_t zpsm = 0;
+        uint32_t zPageLo = 0;
+        uint32_t zPageHi = 0;
+    };
+
+    GlRenderer() = default;
+    ~GlRenderer();
+
+    GlRenderer(const GlRenderer &) = delete;
+    GlRenderer &operator=(const GlRenderer &) = delete;
+
+    // Owner thread only: creates the context and keeps it current on this thread.
+    bool Create(std::string &reason);
+    bool IsOwnerThread() const { return std::this_thread::get_id() == m_ownerThread; }
+
+    // Owner thread only: makes the frame the active target, reusing a cached texture.
+    bool ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint32_t width, uint32_t height);
+    const Target *ActiveTarget() const { return m_active >= 0 ? &m_targets[static_cast<size_t>(m_active)] : nullptr; }
+    bool HasDirtyActive() const { return m_active >= 0 && (!pendingDirty.empty() || !flushedDirty.empty()); }
+    bool HasFlushedDirty() const { return m_active >= 0 && !flushedDirty.empty(); }
+    bool HasPendingDraws() const { return !pendingRanges.empty(); }
+    void MarkDirty(int32_t x0, int32_t x1, int32_t y0, int32_t y1);
+    // Owner thread only.
+    void FlushPending();
+    void BindTargetState(const Target &target);
+    // Writes the active target's dirty rectangle into VRAM. Returns true when it did.
+    bool ReadbackActive(uint8_t *vram);
+    // Owner thread only: records a CPU write into the active target. The rectangle is
+    // uploaded later, once, by FlushPatch, before the GPU touches it again.
+    void PatchActive(int32_t x0, int32_t y0, int32_t x1, int32_t y1);
+    void FlushPatch(uint8_t *vram);
+    bool PatchOverlaps(int32_t x0, int32_t y0, int32_t x1, int32_t y1) const;
+    bool InPendingPatch(int32_t x, int32_t y) const;
+    // A CPU write to rows [y0, y1] of frame (base, bw) invalidates every cached frame
+    // whose pages overlap it, except target index `skip`.
+    void InvalidateOverlapping(uint32_t base, uint32_t bw, int32_t y0, int32_t y1, int32_t skip);
+    void InvalidateAll();
+    // Invalidates every cached frame, Z mirror and texture overlapping pages [lo, hi).
+    void InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip);
+    // Frame form: textures are tested against the frame's own page stripes.
+    void InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uint32_t base, uint32_t bw, int32_t y0, int32_t y1);
+    // Reads back the active frame only when its dirty rows overlap pages [lo, hi).
+    bool ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi);
+
+    // Texture cache. Owner thread only. A texture entry is valid while no VRAM write has
+    // overlapped its pages since it was decoded; the invalidation paths above cover that.
+    // Resolves the dirty active frame when it overlaps the texture pages. Returns true
+    // when a readback happened.
+    bool ResolveActiveIfOverlapping(uint8_t *vram, const TextureKey &key, const SampleRect &sample);
+    // A textured draw that samples the active frame itself reads its current pixels through a
+    // GPU-side copy, so no VRAM readback is needed for it.
+    bool CanSampleActiveFrame(const TextureKey &key) const;
+    GLuint CopyActiveForSampling(uint8_t *vram, const TextureKey &key);
+    bool BlendSupported() const { return m_api.glTextureBarrier != nullptr; }
+    // Owner thread only: makes the active frame's depth mirror match Z buffer (zbp, zpsm).
+    bool PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm);
+    void MarkZWritten();
+    GLuint FindValidTexture(const TextureKey &key);
+    GLuint StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t pageHi, const uint8_t *texels);
+
+    std::vector<float> pendingVertices;
+    std::vector<float> pendingTexVertices;
+    std::vector<DrawRange> pendingRanges;
+
+private:
+    struct IndexMapEntry
+    {
+        uint32_t base;
+        uint32_t bw;
+        uint32_t width;
+        uint32_t height;
+        std::vector<uint32_t> map;
+    };
+
+    const std::vector<uint32_t> &IndexMap(uint32_t base, uint32_t bw, uint32_t width, uint32_t height);
+    static void Scatter(uint8_t *vram, const uint32_t *src, size_t srcStride, int32_t x0, int32_t y0, int32_t rw,
+                        int32_t rh, uint32_t width, const std::vector<uint32_t> &map);
+    int CreateTarget(uint32_t base, uint32_t bw, uint32_t width, uint32_t height);
+    void DeleteTargetObjects(Target &target);
+    void UploadFull(uint8_t *vram, Target &target);
+    void UploadStaleRows(uint8_t *vram, Target &target);
+    void UploadRect(uint8_t *vram, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
+    static void UniteRect(Rect &into, int32_t x0, int32_t x1, int32_t y0, int32_t y1);
+    GlApi m_api;
+    bool m_apiLoaded = false;
+    HMODULE m_module = nullptr;
+    HDC m_hostDc = nullptr;
+    HWND m_window = nullptr;
+    HDC m_dc = nullptr;
+    HGLRC m_rc = nullptr;
+    std::thread::id m_ownerThread{};
+    GLuint m_program = 0;
+    GLuint m_vao = 0;
+    GLuint m_vbo = 0;
+    GLint m_invSizeLocation = -1;
+    // Textured program with its own vertex stream (wider vertices).
+    GLuint m_texProgram = 0;
+    GLuint m_texVao = 0;
+    GLuint m_texVbo = 0;
+    GLint m_texInvSizeLocation = -1;
+    size_t m_texRingUsed = 0;
+    std::vector<float> m_depthStaging;
+    // Depth state last set on the GL context.
+    GLenum m_depthFunc = GL_LESS;
+    bool m_depthTestOn = false;
+    bool m_depthMaskOn = true;
+    bool m_destBound = false;
+    // Program bound by the last draw, so unchanged state is not set again.
+    GLuint m_boundProgram = 0;
+
+    struct CachedTexture
+    {
+        TextureKey key{};
+        GLuint name = 0;
+        uint32_t pageLo = 0;
+        uint32_t pageHi = 0;
+        bool valid = false;
+        uint64_t lastUse = 0;
+    };
+    std::vector<CachedTexture> m_textures;
+    void InvalidateTexturesOverlapping(uint32_t pageLo, uint32_t pageHi);
+    void UploadDepth(uint8_t *vram, Target &target, uint32_t zbp, uint8_t zpsm);
+    void UploadDepthRows(uint8_t *vram, Target &target, uint32_t y0, uint32_t y1);
+    void UploadStaleDepthRows(uint8_t *vram, Target &target);
+    // Writes the active frame's depth changes in rows [y0, y0 + rh) back to VRAM.
+    void ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw, int32_t rh);
+    // Copies src into the ring of vbo and returns the first vertex index it occupies.
+    size_t UploadRing(GLuint vbo, const std::vector<float> &src, size_t floatsPerVertex, size_t ringVertices, size_t &used);
+
+    std::vector<Target> m_targets;
+    int m_active = -1;
+    uint64_t m_clock = 0;
+    // Draw state that stays bound between draws; it is re-set when the target changes.
+    int m_stateTarget = -1;
+    // Vertex ring: new vertices are written past the last ones, so no draw in flight
+    // is touched. The buffer is re-allocated only when the ring wraps.
+    static constexpr size_t kRingVertices = size_t(1) << 18;
+    size_t m_ringUsed = 0;
+    bool m_colorMaskRgbOnly = false;
+    bool m_patchPending = false;
+    int32_t m_patchX0 = 0;
+    int32_t m_patchX1 = -1;
+    int32_t m_patchY0 = 0;
+    int32_t m_patchY1 = -1;
+    // pendingDirty: draws queued but not yet submitted. flushedDirty: drawn and
+    // published, but not yet written back to VRAM.
+    Rect pendingDirty;
+    Rect flushedDirty;
+    std::vector<uint32_t> m_staging;
+    std::vector<IndexMapEntry> m_indexMaps;
+    // Copies made for the draws queued since the last submit; deleted once those draws are issued.
+    std::vector<GLuint> m_scratch;
+};
+
+GlRenderer::~GlRenderer()
+{
+    // Only the owner can delete GL objects and its window; other threads leak
+    // theirs at process exit.
+    if (!IsOwnerThread() || m_rc == nullptr)
+        return;
+    if (m_apiLoaded)
+    {
+        for (Target &target : m_targets)
+            DeleteTargetObjects(target);
+        for (CachedTexture &texture : m_textures)
+            m_api.glDeleteTextures(1, &texture.name);
+        for (GLuint name : m_scratch)
+            m_api.glDeleteTextures(1, &name);
+        if (m_texVbo)
+            m_api.glDeleteBuffers(1, &m_texVbo);
+        if (m_texVao)
+            m_api.glDeleteVertexArrays(1, &m_texVao);
+        if (m_texProgram)
+            m_api.glDeleteProgram(m_texProgram);
+        if (m_vbo)
+            m_api.glDeleteBuffers(1, &m_vbo);
+        if (m_vao)
+            m_api.glDeleteVertexArrays(1, &m_vao);
+        if (m_program)
+            m_api.glDeleteProgram(m_program);
+    }
+    wglMakeCurrent(nullptr, nullptr);
+    wglDeleteContext(m_rc);
+    if (m_window != nullptr)
+    {
+        if (m_dc != nullptr)
+            ReleaseDC(m_window, m_dc);
+        DestroyWindow(m_window);
+    }
+}
+
+bool GlRenderer::Create(std::string &reason)
+{
+    HDC hostDc = nullptr;
+    HGLRC hostRc = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_hostContextMutex);
+        hostDc = g_hostDc;
+        hostRc = g_hostRc;
+    }
+    if (hostDc == nullptr || hostRc == nullptr)
+    {
+        reason = "host GL context was not captured (GSGlCaptureHostContext not called after InitWindow)";
+        return false;
+    }
+    m_hostDc = hostDc;
+
+    m_module = LoadLibraryW(L"opengl32.dll");
+    if (m_module == nullptr)
+    {
+        reason = "LoadLibrary(opengl32.dll) failed";
+        return false;
+    }
+    if (!CreateSharedWindowContext(hostDc, hostRc, m_window, m_dc, m_rc, reason))
+        return false;
+
+    // From here on this thread owns the GS context and keeps it current.
+    m_ownerThread = std::this_thread::get_id();
+    if (!wglMakeCurrent(m_dc, m_rc))
+    {
+        reason = "wglMakeCurrent on the GS context failed, error " + std::to_string(GetLastError());
+        return false;
+    }
+    std::string missing;
+    if (!LoadGlApi(m_api, m_module, missing))
+    {
+        reason = "missing GL entry point " + missing;
+        return false;
+    }
+    m_apiLoaded = true;
+
+    // The GS draws only with scissored, opaque writes, so the fixed-function
+    // stages that would alter the output are switched off once.
+    m_api.glDisable(GL_DITHER);
+    m_api.glDisable(GL_BLEND);
+    m_api.glDisable(GL_DEPTH_TEST);
+    m_api.glDisable(GL_CULL_FACE);
+    m_api.glEnable(GL_SCISSOR_TEST);
+
+    GLuint vertexShader = 0;
+    GLuint fragmentShader = 0;
+    if (!CompileShader(m_api, GL_VERTEX_SHADER, kVertexSource, vertexShader, reason) ||
+        !CompileShader(m_api, GL_FRAGMENT_SHADER, kFragmentSource, fragmentShader, reason))
+    {
+        if (vertexShader)
+            m_api.glDeleteShader(vertexShader);
+        return false;
+    }
+    m_program = m_api.glCreateProgram();
+    m_api.glAttachShader(m_program, vertexShader);
+    m_api.glAttachShader(m_program, fragmentShader);
+    m_api.glLinkProgram(m_program);
+    m_api.glDeleteShader(vertexShader);
+    m_api.glDeleteShader(fragmentShader);
+    GLint linked = 0;
+    m_api.glGetProgramiv(m_program, GL_LINK_STATUS, &linked);
+    if (linked == 0)
+    {
+        GLint length = 0;
+        m_api.glGetProgramiv(m_program, GL_INFO_LOG_LENGTH, &length);
+        std::string log(static_cast<size_t>(std::max(length, 1)), '\0');
+        m_api.glGetProgramInfoLog(m_program, length, nullptr, log.data());
+        reason = "program link failed: " + log;
+        return false;
+    }
+    m_invSizeLocation = m_api.glGetUniformLocation(m_program, "uInvTargetSize");
+
+    m_api.glGenVertexArrays(1, &m_vao);
+    m_api.glBindVertexArray(m_vao);
+    m_api.glGenBuffers(1, &m_vbo);
+    m_api.glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+    m_api.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kRingVertices * kFloatsPerVertex * sizeof(float)),
+                       nullptr, GL_STREAM_DRAW);
+    m_api.glEnableVertexAttribArray(0);
+    m_api.glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, static_cast<GLsizei>(kFloatsPerVertex * sizeof(float)), nullptr);
+    m_api.glEnableVertexAttribArray(1);
+    m_api.glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, static_cast<GLsizei>(kFloatsPerVertex * sizeof(float)),
+                                reinterpret_cast<const void *>(2 * sizeof(float)));
+
+    // Textured program: its own vertex layout, position plus twelve vec4 records.
+    GLuint texVertexShader = 0;
+    GLuint texFragmentShader = 0;
+    if (!CompileShader(m_api, GL_VERTEX_SHADER, kTexVertexSource, texVertexShader, reason) ||
+        !CompileShader(m_api, GL_FRAGMENT_SHADER, kTexFragmentSource, texFragmentShader, reason))
+    {
+        if (texVertexShader)
+            m_api.glDeleteShader(texVertexShader);
+        return false;
+    }
+    m_texProgram = m_api.glCreateProgram();
+    m_api.glAttachShader(m_texProgram, texVertexShader);
+    m_api.glAttachShader(m_texProgram, texFragmentShader);
+    m_api.glLinkProgram(m_texProgram);
+    m_api.glDeleteShader(texVertexShader);
+    m_api.glDeleteShader(texFragmentShader);
+    linked = 0;
+    m_api.glGetProgramiv(m_texProgram, GL_LINK_STATUS, &linked);
+    if (linked == 0)
+    {
+        GLint length = 0;
+        m_api.glGetProgramiv(m_texProgram, GL_INFO_LOG_LENGTH, &length);
+        std::string log(static_cast<size_t>(std::max(length, 1)), '\0');
+        m_api.glGetProgramInfoLog(m_texProgram, length, nullptr, log.data());
+        reason = "textured program link failed: " + log;
+        return false;
+    }
+    m_texInvSizeLocation = m_api.glGetUniformLocation(m_texProgram, "uInvTargetSize");
+
+    m_api.glGenVertexArrays(1, &m_texVao);
+    m_api.glBindVertexArray(m_texVao);
+    m_api.glGenBuffers(1, &m_texVbo);
+    m_api.glBindBuffer(GL_ARRAY_BUFFER, m_texVbo);
+    m_api.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kTexRingVertices * kTexFloatsPerVertex * sizeof(float)),
+                       nullptr, GL_STREAM_DRAW);
+    const GLsizei texStride = static_cast<GLsizei>(kTexFloatsPerVertex * sizeof(float));
+    for (GLuint location = 0; location <= 14; ++location)
+    {
+        // Location 0 is the vec2 position; locations 1..12 are the vec4 records.
+        const GLint size = location == 0 ? 2 : 4;
+        const size_t offsetFloats = location == 0 ? 0 : 2 + 4 * (location - 1);
+        m_api.glEnableVertexAttribArray(location);
+        m_api.glVertexAttribPointer(location, size, GL_FLOAT, GL_FALSE, texStride,
+                                    reinterpret_cast<const void *>(offsetFloats * sizeof(float)));
+    }
+    m_api.glBindVertexArray(0);
+    return true;
+}
+
+const std::vector<uint32_t> &GlRenderer::IndexMap(uint32_t base, uint32_t bw, uint32_t width, uint32_t height)
+{
+    for (const IndexMapEntry &entry : m_indexMaps)
+    {
+        if (entry.base == base && entry.bw == bw && entry.width == width && entry.height == height)
+            return entry.map;
+    }
+    constexpr size_t kMaxEntries = 8;
+    if (m_indexMaps.size() >= kMaxEntries)
+        m_indexMaps.erase(m_indexMaps.begin());
+
+    IndexMapEntry entry{base, bw, width, height, {}};
+    entry.map.resize(static_cast<size_t>(width) * height);
+    for (uint32_t y = 0; y < height; ++y)
+    {
+        for (uint32_t x = 0; x < width; ++x)
+            entry.map[static_cast<size_t>(y) * width + x] = GSMem::CT32WordIndex(base, bw, x, y);
+    }
+    m_indexMaps.push_back(std::move(entry));
+    return m_indexMaps.back().map;
+}
+
+// src points at the first pixel of the rectangle, with srcStride words per row.
+void GlRenderer::Scatter(uint8_t *vram, const uint32_t *src, size_t srcStride, int32_t x0, int32_t y0, int32_t rw,
+                         int32_t rh, uint32_t width, const std::vector<uint32_t> &map)
+{
+    for (int32_t r = 0; r < rh; ++r)
+    {
+        const uint32_t *row = src + static_cast<size_t>(r) * srcStride;
+        const size_t y = static_cast<size_t>(y0 + r);
+        for (int32_t c = 0; c < rw; ++c)
+        {
+            const uint32_t word = row[c];
+            const uint32_t index = map[y * width + static_cast<size_t>(x0 + c)];
+            std::memcpy(vram + static_cast<size_t>(index) * sizeof(word), &word, sizeof(word));
+        }
+    }
+}
+
+void GlRenderer::DeleteTargetObjects(Target &target)
+{
+    if (target.depth != 0)
+        m_api.glDeleteTextures(1, &target.depth);
+    target.depth = 0;
+    target.zValid = false;
+    target.zWritten = false;
+    if (target.fbo != 0)
+        m_api.glDeleteFramebuffers(1, &target.fbo);
+    if (target.texture != 0)
+        m_api.glDeleteTextures(1, &target.texture);
+    target.fbo = 0;
+    target.texture = 0;
+    target.valid = false;
+}
+
+// Creates an empty target for a frame and returns its index, or -1. Evicts the
+// least recently used cached frame when the cache is full. Owner thread only.
+int GlRenderer::CreateTarget(uint32_t base, uint32_t bw, uint32_t width, uint32_t height)
+{
+    if (m_targets.size() >= kMaxTargets)
+    {
+        size_t victim = 0;
+        for (size_t i = 1; i < m_targets.size(); ++i)
+        {
+            if (m_targets[i].lastUse < m_targets[victim].lastUse)
+                victim = i;
+        }
+        DeleteTargetObjects(m_targets[victim]);
+        m_targets.erase(m_targets.begin() + static_cast<std::ptrdiff_t>(victim));
+    }
+
+    GLuint texture = 0;
+    m_api.glGenTextures(1, &texture);
+    m_api.glBindTexture(GL_TEXTURE_2D, texture);
+    m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    // A little-endian u32 CT32 pixel is already r, g, b, a in memory, so the
+    // VRAM words upload as RGBA8 without any conversion.
+    m_api.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0,
+                       GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    m_api.glBindTexture(GL_TEXTURE_2D, 0);
+
+    GLuint depth = 0;
+    m_api.glGenTextures(1, &depth);
+    m_api.glBindTexture(GL_TEXTURE_2D, depth);
+    m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    m_api.glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, static_cast<GLsizei>(width),
+                       static_cast<GLsizei>(height), 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    m_api.glBindTexture(GL_TEXTURE_2D, 0);
+
+    GLuint fbo = 0;
+    m_api.glGenFramebuffers(1, &fbo);
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    m_api.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    m_api.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
+    const GLenum status = m_api.glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (status != GL_FRAMEBUFFER_COMPLETE)
+    {
+        m_api.glDeleteFramebuffers(1, &fbo);
+        m_api.glDeleteTextures(1, &texture);
+        m_api.glDeleteTextures(1, &depth);
+        return -1;
+    }
+
+    Target target;
+    target.base = base;
+    target.bw = bw;
+    target.width = width;
+    target.height = height;
+    PageSpan(base, bw, 0, static_cast<int32_t>(height) - 1, target.pageLo, target.pageHi);
+    target.fbo = fbo;
+    target.texture = texture;
+    target.depth = depth;
+    m_targets.push_back(target);
+    return static_cast<int>(m_targets.size() - 1);
+}
+
+// Re-uploads the whole frame from VRAM into the target's texture. Owner thread only.
+void GlRenderer::UploadFull(uint8_t *vram, Target &target)
+{
+    const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
+    m_staging.resize(static_cast<size_t>(target.width) * target.height);
+    for (size_t i = 0; i < m_staging.size(); ++i)
+        std::memcpy(&m_staging[i], vram + static_cast<size_t>(map[i]) * sizeof(uint32_t), sizeof(uint32_t));
+
+    m_api.glBindTexture(GL_TEXTURE_2D, target.texture);
+    m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(target.width), static_cast<GLsizei>(target.height),
+                          GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
+    m_api.glBindTexture(GL_TEXTURE_2D, 0);
+    target.valid = true;
+}
+
+// Re-uploads only the page rows that VRAM changed since the texture last matched it. The
+// caller guarantees these rows hold no unwritten GPU work (see ResolveIfDirtyOverlaps).
+void GlRenderer::UploadStaleRows(uint8_t *vram, Target &target)
+{
+    for (uint32_t row = 0; row < 32u; ++row)
+    {
+        if ((target.staleRows & (1u << row)) == 0u)
+            continue;
+        const int32_t y0 = static_cast<int32_t>(row * kPageRows);
+        if (y0 >= static_cast<int32_t>(target.height))
+            break;
+        const int32_t y1 = std::min<int32_t>(y0 + static_cast<int32_t>(kPageRows) - 1, static_cast<int32_t>(target.height) - 1);
+        UploadRect(vram, 0, y0, static_cast<int32_t>(target.width) - 1, y1);
+    }
+    target.staleRows = 0;
+}
+
+bool GlRenderer::ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint32_t width, uint32_t height)
+{
+    const Target *active = ActiveTarget();
+    if (active == nullptr || active->base != base || active->bw != bw || active->width != width ||
+        active->height != height)
+    {
+        // Leave the previous frame's GPU pixels in VRAM before switching away.
+        FlushPatch(vram);
+        ReadbackActive(vram);
+        m_active = -1;
+
+        int index = -1;
+        for (size_t i = 0; i < m_targets.size(); ++i)
+        {
+            const Target &t = m_targets[i];
+            if (t.base == base && t.bw == bw && t.width == width && t.height == height)
+            {
+                index = static_cast<int>(i);
+                break;
+            }
+        }
+        if (index < 0)
+        {
+            index = CreateTarget(base, bw, width, height);
+            if (index < 0)
+                return false;
+        }
+        m_active = index;
+        m_stateTarget = -1;
+    }
+
+    Target &target = m_targets[static_cast<size_t>(m_active)];
+    target.lastUse = ++m_clock;
+    if (!target.valid)
+    {
+        UploadFull(vram, target);
+        target.staleRows = 0;
+        m_patchPending = false;
+    }
+    else if (target.staleRows != 0u)
+    {
+        UploadStaleRows(vram, target);
+    }
+    return true;
+}
+
+void GlRenderer::UniteRect(Rect &into, int32_t x0, int32_t x1, int32_t y0, int32_t y1)
+{
+    if (into.empty())
+    {
+        into = Rect{x0, x1, y0, y1};
+        return;
+    }
+    into.x0 = std::min(into.x0, x0);
+    into.x1 = std::max(into.x1, x1);
+    into.y0 = std::min(into.y0, y0);
+    into.y1 = std::max(into.y1, y1);
+}
+
+void GlRenderer::MarkDirty(int32_t x0, int32_t x1, int32_t y0, int32_t y1)
+{
+    UniteRect(pendingDirty, x0, x1, y0, y1);
+}
+
+void GlRenderer::BindTargetState(const Target &target)
+{
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    m_api.glViewport(0, 0, static_cast<GLsizei>(target.width), static_cast<GLsizei>(target.height));
+    m_api.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    m_colorMaskRgbOnly = false;
+    m_stateTarget = m_active;
+}
+
+void GlRenderer::FlushPending()
+{
+    if (pendingRanges.empty())
+        return;
+    if (m_stateTarget != m_active)
+        BindTargetState(m_targets[static_cast<size_t>(m_active)]);
+
+    // Both streams are uploaded before the first draw, so every draw reads the
+    // vertices it was queued with.
+    const size_t base = UploadRing(m_vbo, pendingVertices, kFloatsPerVertex, kRingVertices, m_ringUsed);
+    const size_t texBase = UploadRing(m_texVbo, pendingTexVertices, kTexFloatsPerVertex, kTexRingVertices, m_texRingUsed);
+    const Target &target = m_targets[static_cast<size_t>(m_active)];
+    const GLfloat invW = 2.0f / static_cast<GLfloat>(target.width);
+    const GLfloat invH = 2.0f / static_cast<GLfloat>(target.height);
+
+    // Draws stay in submission order, so overlapping primitives still end up with
+    // last-writer-wins results. Each draw sets its own scissor; the colour mask is
+    // only changed when it differs from the bound state.
+    for (const DrawRange &range : pendingRanges)
+    {
+        m_api.glScissor(range.x, range.y, range.width, range.height);
+        if (range.rgbOnly != m_colorMaskRgbOnly)
+        {
+            m_api.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, range.rgbOnly ? GL_FALSE : GL_TRUE);
+            m_colorMaskRgbOnly = range.rgbOnly;
+        }
+        const GLuint program = range.textured ? m_texProgram : m_program;
+        if (m_boundProgram != program)
+        {
+            m_api.glUseProgram(program);
+            m_boundProgram = program;
+        }
+        m_api.glBindVertexArray(range.textured ? m_texVao : m_vao);
+        m_api.glUniform2f(range.textured ? m_texInvSizeLocation : m_invSizeLocation, invW, invH);
+        if (range.textured)
+        {
+            m_api.glActiveTexture(GL_TEXTURE0);
+            m_api.glBindTexture(GL_TEXTURE_2D, range.texture);
+            if (range.blend)
+            {
+                // Earlier writes must reach the frame texture before this draw reads it as the destination.
+                m_api.glTextureBarrier();
+                m_api.glActiveTexture(GL_TEXTURE1);
+                m_api.glBindTexture(GL_TEXTURE_2D, target.texture);
+                m_api.glActiveTexture(GL_TEXTURE0);
+                m_destBound = true;
+            }
+            else if (m_destBound)
+            {
+                m_api.glActiveTexture(GL_TEXTURE1);
+                m_api.glBindTexture(GL_TEXTURE_2D, 0);
+                m_api.glActiveTexture(GL_TEXTURE0);
+                m_destBound = false;
+            }
+        }
+        if (range.depthTest)
+        {
+            if (!m_depthTestOn)
+            {
+                m_api.glEnable(GL_DEPTH_TEST);
+                m_depthTestOn = true;
+            }
+            if (m_depthFunc != range.depthFunc)
+            {
+                m_api.glDepthFunc(range.depthFunc);
+                m_depthFunc = range.depthFunc;
+            }
+        }
+        else if (m_depthTestOn)
+        {
+            m_api.glDisable(GL_DEPTH_TEST);
+            m_depthTestOn = false;
+        }
+        if (range.depthMask != m_depthMaskOn)
+        {
+            m_api.glDepthMask(range.depthMask ? GL_TRUE : GL_FALSE);
+            m_depthMaskOn = range.depthMask;
+        }
+        const size_t streamBase = range.textured ? texBase : base;
+        m_api.glDrawArrays(GL_TRIANGLES, range.first + static_cast<GLint>(streamBase), range.count);
+    }
+
+    UniteRect(flushedDirty, pendingDirty.x0, pendingDirty.x1, pendingDirty.y0, pendingDirty.y1);
+    pendingDirty = Rect{};
+    pendingVertices.clear();
+    pendingTexVertices.clear();
+    pendingRanges.clear();
+    for (GLuint name : m_scratch)
+        m_api.glDeleteTextures(1, &name);
+    m_scratch.clear();
+}
+
+void GlRenderer::MarkZWritten()
+{
+    if (m_active >= 0)
+        m_targets[static_cast<size_t>(m_active)].zWritten = true;
+}
+
+// Loads the active frame's depth mirror from VRAM unless it already holds this Z buffer.
+// Pending depth writes go to VRAM first, so the reload cannot drop them.
+bool GlRenderer::PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm)
+{
+    if (m_active < 0)
+        return false;
+    {
+        Target &current = m_targets[static_cast<size_t>(m_active)];
+        if (current.zValid && current.zbp == zbp && current.zpsm == zpsm)
+        {
+            if (current.zStaleRows != 0u)
+                UploadStaleDepthRows(vram, current);
+            return true;
+        }
+    }
+    // Pending depth writes reach VRAM before the mirror is replaced from it.
+    if (m_targets[static_cast<size_t>(m_active)].zWritten)
+    {
+        ReadbackActive(vram);
+    }
+    Target &target = m_targets[static_cast<size_t>(m_active)];
+    UploadDepth(vram, target, zbp, zpsm);
+    return true;
+}
+
+void GlRenderer::UploadDepth(uint8_t *vram, Target &target, uint32_t zbp, uint8_t zpsm)
+{
+    target.zbp = zbp;
+    target.zpsm = zpsm;
+    PageSpan(zbp, target.bw, 0, static_cast<int32_t>(target.height) - 1, target.zPageLo, target.zPageHi);
+    UploadDepthRows(vram, target, 0, target.height - 1);
+    target.zStaleRows = 0;
+    target.zValid = true;
+}
+
+// Re-reads Z rows y0..y1 (inclusive) of the mirror from VRAM.
+void GlRenderer::UploadDepthRows(uint8_t *vram, Target &target, uint32_t y0, uint32_t y1)
+{
+    const uint32_t rows = y1 - y0 + 1u;
+    m_depthStaging.resize(static_cast<size_t>(target.width) * rows);
+    for (uint32_t y = y0; y <= y1; ++y)
+    {
+        for (uint32_t x = 0; x < target.width; ++x)
+        {
+            // Stored Z values are below 2^24, so the division is exact in float.
+            const uint32_t z = ReadDepthValue(target.zpsm, vram, target.zbp, target.bw, x, y);
+            m_depthStaging[static_cast<size_t>(y - y0) * target.width + x] = static_cast<float>(z) / 16777216.0f;
+        }
+    }
+    m_api.glBindTexture(GL_TEXTURE_2D, target.depth);
+    m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLint>(y0), static_cast<GLsizei>(target.width),
+                          static_cast<GLsizei>(rows), GL_DEPTH_COMPONENT, GL_FLOAT, m_depthStaging.data());
+    m_api.glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void GlRenderer::UploadStaleDepthRows(uint8_t *vram, Target &target)
+{
+    for (uint32_t row = 0; row < 32u; ++row)
+    {
+        if ((target.zStaleRows & (1u << row)) == 0u)
+            continue;
+        const uint32_t y0 = row * kPageRows;
+        if (y0 >= target.height)
+            break;
+        const uint32_t y1 = std::min<uint32_t>(y0 + kPageRows - 1u, target.height - 1u);
+        UploadDepthRows(vram, target, y0, y1);
+    }
+    target.zStaleRows = 0;
+}
+
+void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw, int32_t rh)
+{
+    Target &target = m_targets[static_cast<size_t>(m_active)];
+    m_depthStaging.resize(static_cast<size_t>(rw) * rh);
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    m_api.glReadPixels(x0, y0, rw, rh, GL_DEPTH_COMPONENT, GL_FLOAT, m_depthStaging.data());
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    m_stateTarget = -1;
+    for (int32_t r = 0; r < rh; ++r)
+    {
+        for (int32_t c = 0; c < rw; ++c)
+        {
+            const float depth = m_depthStaging[static_cast<size_t>(r) * rw + c];
+            const uint32_t z = static_cast<uint32_t>(depth * 16777216.0f + 0.5f);
+            WriteDepthValue(target.zpsm, vram, target.zbp, target.bw, static_cast<uint32_t>(x0 + c),
+                            static_cast<uint32_t>(y0 + r), z);
+        }
+    }
+    target.zWritten = false;
+    // The Z rows just written are VRAM truth, so other frames and textures over them are stale.
+    InvalidateOverlapping(target.zbp, target.bw, y0, y0 + rh - 1, m_active);
+}
+
+bool GlRenderer::ReadbackActive(uint8_t *vram)
+{
+    // Owner thread only. Other threads never read the GPU: GSGlBackend::ResolveTarget
+    // turns their reads into a request for the owner to resolve.
+    if (m_active < 0 || !IsOwnerThread())
+        return false;
+    if (pendingDirty.empty() && flushedDirty.empty())
+        return false;
+    // Submit what is queued, then read back the rows the GPU has drawn.
+    FlushPatch(vram);
+    FlushPending();
+    if (flushedDirty.empty())
+        return false;
+
+    const Target target = m_targets[static_cast<size_t>(m_active)];
+    const int32_t x0 = flushedDirty.x0;
+    const int32_t y0 = flushedDirty.y0;
+    const int32_t rw = flushedDirty.x1 - flushedDirty.x0 + 1;
+    const int32_t rh = flushedDirty.y1 - flushedDirty.y0 + 1;
+    const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
+    m_staging.resize(static_cast<size_t>(rw) * rh);
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    m_api.glReadPixels(x0, y0, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    m_stateTarget = -1;
+    Scatter(vram, m_staging.data(), static_cast<size_t>(rw), x0, y0, rw, rh, target.width, map);
+    if (m_targets[static_cast<size_t>(m_active)].zWritten)
+        ResolveDepth(vram, x0, y0, rw, rh);
+
+    // The rows just written are now VRAM truth, so other cached frames over them are stale.
+    InvalidateOverlapping(target.base, target.bw, y0, flushedDirty.y1, m_active);
+    flushedDirty = Rect{};
+    return true;
+}
+
+void GlRenderer::UploadRect(uint8_t *vram, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    const Target &target = m_targets[static_cast<size_t>(m_active)];
+    const int32_t rw = x1 - x0 + 1;
+    const int32_t rh = y1 - y0 + 1;
+    const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
+    m_staging.resize(static_cast<size_t>(rw) * rh);
+    for (int32_t r = 0; r < rh; ++r)
+    {
+        const size_t y = static_cast<size_t>(y0 + r);
+        for (int32_t c = 0; c < rw; ++c)
+        {
+            const uint32_t index = map[y * target.width + static_cast<size_t>(x0 + c)];
+            std::memcpy(&m_staging[static_cast<size_t>(r) * rw + c], vram + static_cast<size_t>(index) * sizeof(uint32_t),
+                        sizeof(uint32_t));
+        }
+    }
+    m_api.glBindTexture(GL_TEXTURE_2D, target.texture);
+    m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
+    m_api.glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void GlRenderer::PatchActive(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    if (!m_patchPending)
+    {
+        m_patchPending = true;
+        m_patchX0 = x0;
+        m_patchX1 = x1;
+        m_patchY0 = y0;
+        m_patchY1 = y1;
+    }
+    else
+    {
+        m_patchX0 = std::min(m_patchX0, x0);
+        m_patchX1 = std::max(m_patchX1, x1);
+        m_patchY0 = std::min(m_patchY0, y0);
+        m_patchY1 = std::max(m_patchY1, y1);
+    }
+    const Target &target = m_targets[static_cast<size_t>(m_active)];
+    InvalidateOverlapping(target.base, target.bw, y0, y1, m_active);
+}
+
+void GlRenderer::FlushPatch(uint8_t *vram)
+{
+    if (!m_patchPending)
+        return;
+    m_patchPending = false;
+    UploadRect(vram, m_patchX0, m_patchY0, m_patchX1, m_patchY1);
+}
+
+bool GlRenderer::PatchOverlaps(int32_t x0, int32_t y0, int32_t x1, int32_t y1) const
+{
+    return m_patchPending && x0 <= m_patchX1 && x1 >= m_patchX0 && y0 <= m_patchY1 && y1 >= m_patchY0;
+}
+
+bool GlRenderer::InPendingPatch(int32_t x, int32_t y) const
+{
+    return m_patchPending && x >= m_patchX0 && x <= m_patchX1 && y >= m_patchY0 && y <= m_patchY1;
+}
+
+void GlRenderer::InvalidateOverlapping(uint32_t base, uint32_t bw, int32_t y0, int32_t y1, int32_t skip)
+{
+    uint32_t lo = 0;
+    uint32_t hi = 0;
+    PageSpan(base, bw, y0, y1, lo, hi);
+    InvalidatePageRange(lo, hi, skip, base, bw, y0, y1);
+}
+
+void GlRenderer::InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip)
+{
+    InvalidatePageRange(lo, hi, skip, 0, 0, 0, -1);
+}
+
+void GlRenderer::InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uint32_t base, uint32_t bw, int32_t y0, int32_t y1)
+{
+    const bool framed = bw != 0u && y1 >= y0;
+    for (size_t i = 0; i < m_targets.size(); ++i)
+    {
+        if (static_cast<int32_t>(i) == skip)
+            continue;
+        Target &t = m_targets[i];
+        // Only the page rows this write meets go stale; the rest of the texture still matches VRAM.
+        t.staleRows |= FrameRowsMeeting(t.base, t.bw, t.height, lo, hi);
+        if (t.zValid)
+            t.zStaleRows |= FrameRowsMeeting(t.zbp, t.bw, t.height, lo, hi);
+    }
+    if (framed)
+    {
+        for (CachedTexture &texture : m_textures)
+        {
+            if (texture.valid && FramePagesOverlap(base, bw, y0, y1, texture.pageLo, texture.pageHi))
+                texture.valid = false;
+        }
+    }
+    else
+    {
+        InvalidateTexturesOverlapping(lo, hi);
+    }
+    if (m_active >= 0 && !m_targets[static_cast<size_t>(m_active)].valid)
+        m_patchPending = false;
+}
+
+void GlRenderer::InvalidateAll()
+{
+    for (Target &t : m_targets)
+    {
+        t.valid = false;
+        t.zValid = false;
+    }
+    for (CachedTexture &t : m_textures)
+        t.valid = false;
+    m_patchPending = false;
+}
+
+// Texture cache section. Owner thread only.
+
+size_t GlRenderer::UploadRing(GLuint vbo, const std::vector<float> &src, size_t floatsPerVertex, size_t ringVertices, size_t &used)
+{
+    if (src.empty())
+        return used;
+    const size_t count = src.size() / floatsPerVertex;
+    m_api.glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    if (used + count > ringVertices)
+    {
+        // Orphan the buffer so draws still in flight keep the old contents.
+        m_api.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(ringVertices * floatsPerVertex * sizeof(float)),
+                           nullptr, GL_STREAM_DRAW);
+        used = 0;
+    }
+    const size_t base = used;
+    m_api.glBufferSubData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(base * floatsPerVertex * sizeof(float)),
+                          static_cast<GLsizeiptr>(src.size() * sizeof(float)), src.data());
+    used += count;
+    return base;
+}
+
+// Exact test for a texture laid out like the frame: CT32 at a page-aligned offset with the
+// same pitch. Texel (x, y) is then frame pixel (x, y + rowShift). Returns false when the
+// layout is not that simple, so the caller keeps the page-level answer.
+static bool SampleMeetsDirtyExactly(const TextureKey &key, const GlRenderer::Target &target, const SampleRect &sr,
+                                    const GlRenderer::Rect &dirty, bool &meets)
+{
+    if (key.psm != GS_PSM_CT32 || key.tbw != target.bw || target.bw == 0u)
+        return false;
+    if ((key.tbp0 & 31u) != (target.base & 31u))
+        return false;
+    const int64_t pagesFromFrame = static_cast<int64_t>(key.tbp0 >> 5u) - static_cast<int64_t>(target.base >> 5u);
+    if (pagesFromFrame % target.bw != 0)
+        return false;
+    const int64_t rowShift = (pagesFromFrame / static_cast<int64_t>(target.bw)) * static_cast<int64_t>(kPageRows);
+    const int64_t fy0 = static_cast<int64_t>(sr.v0) + rowShift;
+    const int64_t fy1 = static_cast<int64_t>(sr.v1) + rowShift;
+    const bool xHit = sr.u0 <= dirty.x1 && dirty.x0 <= sr.u1;
+    const bool yHit = fy0 <= dirty.y1 && dirty.y0 <= fy1;
+    meets = xHit && yHit;
+    return true;
+}
+
+bool GlRenderer::ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi)
+{
+    if (m_active < 0)
+        return false;
+    const Target &target = m_targets[static_cast<size_t>(m_active)];
+    Rect dirty = pendingDirty;
+    if (!flushedDirty.empty())
+        UniteRect(dirty, flushedDirty.x0, flushedDirty.x1, flushedDirty.y0, flushedDirty.y1);
+    if (dirty.empty())
+        return false;
+    // A write makes the rows it meets stale, and a stale row is re-uploaded from VRAM. So unwritten
+    // GPU rows among them must reach VRAM first. Depth is invalidated by its whole page span.
+    uint32_t dirtyRows = 0;
+    for (int32_t row = dirty.y0 / static_cast<int32_t>(kPageRows); row <= dirty.y1 / static_cast<int32_t>(kPageRows); ++row)
+        dirtyRows |= 1u << row;
+    bool overlaps = (FrameRowsMeeting(target.base, target.bw, target.height, lo, hi) & dirtyRows) != 0u;
+    if (!overlaps && target.zWritten)
+        overlaps = (FrameRowsMeeting(target.zbp, target.bw, target.height, lo, hi) & dirtyRows) != 0u;
+    return overlaps && ReadbackActive(vram);
+}
+
+// True when a textured draw samples the active frame itself: CT32 at the frame's base and pitch,
+// with the texture inside the target. Texel (x, y) is then the frame's pixel (x, y).
+bool GlRenderer::CanSampleActiveFrame(const TextureKey &key) const
+{
+    if (m_active < 0 || m_api.glCopyImageSubData == nullptr || key.psm != GS_PSM_CT32)
+        return false;
+    const Target &t = m_targets[static_cast<size_t>(m_active)];
+    return key.tbp0 == t.base && key.tbw == t.bw && key.width != 0u && key.height != 0u &&
+           key.width <= t.width && key.height <= t.height;
+}
+
+// Copies the frame's current pixels into a scratch texture on the GPU. Queued draws are
+// submitted first, so the copy sees them, and it is ordered before the draw that samples it.
+GLuint GlRenderer::CopyActiveForSampling(uint8_t *vram, const TextureKey &key)
+{
+    FlushPatch(vram);
+    FlushPending();
+    const Target &t = m_targets[static_cast<size_t>(m_active)];
+    GLuint name = 0;
+    m_api.glGenTextures(1, &name);
+    m_api.glBindTexture(GL_TEXTURE_2D, name);
+    m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    m_api.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(key.width), static_cast<GLsizei>(key.height), 0,
+                       GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    m_api.glBindTexture(GL_TEXTURE_2D, 0);
+    m_api.glCopyImageSubData(t.texture, GL_TEXTURE_2D, 0, 0, 0, 0, name, GL_TEXTURE_2D, 0, 0, 0, 0,
+                             static_cast<GLsizei>(key.width), static_cast<GLsizei>(key.height), 1);
+    m_scratch.push_back(name);
+    return name;
+}
+
+bool GlRenderer::ResolveActiveIfOverlapping(uint8_t *vram, const TextureKey &key, const SampleRect &sample)
+{
+    // A texture reads VRAM, so pixels or depth still on the GPU in pages it covers must reach
+    // VRAM first. Only the dirty rows count: the target's full height would cover too much.
+    if (m_active < 0)
+        return false;
+    const Target &target = m_targets[static_cast<size_t>(m_active)];
+    Rect dirty = pendingDirty;
+    if (!flushedDirty.empty())
+        UniteRect(dirty, flushedDirty.x0, flushedDirty.x1, flushedDirty.y0, flushedDirty.y1);
+    if (dirty.empty())
+        return false;
+    bool overlaps = TexturePagesMeetFrame(key, target.base, target.bw, dirty.y0, dirty.y1);
+    // Page granularity over-reports: when the texel rectangle is known exactly, use it.
+    bool exact = false;
+    if (overlaps && SampleMeetsDirtyExactly(key, target, sample, dirty, exact))
+        overlaps = exact;
+    if (!overlaps && target.zWritten)
+    {
+        // Depth pages are a 24/16-bit format's own layout, so the frame-stripe test is used.
+        uint32_t lo = 0;
+        uint32_t hi = 0;
+        TexturePageSpan(key, lo, hi);
+        overlaps = FramePagesOverlap(target.zbp, target.bw, dirty.y0, dirty.y1, lo, hi);
+    }
+    if (!overlaps)
+        return false;
+    return ReadbackActive(vram);
+}
+
+GLuint GlRenderer::FindValidTexture(const TextureKey &key)
+{
+    for (CachedTexture &texture : m_textures)
+    {
+        if (texture.valid && texture.key == key)
+        {
+            texture.lastUse = ++m_clock;
+            return texture.name;
+        }
+    }
+    return 0;
+}
+
+// Uploads freshly decoded texels for key. An entry with the same key is reused; a full
+// cache evicts its least recently used entry.
+GLuint GlRenderer::StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t pageHi, const uint8_t *texels)
+{
+    // Queued draws may still sample the texture object this call overwrites or
+    // deletes, so they are submitted first.
+    if (HasPendingDraws())
+        FlushPending();
+
+    CachedTexture *slot = nullptr;
+    for (CachedTexture &texture : m_textures)
+    {
+        if (texture.key == key)
+        {
+            slot = &texture;
+            break;
+        }
+    }
+    const GLsizei width = static_cast<GLsizei>(key.width);
+    const GLsizei height = static_cast<GLsizei>(key.height);
+    if (slot == nullptr)
+    {
+        if (m_textures.size() >= kMaxTextures)
+        {
+            size_t victim = 0;
+            for (size_t i = 1; i < m_textures.size(); ++i)
+            {
+                if (m_textures[i].lastUse < m_textures[victim].lastUse)
+                    victim = i;
+            }
+            m_api.glDeleteTextures(1, &m_textures[victim].name);
+            m_textures.erase(m_textures.begin() + static_cast<std::ptrdiff_t>(victim));
+        }
+
+        CachedTexture fresh;
+        fresh.key = key;
+        m_api.glGenTextures(1, &fresh.name);
+        m_api.glBindTexture(GL_TEXTURE_2D, fresh.name);
+        m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        m_api.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8UI, width, height, 0, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, texels);
+        m_textures.push_back(fresh);
+        slot = &m_textures.back();
+    }
+    else
+    {
+        m_api.glBindTexture(GL_TEXTURE_2D, slot->name);
+        m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, texels);
+    }
+    m_api.glBindTexture(GL_TEXTURE_2D, 0);
+
+    slot->pageLo = pageLo;
+    slot->pageHi = pageHi;
+    slot->valid = true;
+    slot->lastUse = ++m_clock;
+    return slot->name;
+}
+
+void GlRenderer::InvalidateTexturesOverlapping(uint32_t pageLo, uint32_t pageHi)
+{
+    for (CachedTexture &texture : m_textures)
+    {
+        if (pageLo < texture.pageHi && texture.pageLo < pageHi)
+            texture.valid = false;
+    }
+}
+
+// Mirrors passesAlphaTest() in gs_cpu_backend.cpp.
+static bool AlphaTestPasses(uint64_t test, uint8_t alpha)
+{
+    const uint8_t atst = static_cast<uint8_t>((test >> 1) & 0x7u);
+    const uint8_t aref = static_cast<uint8_t>((test >> 4) & 0xFFu);
+    switch (atst)
+    {
+    case 0:
+        return false;
+    case 1:
+        return true;
+    case 2:
+        return alpha < aref;
+    case 3:
+        return alpha <= aref;
+    case 4:
+        return alpha == aref;
+    case 5:
+        return alpha >= aref;
+    case 6:
+        return alpha > aref;
+    case 7:
+        return alpha != aref;
+    default:
+        return true;
+    }
+}
+
+// Alpha as the CPU backend tests it. Flat triangles and sprites use one vertex's
+// alpha; Gouraud triangles only have one value when all three vertices agree.
+static bool UniformPrimitiveAlpha(const GSPrimitiveBatch &batch, uint8_t &alpha)
+{
+    if (batch.state.prim.type == GS_PRIM_SPRITE)
+    {
+        alpha = batch.vertices[1].a;
+        return true;
+    }
+    if (!batch.state.prim.iip)
+    {
+        alpha = batch.vertices[2].a;
+        return true;
+    }
+    alpha = batch.vertices[0].a;
+    return batch.vertices[1].a == alpha && batch.vertices[2].a == alpha;
+}
+
+// What a GPU-eligible draw does to the target after the GS alpha test.
+struct GpuDrawPolicy
+{
+    bool drawsNothing = false;
+    bool rgbOnly = false;
+    // The draw needs the depth mirror: ZTST other than ALWAYS, or Z writes.
+    bool depthNeeded = false;
+    bool blend = false;
+    bool zWrite = false;
+    uint32_t ztst = 1;
+};
+
+// Depth values the GPU mirror holds exactly: integers below the format's range, and
+// Z24 and Z16 only. Z32 values need more than float precision.
+static bool DepthSupported(const GSPrimitiveBatch &batch)
+{
+    const GSContext &ctx = batch.state.context;
+    double limit = 0.0;
+    switch (ctx.zbuf.psm)
+    {
+    case GS_PSM_Z24:
+        limit = 16777215.0;
+        break;
+    case GS_PSM_Z16:
+    case GS_PSM_Z16S:
+        limit = 65535.0;
+        break;
+    default:
+        return false;
+    }
+    // Sprites use only the second vertex's Z, as DrawSprite() does.
+    const uint32_t first = batch.state.prim.type == GS_PRIM_SPRITE ? 1u : 0u;
+    const uint32_t last = batch.state.prim.type == GS_PRIM_SPRITE ? 2u : 3u;
+    for (uint32_t i = first; i < last && i < batch.vertexCount; ++i)
+    {
+        const double z = batch.vertices[i].z;
+        if (!(z >= 0.0 && z < limit) || z != std::floor(z))
+            return false;
+    }
+    return true;
+}
+
+// GS ZTST to GL depth function (0 NEVER, 1 ALWAYS, 2 GEQUAL, 3 GREATER).
+static GLenum DepthFuncFor(uint32_t ztst)
+{
+    switch (ztst)
+    {
+    case 0:
+        return GL_NEVER;
+    case 2:
+        return GL_GEQUAL;
+    case 3:
+        return GL_GREATER;
+    default:
+        return GL_ALWAYS;
+    }
+}
+
+// Textures the GPU path samples exactly. STQ coordinates stay on the CPU for now.
+static bool TextureSupported(const GSDrawState &state)
+{
+    const GSContext &ctx = state.context;
+    if (!state.prim.fst)
+        return false;
+    switch (ctx.tex0.psm)
+    {
+    case GS_PSM_CT32:
+    case GS_PSM_CT24:
+    case GS_PSM_CT16:
+    case GS_PSM_CT16S:
+    case GS_PSM_Z32:
+    case GS_PSM_Z24:
+    case GS_PSM_Z16:
+    case GS_PSM_Z16S:
+    case GS_PSM_T8:
+    case GS_PSM_T8H:
+    case GS_PSM_T4:
+    case GS_PSM_T4HL:
+    case GS_PSM_T4HH:
+        break;
+    default:
+        return false;
+    }
+    // Region modes must keep their result inside the texture, or the CPU would read
+    // texels outside the decoded copy.
+    const uint64_t clamp = ctx.clamp;
+    const uint32_t texW = state.textureWidth;
+    const uint32_t texH = state.textureHeight;
+    const uint32_t wrapU = static_cast<uint32_t>(clamp & 0x3u);
+    const uint32_t wrapV = static_cast<uint32_t>((clamp >> 2) & 0x3u);
+    const uint32_t minU = static_cast<uint32_t>((clamp >> 4) & 0x3FFu);
+    const uint32_t maxU = static_cast<uint32_t>((clamp >> 14) & 0x3FFu);
+    const uint32_t minV = static_cast<uint32_t>((clamp >> 24) & 0x3FFu);
+    const uint32_t maxV = static_cast<uint32_t>((clamp >> 34) & 0x3FFu);
+    if (wrapU == 2u && maxU >= texW)
+        return false;
+    if (wrapU == 3u && (minU | maxU) >= texW)
+        return false;
+    if (wrapV == 2u && maxV >= texH)
+        return false;
+    if (wrapV == 3u && (minV | maxV) >= texH)
+        return false;
+    return true;
+}
+
+// Returns false for draws that phase 1a leaves to the CPU backend. Every rule
+// mirrors a branch of WritePixel() and classifyAlphaTest() in gs_cpu_backend.cpp.
+static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy)
+{
+    const GSDrawState &state = batch.state;
+    const GSContext &ctx = state.context;
+    const uint64_t test = ctx.test;
+
+    if (state.prim.tme && !TextureSupported(state))
+        return false;
+    if (ctx.frame.psm != GS_PSM_CT32 || ctx.frame.fbmsk != 0u)
+        return false;
+    // FBA would OR 0x80 into the alpha byte on the CPU side.
+    if ((ctx.fba & 0x1u) != 0u)
+        return false;
+    // DATE tests the destination alpha, which the GPU target does not expose.
+    if (((test >> 14) & 0x1u) != 0u)
+        return false;
+    // The Z test runs on the depth mirror. ZTE is ignored, as in WritePixel().
+    const uint32_t ztst = static_cast<uint32_t>((test >> 17) & 0x3u);
+    const bool zWrite = !ctx.zbuf.zmask;
+    const bool depthNeeded = zWrite || ztst != 1u;
+    if (depthNeeded && !DepthSupported(batch))
+        return false;
+    // Z is written only by fragments that pass alpha. A failing alpha test would need
+    // the write suppressed per fragment, so such draws stay on the CPU.
+    if (zWrite && (test & 0x1u) != 0u && ((test >> 1) & 0x7u) != 1u)
+        return false;
+
+    switch (state.prim.type)
+    {
+    case GS_PRIM_SPRITE:
+        if (batch.vertexCount < 2u)
+            return false;
+        break;
+    case GS_PRIM_TRIANGLE:
+    case GS_PRIM_TRISTRIP:
+    case GS_PRIM_TRIFAN:
+        if (batch.vertexCount < 3u)
+            return false;
+        break;
+    default:
+        return false;
+    }
+
+    policy = GpuDrawPolicy{};
+    policy.depthNeeded = depthNeeded;
+    policy.blend = state.prim.abe;
+    policy.zWrite = zWrite;
+    policy.ztst = ztst;
+    if (state.prim.tme)
+    {
+        // Textured fragments carry their own alpha, so the test runs per fragment in the
+        // shader. RGB_ONLY keeps the target's old alpha, which the shader cannot write.
+        return !((test & 0x1u) != 0u && ((test >> 12) & 0x3u) == 3u);
+    }
+    if ((test & 0x1u) == 0u || ((test >> 1) & 0x7u) == 1u)
+        return true;
+
+    // A failing alpha test only decides the whole draw when its alpha is uniform.
+    uint8_t alpha = 0;
+    if (!UniformPrimitiveAlpha(batch, alpha))
+        return false;
+    if (AlphaTestPasses(test, alpha))
+        return true;
+
+    // Failing fragments follow AFAIL: 0 KEEP, 1 FB_ONLY, 2 ZB_ONLY, 3 RGB_ONLY.
+    // ZB_ONLY writes only Z, which ZMSK suppresses here, so it draws nothing too.
+    switch ((test >> 12) & 0x3u)
+    {
+    case 0:
+    case 2:
+        policy.drawsNothing = true;
+        return true;
+    case 1:
+        return true;
+    default:
+        policy.rgbOnly = true;
+        return true;
+    }
+}
+
+static void AppendVertex(std::vector<float> &out, float x, float y, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    constexpr float kInv255 = 1.0f / 255.0f;
+    out.push_back(x);
+    out.push_back(y);
+    out.push_back(static_cast<float>(r) * kInv255);
+    out.push_back(static_cast<float>(g) * kInv255);
+    out.push_back(static_cast<float>(b) * kInv255);
+    out.push_back(static_cast<float>(a) * kInv255);
+}
+
+// Sprite setup shared by the plain and textured paths. ax..by are the edges after the
+// XYOFFSET shift and the swap that orders them; u0..v1 are the texture coordinates of
+// those edges (texel units for FST sprites), swapped with the edges.
+struct SpriteSetup
+{
+    float ax = 0.0f;
+    float bx = 0.0f;
+    float ay = 0.0f;
+    float by = 0.0f;
+    float u0 = 0.0f;
+    float u1 = 0.0f;
+    float v0 = 0.0f;
+    float v1 = 0.0f;
+};
+
+// Mirrors the setup at the top of GSCpuBackend::DrawSprite().
+static SpriteSetup MakeSpriteSetup(const GSPrimitiveBatch &batch, bool textured)
+{
+    const GSContext &ctx = batch.state.context;
+    const GSVertex &v0 = batch.vertices[0];
+    const GSVertex &v1 = batch.vertices[1];
+    const float ofxF = static_cast<float>(ctx.xyoffset.ofx) / 16.0f;
+    const float ofyF = static_cast<float>(ctx.xyoffset.ofy) / 16.0f;
+    SpriteSetup s;
+    s.ax = v0.x - ofxF;
+    s.bx = v1.x - ofxF;
+    s.ay = v0.y - ofyF;
+    s.by = v1.y - ofyF;
+    if (textured)
+    {
+        s.u0 = static_cast<float>(v0.u) / 16.0f;
+        s.v0 = static_cast<float>(v0.v) / 16.0f;
+        s.u1 = static_cast<float>(v1.u) / 16.0f;
+        s.v1 = static_cast<float>(v1.v) / 16.0f;
+    }
+    if (s.ax > s.bx)
+    {
+        std::swap(s.ax, s.bx);
+        std::swap(s.u0, s.u1);
+    }
+    if (s.ay > s.by)
+    {
+        std::swap(s.ay, s.by);
+        std::swap(s.v0, s.v1);
+    }
+    return s;
+}
+
+// Sprite pixel edges, shared by both sprite paths. Same coverage as CPU DrawSprite: pixel x
+// is covered when ax <= x < bx, with the colour taken from the second vertex.
+static void SpriteEdges(const SpriteSetup &s, float &l, float &r, float &t, float &b)
+{
+    // CPU sprites sample integer coordinates while GL samples pixel centres at
+    // x + 0.5, so the edges shift by +0.5 (see kSpriteEdgeBias).
+    l = s.ax + 0.5f - kSpriteEdgeBias;
+    r = s.bx + 0.5f - kSpriteEdgeBias;
+    t = s.ay + 0.5f - kSpriteEdgeBias;
+    b = s.by + 0.5f - kSpriteEdgeBias;
+}
+
+static void AppendSprite(std::vector<float> &out, const GSPrimitiveBatch &batch)
+{
+    const SpriteSetup s = MakeSpriteSetup(batch, false);
+    float l, r, t, b;
+    SpriteEdges(s, l, r, t, b);
+    const GSVertex &v1 = batch.vertices[1];
+    const uint8_t cr = v1.r;
+    const uint8_t cg = v1.g;
+    const uint8_t cb = v1.b;
+    const uint8_t ca = v1.a;
+    AppendVertex(out, l, t, cr, cg, cb, ca);
+    AppendVertex(out, r, t, cr, cg, cb, ca);
+    AppendVertex(out, r, b, cr, cg, cb, ca);
+    AppendVertex(out, l, t, cr, cg, cb, ca);
+    AppendVertex(out, r, b, cr, cg, cb, ca);
+    AppendVertex(out, l, b, cr, cg, cb, ca);
+}
+
+// Textured sprite (FST). The fragment shader evaluates u = u0 + (x - ax) * dudx and
+// v = v0 + (y - ay) * dvdy per pixel, exactly as DrawSprite() does.
+static void AppendTexturedSprite(std::vector<float> &out, const GSPrimitiveBatch &batch)
+{
+    const SpriteSetup s = MakeSpriteSetup(batch, true);
+    const float spanXF = std::max(s.bx - s.ax, 1.0f / 16.0f);
+    const float spanYF = std::max(s.by - s.ay, 1.0f / 16.0f);
+    const float dudx = (s.u1 - s.u0) / spanXF;
+    const float dvdy = (s.v1 - s.v0) / spanYF;
+
+    TexAttribs at;
+    SetRecord(at, 0, s.ax, s.ay, dudx, dvdy);
+    SetRecord(at, 1, s.u0, s.v0, 0.0f, 0.0f);
+    const GSVertex &v1 = batch.vertices[1];
+    SetRecord(at, 2, static_cast<float>(v1.r), static_cast<float>(v1.g), static_cast<float>(v1.b),
+              static_cast<float>(v1.a));
+    // DrawSprite() uses the integer Z of the second vertex.
+    const float spriteZ = static_cast<float>(static_cast<uint32_t>(v1.z));
+    SetRecord(at, 12, spriteZ, spriteZ, spriteZ, 0.0f);
+    const float spriteFog = static_cast<float>(v1.fog);
+    SetRecord(at, 13, spriteFog, spriteFog, spriteFog, batch.state.prim.fge ? 1.0f : 0.0f);
+    FillTexState(at, batch.state, 0.0f, false);
+
+    float l, r, t, b;
+    SpriteEdges(s, l, r, t, b);
+    AppendTexVertex(out, l, t, at);
+    AppendTexVertex(out, r, t, at);
+    AppendTexVertex(out, r, b, at);
+    AppendTexVertex(out, l, t, at);
+    AppendTexVertex(out, r, b, at);
+    AppendTexVertex(out, l, b, at);
+}
+
+// Same geometry as CPU DrawTriangle: XYOFFSET is truncated to whole pixels, and
+// flat shading takes the colour of the third vertex. Returns false for the
+// near-degenerate triangles the CPU backend skips.
+static bool AppendTriangle(std::vector<float> &out, const GSPrimitiveBatch &batch)
+{
+    const GSDrawState &state = batch.state;
+    const GSContext &ctx = state.context;
+    const GSVertex &v0 = batch.vertices[0];
+    const GSVertex &v1 = batch.vertices[1];
+    const GSVertex &v2 = batch.vertices[2];
+
+    const float ofx = static_cast<float>(ctx.xyoffset.ofx >> 4);
+    const float ofy = static_cast<float>(ctx.xyoffset.ofy >> 4);
+    const float fx0 = v0.x - ofx;
+    const float fy0 = v0.y - ofy;
+    const float fx1 = v1.x - ofx;
+    const float fy1 = v1.y - ofy;
+    const float fx2 = v2.x - ofx;
+    const float fy2 = v2.y - ofy;
+
+    const float denom = (fy1 - fy2) * (fx0 - fx2) + (fx2 - fx1) * (fy0 - fy2);
+    if (std::fabs(denom) < 0.001f)
+        return false;
+
+    const GSVertex &c0 = state.prim.iip ? v0 : v2;
+    const GSVertex &c1 = state.prim.iip ? v1 : v2;
+    const GSVertex &c2 = v2;
+    // Triangle positions stay unshifted: GL centres are x + 0.5, the same
+    // sample point CPU triangles use.
+    AppendVertex(out, fx0, fy0, c0.r, c0.g, c0.b, c0.a);
+    AppendVertex(out, fx1, fy1, c1.r, c1.g, c1.b, c1.a);
+    AppendVertex(out, fx2, fy2, c2.r, c2.g, c2.b, c2.a);
+    return true;
+}
+// Textured triangle (FST). The geometry is the same as AppendTriangle(); the shader
+// evaluates barycentric weights, colours and texture coordinates per pixel as
+// DrawTriangle() does, so the vertex records carry the raw inputs of that maths.
+static bool AppendTexturedTriangle(std::vector<float> &out, const GSPrimitiveBatch &batch)
+{
+    const GSDrawState &state = batch.state;
+    const GSContext &ctx = state.context;
+    const GSVertex &v0 = batch.vertices[0];
+    const GSVertex &v1 = batch.vertices[1];
+    const GSVertex &v2 = batch.vertices[2];
+
+    const float ofx = static_cast<float>(ctx.xyoffset.ofx >> 4);
+    const float ofy = static_cast<float>(ctx.xyoffset.ofy >> 4);
+    const float fx0 = v0.x - ofx;
+    const float fy0 = v0.y - ofy;
+    const float fx1 = v1.x - ofx;
+    const float fy1 = v1.y - ofy;
+    const float fx2 = v2.x - ofx;
+    const float fy2 = v2.y - ofy;
+
+    const float denom = (fy1 - fy2) * (fx0 - fx2) + (fx2 - fx1) * (fy0 - fy2);
+    if (std::fabs(denom) < 0.001f)
+        return false;
+    const float winding = (denom < 0.0f) ? -1.0f : 1.0f;
+    const float invAbsDenom = 1.0f / std::fabs(denom);
+
+    TexAttribs at;
+    SetRecord(at, 0, fx0, fy0, fx1, fy1);
+    SetRecord(at, 1, fx2, fy2, invAbsDenom, winding);
+    SetRecord(at, 2, static_cast<float>(v0.r), static_cast<float>(v0.g), static_cast<float>(v0.b), static_cast<float>(v0.a));
+    SetRecord(at, 3, static_cast<float>(v1.r), static_cast<float>(v1.g), static_cast<float>(v1.b), static_cast<float>(v1.a));
+    SetRecord(at, 4, static_cast<float>(v2.r), static_cast<float>(v2.g), static_cast<float>(v2.b), static_cast<float>(v2.a));
+    SetRecord(at, 5, static_cast<float>(v0.u), static_cast<float>(v0.v), static_cast<float>(v1.u), static_cast<float>(v1.v));
+    SetRecord(at, 6, static_cast<float>(v2.u), static_cast<float>(v2.v), 0.0f, 0.0f);
+    SetRecord(at, 12, static_cast<float>(v0.z), static_cast<float>(v1.z), static_cast<float>(v2.z), 0.0f);
+    SetRecord(at, 13, static_cast<float>(v0.fog), static_cast<float>(v1.fog), static_cast<float>(v2.fog),
+              state.prim.fge ? 1.0f : 0.0f);
+    FillTexState(at, state, 1.0f, state.prim.iip);
+
+    AppendTexVertex(out, fx0, fy0, at);
+    AppendTexVertex(out, fx1, fy1, at);
+    AppendTexVertex(out, fx2, fy2, at);
+    return true;
+}
+
+#else
+class GlRenderer
+{
+};
+#endif // _WIN32
+
+void GSGlCaptureHostContext()
+{
+#if defined(_WIN32)
+    std::lock_guard<std::mutex> lock(g_hostContextMutex);
+    g_hostDc = wglGetCurrentDC();
+    g_hostRc = wglGetCurrentContext();
+#endif
+}
+
+GSGlBackend::GSGlBackend() = default;
+
+GSGlBackend::~GSGlBackend() = default;
+
+void GSGlBackend::Initialize(uint8_t *vram, uint32_t vramSize)
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    ResolveTarget(true);
+    m_vram = vram;
+    m_vramSize = vramSize;
+    m_cpu.Initialize(vram, vramSize);
+    m_presentVram.assign(vramSize, 0u);
+    m_presenter.Initialize(m_presentVram.data(), vramSize);
+    m_presentValid = false;
+    MirrorResetClut();
+
+    // The shadow starts from a copy of the same VRAM and then sees every call.
+    const char *shadow = std::getenv("PS2X_GS_GL_SHADOW");
+    if (vram && shadow && std::strcmp(shadow, "1") == 0)
+    {
+        m_shadowVram.assign(vram, vram + vramSize);
+        m_shadow = std::make_unique<GSCpuBackend>();
+        m_shadow->Initialize(m_shadowVram.data(), vramSize);
+        std::cout << "[GS-GL] shadow compare enabled" << std::endl;
+    }
+}
+
+void GSGlBackend::Reset()
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    ResolveTarget(true);
+    m_cpu.Reset();
+    MirrorResetClut();
+    if (m_shadow)
+        m_shadow->Reset();
+}
+
+void GSGlBackend::Submit(const GSPrimitiveBatch &batch)
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    ApplyOwnerRequests();
+    if (TryDrawOnGpu(batch))
+    {
+        ++m_gpuDraws;
+    }
+    else
+    {
+        // A CPU draw confined to the active frame's pixels keeps the target: its
+        // rectangle is re-uploaded afterwards instead of invalidating the frame.
+        const bool patch = CanPatchTargetForCpuDraw(batch);
+        ResolveTarget(false);
+        ++m_cpuDraws;
+        m_cpu.Submit(batch);
+        if (patch)
+            PatchTargetFromVram(batch.state.context.scissor);
+        else
+            NoteCpuWrite(batch);
+    }
+    // The shadow takes the batch last: its comparisons in ResolveTarget must see VRAM
+    // as it was before this batch.
+    if (m_shadow)
+        m_shadow->Submit(batch);
+    LogCountersIfDue();
+}
+
+void GSGlBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    // The CLUT is only read from VRAM, so just the GPU pixels in its own pages need to land.
+#if defined(_WIN32)
+    if (m_gl && m_gl->IsOwnerThread())
+    {
+        const uint32_t lo = tex0.cbp >> 5u;
+        // CSM2 reads row cov of a cbw-page-wide CLUT, so every page row up to it is covered.
+        const uint32_t rows = tex0.csm == 0u ? 0u : texclut.cov / kPageRows;
+        const uint32_t hi = std::min<uint32_t>(lo + (rows + 1u) * std::max<uint32_t>(texclut.cbw, 1u) + 2u, kVramPageCount);
+        if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi))
+            ++m_resolves;
+    }
+    else
+#endif
+    {
+        ResolveTarget(false);
+    }
+    m_cpu.LoadClut(tex0, texclut);
+    if (m_shadow)
+        m_shadow->LoadClut(tex0, texclut);
+    MirrorLoadClut(tex0, texclut);
+}
+
+void GSGlBackend::BeginTransfer(const GSTransferCommand &command)
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    if (command.direction == 0u)
+    {
+        // Host-to-local writes only the destination rectangle's pages. Pages are
+        // conservative: rows are bounded by the smallest page height, pitch by DBW.
+        const uint32_t pitch = std::max<uint32_t>(command.bitbltbuf.dbw, 1u);
+        const uint32_t page0 = command.bitbltbuf.dbp >> 5u;
+        const uint32_t rowFirst = command.trxpos.dsay / 128u;
+        const uint32_t rowLast = (static_cast<uint32_t>(command.trxpos.dsay) + std::max<uint32_t>(command.trxreg.rrh, 1u) - 1u) / 32u;
+        m_uploadLo = std::min<uint32_t>(page0 + rowFirst * pitch, kVramPageCount);
+        m_uploadHi = std::min<uint32_t>(page0 + (rowLast + 1u) * pitch, kVramPageCount);
+        m_uploadSpanValid = true;
+        ResolveAndInvalidatePages(m_uploadLo, m_uploadHi);
+    }
+    else
+    {
+        m_uploadSpanValid = false;
+        ResolveTarget(true);
+    }
+    m_cpu.BeginTransfer(command);
+    if (m_shadow)
+        m_shadow->BeginTransfer(command);
+}
+
+void GSGlBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    if (m_uploadSpanValid)
+        ResolveAndInvalidatePages(m_uploadLo, m_uploadHi);
+    else
+        ResolveTarget(true);
+    m_cpu.UploadImage(data, sizeBytes);
+    if (m_shadow)
+        m_shadow->UploadImage(data, sizeBytes);
+}
+
+void GSGlBackend::Flush()
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    PublishOwnerWork();
+    m_cpu.Flush();
+    if (m_shadow)
+        m_shadow->Flush();
+}
+
+void GSGlBackend::TextureFlush()
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    // No GPU resolve: the target reaches VRAM at vblank and before every owner-side CPU read
+    // of the pages it overlaps. A texture cache flush only concerns the CPU side.
+    m_cpu.TextureFlush();
+    if (m_shadow)
+        m_shadow->TextureFlush();
+}
+
+void GSGlBackend::Sync(GSSyncReason reason)
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    if (reason == GSSyncReason::VSync)
+    {
+        ResolveForVblank();
+        CopyVramForPresentation();
+    }
+    else
+    {
+        PublishOwnerWork();
+    }
+    m_cpu.Sync(reason);
+    if (m_shadow)
+        m_shadow->Sync(reason);
+}
+
+PresentationFrame GSGlBackend::Present(const GSPresentationRequest &request)
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    ResolveTarget(false);
+    // Before the first vblank there is no scan-out copy yet, so the live VRAM is used once.
+    if (!m_presentValid)
+        CopyVramForPresentation();
+    return m_presenter.Present(request);
+}
+
+// Copies VRAM for presentation. Called on the owner at vblank, after ResolveForVblank.
+void GSGlBackend::CopyVramForPresentation()
+{
+    if (m_vram == nullptr || m_presentVram.size() != m_vramSize)
+        return;
+    std::memcpy(m_presentVram.data(), m_vram, m_vramSize);
+    m_presentValid = true;
+}
+
+bool GSGlBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    // A clear writes only its scissor rows of the frame, so only those pages are touched.
+    const bool colour = context.frame.psm == GS_PSM_CT32 || context.frame.psm == GS_PSM_CT24 ||
+                        context.frame.psm == GS_PSM_CT16 || context.frame.psm == GS_PSM_CT16S;
+    const bool rect = colour && context.scissor.x0 <= context.scissor.x1 && context.scissor.y0 <= context.scissor.y1;
+    if (rect && m_gl)
+    {
+        const uint32_t base = GSInternal::framePageBaseToBlock(context.frame.fbp);
+        const uint32_t bw = std::max<uint32_t>(context.frame.fbw, 1u);
+        const int32_t y0 = static_cast<int32_t>(context.scissor.y0);
+        const int32_t y1 = static_cast<int32_t>(context.scissor.y1);
+        uint32_t lo = 0;
+        uint32_t hi = 0;
+        PageSpan(base, bw, y0, y1, lo, hi);
+        if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi))
+            ++m_resolves;
+        m_gl->InvalidatePageRange(lo, hi, -1, base, bw, y0, y1);
+    }
+    else
+    {
+        ResolveTarget(true);
+    }
+    if (m_shadow)
+        m_shadow->ClearFramebuffer(context, rgba);
+    return m_cpu.ClearFramebuffer(context, rgba);
+}
+
+uint32_t GSGlBackend::ConsumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes)
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    ResolveTarget(true);
+    if (m_shadow)
+    {
+        // The shadow must consume the same bytes so its transfer state stays in step.
+        std::vector<uint8_t> scratch(maxBytes);
+        m_shadow->ConsumeLocalToHostBytes(scratch.data(), maxBytes);
+    }
+    return m_cpu.ConsumeLocalToHostBytes(dst, maxBytes);
+}
+
+uint32_t GSGlBackend::ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    ResolveTarget(false);
+    return m_cpu.ReadVram(psm, base, bw, x, y);
+}
+
+void GSGlBackend::WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value)
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    ResolveTarget(true);
+    m_cpu.WriteVram(psm, base, bw, x, y, value);
+    if (m_shadow)
+        m_shadow->WriteVram(psm, base, bw, x, y, value);
+}
+
+void GSGlBackend::SnapshotVram(std::vector<uint8_t> &out) const
+{
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    ResolveTarget(false);
+    m_cpu.SnapshotVram(out);
+}
+
+GSTransferSnapshot GSGlBackend::GetTransferSnapshot() const
+{
+    // Reads only backend bookkeeping, not VRAM, so the GPU target can stay as it is.
+    return m_cpu.GetTransferSnapshot();
+}
+
+bool GSGlBackend::EnsureRenderer()
+{
+#if defined(_WIN32)
+    if (m_gl)
+        return true;
+    if (m_glDisabled)
+        return false;
+
+    auto renderer = std::make_unique<GlRenderer>();
+    std::string reason;
+    if (!renderer->Create(reason))
+    {
+        std::cout << "[GS-GL] init failed: " << reason << std::endl;
+        m_glDisabled = true;
+        return false;
+    }
+    std::cout << "[GS-GL] context ready on owner thread" << std::endl;
+    m_gl = std::move(renderer);
+    return true;
+#else
+    m_glDisabled = true;
+    return false;
+#endif
+}
+
+uint32_t GSGlBackend::TargetHeightFor(uint32_t base, uint32_t bw) const
+{
+    // A CT32 frame is laid out in 8 KiB pages, each 64 x 32 pixels, and the
+    // target can only cover rows whose pages fit inside VRAM.
+    const uint32_t firstPage = base >> 5u;
+    const uint64_t totalPages = m_vramSize / kVramPageBytes;
+    if (firstPage >= totalPages || bw == 0u)
+        return 0u;
+    const uint64_t pageRows = (totalPages - firstPage) / bw;
+    return static_cast<uint32_t>(std::min<uint64_t>(kMaxTargetRows, pageRows * kPageRows));
+}
+
+// The texture a textured draw samples. CLUT state only matters for indexed formats.
+static TextureKey MakeTextureKey(const GSDrawState &state, uint32_t clutGen)
+{
+    const GSTex0Reg &tex = state.context.tex0;
+    TextureKey key;
+    key.tbp0 = tex.tbp0;
+    key.psm = tex.psm;
+    key.tbw = tex.tbw;
+    key.width = state.textureWidth;
+    key.height = state.textureHeight;
+    key.ta0 = state.texa.ta0;
+    key.ta1 = state.texa.ta1;
+    key.aem = state.texa.aem;
+    if (IsFourBitIndexedPsm(tex.psm) || IsEightBitIndexedPsm(tex.psm))
+    {
+        key.cpsm = tex.cpsm;
+        key.csm = tex.csm;
+        key.csa = tex.csa;
+        key.clutGen = clutGen;
+    }
+    return key;
+}
+
+// CLUT mirror: the same latch and reads as GSCpuBackend::LoadClut(), so decoded
+// textures see the palette the CPU backend would hold.
+void GSGlBackend::MirrorLoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
+{
+    if (!m_vram || (!IsFourBitIndexedPsm(tex0.psm) && !IsEightBitIndexedPsm(tex0.psm)))
+        return;
+    switch (tex0.cld)
+    {
+    case 0u:
+    case 6u:
+    case 7u:
+        return;
+    case 1u:
+        break;
+    case 2u:
+        m_clutMirrorCbp[0] = tex0.cbp;
+        break;
+    case 3u:
+        m_clutMirrorCbp[1] = tex0.cbp;
+        break;
+    case 4u:
+        if (m_clutMirrorCbp[0] == tex0.cbp)
+            return;
+        m_clutMirrorCbp[0] = tex0.cbp;
+        break;
+    case 5u:
+        if (m_clutMirrorCbp[1] == tex0.cbp)
+            return;
+        m_clutMirrorCbp[1] = tex0.cbp;
+        break;
+    default:
+        return;
+    }
+
+    // Mirrors LoadClutUnlocked() in gs_cpu_backend.cpp.
+    const std::array<uint16_t, 512> before = m_clutMirror;
+    const bool fourBit = IsFourBitIndexedPsm(tex0.psm);
+    const bool sixteenBit = tex0.cpsm == GS_PSM_CT16 || tex0.cpsm == GS_PSM_CT16S;
+    const bool thirtyTwoBit = tex0.cpsm == GS_PSM_CT32 || tex0.cpsm == GS_PSM_CT24;
+    if (!sixteenBit && !thirtyTwoBit)
+        return;
+
+    const uint32_t entryCount = fourBit ? 16u : 256u;
+    const uint32_t csaMask = sixteenBit ? 0x1Fu : 0x0Fu;
+    const uint32_t destinationBase = (static_cast<uint32_t>(tex0.csa) & csaMask) << 4u;
+    const bool loadCsm1Suffix = tex0.csm == 0u && thirtyTwoBit && !fourBit;
+    const uint32_t firstEntry = loadCsm1Suffix ? destinationBase : 0u;
+
+    for (uint32_t entry = firstEntry; entry < entryCount; ++entry)
+    {
+        uint32_t sourceX = 0u;
+        uint32_t sourceY = 0u;
+        uint32_t sourceWidth = 1u;
+        if (tex0.csm == 0u)
+        {
+            const uint32_t sourceIndex = SwizzleClutIndexCsm1(entry);
+            sourceX = sourceIndex & 0x0Fu;
+            sourceY = sourceIndex >> 4u;
+        }
+        else
+        {
+            sourceWidth = texclut.cbw != 0u ? static_cast<uint32_t>(texclut.cbw) : 1u;
+            sourceX = (static_cast<uint32_t>(texclut.cou) << 4u) + entry;
+            sourceY = static_cast<uint32_t>(texclut.cov);
+        }
+
+        const uint32_t raw = GSMem::ReadTexture(m_texPages, m_vram, tex0.cpsm, tex0.cbp, sourceWidth, sourceX, sourceY);
+        const uint32_t destination = (loadCsm1Suffix ? entry : destinationBase + entry) & (sixteenBit ? 0x1FFu : 0x0FFu);
+        if (sixteenBit)
+        {
+            m_clutMirror[destination] = static_cast<uint16_t>(raw);
+        }
+        else
+        {
+            m_clutMirror[destination] = static_cast<uint16_t>(raw & 0xFFFFu);
+            m_clutMirror[destination + 256u] = static_cast<uint16_t>(raw >> 16u);
+        }
+    }
+    if (m_clutMirror != before)
+        ++m_clutGen;
+}
+
+void GSGlBackend::MirrorResetClut()
+{
+    m_clutMirror.fill(0u);
+    m_clutMirrorCbp.fill(0u);
+    ++m_clutGen;
+}
+
+
+bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
+{
+#if defined(_WIN32)
+    GpuDrawPolicy policy;
+    if (m_glDisabled || !ClassifyGpuDraw(batch, policy))
+        return false;
+
+    const GSDrawState &state = batch.state;
+    const GSContext &ctx = state.context;
+    const uint32_t base = GSInternal::framePageBaseToBlock(ctx.frame.fbp);
+    const uint32_t bw = std::max<uint32_t>(ctx.frame.fbw, 1u);
+    const uint32_t width = bw * 64u;
+    const uint32_t height = TargetHeightFor(base, bw);
+    const GSScissorReg &scissor = ctx.scissor;
+    // Draws that reach outside the target fall back to the CPU backend.
+    if (scissor.x0 > scissor.x1 || scissor.y0 > scissor.y1 || scissor.x1 >= width || scissor.y1 >= height)
+        return false;
+    if (policy.drawsNothing)
+        return true;
+    if (!EnsureRenderer())
+        return false;
+
+    GlRenderer &gl = *m_gl;
+    // Only the owner thread holds the GS context.
+    if (!gl.IsOwnerThread())
+        return false;
+    if (!gl.ActivateTarget(m_vram, base, bw, width, height))
+    {
+        std::cout << "[GS-GL] target create failed, falling back to cpu" << std::endl;
+        m_glDisabled = true;
+        return false;
+    }
+
+    if (gl.PatchOverlaps(scissor.x0, scissor.y0, scissor.x1, scissor.y1))
+        gl.FlushPatch(m_vram);
+
+    GLuint texture = 0;
+    const bool textured = state.prim.tme;
+    // Draws with depth use the textured stream: its shader computes exact Z per pixel.
+    // Blended and fogged draws also use the shader stream, which reads the destination.
+    if (policy.blend && !gl.BlendSupported())
+        return false;
+    const bool useTexStream = textured || policy.depthNeeded || policy.blend || state.prim.fge;
+    if (policy.depthNeeded && !gl.PrepareDepth(m_vram, GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), ctx.zbuf.psm))
+        return false;
+    if (textured)
+    {
+        const TextureKey key = MakeTextureKey(state, m_clutGen);
+        uint32_t pageLo = 0;
+        uint32_t pageHi = 0;
+        TexturePageSpan(key, pageLo, pageHi);
+        if (gl.CanSampleActiveFrame(key))
+        {
+            texture = gl.CopyActiveForSampling(m_vram, key);
+        }
+        else
+        {
+            if (gl.ResolveActiveIfOverlapping(m_vram, key, SampledTexels(state, batch)))
+                ++m_resolves;
+            texture = gl.FindValidTexture(key);
+            if (texture == 0)
+            {
+                DecodeTexture(m_texPages, m_vram, key, state.texa, m_clutMirror, m_texStaging);
+                texture = gl.StoreTexture(key, pageLo, pageHi, m_texStaging.data());
+            }
+        }
+        if (texture == 0)
+            return false;
+    }
+
+    // Textured draws queue into their own stream; plain draws keep the narrow one.
+    std::vector<float> &stream = useTexStream ? gl.pendingTexVertices : gl.pendingVertices;
+    const size_t floatsPerVertex = useTexStream ? kTexFloatsPerVertex : kFloatsPerVertex;
+    const size_t firstFloat = stream.size();
+    bool drawn = false;
+    if (useTexStream)
+    {
+        if (batch.state.prim.type == GS_PRIM_SPRITE)
+        {
+            AppendTexturedSprite(stream, batch);
+            drawn = true;
+        }
+        else
+        {
+            drawn = AppendTexturedTriangle(stream, batch);
+        }
+    }
+    else if (batch.state.prim.type == GS_PRIM_SPRITE)
+    {
+        AppendSprite(stream, batch);
+        drawn = true;
+    }
+    else
+    {
+        drawn = AppendTriangle(stream, batch);
+    }
+    if (!drawn)
+    {
+        // Nothing covers a pixel, so there is nothing to queue.
+        stream.resize(firstFloat);
+        return true;
+    }
+
+    GlRenderer::DrawRange range{};
+    range.first = static_cast<GLint>(firstFloat / floatsPerVertex);
+    range.count = static_cast<GLsizei>((stream.size() - firstFloat) / floatsPerVertex);
+    range.x = scissor.x0;
+    range.y = scissor.y0;
+    range.width = scissor.x1 - scissor.x0 + 1;
+    range.height = scissor.y1 - scissor.y0 + 1;
+    range.rgbOnly = policy.rgbOnly;
+    range.textured = useTexStream;
+    range.texture = texture;
+    range.depthTest = policy.depthNeeded;
+    range.depthFunc = DepthFuncFor(policy.ztst);
+    range.depthMask = policy.zWrite;
+    range.blend = policy.blend;
+    if (policy.zWrite)
+        gl.MarkZWritten();
+    gl.pendingRanges.push_back(range);
+    gl.MarkDirty(scissor.x0, scissor.x1, scissor.y0, scissor.y1);
+
+    // Flush and publish on every GPU draw. Nothing stays pending once this call
+    // returns, so another thread that resolves afterwards sees the draw through
+    // the owner's fence.
+    // Draws are batched: they are submitted on owner readbacks, target switches,
+    // Flush/Sync, a publish request, or every kMaxPendingDraws draws.
+    if (gl.pendingRanges.size() >= kMaxPendingDraws ||
+        gl.pendingVertices.size() + gl.pendingTexVertices.size() >= kMaxPendingFloats)
+        gl.FlushPending();
+    return true;
+#else
+    (void)batch;
+    return false;
+#endif
+}
+
+bool GSGlBackend::CanPatchTargetForCpuDraw(const GSPrimitiveBatch &batch) const
+{
+#if defined(_WIN32)
+    if (!m_gl || !m_gl->IsOwnerThread())
+        return false;
+    const GlRenderer::Target *target = m_gl->ActiveTarget();
+    if (target == nullptr)
+        return false;
+    const GSContext &ctx = batch.state.context;
+    // Only writes into the active CT32 frame, with no Z writes, stay inside the
+    // target's pixels; anything else could touch memory the target does not mirror.
+    if (ctx.frame.psm != GS_PSM_CT32 || !ctx.zbuf.zmask)
+        return false;
+    if (GSInternal::framePageBaseToBlock(ctx.frame.fbp) != target->base ||
+        std::max<uint32_t>(ctx.frame.fbw, 1u) != target->bw)
+        return false;
+    const GSScissorReg &scissor = ctx.scissor;
+    return scissor.x0 <= scissor.x1 && scissor.y0 <= scissor.y1 && scissor.x1 < target->width &&
+           scissor.y1 < target->height;
+#else
+    (void)batch;
+    return false;
+#endif
+}
+
+void GSGlBackend::PatchTargetFromVram(const GSScissorReg &scissor)
+{
+#if defined(_WIN32)
+    if (m_gl && m_gl->ActiveTarget() != nullptr)
+        m_gl->PatchActive(scissor.x0, scissor.y0, scissor.x1, scissor.y1);
+#else
+    (void)scissor;
+#endif
+}
+
+void GSGlBackend::NoteCpuWrite(const GSPrimitiveBatch &batch)
+{
+#if defined(_WIN32)
+    if (!m_gl)
+        return;
+    const GSContext &ctx = batch.state.context;
+    const GSScissorReg &scissor = ctx.scissor;
+    const bool zWrite = !ctx.zbuf.zmask;
+    // CPU writes stay within the scissor rows of their frame. Z writes go to the Z
+    // buffer's pages, which only Z32 frames with the frame's pitch are tracked for.
+    // Anything else (other formats, empty scissor) invalidates every cached frame.
+    if (ctx.frame.psm != GS_PSM_CT32 || (zWrite && ctx.zbuf.psm != GS_PSM_Z32) ||
+        scissor.x0 > scissor.x1 || scissor.y0 > scissor.y1)
+    {
+        m_gl->InvalidateAll();
+        return;
+    }
+    const uint32_t bw = std::max<uint32_t>(ctx.frame.fbw, 1u);
+    m_gl->InvalidateOverlapping(GSInternal::framePageBaseToBlock(ctx.frame.fbp), bw, scissor.y0, scissor.y1, -1);
+    if (zWrite)
+        m_gl->InvalidateOverlapping(GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), bw, scissor.y0, scissor.y1, -1);
+#else
+    (void)batch;
+#endif
+}
+
+// Owner: submits pending draws. Other threads cannot submit, so they only ask the owner to resolve.
+void GSGlBackend::PublishOwnerWork()
+{
+#if defined(_WIN32)
+    if (m_gl && m_gl->IsOwnerThread())
+    {
+        if (m_gl->HasPendingDraws())
+            m_gl->FlushPending();
+        return;
+    }
+#endif
+    ResolveTarget(false);
+}
+
+void GSGlBackend::ResolveAndInvalidatePages(uint32_t lo, uint32_t hi)
+{
+#if defined(_WIN32)
+    if (!m_gl)
+        return;
+    if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi))
+        ++m_resolves;
+    m_gl->InvalidatePageRange(lo, hi, -1);
+#else
+    (void)lo;
+    (void)hi;
+#endif
+}
+
+// Owner: writes the active target's dirty rows into VRAM, and invalidates the cached
+// frames when asked. Other threads: no GL access at all; the request is applied later.
+void GSGlBackend::ResolveTarget(bool invalidate) const
+{
+#if defined(_WIN32)
+    if (!m_gl)
+        return;
+    if (!m_gl->IsOwnerThread())
+    {
+        RequestOwnerResolve(invalidate);
+        return;
+    }
+    if (m_gl->ReadbackActive(m_vram))
+    {
+        ++m_resolves;
+        // Only a fully resolved target can be compared: pending draws are not in VRAM yet.
+        if (!m_gl->HasDirtyActive())
+            CompareWithShadow();
+    }
+    if (invalidate)
+        m_gl->InvalidateAll();
+#else
+    (void)invalidate;
+#endif
+}
+
+// Non-owner threads cannot touch GPU state, so they only record what the owner must do.
+// The owner applies it at its next Submit or at vblank, whichever comes first.
+void GSGlBackend::RequestOwnerResolve(bool invalidate) const
+{
+    if (invalidate)
+        m_invalidateRequested.store(true, std::memory_order_release);
+    m_resolveRequested.store(true, std::memory_order_release);
+}
+
+// Owner only: applies a request made by another thread. Runs at the start of Submit so the
+// request lands before this batch touches VRAM or the GPU target.
+void GSGlBackend::ApplyOwnerRequests() const
+{
+#if defined(_WIN32)
+    if (!m_gl || !m_gl->IsOwnerThread())
+        return;
+    const bool resolve = m_resolveRequested.exchange(false, std::memory_order_acq_rel);
+    const bool invalidate = m_invalidateRequested.exchange(false, std::memory_order_acq_rel);
+    if (resolve || invalidate)
+        ResolveTarget(invalidate);
+#endif
+}
+
+// Owner only, once per vblank. The dirty rows of the active target go to VRAM before the
+// displayed field is captured. The GPU target stays valid, so drawing continues from it.
+// Compared with the shadow on every vblank that finds the target fully resolved, not only
+// after a readback, so an unchanged VRAM is checked as well.
+void GSGlBackend::ResolveForVblank() const
+{
+#if defined(_WIN32)
+    if (!m_gl)
+        return;
+    if (!m_gl->IsOwnerThread())
+    {
+        RequestOwnerResolve(false);
+        return;
+    }
+    // This resolve covers every request made so far.
+    m_resolveRequested.store(false, std::memory_order_release);
+    const bool invalidate = m_invalidateRequested.exchange(false, std::memory_order_acq_rel);
+    if (m_gl->ReadbackActive(m_vram))
+        ++m_resolves;
+    if (!m_gl->HasDirtyActive())
+        CompareWithShadow();
+    if (invalidate)
+        m_gl->InvalidateAll();
+#endif
+}
+
+void GSGlBackend::CompareWithShadow() const
+{
+#if defined(_WIN32)
+    if (!m_shadow || m_vram == nullptr)
+        return;
+    ++m_shadowCompares;
+    const size_t bytes = std::min<size_t>(m_shadowVram.size(), m_vramSize);
+    if (std::memcmp(m_vram, m_shadowVram.data(), bytes) == 0)
+        return;
+    // Print the first few differing words; count them all.
+    constexpr uint64_t kPrintLimit = 16;
+    for (size_t at = 0; at + sizeof(uint32_t) <= bytes; at += sizeof(uint32_t))
+    {
+        uint32_t got = 0;
+        uint32_t want = 0;
+        std::memcpy(&got, m_vram + at, sizeof(got));
+        std::memcpy(&want, m_shadowVram.data() + at, sizeof(want));
+        if (got == want)
+            continue;
+    if (m_shadowMismatchWords < kPrintLimit)
+        {
+            std::cout << "[GS-GL] shadow mismatch byte=0x" << std::hex << at << " gpu=0x" << got << " cpu=0x" << want
+                      << std::dec << std::endl;
+        }
+        ++m_shadowMismatchWords;
+    }
+#endif
+}
+
+void GSGlBackend::LogCountersIfDue()
+{
+#if defined(_WIN32)
+    ++m_submitsSinceLog;
+    const auto now = std::chrono::steady_clock::now();
+    if (m_submitsSinceLog < 600u || now - m_lastLog < std::chrono::seconds(5))
+        return;
+    m_submitsSinceLog = 0;
+    m_lastLog = now;
+    std::cout << "[GS-GL] gpu=" << m_gpuDraws << " cpu=" << m_cpuDraws << " resolves=" << m_resolves;
+    if (m_shadow)
+        std::cout << " shadowCompares=" << m_shadowCompares << " shadowMismatchWords=" << m_shadowMismatchWords;
+    std::cout << std::endl;
+#endif
+}

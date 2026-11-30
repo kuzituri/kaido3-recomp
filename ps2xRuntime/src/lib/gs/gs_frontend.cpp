@@ -524,8 +524,60 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
     return request;
 }
 
+void GS::captureDisplayedField(uint32_t parity)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+    const uint32_t slot = parity & 1u;
+    m_fieldCaptureValid[slot] = false;
+    if (!m_privRegs || !m_localMemoryStorage || m_localMemorySize == 0u)
+        return;
+
+    // Only interlaced output from field-height buffers needs weaving.
+    const bool interlaced = (m_privRegs->smode2 & 1ull) != 0ull;
+    const bool useCircuit1 = (m_privRegs->pmode & 1ull) != 0ull;
+    const uint64_t dispfb = useCircuit1 ? m_privRegs->dispfb1 : m_privRegs->dispfb2;
+    const uint64_t display = useCircuit1 ? m_privRegs->display1 : m_privRegs->display2;
+    const uint32_t height = static_cast<uint32_t>((display >> 44) & 0x7FFull) + 1u;
+    if (!interlaced || height > 256u)
+    {
+        m_fieldCaptureValid[0] = m_fieldCaptureValid[1] = false;
+        return;
+    }
+
+    const uint32_t fbp = static_cast<uint32_t>(dispfb & 0x1FFull);
+    const uint32_t fbw = static_cast<uint32_t>((dispfb >> 9) & 0x3Full);
+    const uint32_t psm = static_cast<uint32_t>((dispfb >> 15) & 0x1Full);
+    const uint32_t dby = static_cast<uint32_t>((dispfb >> 43) & 0x7FFull);
+    if (fbw == 0u)
+        return;
+    // Pages are 8 KiB: 64x32 pixels for 32/24-bit formats, 64x64 for 16-bit.
+    const uint32_t pageHeight = (psm == 0x02u || psm == 0x0Au || psm == 0x30u || psm == 0x3Au) ? 64u : 32u;
+    const uint32_t pageRows = (dby + height + pageHeight - 1u) / pageHeight;
+    const uint64_t base = static_cast<uint64_t>(fbp) * 8192ull;
+    uint64_t bytes = static_cast<uint64_t>(fbw) * pageRows * 8192ull;
+    if (base >= m_localMemorySize)
+        return;
+    bytes = std::min<uint64_t>(bytes, m_localMemorySize - base);
+
+    GSFieldCapture &capture = m_fieldCaptures[slot];
+    capture.dispfb = dispfb;
+    capture.display = display;
+    capture.baseBytes = static_cast<uint32_t>(base);
+    capture.bytes.assign(m_localMemoryStorage + base, m_localMemoryStorage + base + bytes);
+    m_fieldCaptureValid[slot] = true;
+}
+
+void GS::onVblank()
+{
+    std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+    std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
+    if (m_backend)
+        m_backend->Sync(GSSyncReason::VSync);
+}
+
 void GS::latchHostPresentationFrame()
 {
+    GSFieldCapture fieldCaptures[2];
     GSPresentationRequest request{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
@@ -538,6 +590,12 @@ void GS::latchHostPresentationFrame()
             return;
         }
         request = buildPresentationRequestUnlocked();
+        if (m_fieldCaptureValid[0] && m_fieldCaptureValid[1])
+        {
+            fieldCaptures[0] = m_fieldCaptures[0];
+            fieldCaptures[1] = m_fieldCaptures[1];
+            request.fieldCaptures = fieldCaptures;
+        }
     }
 
     PresentationFrame frame{};

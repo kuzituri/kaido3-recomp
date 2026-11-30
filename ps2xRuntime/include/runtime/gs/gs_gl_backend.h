@@ -1,0 +1,132 @@
+#pragma once
+
+#include "runtime/gs/gs_backend.h"
+#include "runtime/gs/gs_cpu_backend.h"
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+class GlRenderer;
+
+// Records the host (raylib) WGL context so the GS context can share objects with
+// it. Must be called on the main thread after the host window has been created.
+// Does nothing on non-Windows builds.
+void GSGlCaptureHostContext();
+
+// Selected with PS2X_GS_BACKEND=gl. Eligible draws are rendered on the GPU into
+// a GPU mirror of the current FRAME buffer. Everything else runs on the CPU
+// backend, and VRAM stays the source of truth: GPU results are written back into
+// VRAM before any operation that reads or writes VRAM on the CPU side.
+//
+// Threading: the GS GL context is made current once, on the thread that submits
+// the first eligible draw (the owner, normally the game thread), and stays current
+// there. Only the owner touches GL. The owner writes the GPU target's dirty rows into
+// VRAM at every vblank (Sync(VSync)), before the displayed field is captured, and
+// before any owner-side CPU operation that reads the pages it overlaps. Other threads
+// (presentation, debug reads) never read the GPU: they read VRAM as the owner last
+// resolved it and ask the owner to resolve at its next Submit or vblank.
+class GSGlBackend final : public GSRasterBackend
+{
+public:
+    GSGlBackend();
+    ~GSGlBackend() override;
+
+    void Initialize(uint8_t *vram, uint32_t vramSize) override;
+    void Reset() override;
+
+    void Submit(const GSPrimitiveBatch &batch) override;
+    void LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut) override;
+    void BeginTransfer(const GSTransferCommand &command) override;
+    void UploadImage(const uint8_t *data, uint32_t sizeBytes) override;
+
+    void Flush() override;
+    void TextureFlush() override;
+    void Sync(GSSyncReason reason) override;
+    PresentationFrame Present(const GSPresentationRequest &request) override;
+
+    bool ClearFramebuffer(const GSContext &context, uint32_t rgba) override;
+    uint32_t ConsumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes) override;
+
+    uint32_t ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const override;
+    void WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value) override;
+    void SnapshotVram(std::vector<uint8_t> &out) const override;
+    GSTransferSnapshot GetTransferSnapshot() const override;
+
+private:
+    bool EnsureRenderer();
+    bool TryDrawOnGpu(const GSPrimitiveBatch &batch);
+    uint32_t TargetHeightFor(uint32_t base, uint32_t bw) const;
+    bool CanPatchTargetForCpuDraw(const GSPrimitiveBatch &batch) const;
+    void PatchTargetFromVram(const GSScissorReg &scissor);
+    void NoteCpuWrite(const GSPrimitiveBatch &batch);
+    // Writes the active target's dirty rectangle back into VRAM. invalidate also
+    // marks every cached frame stale, for CPU operations that may write VRAM.
+    void ResolveTarget(bool invalidate) const;
+    // Owner: flushes pending draws. Other threads: request a resolve from the owner.
+    void PublishOwnerWork();
+    // Non-owner threads record a resolve (and optionally an invalidation) for the owner.
+    void RequestOwnerResolve(bool invalidate) const;
+    // Owner: applies requests from other threads at the start of Submit.
+    void ApplyOwnerRequests() const;
+    // Owner: vblank resolve of the active target, then the shadow compare.
+    void ResolveForVblank() const;
+    void LogCountersIfDue();
+    // Host-to-local uploads only touch the pages of their destination rectangle.
+    void ResolveAndInvalidatePages(uint32_t lo, uint32_t hi);
+    // Mirrors the CLUT state that GSCpuBackend::LoadClut keeps privately, so textures
+    // can be decoded with the same palette the CPU would sample.
+    void MirrorLoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
+    void MirrorResetClut();
+    // PS2X_GS_GL_SHADOW=1 only: compares all of VRAM with the shadow CPU backend.
+    void CompareWithShadow() const;
+
+    // Interface methods that only read VRAM keep the cached frames (invalidate=false).
+    // The mutable members let const read paths resolve the target.
+    mutable std::mutex m_glMutex;
+    mutable GSCpuBackend m_cpu;
+    mutable std::unique_ptr<GlRenderer> m_gl;
+    uint8_t *m_vram = nullptr;
+    bool m_glDisabled = false;
+    uint32_t m_vramSize = 0;
+
+    uint64_t m_gpuDraws = 0;
+    uint64_t m_cpuDraws = 0;
+    mutable uint64_t m_resolves = 0;
+    uint64_t m_submitsSinceLog = 0;
+    std::chrono::steady_clock::time_point m_lastLog{};
+
+    // Shadow mode: a second CPU backend on its own VRAM copy receives every call.
+    // Each GPU readback is compared with it, so a GPU mismatch shows up as a count.
+    std::unique_ptr<GSCpuBackend> m_shadow;
+    std::vector<uint8_t> m_shadowVram;
+    mutable uint64_t m_shadowCompares = 0;
+    mutable uint64_t m_shadowMismatchWords = 0;
+
+    // Set by non-owner threads; the owner applies them at its next Submit or vblank.
+    mutable std::atomic<bool> m_resolveRequested{false};
+    mutable std::atomic<bool> m_invalidateRequested{false};
+
+    // Presentation reads a copy of VRAM taken at each vblank, after the GPU results are resolved,
+    // as scan-out does. Live VRAM can lag the GPU and mix stale and newer rows in one picture.
+    GSCpuBackend m_presenter;
+    std::vector<uint8_t> m_presentVram;
+    bool m_presentValid = false;
+    void CopyVramForPresentation();
+
+    // CLUT mirror: entries, the CBP latch used by cld modes 4 and 5, and a generation
+    // that changes whenever the entries change (texture cache key).
+    std::array<uint16_t, 512> m_clutMirror{};
+    std::array<uint32_t, 2> m_clutMirrorCbp{};
+    uint32_t m_clutGen = 0;
+    // Scratch for decoding VRAM textures on the owner thread.
+    GSMem::TexturePageCache m_texPages;
+    std::vector<uint8_t> m_texStaging;
+    bool m_uploadSpanValid = false;
+    uint32_t m_uploadLo = 0;
+    uint32_t m_uploadHi = 0;
+};

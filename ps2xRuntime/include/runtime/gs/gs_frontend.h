@@ -130,6 +130,11 @@ public:
     void setDebugHistoryPaused(bool paused);
     bool getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const;
     void latchHostPresentationFrame();
+    // Called at the start of vblank: remembers the buffer shown for the field that
+    // just ended (parity = vsync tick & 1) so presentation can weave both fields.
+    void captureDisplayedField(uint32_t parity);
+    // Start of vblank: lets the backend land GPU results in VRAM before the field is captured.
+    void onVblank();
     bool copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
                                           uint32_t &outWidth,
                                           uint32_t &outHeight,
@@ -183,6 +188,8 @@ private:
     mutable std::recursive_mutex m_stateMutex;
     mutable std::mutex m_backendLifetimeMutex;
     mutable std::mutex m_presentationMutex;
+    GSFieldCapture m_fieldCaptures[2]{};
+    bool m_fieldCaptureValid[2] = {false, false};
 
     GSContext m_ctx[2];
     GSPrimReg m_prim{};

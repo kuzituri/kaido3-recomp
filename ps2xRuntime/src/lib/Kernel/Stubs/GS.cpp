@@ -1016,6 +1016,19 @@ namespace ps2_stubs
         uint64_t display = makeDisplay(dx, dy, 0, 0, w - 1, h - 1);
 
         writeGsDispEnv(rdram, envAddr, display, dispfb);
+        // libgraph's sceGsSetDefDispEnv initialises the whole sceGsDispEnv,
+        // not just DISPFB/DISPLAY. Leaving PMODE/SMODE2/BGCOLOR untouched
+        // lets stack garbage reach the GS (CRT output never gets enabled).
+        if (uint8_t *envPtr = getMemPtr(rdram, envAddr))
+        {
+            GsDispEnvMem env{};
+            std::memcpy(&env, envPtr, sizeof(env));
+            env.pmode = makePmode(0u, 1u, 1u, 1u, 0u, 0x00u);
+            env.smode2 = (static_cast<uint64_t>(g_gparam.interlace & 0x1u) << 0) |
+                         (static_cast<uint64_t>(g_gparam.ffmode & 0x1u) << 1);
+            env.bgcolor = 0u;
+            std::memcpy(envPtr, &env, sizeof(env));
+        }
         setReturnS32(ctx, 0);
     }
 

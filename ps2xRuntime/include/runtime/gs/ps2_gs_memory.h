@@ -544,6 +544,9 @@ namespace GSMem
     u32 ReadTexture(TexturePageCache& cache, const u8* data, u32 psm, u32 bp, u32 bw, u32 x, u32 y);
 
 	void WriteCT32(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value);
+
+	// Word index in VRAM of CT32 pixel (x, y) of a frame at block base bp. Matches WriteCT32.
+	u32 CT32WordIndex(u32 bp, u32 bw, u32 x, u32 y);
 	void WriteZ32(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value);
 
 	void WriteCT24(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value);

@@ -260,6 +260,12 @@ namespace GSMem
         PixelStorageTraits<C32>::Write(PageTableC32, data, bp, bw, x, y, value);
     }
 
+    u32 CT32WordIndex(u32 bp, u32 bw, u32 x, u32 y)
+    {
+        // Same address math as the CT32 write path; the byte offset is that word index times 4.
+        return PixelStorageTraits<C32>::Address(PageTableC32, bp, bw, x, y) & ((MEMORY_SIZE / 4) - 1);
+    }
+
     void WriteCT24(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value)
     {
         PixelStorageTraits<C24>::Write(PageTableC32, data, bp, bw, x, y, value);
