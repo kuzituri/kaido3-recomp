@@ -450,14 +450,17 @@ file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/*.cpp"
 )
 
-# Exclude the 342K-line runner file that causes MSVC heap exhaustion (C1002).
-# Use the empty stub instead; sub_00391D00 is not executed by kaido3.elf.
-list(REMOVE_ITEM RUNNER_SRC_FILES
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/sub_00391D00_0x391d00.cpp"
-)
-list(APPEND RUNNER_SRC_FILES
-    "${CMAKE_CURRENT_SOURCE_DIR}/../stub_runner.cpp"
-)
+# KAIDO3: sub_00391D00_0x391d00.cpp has about 342K lines and exhausts the
+# MSVC heap (C1002). kaido3.elf never runs it, so link an empty stub instead.
+# This only applies when that generated file is present.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/sub_00391D00_0x391d00.cpp")
+    list(REMOVE_ITEM RUNNER_SRC_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/sub_00391D00_0x391d00.cpp"
+    )
+    list(APPEND RUNNER_SRC_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/../stub_runner.cpp"
+    )
+endif()
 
 set(RUNNER_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/main.cpp")
 set(ROOT_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")

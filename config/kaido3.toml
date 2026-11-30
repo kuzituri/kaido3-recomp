@@ -7,13 +7,14 @@
 
 [general]
 # Path to input ELF file
-input = "C:/Users/kuzit/source/repos/PS2Recomp/game/kaido3.elf"
+# Paths are relative to the repository root: run ps2xRecomp from there.
+input = "game/kaido3.elf"
 
 # Path to Ghidra exported function map (optional CSV)
 ghidra_output = ""
 
 # Path to output directory
-output = "C:/Users/kuzit/source/repos/PS2Recomp/PS2Recomp/ps2xRuntime/src/runner/"
+output = "PS2Recomp/ps2xRuntime/src/runner/"
 
 # Single file output mode (recommended for large games)
 single_file_output = false
