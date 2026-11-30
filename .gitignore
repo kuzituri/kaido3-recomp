@@ -1,25 +1,31 @@
 /bin/
 /intermediate/
 .vs/
-out
 .vscode
-build
+.idea/
+
+# Build output, local game data and recompiler output (kept out of git)
+build/
+build_old/
+out/
+game/
+imgui.ini
 
 *.exe
 *.ilk
 *.exp
 *.log
+*.err
 *.tlog
 *.ipch
 
-# Now we can place the dump code here and test while expand the Runtime
-ps2xRuntime/include/ps2_recompiled_functions.h
-ps2xRuntime/include/ps2_recompiled_stubs.h
-ps2xRuntime/src/runner/ps2_recompiled_functions.cpp
-ps2xRuntime/src/runner/register_functions.cpp
-ps2xRuntime/output
-ps2xRuntime/src/runner
-android/app/.cxx/
-android/local.properties
-android/.gradle/ 
-.idea/
+# Generated recompiler output under the engine (register_functions.cpp is tracked)
+PS2Recomp/ps2xRuntime/include/ps2_recompiled_functions.h
+PS2Recomp/ps2xRuntime/include/ps2_recompiled_stubs.h
+PS2Recomp/ps2xRuntime/src/runner/*
+!PS2Recomp/ps2xRuntime/src/runner/register_functions.cpp
+PS2Recomp/ps2xRuntime/output
+
+PS2Recomp/android/app/.cxx/
+PS2Recomp/android/local.properties
+PS2Recomp/android/.gradle/

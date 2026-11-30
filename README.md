@@ -4,7 +4,7 @@
 
 A private working fork of [PS2Recomp](https://github.com/ran-j/PS2Recomp), the PlayStation 2 static recompiler. It is used to get one game, KAIDO3 (`kaido3.elf`), running natively on Windows. Along the way it adds runtime, IOP and GS features.
 
-The original upstream README is kept as [README.upstream.md](README.upstream.md). See it for the general recompiler workflow: `ps2xAnalyzer`, `ps2xRecomp` and the TOML configs.
+The original upstream README is kept as [PS2Recomp/README.md](PS2Recomp/README.md). See it for the general recompiler workflow: `ps2xAnalyzer`, `ps2xRecomp` and the TOML configs.
 
 > No game data is included. You need your own legally obtained copy of the game, and the generated game code (`ps2xRuntime/src/runner/sub_*.cpp`, `register_functions.cpp`) is not committed.
 
@@ -16,12 +16,24 @@ The original upstream README is kept as [README.upstream.md](README.upstream.md)
 - **GS:** fixes to the CPU renderer, plus an experimental **OpenGL 4.3 hardware renderer**. It is validated pixel by pixel against the CPU renderer.
 - **Tooling:** an FPS overlay, scripted input, frame and audio dumps, and a host sampling profiler.
 
+## Layout
+
+```text
+/              this game project: README, .recomp.json, .gitignore, .github/
+/PS2Recomp/    the PS2Recomp engine: ps2xAnalyzer, ps2xRecomp, ps2xRuntime, ps2xIOP, ps2xStudio, ps2xTest, ...
+/config/       kaido3.toml, the recompiler config for the game
+/scripts/      build_release.ps1, build_debug.ps1, run.ps1 and small helpers
+/tools/        Python analysis helpers, and tools/ghidra/ (Ghidra scripts)
+/game/         (not tracked) your kaido3.elf
+/build/        (not tracked) build output
+```
+
 ## Build (Windows)
 
 Requirements: Visual Studio 2022 (MSVC), CMake and Python 3.
 
 ```powershell
-powershell -NoProfile -File build_cmake_release.ps1
+powershell -NoProfile -File scripts/build_release.ps1
 ```
 
 The runner is built at `build/ps2xRuntime/Release/ps2EntryRunner.exe`. Regenerate the game code with `ps2xRecomp` first; see the upstream README.
@@ -31,6 +43,8 @@ The runner is built at `build/ps2xRuntime/Release/ps2EntryRunner.exe`. Regenerat
 ```powershell
 build\ps2xRuntime\Release\ps2EntryRunner.exe <path>\kaido3.elf
 ```
+
+Or run `powershell -NoProfile -File scripts/run.ps1`, which runs `game\kaido3.elf`.
 
 ## Environment variables
 

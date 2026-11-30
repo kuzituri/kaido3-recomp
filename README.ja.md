@@ -4,7 +4,7 @@
 
 PS2 の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) をもとにした、非公開の作業用フォークです。KAIDO3（`kaido3.elf`）を Windows でネイティブに動かすことを目的に、ランタイム、IOP、GS の機能を追加しています。
 
-本家の README は [README.upstream.md](README.upstream.md) に残しています。リコンパイラの一般的な使い方（`ps2xAnalyzer`、`ps2xRecomp`、TOML 設定）はそちらを見てください。
+本家の README は [PS2Recomp/README.md](PS2Recomp/README.md) に残しています。リコンパイラの一般的な使い方（`ps2xAnalyzer`、`ps2xRecomp`、TOML 設定）はそちらを見てください。
 
 > ゲームのデータは含みません。ゲームは各自が正規に入手したものを使ってください。生成されたゲームコード（`ps2xRuntime/src/runner/sub_*.cpp`、`register_functions.cpp`）もコミットしていません。
 
@@ -16,12 +16,24 @@ PS2 の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) 
 - **GS**：CPU 描画を修正しました。試験的な **OpenGL 4.3 のハードウェア描画**も追加しています。結果は CPU 描画と画素単位で一致することを確認済みです。
 - **ツール**：FPS 表示、入力スクリプト、フレームと音声のダンプ、ホスト側のサンプリングプロファイラーを用意しています。
 
+## フォルダー構成
+
+```text
+/              このゲームプロジェクト：README、.recomp.json、.gitignore、.github/
+/PS2Recomp/    PS2Recomp 本体：ps2xAnalyzer、ps2xRecomp、ps2xRuntime、ps2xIOP、ps2xStudio、ps2xTest など
+/config/       kaido3.toml（このゲームのリコンパイラ設定）
+/scripts/      build_release.ps1、build_debug.ps1、run.ps1 などの補助スクリプト
+/tools/        Python の解析ツール、tools/ghidra/（Ghidra スクリプト）
+/game/         （追跡しない）kaido3.elf を置く
+/build/        （追跡しない）ビルドの出力
+```
+
 ## ビルド（Windows）
 
 必要なもの：Visual Studio 2022（MSVC）、CMake、Python 3。
 
 ```powershell
-powershell -NoProfile -File build_cmake_release.ps1
+powershell -NoProfile -File scripts/build_release.ps1
 ```
 
 実行ファイルは `build/ps2xRuntime/Release/ps2EntryRunner.exe` にできます。その前に、`ps2xRecomp` でゲームコードを生成しておいてください（手順は本家の README にあります）。
@@ -31,6 +43,8 @@ powershell -NoProfile -File build_cmake_release.ps1
 ```powershell
 build\ps2xRuntime\Release\ps2EntryRunner.exe <パス>\kaido3.elf
 ```
+
+または `powershell -NoProfile -File scripts/run.ps1` で `game\kaido3.elf` を実行できます。
 
 ## 環境変数
 

@@ -30,7 +30,7 @@ jobs:
             export CC=clang
             export CXX=clang++
           fi
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-msse4.1 -DCMAKE_CXX_FLAGS=-msse4.1
+          cmake -S PS2Recomp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-msse4.1 -DCMAKE_CXX_FLAGS=-msse4.1
 
       - name: Build
         run: cmake --build build --config Release
@@ -63,7 +63,7 @@ jobs:
       - name: Build
         shell: cmd
         run: |
-          cmake -B build
+          cmake -S PS2Recomp -B build
           cmake --build build --config Release
 
       - name: Tests
