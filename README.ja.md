@@ -2,69 +2,69 @@
 
 [English](README.md)
 
-PS2 の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) をもとにした、非公開の作業用フォークです。KAIDO3（`SLPM_660.22`）を Windows でネイティブに動かすことを目的に、ランタイム、IOP、GS の機能を追加しています。
+PS2 用の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) をベースにした、非公開の作業用リポジトリです。KAIDO3（`SLPM_660.22`）を Windows 上でネイティブに動作させることを目的とし、そのためにランタイム・IOP・GS まわりの機能を追加しています。
 
-本家の README は [PS2Recomp/README.md](PS2Recomp/README.md) に残しています。リコンパイラの一般的な使い方（`ps2xAnalyzer`、`ps2xRecomp`、TOML 設定）はそちらを見てください。
+PS2Recomp 本家の README は [PS2Recomp/README.md](PS2Recomp/README.md) にそのまま残しています。リコンパイラ自体の使い方（`ps2xAnalyzer`、`ps2xRecomp`、TOML による設定）については、そちらを参照してください。
 
-> ゲームのデータは含みません。ゲームは各自が正規に入手したものを使ってください。生成されたゲームコード（`ps2xRuntime/src/runner/sub_*.cpp`、`register_functions.cpp`）もコミットしていません。
+> このリポジトリにはゲームのデータは含まれていません。ゲームは各自で正規に入手したものをご用意ください。また、リコンパイラが生成するゲームコード（`ps2xRuntime/src/runner/sub_*.cpp`、`register_functions.cpp`）もリポジトリには含めていません。
 
-## このフォークで追加したもの
+## 本家からの主な追加・変更点
 
-- **IOP・オーディオ**：ネイティブの SPU2、libsd と cdvdstm のモジュール、IOP から EE への `sceSifCallRpc` を実装しました。KAIDO3 のサウンドドライバーがこれを使い、メニューの BGM をストリーミング再生してループさせます。
-- **MPEG の HLE**：ストリームの終わりを正しく処理します。オープニングムービーが最後まで流れ、タイトル、PRESS START、ムービーの順に繰り返します。
-- **EE スケジューラー**：SBUS 割り込みが無効になっている間は、RPC の終了コールバックを後回しにします。
-- **GS**：CPU 描画を修正しました。試験的な **OpenGL 4.3 のハードウェア描画**も追加しています。結果は CPU 描画と画素単位で一致することを確認済みです。
-- **ツール**：FPS 表示、入力スクリプト、フレームと音声のダンプ、ホスト側のサンプリングプロファイラーを用意しています。
+- **IOP・サウンド**：ネイティブ実装の SPU2、libsd・cdvdstm モジュール、IOP から EE への `sceSifCallRpc` を実装しました。KAIDO3 のサウンドドライバーはこれらを使ってメニュー BGM をストリーミング再生し、ループさせています。
+- **MPEG（HLE）**：ストリーム終端の処理を修正しました。これにより、オープニングムービーが最後まで再生され、「タイトル → PRESS START → ムービー」という流れが繰り返されるようになりました。
+- **EE スケジューラー**：SBUS 割り込みがマスクされている間は、RPC 完了時のコールバックを実行せず、割り込みが許可されるまで待たせるようにしました。
+- **GS**：ソフトウェア描画（CPU）の不具合を修正しました。あわせて、試験的な **OpenGL 4.3 によるハードウェア描画**を追加しています。描画結果がソフトウェア描画と画素単位で一致することは確認済みです。
+- **開発用ツール**：FPS 表示、入力の自動操作（スクリプト）、フレーム画像や音声の書き出し、ホスト側のサンプリングプロファイラーを追加しました。
 
 ## フォルダー構成
 
 ```text
-/              このゲームプロジェクト：README、.recomp.json、.gitignore、.github/
-/PS2Recomp/    PS2Recomp 本体：ps2xAnalyzer、ps2xRecomp、ps2xRuntime、ps2xIOP、ps2xStudio、ps2xTest など
-/config/       kaido3.toml（このゲームのリコンパイラ設定）
-/scripts/      build_release.ps1、build_debug.ps1、run.ps1 などの補助スクリプト
-/tools/        Python の解析ツール、tools/ghidra/（Ghidra スクリプト）
-/game/         （追跡しない）ゲームのファイルを置く（game/README.md を参照）
-/build/        （追跡しない）ビルドの出力
+/              プロジェクトのルート：README、.recomp.json、.gitignore、.github/
+/PS2Recomp/    PS2Recomp 本体（ps2xAnalyzer、ps2xRecomp、ps2xRuntime、ps2xIOP、ps2xStudio、ps2xTest など）
+/config/       kaido3.toml（このゲーム用のリコンパイラ設定）
+/scripts/      ビルド・実行用のスクリプト（build_release.ps1、build_debug.ps1、run.ps1 など）
+/tools/        解析用の Python スクリプトと Ghidra スクリプト（tools/ghidra/）
+/game/         ゲームのファイルの置き場所（Git 管理外。詳しくは game/README.md）
+/build/        ビルドの出力先（Git 管理外）
 ```
 
-## ビルド（Windows）
+## ビルド方法（Windows）
 
-必要なもの：Visual Studio 2022（MSVC）、CMake、Python 3。
+必要な環境：Visual Studio 2022（MSVC）、CMake、Python 3
 
 ```powershell
 powershell -NoProfile -File scripts/build_release.ps1
 ```
 
-実行ファイルは `build/ps2xRuntime/Release/ps2EntryRunner.exe` にできます。その前に、`ps2xRecomp` でゲームコードを生成しておいてください（手順は本家の README にあります）。
+ビルドが成功すると、`build/ps2xRuntime/Release/ps2EntryRunner.exe` が生成されます。ビルドの前に、`ps2xRecomp` でゲームコードを生成しておく必要があります（手順は本家の README を参照してください）。
 
-## 実行
+## 実行方法
 
 ```powershell
 build\ps2xRuntime\Release\ps2EntryRunner.exe <パス>\SLPM_660.22
 ```
 
-または `powershell -NoProfile -File scripts/run.ps1` で `game\SLPM_660.22` を実行できます。
+`powershell -NoProfile -File scripts/run.ps1` を実行すると、`game\SLPM_660.22` が起動します。
 
 ## 環境変数
 
-| 変数 | 意味 |
+| 変数 | 内容 |
 |---|---|
-| `PS2X_GS_BACKEND` | `cpu`（既定）または `gl`（試験的な OpenGL 4.3 描画） |
-| `PS2X_GS_GL_SHADOW=1` | gl のときだけ有効。CPU の影の描画で、GPU の結果を VRAM と毎回照合する（遅い・デバッグ用） |
-| `PS2X_SHOW_FPS=0` | FPS 表示を消す（F3 キーでも切り替えられる） |
-| `PS2X_INPUT_SCRIPT` | パッド入力のスクリプト。`秒:ボタン:押す時間ms[:repeat:回数],...` |
-| `PS2X_INPUT_SCRIPT_VSYNC=1` | スクリプトの秒数を、実時間ではなくゲーム内時間（vsync/60）として扱う |
-| `PS2X_FRAME_DUMP_DIR`、`_EVERY`、`_LIMIT` | 表示したフレームを保存する |
-| `PS2X_AUDIO_DUMP` | 音声出力を保存する（48 kHz、ステレオ、s16le） |
-| `PS2X_PROFILE_SECONDS`、`PS2X_PROFILE_DELAY` | ホスト側のサンプリングプロファイラー |
+| `PS2X_GS_BACKEND` | 描画方式の切り替え。`cpu`（ソフトウェア描画、既定）または `gl`（試験的な OpenGL 4.3 描画） |
+| `PS2X_GS_GL_SHADOW=1` | `gl` のときのみ有効。ソフトウェア描画を並行して動かし、GPU の描画結果と毎回照合します（低速。デバッグ用） |
+| `PS2X_SHOW_FPS=0` | FPS 表示を無効にします（実行中は F3 キーで表示を切り替えられます） |
+| `PS2X_INPUT_SCRIPT` | パッド入力を自動で行うスクリプト。書式は `秒:ボタン:押下時間ms[:repeat:回数],...` |
+| `PS2X_INPUT_SCRIPT_VSYNC=1` | スクリプトの秒数を、実時間ではなくゲーム内の経過時間（vsync 数 ÷ 60）で数えます |
+| `PS2X_FRAME_DUMP_DIR`、`_EVERY`、`_LIMIT` | 表示されたフレームを画像として書き出します |
+| `PS2X_AUDIO_DUMP` | 音声出力をファイルに書き出します（48 kHz、ステレオ、16 ビット符号付き・リトルエンディアン） |
+| `PS2X_PROFILE_SECONDS`、`PS2X_PROFILE_DELAY` | ホスト側のサンプリングプロファイラーの設定 |
 
-## 現状
+## 現在の状況
 
-- CPU 描画では、起動、オープニングムービー、タイトル、メニュー、CONQUEST からガレージまでが動きます。メニューの BGM も再生され、ループします。
-- GL 描画は CPU 描画と同じ結果を出しますが、まだ CPU 描画より遅いです（ムービー中で約24 vsync/s、CPU 描画は約60）。残っている主なコストは、転送や CLUT 読み込みのための読み戻しです。
-- ガレージ画面は 3D 描画の負荷が高く、CPU 描画では約40 vsync/s に下がります。
+- ソフトウェア描画では、起動からオープニングムービー、タイトル、メニューを経て、CONQUEST モードのガレージ画面まで動作します。メニューの BGM も再生され、正しくループします。
+- OpenGL 描画は、ソフトウェア描画と同じ結果を出せるようになりましたが、速度はまだ及びません（ムービー再生中で約 24 fps。ソフトウェア描画では約 60 fps）。主なボトルネックは、テクスチャ転送や CLUT 読み込みのたびに発生する GPU からの読み戻しです。
+- ガレージ画面は 3D 描画の負荷が大きく、ソフトウェア描画では約 40 fps まで低下します。
 
 ## ライセンスとクレジット
 
-このフォークは [ran-j/PS2Recomp](https://github.com/ran-j/PS2Recomp) とその貢献者の成果にもとづいています。ライセンスは本家と同じです（[LICENSE](LICENSE)、GNU GPL）。
+このリポジトリは、[ran-j/PS2Recomp](https://github.com/ran-j/PS2Recomp) とそのコントリビューターの成果をもとにしています。ライセンスは本家と同じ GNU GPL です（[LICENSE](LICENSE)）。
