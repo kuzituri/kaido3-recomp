@@ -5,10 +5,24 @@
 #include "runtime/gs/ps2_gs_psmct16.h"
 #include "runtime/ee_scheduler.h"
 
+#include <cstdlib>
+#include <cstring>
+
 namespace ps2_stubs
 {
     namespace
     {
+        // sceGsSyncPath(0) drains the GS thread only when PS2X_GS_SYNCPATH_DRAIN=1.
+        bool syncPathDrainEnabled()
+        {
+            static const bool enabled = []()
+            {
+                const char *value = std::getenv("PS2X_GS_SYNCPATH_DRAIN");
+                return value && std::strcmp(value, "1") == 0;
+            }();
+            return enabled;
+        }
+
         uint64_t makeClearPrim(bool useContext2)
         {
             return static_cast<uint64_t>(GS_PRIM_SPRITE) |
@@ -1231,7 +1245,8 @@ namespace ps2_stubs
 
         if (mode == 0)
         {
-            runtime->gs().commands().syncDrain();
+            if (syncPathDrainEnabled())
+                runtime->gs().commands().syncDrain();
             mem.processPendingTransfers();
 
             uint32_t count = 0;
