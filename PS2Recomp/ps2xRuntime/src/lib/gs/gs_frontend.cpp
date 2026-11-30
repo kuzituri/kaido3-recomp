@@ -113,16 +113,27 @@ GS::GS()
 
 void GS::init(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs)
 {
+    m_commands.startThread();
+    m_commands.runOnGsAndWait([&]() { initUnlocked(vram, vramSize, privRegs); });
+}
+
+void GS::initUnlocked(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs)
+{
     m_localMemoryStorage = vram;
     m_localMemorySize = vramSize;
     m_privRegs = privRegs;
     if (!m_backend)
         m_backend = std::make_unique<GSCpuBackend>();
     m_backend->Initialize(vram, vramSize);
-    reset();
+    resetUnlocked();
 }
 
 void GS::reset()
+{
+    m_commands.runOnGsAndWait([this]() { resetUnlocked(); });
+}
+
+void GS::resetUnlocked()
 {
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     std::memset(m_ctx, 0, sizeof(m_ctx));
@@ -224,6 +235,13 @@ const uint8_t *GS::lockDisplaySnapshot(uint32_t &outSize)
 }
 
 GSDebugSnapshot GS::getDebugSnapshot() const
+{
+    GSDebugSnapshot snapshot{};
+    m_commands.runOnGsAndWait([&]() { snapshot = getDebugSnapshotUnlocked(); });
+    return snapshot;
+}
+
+GSDebugSnapshot GS::getDebugSnapshotUnlocked() const
 {
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
 
@@ -577,6 +595,11 @@ void GS::onVblank()
 
 void GS::latchHostPresentationFrame()
 {
+    m_commands.runOnGsAndWait([this]() { latchHostPresentationFrameUnlocked(); });
+}
+
+void GS::latchHostPresentationFrameUnlocked()
+{
     GSFieldCapture fieldCaptures[2];
     GSPresentationRequest request{};
     {
@@ -793,6 +816,13 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
             offset += imageBytes;
         }
     }
+}
+
+bool GS::validateNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes) const
+{
+    if (!data || sizeBytes < 16u || !m_backend)
+        return false;
+    return validatePackedGifPacket(data, sizeBytes);
 }
 
 bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
@@ -1692,6 +1722,14 @@ uint32_t GS::consumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes)
 }
 
 void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
+{
+    // The backend moves through a raw pointer so the lambda stays copyable. The barrier
+    // always runs to completion, so the pointer is reclaimed inside this call.
+    GSRasterBackend *raw = backend.release();
+    m_commands.runOnGsAndWait([this, raw]() { setRasterBackendUnlocked(std::unique_ptr<GSRasterBackend>(raw)); });
+}
+
+void GS::setRasterBackendUnlocked(std::unique_ptr<GSRasterBackend> backend)
 {
     if (!backend)
         backend = std::make_unique<GSCpuBackend>();

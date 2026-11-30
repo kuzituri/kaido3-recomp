@@ -108,6 +108,9 @@ public:
     void setRasterBackend(std::unique_ptr<GSRasterBackend> backend);
 
     void processGIFPacket(const uint8_t *data, uint32_t sizeBytes);
+    // Stateless check of a packed GIF packet (no GS state touched). The sink uses it
+    // to decide the EE-side fallback before the packet is queued.
+    bool validateNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes) const;
     bool processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes);
     void uploadImageNative(uint64_t bitbltbuf,
                            uint64_t trxpos,
@@ -158,6 +161,12 @@ public:
 
 private:
     void snapshotVRAM();
+    // Bodies of the wrapped entry points. In threaded mode these run on the GS thread.
+    void initUnlocked(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs);
+    void resetUnlocked();
+    void setRasterBackendUnlocked(std::unique_ptr<GSRasterBackend> backend);
+    void latchHostPresentationFrameUnlocked();
+    GSDebugSnapshot getDebugSnapshotUnlocked() const;
     void writeRegisterUnlocked(uint8_t regAddr, uint64_t value);
     void writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi);
     void uploadImageNativeUnlocked(uint64_t bitbltbuf,
@@ -252,7 +261,7 @@ private:
     bool m_debugHistoryPaused = true;
 
     std::unique_ptr<GSRasterBackend> m_backend;
-    GSCommandSink m_commands{*this};
+    mutable GSCommandSink m_commands{*this};
 };
 
 #endif
