@@ -2,6 +2,7 @@
 #define PS2_GS_FRONTEND_H
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -136,6 +137,8 @@ public:
     void setDebugHistoryPaused(bool paused);
     bool getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const;
     void latchHostPresentationFrame();
+    // Asynchronous in threaded mode: queues a latch and returns; the caller copies the last published frame.
+    void requestHostPresentationFrame();
     // Called at the start of vblank: remembers the buffer shown for the field that
     // just ended (parity = vsync tick & 1) so presentation can weave both fields.
     void captureDisplayedField(const GSDisplayRegs &regs, uint32_t parity);
@@ -247,6 +250,7 @@ private:
     uint32_t m_hostPresentationDisplayFbp = 0;
     uint32_t m_hostPresentationSourceFbp = 0;
     bool m_hostPresentationUsedPreferred = false;
+    std::atomic<bool> m_latchRequested{false};
     bool m_hasHostPresentationFrame = false;
     uint64_t m_nativeImageUploadCount = 0;
     uint64_t m_nativePackedGIFPacketCount = 0;

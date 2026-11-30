@@ -436,7 +436,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
     const bool needsLatch = !s_hasLatchedInitialFrame || currentTick != s_lastPresentationTick;
     if (needsLatch)
     {
-        rt->gs().latchHostPresentationFrame();
+        // The first latch is synchronous so the first frame is never empty; later latches are
+        // queued on the GS thread and the last published frame is copied without waiting.
+        if (s_hasLatchedInitialFrame)
+            rt->gs().requestHostPresentationFrame();
+        else
+            rt->gs().latchHostPresentationFrame();
         s_lastPresentationTick = currentTick;
         s_hasLatchedInitialFrame = true;
     }

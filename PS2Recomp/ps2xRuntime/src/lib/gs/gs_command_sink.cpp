@@ -213,6 +213,28 @@ void GSCommandSink::runOnGsAndWait(const std::function<void()> &fn)
     fn();
 }
 
+void GSCommandSink::runOnGsAsync(std::function<void()> fn)
+{
+    if (!m_threadEnabled)
+    {
+        fn();
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_threadRunning)
+        {
+            // No GS thread (not started or already stopped): run inline.
+            fn();
+            return;
+        }
+    }
+    Command cmd;
+    cmd.op = Op::RunAsync;
+    cmd.asyncRun = std::move(fn);
+    enqueue(std::move(cmd));
+}
+
 void GSCommandSink::execute(Command &cmd)
 {
     try
@@ -241,6 +263,9 @@ void GSCommandSink::execute(Command &cmd)
             break;
         case Op::Run:
             (*cmd.run)();
+            break;
+        case Op::RunAsync:
+            cmd.asyncRun();
             break;
         }
     }

@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <chrono>
 #include "runtime/gs/gs_frontend.h"
 #include "runtime/gs/gs_cpu_backend.h"
 #include "ps2_log.h"
@@ -596,6 +598,40 @@ void GS::onVblank()
 void GS::latchHostPresentationFrame()
 {
     m_commands.runOnGsAndWait([this]() { latchHostPresentationFrameUnlocked(); });
+}
+
+void GS::requestHostPresentationFrame()
+{
+    // Diagnostic (PS2X_LATCH_TIMING=1): main-thread cost of each latch request, avg/max per 300.
+    static const bool s_timing = std::getenv("PS2X_LATCH_TIMING") != nullptr;
+    static double s_sumMs = 0.0, s_maxMs = 0.0;
+    static int s_count = 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!m_commands.threadEnabled())
+    {
+        latchHostPresentationFrame();
+    }
+    else if (!m_latchRequested.exchange(true, std::memory_order_acq_rel))
+    {
+        // Coalesce: at most one latch queued. The GS thread builds the whole frame under its
+        // state lock and publishes it under m_presentationMutex, so the caller never sees a
+        // partial frame. The caller copies whichever frame was published last.
+        m_commands.runOnGsAsync([this]()
+                                {
+                                    m_latchRequested.store(false, std::memory_order_release);
+                                    latchHostPresentationFrameUnlocked(); });
+    }
+    if (s_timing)
+    {
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        s_sumMs += ms;
+        if (ms > s_maxMs) s_maxMs = ms;
+        if (++s_count == 300)
+        {
+            std::fprintf(stderr, "[LATCH-WAIT] avg_ms=%.3f max_ms=%.3f n=300\n", s_sumMs / 300.0, s_maxMs);
+            s_sumMs = 0.0; s_maxMs = 0.0; s_count = 0;
+        }
+    }
 }
 
 void GS::latchHostPresentationFrameUnlocked()

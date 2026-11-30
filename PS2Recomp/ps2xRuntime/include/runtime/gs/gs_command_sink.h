@@ -52,6 +52,9 @@ public:
     // Runs fn synchronously on the GS thread (inline when no GS thread runs, or when called
     // from it). Used for GS work that must see or touch finished state.
     void runOnGsAndWait(const std::function<void()> &fn);
+    // Threaded mode only: queues fn to run on the GS thread in order and returns without waiting.
+    // Inline when no GS thread runs.
+    void runOnGsAsync(std::function<void()> fn);
     bool threadEnabled() const { return m_threadEnabled; }
 
 private:
@@ -64,6 +67,7 @@ private:
         ClearCtx,
         Vblank,
         Run,
+        RunAsync,
     };
 
     struct Waiter
@@ -83,6 +87,7 @@ private:
         GSDisplayRegs regs{};
         std::vector<uint8_t> payload;
         const std::function<void()> *run = nullptr;
+        std::function<void()> asyncRun;
         Waiter *waiter = nullptr;
     };
 
