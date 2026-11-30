@@ -1,6 +1,6 @@
 # game/
 
-Put your own copy of the KAIDO3 disc contents here (Japanese release, SLPM-66022). Nothing in this folder except this README is tracked by git.
+Put your own copy of the KAIDO -Touge no Densetsu- (KAIDO-峠の伝説-) disc contents here (Japanese release, SLPM-66022). Nothing in this folder except this README is tracked by git.
 
 Expected files:
 
@@ -10,4 +10,4 @@ Expected files:
 
 ---
 
-ここには、各自が用意した KAIDO3（日本版 SLPM-66022）のディスクの中身を置きます。git で管理するのは、この README だけです。
+ここには、各自が用意した KAIDO-峠の伝説-（日本版 SLPM-66022）のディスクの中身を置きます。git で管理するのは、この README だけです。

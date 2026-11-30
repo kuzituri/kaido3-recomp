@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-PS2 用の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) をベースにした、非公開の作業用リポジトリです。KAIDO3（`SLPM_660.22`）を Windows 上でネイティブに動作させることを目的とし、そのためにランタイム・IOP・GS まわりの機能を追加しています。
+PS2 用の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) をベースにした、非公開の作業用リポジトリです。KAIDO-峠の伝説-（`SLPM_660.22`）を Windows 上でネイティブに動作させることを目的とし、そのためにランタイム・IOP・GS まわりの機能を追加しています。
 
 PS2Recomp 本家の README は [PS2Recomp/README.md](PS2Recomp/README.md) にそのまま残しています。リコンパイラ自体の使い方（`ps2xAnalyzer`、`ps2xRecomp`、TOML による設定）については、そちらを参照してください。
 
@@ -10,7 +10,7 @@ PS2Recomp 本家の README は [PS2Recomp/README.md](PS2Recomp/README.md) にそ
 
 ## 本家からの主な追加・変更点
 
-- **IOP・サウンド**：ネイティブ実装の SPU2、libsd・cdvdstm モジュール、IOP から EE への `sceSifCallRpc` を実装しました。KAIDO3 のサウンドドライバーはこれらを使ってメニュー BGM をストリーミング再生し、ループさせています。
+- **IOP・サウンド**：ネイティブ実装の SPU2、libsd・cdvdstm モジュール、IOP から EE への `sceSifCallRpc` を実装しました。ゲームのサウンドドライバーはこれらを使ってメニュー BGM をストリーミング再生し、ループさせています。
 - **MPEG（HLE）**：ストリーム終端の処理を修正しました。これにより、オープニングムービーが最後まで再生され、「タイトル → PRESS START → ムービー」という流れが繰り返されるようになりました。
 - **EE スケジューラー**：SBUS 割り込みがマスクされている間は、RPC 完了時のコールバックを実行せず、割り込みが許可されるまで待たせるようにしました。
 - **GS**：ソフトウェア描画（CPU）の不具合を修正しました。あわせて、試験的な **OpenGL 4.3 によるハードウェア描画**を追加しています。描画結果がソフトウェア描画と画素単位で一致することは確認済みです。

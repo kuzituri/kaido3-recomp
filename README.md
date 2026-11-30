@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-A private working fork of [PS2Recomp](https://github.com/ran-j/PS2Recomp), the PlayStation 2 static recompiler. It is used to get one game, KAIDO3 (`SLPM_660.22`), running natively on Windows. Along the way it adds runtime, IOP and GS features.
+A private working fork of [PS2Recomp](https://github.com/ran-j/PS2Recomp), the PlayStation 2 static recompiler. It is used to get one game, KAIDO -Touge no Densetsu- (KAIDO-峠の伝説-, `SLPM_660.22`), running natively on Windows. Along the way it adds runtime, IOP and GS features.
 
 The original upstream README is kept as [PS2Recomp/README.md](PS2Recomp/README.md). See it for the general recompiler workflow: `ps2xAnalyzer`, `ps2xRecomp` and the TOML configs.
 
@@ -10,7 +10,7 @@ The original upstream README is kept as [PS2Recomp/README.md](PS2Recomp/README.m
 
 ## What this fork adds
 
-- **IOP / audio:** a native SPU2, libsd and cdvdstm modules, and IOP-to-EE `sceSifCallRpc`. KAIDO3's sound driver uses these to stream and loop the menu BGM.
+- **IOP / audio:** a native SPU2, libsd and cdvdstm modules, and IOP-to-EE `sceSifCallRpc`. The game's sound driver uses these to stream and loop the menu BGM.
 - **MPEG HLE:** a correct end of stream. The opening movie finishes, and then the title, PRESS START and movie loop runs.
 - **EE scheduler:** RPC end callbacks are deferred while SBUS interrupts are masked.
 - **GS:** fixes to the CPU renderer, plus an experimental **OpenGL 4.3 hardware renderer**. It is validated pixel by pixel against the CPU renderer.
