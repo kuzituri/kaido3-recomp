@@ -2062,6 +2062,9 @@ namespace ps2_stubs
         {
             playback = makeFreshPlaybackStatePreservingConfig(playback);
         }
+        // Audio still queued from the previous stream belongs to that stream; left in
+        // place it would be delivered ahead of the new stream's packets.
+        clearMpegAudioBacklog();
         PS2_IF_AGRESSIVE_LOGS({
             std::cerr << "[MPEG:CdStreamStart] generation=" << g_mpeg_stub_state.cdStreamGeneration
                       << " reopened=" << g_mpeg_stub_state.playbackByMpeg.size() << std::endl;

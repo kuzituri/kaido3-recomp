@@ -31,6 +31,7 @@
 #include <atomic>
 #include <mutex>
 #include <thread>
+#include <vector>
 #include <unordered_map>
 #include <sstream>
 
@@ -74,6 +75,43 @@ namespace
     {
         std::lock_guard<std::mutex> lock(g_nativeAudioMutex);
         g_nativeAudioSource = nullptr;
+    }
+
+    // Without an output device, PS2X_AUDIO_DUMP still needs a consumer: pull the mixer
+    // at the 48 kHz real-time rate on a host thread so dumps work headless.
+    std::atomic<bool> g_headlessAudioStop{false};
+    std::thread g_headlessAudioThread;
+
+    void startHeadlessAudio(ps2x::iop::IopSubsystem *source)
+    {
+        const char *path = std::getenv("PS2X_AUDIO_DUMP");
+        if (!path || !*path || g_headlessAudioThread.joinable())
+            return;
+        {
+            std::lock_guard<std::mutex> lock(g_nativeAudioMutex);
+            g_nativeAudioSource = source;
+        }
+        g_headlessAudioStop = false;
+        g_headlessAudioThread = std::thread([]()
+                                            {
+            constexpr unsigned int kFrames = 480u; // 10 ms at 48 kHz
+            std::vector<int16_t> buffer(kFrames * 2u);
+            auto next = std::chrono::steady_clock::now();
+            while (!g_headlessAudioStop.load(std::memory_order_relaxed))
+            {
+                nativeAudioCallback(buffer.data(), kFrames);
+                next += std::chrono::milliseconds(10);
+                std::this_thread::sleep_until(next);
+            } });
+        std::cout << "[AUDIO] no output device; headless mixer pump feeds PS2X_AUDIO_DUMP" << std::endl;
+    }
+
+    void stopHeadlessAudio()
+    {
+        if (!g_headlessAudioThread.joinable())
+            return;
+        g_headlessAudioStop = true;
+        g_headlessAudioThread.join();
     }
 }
 #endif
@@ -581,6 +619,7 @@ PS2Runtime::~PS2Runtime()
     {
         requestStop();
 #if !defined(PLATFORM_VITA)
+        stopHeadlessAudio();
         detachNativeAudio();
         if (g_nativeAudioStreamReady)
         {
@@ -841,6 +880,8 @@ bool PS2Runtime::initialize(const char *title)
                 g_nativeAudioStreamReady = true;
             }
         }
+        if (!IsAudioDeviceReady())
+            startHeadlessAudio(m_iopSubsystem.get());
 #endif
         SetTargetFPS(60);
         if (m_debugUiInitCallback)
