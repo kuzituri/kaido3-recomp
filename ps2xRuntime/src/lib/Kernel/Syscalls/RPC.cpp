@@ -678,6 +678,18 @@ namespace ps2_syscalls
             {
                 completeClient(base, true);
             };
+            // The end function is delivered by the SIF (SBUS) interrupt. While the
+            // caller has that cause masked (DisableIntc(INTC_SBUS)), hardware keeps
+            // it pending until EnableIntc; running it inline would let it observe
+            // and clobber state the caller is still setting up (KAIDO's stream
+            // state machine loses its "playing" transition this way).
+            constexpr uint32_t kIntcSbus = 1u;
+            if (!runtime->eeScheduler().isIntcCauseEnabled(kIntcSbus))
+            {
+                SET_GPR_U32(&callback.context, 29, 0u);
+                runtime->eeScheduler().queueInvocationWhenIntcEnabled(kIntcSbus, std::move(callback));
+                return;
+            }
             runtime->eeScheduler().invokeCurrent(std::move(callback));
         };
 
@@ -998,6 +1010,73 @@ namespace ps2_syscalls
 
         // Return non-zero on success.
         setReturnS32(ctx, 1);
+    }
+
+    bool dispatchIopToEeRpc(PS2Runtime *runtime,
+                            uint8_t *rdram,
+                            uint32_t sid,
+                            uint32_t rpcNumber,
+                            std::vector<uint8_t> sendData,
+                            uint32_t receiveSize,
+                            std::function<void(const std::vector<uint8_t> &)> done)
+    {
+        if (!runtime || !rdram)
+            return false;
+
+        uint32_t serverPtr = 0u;
+        {
+            std::lock_guard<std::mutex> lock(g_rpc_mutex);
+            const auto it = g_rpc_servers.find(sid);
+            if (it != g_rpc_servers.end())
+                serverPtr = it->second.sd_ptr;
+        }
+        auto *server = serverPtr ? reinterpret_cast<t_SifRpcServerData *>(getMemPtr(rdram, serverPtr)) : nullptr;
+        if (!server || server->func == 0u || !runtime->hasFunction(server->func))
+            return false;
+
+        const uint32_t buffer = server->buf;
+        const uint32_t sendSize = static_cast<uint32_t>(sendData.size());
+        if (buffer != 0u && sendSize != 0u)
+        {
+            uint8_t *first = getMemPtr(rdram, buffer);
+            uint8_t *last = getMemPtr(rdram, buffer + sendSize - 1u);
+            if (!first || !last || last < first || static_cast<uint32_t>(last - first) != sendSize - 1u)
+                return false;
+            std::memcpy(first, sendData.data(), sendSize);
+        }
+        server->rpc_number = static_cast<int>(rpcNumber);
+        server->size = static_cast<int>(sendSize);
+        server->rsize = static_cast<int>(receiveSize);
+
+        GuestInvocation invocation{};
+        invocation.kind = GuestInvocationKind::RpcCallback;
+        invocation.tag = sid;
+        invocation.context = runtime->cpu();
+        invocation.context.pc = server->func;
+        SET_GPR_U32(&invocation.context, 4, rpcNumber);
+        SET_GPR_U32(&invocation.context, 5, buffer);
+        SET_GPR_U32(&invocation.context, 6, sendSize);
+        SET_GPR_U32(&invocation.context, 7, 0u);
+        SET_GPR_U32(&invocation.context, 29, 0u);
+        SET_GPR_U32(&invocation.context, 31, 0u);
+        invocation.onComplete = [rdram, buffer, receiveSize, done = std::move(done)](const R5900Context &completed, R5900Context &)
+        {
+            uint32_t replyAddress = getRegU32(&completed, 2);
+            if (replyAddress == 0u)
+                replyAddress = buffer;
+            std::vector<uint8_t> reply(receiveSize, 0u);
+            if (replyAddress != 0u && receiveSize != 0u)
+            {
+                const uint8_t *first = getMemPtr(rdram, replyAddress);
+                const uint8_t *last = getMemPtr(rdram, replyAddress + receiveSize - 1u);
+                if (first && last && last >= first && static_cast<uint32_t>(last - first) == receiveSize - 1u)
+                    std::memcpy(reply.data(), first, receiveSize);
+            }
+            if (done)
+                done(reply);
+        };
+        runtime->eeScheduler().queueInvocation(std::move(invocation));
+        return true;
     }
 
     void sceRpcGetPacket(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)

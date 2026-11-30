@@ -40,6 +40,7 @@ namespace ps2x::iop::detail
             "libsd",
             "cdvdman",
             "cdvdfsv",
+            "cdvdstm",
             "dev9",
             "usbd",
             "usbhdfsd",

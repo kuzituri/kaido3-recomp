@@ -10,9 +10,16 @@
 #include <cstring>
 #include <limits>
 #include <vector>
+#include <iostream>
 
 namespace ps2x::iop::detail
 {
+    namespace
+    {
+        // Non-null stand-in for an EE-side SifRpcServerData pointer (never dereferenced on the IOP).
+        constexpr uint32_t kEeRpcServerPlaceholder = 0x00000100u;
+    }
+
     IopRpcBridge::IopRpcBridge(IopHost &host, IopMemory &memory, IopKernel &kernel) noexcept
         : m_host(host), m_memory(memory), m_kernel(kernel)
     {
@@ -21,6 +28,7 @@ namespace ps2x::iop::detail
     void IopRpcBridge::reset()
     {
         m_servers.clear();
+        m_eeClients.clear();
         m_nextDmaId = 1u;
         m_sifInitialized = false;
     }
@@ -148,10 +156,69 @@ namespace ps2x::iop::detail
         case 10:
         case 11:
         case 14: // InitRpc
-        case 15:
-        case 16:
             setV0(0);
             return true;
+        case 16: // sceSifCallRpc(cd, rpc, mode, send, ssize, recv, rsize, endfunc, endparam)
+        {
+            // IOP -> EE RPC. The EE server runs asynchronously on the EE; a
+            // blocking call (mode bit 0 clear) sleeps the calling IOP thread
+            // until the reply has been written to the receive buffer.
+            constexpr uint32_t kModeNowait = 1u;
+            const uint32_t clientData = cpu.gpr[4];
+            const uint32_t rpcNumber = cpu.gpr[5];
+            const uint32_t mode = cpu.gpr[6];
+            const uint32_t sendAddress = cpu.gpr[7];
+            const uint32_t stackPointer = cpu.gpr[29];
+            const uint32_t sendSize = m_memory.read32(stackPointer + 16u);
+            const uint32_t receiveAddress = m_memory.read32(stackPointer + 20u);
+            const uint32_t receiveSize = m_memory.read32(stackPointer + 24u);
+            setV0(0);
+
+            const auto clientIt = m_eeClients.find(clientData);
+            if (clientIt == m_eeClients.end())
+                return true;
+
+            std::vector<uint8_t> sendData;
+            if (sendAddress != 0u && sendSize != 0u && sendSize <= 0x10000u && m_memory.ownsRamRange(sendAddress, sendSize))
+            {
+                sendData.resize(sendSize);
+                if (!m_memory.readRam(sendAddress, sendData.data(), sendSize))
+                    sendData.clear();
+            }
+
+            const bool nowait = (mode & kModeNowait) != 0u;
+            const int threadId = m_kernel.currentThreadId();
+            const bool queued = m_host.callEeRpcServer(
+                clientIt->second, rpcNumber, std::move(sendData), receiveSize,
+                [this, receiveAddress, receiveSize, nowait, threadId](const std::vector<uint8_t> &reply)
+                {
+                    const size_t copy = std::min<size_t>(reply.size(), receiveSize);
+                    if (receiveAddress != 0u && copy != 0u && m_memory.ownsRamRange(receiveAddress, static_cast<uint32_t>(copy)))
+                        (void)m_memory.writeRam(receiveAddress, reply.data(), copy);
+                    if (!nowait && threadId != 0)
+                        m_kernel.wakeSleepingThread(threadId);
+                });
+            if (queued && !nowait && threadId != 0)
+                m_kernel.sleepCurrent(cpu);
+            return true;
+        }
+        case 15: // sceSifBindRpc(SifRpcClientData *cd, int sid, int mode)
+        {
+            // IOP modules commonly spin on `cd->server == NULL` after binding to an
+            // EE-side server (e.g. while(sceSifBindRpc(...) >= 0 && !cd->server) delay();).
+            // EE servers cannot be dereferenced from the IOP, so publish a non-null
+            // placeholder; leaving it NULL makes such loops burn the whole call budget.
+            const uint32_t clientData = cpu.gpr[4];
+            if (clientData != 0u)
+                m_eeClients[clientData] = cpu.gpr[5];
+            if (clientData != 0u && m_memory.ownsRamRange(clientData, 0x28u))
+            {
+                m_memory.write32(clientData + 0x10u, 0u);           // command
+                m_memory.write32(clientData + 0x24u, kEeRpcServerPlaceholder); // server
+            }
+            setV0(0);
+            return true;
+        }
         case 12: // sceSifSendCmd
         case 13: // isceSifSendCmd
         {
@@ -276,6 +343,27 @@ namespace ps2x::iop::detail
     RpcResult IopRpcBridge::handleRpc(const RpcRequest &request, IopGuestExecutor &executor)
     {
         RpcResult result{};
+
+        // 【解析用】CDVDSTM (0x80000597) へのリクエスト詳細を表示する
+        if (request.sid == 0x80000597u)
+        {
+            std::vector<uint32_t> words(request.send.size / 4u, 0u);
+            if (!words.empty() && request.send.address != 0u)
+            {
+                m_host.readGuest(request.send.address, words.data(), words.size() * 4u);
+            }
+            std::cout << "[CDVDSTM-PROBE] func=0x" << std::hex << request.function
+                << " sendSize=" << std::dec << request.send.size
+                << " recvAddr=0x" << std::hex << request.receive.address
+                << " recvSize=" << std::dec << request.receive.size
+                << " words=[";
+            for (size_t i = 0; i < std::min<size_t>(words.size(), 12u); ++i)
+            {
+                std::cout << (i ? ", " : "") << "0x" << std::hex << words[i];
+            }
+            std::cout << "]" << std::dec << std::endl;
+        }
+
         const auto serverIt = m_servers.find(request.sid);
         if (serverIt == m_servers.end() || serverIt->second.function == 0u)
             return result;

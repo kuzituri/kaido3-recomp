@@ -72,6 +72,8 @@ namespace ps2x::iop::detail
         IopMemory &m_memory;
         IopKernel &m_kernel;
         std::unordered_map<uint32_t, RpcServer> m_servers;
+        // IOP client data address -> EE server sid (sceSifBindRpc on the IOP).
+        std::unordered_map<uint32_t, uint32_t> m_eeClients;
         uint32_t m_nextDmaId = 1u;
         bool m_sifInitialized = false;
     };

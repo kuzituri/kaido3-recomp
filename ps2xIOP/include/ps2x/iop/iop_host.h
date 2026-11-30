@@ -5,8 +5,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ps2x::iop
 {
@@ -127,6 +129,25 @@ namespace ps2x::iop
             (void)commandId;
             (void)packet;
             (void)packetSize;
+            return false;
+        }
+
+        // IOP -> EE RPC (sceSifCallRpc issued by an IOP module against a server
+        // registered on the EE with sceSifRegisterRpc). The host runs the EE
+        // server function asynchronously and later calls `done` with the reply
+        // bytes (at most receiveSize). Returns false when no such EE server exists.
+        using EeRpcReplyCallback = std::function<void(const std::vector<uint8_t> &reply)>;
+        virtual bool callEeRpcServer(uint32_t sid,
+                                     uint32_t rpcNumber,
+                                     std::vector<uint8_t> sendData,
+                                     uint32_t receiveSize,
+                                     EeRpcReplyCallback done)
+        {
+            (void)sid;
+            (void)rpcNumber;
+            (void)sendData;
+            (void)receiveSize;
+            (void)done;
             return false;
         }
 

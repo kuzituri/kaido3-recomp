@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include <cstdint>
 
 namespace ps2x::iop
@@ -18,6 +20,9 @@ namespace ps2x::iop::detail
         IopSysmem(IopHost &host, IopMemory &memory) noexcept;
 
         [[nodiscard]] bool dispatchImport(uint16_t ordinal, IopCpuState &cpu);
+
+    private:
+        [[nodiscard]] std::string formatGuestPrintf(const std::string &format, const IopCpuState &cpu) const;
 
     private:
         IopHost &m_host;

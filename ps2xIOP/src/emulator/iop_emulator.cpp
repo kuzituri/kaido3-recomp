@@ -4,6 +4,7 @@
 #include "imports/iop_heaplib.h"
 #include "imports/iop_imports.h"
 #include "imports/iop_intrman.h"
+#include "imports/iop_libsd.h"
 #include "imports/iop_ioman.h"
 #include "core/iop_kernel.h"
 #include "imports/iop_loadcore.h"
@@ -91,6 +92,7 @@ namespace ps2x::iop::detail
             uint32_t function = 0u;
             uint32_t gp = 0u;
             uint32_t argument = 0u;
+            uint32_t argument2 = 0u;
         };
 
         explicit Impl(IopHost &hostRef)
@@ -108,6 +110,7 @@ namespace ps2x::iop::detail
               ioman(memory),
               cpuCore(memory),
               imports(memory),
+              libsd(memory),
               loadcore(memory, imports)
         {
             reset();
@@ -124,6 +127,7 @@ namespace ps2x::iop::detail
             intrman.reset();
             timrman.reset();
             ioman.reset();
+            libsd.reset();
             pendingDmaInterrupts.clear();
             pendingGuestCallbacks.clear();
             nextModuleId = 1;
@@ -246,6 +250,9 @@ namespace ps2x::iop::detail
             };
 
             if (iequals(call.library, "sysmem") && sysmem.dispatchImport(call.ordinal, cpu))
+                return ImportDisposition::Handled;
+
+            if (iequals(call.library, "libsd") && libsd.dispatchImport(call.ordinal, cpu))
                 return ImportDisposition::Handled;
 
             if (iequals(call.library, "cdvdman") && cdvd.dispatchImport(call.ordinal, cpu))
@@ -394,6 +401,25 @@ namespace ps2x::iop::detail
             schedulePendingDma();
             ++totalInstructions;
             ++totalCycles;
+            if (cpu.exception && memory.read32(cpu.pc) == 0u)
+            {
+                // No exception handler is installed in guest RAM (the IOP kernel is
+                // HLE). Falling into the empty vector would just slide through NOPs
+                // until the call budget is exhausted (~2M instructions per call), so
+                // treat the fault like the real kernel does for an unhandled
+                // exception: stop the faulting context.
+                const uint32_t cause = (cpu.cop0[13] >> 2u) & 0x1Fu;
+                if (unhandledExceptionReports < 16u)
+                {
+                    ++unhandledExceptionReports;
+                    std::ostringstream out;
+                    out << "[IOP] unhandled exception code=" << cause << " epc=0x" << std::hex << cpu.cop0[14]
+                        << " insn=0x" << memory.read32(cpu.cop0[14] & ~3u) << " - stopping context";
+                    log(LogLevel::Warning, out.str());
+                }
+                cpu.stopped = true;
+                return false;
+            }
             return running;
         }
 
@@ -537,7 +563,7 @@ namespace ps2x::iop::detail
                     {
                         (void)callFunction(callback.function,
                                            callback.argument,
-                                           0u,
+                                           callback.argument2,
                                            0u,
                                            0u,
                                            callback.gp,
@@ -560,6 +586,9 @@ namespace ps2x::iop::detail
                 const uint64_t target = totalCycles + cycles;
                 while (totalCycles < target)
                 {
+                    for (const IopLibSd::PendingCallback &callback : libsd.takeCallbacks())
+                        pendingGuestCallbacks.emplace(totalCycles,
+                                                      ScheduledGuestCallback{callback.function, callback.gp, callback.a0, callback.a1});
                     servicePendingDmaInterrupts();
                     servicePendingGuestCallbacks();
                     timrman.serviceDue(totalCycles, *this);
@@ -693,6 +722,7 @@ namespace ps2x::iop::detail
         IopIoman ioman;
         IopCpuCore cpuCore;
         IopImportRegistry imports;
+        IopLibSd libsd;
         IopLoadcore loadcore;
         std::map<int, Module> modules;
         std::map<int, uint64_t> pendingDmaInterrupts;
@@ -705,6 +735,7 @@ namespace ps2x::iop::detail
         CpuState *activeCpu = nullptr;
         std::string lastError;
         bool servicingDmaInterrupts = false;
+        uint32_t unhandledExceptionReports = 0;
         bool servicingGuestCallbacks = false;
         uint32_t callDepth = 0u;
         GuestCallback secrMcCommandHandler;
@@ -737,6 +768,16 @@ namespace ps2x::iop::detail
     bool IopEmulator::stopModule(int32_t moduleId, int32_t *result)
     {
         return m_impl->stopModule(moduleId, result);
+    }
+
+    void IopEmulator::renderAudio(int16_t *output, uint32_t frames)
+    {
+        m_impl->libsd.spu().render(output, frames);
+    }
+
+    void IopEmulator::advanceAudioClock(uint32_t frames) noexcept
+    {
+        m_impl->libsd.spu().advanceGuestTime(frames);
     }
 
     void IopEmulator::runEeCycles(uint64_t eeCycles) noexcept

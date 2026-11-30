@@ -3,6 +3,7 @@
 #include "ps2_runtime.h"
 #include "ps2_stubs.h"
 #include "Kernel/Stubs/SIF.h"
+#include "Kernel/Syscalls/RPC.h"
 #include "runtime/ps2_memory.h"
 #include "Kernel/Stubs/MemoryCard.h"
 #include "Kernel/Syscalls/Common.h"
@@ -515,6 +516,19 @@ bool PS2IopHostAdapter::sendSifCommand(uint32_t commandId,
                                          commandId,
                                          packet,
                                          packetSize);
+}
+
+bool PS2IopHostAdapter::callEeRpcServer(uint32_t sid,
+                                        uint32_t rpcNumber,
+                                        std::vector<uint8_t> sendData,
+                                        uint32_t receiveSize,
+                                        EeRpcReplyCallback done)
+{
+    uint8_t *const rdram = m_activeRdram
+                               ? m_activeRdram
+                               : m_runtime.memory().getRDRAM();
+    return ps2_syscalls::dispatchIopToEeRpc(&m_runtime, rdram, sid, rpcNumber,
+                                            std::move(sendData), receiveSize, std::move(done));
 }
 
 void PS2IopHostAdapter::log(ps2x::iop::LogLevel level, std::string_view message)

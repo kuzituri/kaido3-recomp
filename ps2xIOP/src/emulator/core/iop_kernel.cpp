@@ -660,6 +660,20 @@ namespace ps2x::iop::detail
         cpu.yielded = true;
     }
 
+    int IopKernel::currentThreadId() const noexcept
+    {
+        return m_currentThread != nullptr ? m_currentThread->id : 0;
+    }
+
+    void IopKernel::wakeSleepingThread(int id)
+    {
+        const auto it = m_threads.find(id);
+        if (it == m_threads.end())
+            return;
+        if (it->second.state == IopThreadState::Sleep)
+            it->second.state = IopThreadState::Ready;
+    }
+
     void IopKernel::delayCurrentUntil(uint64_t wakeCycle, IopCpuState &cpu)
     {
         if (m_currentThread == nullptr)

@@ -20,6 +20,7 @@ namespace ps2x::iop
             : host(hostRef),
               emulator(hostRef)
         {
+            coreServices.emplace_back(detail::createCdvdstmService(host));
             coreServices.emplace_back(detail::createMcservService(host));
             coreServices.emplace_back(detail::createDbcmanService(host));
             coreServices.emplace_back(detail::createLibSdService(host));
@@ -162,6 +163,16 @@ namespace ps2x::iop
         m_impl->moduleManager.observePhysicalStop(moduleId);
         m_impl->rebuildRoutes();
         return true;
+    }
+
+    void IopSubsystem::renderAudio(int16_t *output, uint32_t frames)
+    {
+        m_impl->emulator.renderAudio(output, frames);
+    }
+
+    void IopSubsystem::advanceAudioClock(uint32_t frames) noexcept
+    {
+        m_impl->emulator.advanceAudioClock(frames);
     }
 
     void IopSubsystem::runEeCycles(uint64_t eeCycles) noexcept
