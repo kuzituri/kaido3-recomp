@@ -807,6 +807,5 @@ namespace
     }
 }
 
-PS2_REGISTER_GAME_OVERRIDE("kaido3 CD thread resume", "kaido3.elf", 0u, 0u, &applyKaido3Overrides)
-// The same ELF under its original disc name (SYSTEM.CNF BOOT2), as config/kaido3.toml uses.
-PS2_REGISTER_GAME_OVERRIDE("kaido3 CD thread resume (disc name)", "SLPM_660.22", 0u, 0u, &applyKaido3Overrides)
+// Matched by the disc ELF name (SYSTEM.CNF BOOT2), which config/kaido3.toml uses.
+PS2_REGISTER_GAME_OVERRIDE("kaido3 CD thread resume", "SLPM_660.22", 0u, 0u, &applyKaido3Overrides)

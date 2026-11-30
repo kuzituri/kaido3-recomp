@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-PS2 の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) をもとにした、非公開の作業用フォークです。KAIDO3（`kaido3.elf`）を Windows でネイティブに動かすことを目的に、ランタイム、IOP、GS の機能を追加しています。
+PS2 の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) をもとにした、非公開の作業用フォークです。KAIDO3（`SLPM_660.22`）を Windows でネイティブに動かすことを目的に、ランタイム、IOP、GS の機能を追加しています。
 
 本家の README は [PS2Recomp/README.md](PS2Recomp/README.md) に残しています。リコンパイラの一般的な使い方（`ps2xAnalyzer`、`ps2xRecomp`、TOML 設定）はそちらを見てください。
 
