@@ -1415,8 +1415,9 @@ public:
         GLuint depth = 0;
         bool zValid = false;
         bool zWritten = false;
-        // Bit r: page row r of the Z mirror no longer matches VRAM. Re-read on the next depth use.
-        uint32_t zStaleRows = 0;
+        // One flag per Z page in [zPageLo, zPageHi): set when a write since the last upload
+        // covered that page. Only flagged pages are re-read on the next depth use.
+        std::vector<uint8_t> zStalePages;
         uint32_t zbp = 0;
         uint8_t zpsm = 0;
         uint32_t zPageLo = 0;
@@ -1545,6 +1546,7 @@ private:
     void UploadDepth(uint8_t *vram, Target &target, uint32_t zbp, uint8_t zpsm);
     void UploadDepthRows(uint8_t *vram, Target &target, uint32_t y0, uint32_t y1);
     void UploadStaleDepthRows(uint8_t *vram, Target &target);
+    void UploadDepthRect(uint8_t *vram, Target &target, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h);
     // Writes the active frame's depth changes in rows [y0, y0 + rh) back to VRAM.
     void ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw, int32_t rh);
     // Copies src into the ring of vbo and returns the first vertex index it occupies.
@@ -2088,7 +2090,7 @@ bool GlRenderer::PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm)
         Target &current = m_targets[static_cast<size_t>(m_active)];
         if (current.zValid && current.zbp == zbp && current.zpsm == zpsm)
         {
-            if (current.zStaleRows != 0u)
+            if (std::any_of(current.zStalePages.begin(), current.zStalePages.end(), [](uint8_t f) { return f != 0u; }))
                 UploadStaleDepthRows(vram, current);
             return true;
         }
@@ -2109,7 +2111,7 @@ void GlRenderer::UploadDepth(uint8_t *vram, Target &target, uint32_t zbp, uint8_
     target.zpsm = zpsm;
     PageSpan(zbp, target.bw, target.zpsm, 0, static_cast<int32_t>(target.height) - 1, target.zPageLo, target.zPageHi);
     UploadDepthRows(vram, target, 0, target.height - 1);
-    target.zStaleRows = 0;
+    target.zStalePages.assign(target.zPageHi - target.zPageLo, 0u);
     target.zValid = true;
 }
 
@@ -2149,24 +2151,48 @@ void GlRenderer::UploadDepthRows(uint8_t *vram, Target &target, uint32_t y0, uin
     }
 }
 
+// Re-reads only the Z pages that a write has covered since the last upload. A page is one
+// Z-psm page (64x64 for Z16S), so a small write re-reads one page, not a whole page row.
 void GlRenderer::UploadStaleDepthRows(uint8_t *vram, Target &target)
 {
-    // zStaleRows bits are page rows of the Z buffer's own psm (see InvalidatePageRange), so each
-    // bit covers that psm's page height, not the 32-row colour page.
     uint32_t pageW = 0;
     uint32_t pageH = 0;
     PsmPageSize(target.zpsm, pageW, pageH);
-    for (uint32_t row = 0; row < 32u; ++row)
+    const uint32_t across = PagesAcross(target.bw, pageW);
+    for (size_t k = 0; k < target.zStalePages.size(); ++k)
     {
-        if ((target.zStaleRows & (1u << row)) == 0u)
+        if (target.zStalePages[k] == 0u)
             continue;
-        const uint32_t y0 = row * pageH;
-        if (y0 >= target.height)
-            break;
-        const uint32_t y1 = std::min<uint32_t>(y0 + pageH - 1u, target.height - 1u);
-        UploadDepthRows(vram, target, y0, y1);
+        target.zStalePages[k] = 0u;
+        // zPageLo is the Z buffer's first page (row 0), so index k is also its page index in the buffer.
+        const uint32_t rel = static_cast<uint32_t>(k);
+        const uint32_t x0 = (rel % across) * pageW;
+        const uint32_t y0 = (rel / across) * pageH;
+        if (x0 >= target.width || y0 >= target.height)
+            continue;
+        UploadDepthRect(vram, target, x0, y0, std::min(pageW, target.width - x0), std::min(pageH, target.height - y0));
     }
-    target.zStaleRows = 0;
+}
+
+// Re-reads the w x h Z rectangle at (x0, y0) of the mirror from VRAM.
+void GlRenderer::UploadDepthRect(uint8_t *vram, Target &target, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h)
+{
+    const GlStatClock start = GlStatStart();
+    m_depthStaging.resize(static_cast<size_t>(w) * h);
+    for (uint32_t y = 0; y < h; ++y)
+    {
+        for (uint32_t x = 0; x < w; ++x)
+        {
+            // Stored Z values are below 2^24, so the division is exact in float.
+            const uint32_t z = ReadDepthValue(target.zpsm, vram, target.zbp, target.bw, x0 + x, y0 + y);
+            m_depthStaging[static_cast<size_t>(y) * w + x] = static_cast<float>(z) / 16777216.0f;
+        }
+    }
+    m_api.glBindTexture(GL_TEXTURE_2D, target.depth);
+    m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(x0), static_cast<GLint>(y0), static_cast<GLsizei>(w),
+                          static_cast<GLsizei>(h), GL_DEPTH_COMPONENT, GL_FLOAT, m_depthStaging.data());
+    m_api.glBindTexture(GL_TEXTURE_2D, 0);
+    GlStatAdd(GlStat::UploadDepth, start, h, static_cast<uint64_t>(w) * h * sizeof(float));
 }
 
 void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw, int32_t rh)
@@ -2362,7 +2388,13 @@ void GlRenderer::InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uin
         // Only the page rows this write meets go stale; the rest of the texture still matches VRAM.
         t.staleRows |= FrameRowsMeeting(t.base, t.bw, GS_PSM_CT32, t.height, lo, hi);
         if (t.zValid)
-            t.zStaleRows |= FrameRowsMeeting(t.zbp, t.bw, t.zpsm, t.height, lo, hi);
+        {
+            // Only the Z pages inside [lo, hi) can have changed; the rest of the mirror still matches VRAM.
+            const uint32_t zLo = std::max(lo, t.zPageLo);
+            const uint32_t zHi = std::min(hi, t.zPageHi);
+            for (uint32_t page = zLo; page < zHi; ++page)
+                t.zStalePages[page - t.zPageLo] = 1u;
+        }
     }
     if (framed)
     {
@@ -2468,7 +2500,7 @@ std::string GlRenderer::DescribeActive() const
     const Target &t = m_targets[static_cast<size_t>(m_active)];
     os << "active base=" << t.base << " bw=" << t.bw << " h=" << t.height << " zbp=" << t.zbp << " zpsm=" << int(t.zpsm)
        << " zValid=" << t.zValid << " zWritten=" << t.zWritten << " staleRows=0x" << std::hex << t.staleRows
-       << " zStaleRows=0x" << t.zStaleRows << std::dec << " pendingDirty=[" << pendingDirty.x0 << "," << pendingDirty.x1
+       << " zStalePages=" << std::count(t.zStalePages.begin(), t.zStalePages.end(), uint8_t(1)) << std::dec << " pendingDirty=[" << pendingDirty.x0 << "," << pendingDirty.x1
        << "]x[" << pendingDirty.y0 << "," << pendingDirty.y1 << "] flushedDirty=[" << flushedDirty.x0 << ","
        << flushedDirty.x1 << "]x[" << flushedDirty.y0 << "," << flushedDirty.y1 << "]";
     return os.str();
