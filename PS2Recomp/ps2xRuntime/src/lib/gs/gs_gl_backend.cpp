@@ -788,13 +788,59 @@ constexpr size_t kMaxTargets = 4;
 // sixteenth of a pixel moves them off every pixel centre, so the rule never decides a sprite edge.
 constexpr float kSpriteEdgeBias = 1.0f / 32.0f;
 
-// Page span of a CT32 frame rectangle: frames are laid out in pages of 32 rows, with
-// bw pages per page row, so rows [y0, y1] cover the contiguous page range [lo, hi).
-static void PageSpan(uint32_t base, uint32_t bw, int32_t y0, int32_t y1, uint32_t &lo, uint32_t &hi)
+// Page size in pixels of a psm (PixelStorageTraits::PageExtent). The 8/4-bit high parts
+// (T8H, T4HL, T4HH) are stored in 32-bit pages.
+static void PsmPageSize(uint8_t psm, uint32_t &pageW, uint32_t &pageH)
 {
+    pageW = 64u;
+    pageH = kPageRows;
+    switch (psm)
+    {
+    case GS_PSM_CT16:
+    case GS_PSM_CT16S:
+    case GS_PSM_Z16:
+    case GS_PSM_Z16S:
+        pageH = 64u;
+        break;
+    case GS_PSM_T8:
+        pageW = 128u;
+        pageH = 64u;
+        break;
+    case GS_PSM_T4:
+        pageW = 128u;
+        pageH = 128u;
+        break;
+    default:
+        break;
+    }
+}
+
+// Pages across one page row of a buffer with pitch bw (64-pixel units). Integer math as in
+// PixelStorageTraits::PageId, clamped to 1 so that a narrow pitch stays conservative.
+static uint32_t PagesAcross(uint32_t bw, uint32_t pageW)
+{
+    return std::max<uint32_t>(std::max<uint32_t>(bw, 1u) * 64u / pageW, 1u);
+}
+
+// Page span of a frame rectangle in rows [y0, y1], laid out with bw pages per page row in
+// the psm's own page height. Rows are contiguous page ranges [lo, hi).
+static void PageSpan(uint32_t base, uint32_t bw, uint8_t psm, int32_t y0, int32_t y1, uint32_t &lo, uint32_t &hi)
+{
+    uint32_t pageW = 0;
+    uint32_t pageH = 0;
+    PsmPageSize(psm, pageW, pageH);
+    const uint32_t across = PagesAcross(bw, pageW);
     const uint32_t page0 = base >> 5u;
-    lo = page0 + (static_cast<uint32_t>(y0) / kPageRows) * bw;
-    hi = page0 + (static_cast<uint32_t>(y1) / kPageRows + 1u) * bw;
+    lo = page0 + (static_cast<uint32_t>(y0) / pageH) * across;
+    hi = page0 + (static_cast<uint32_t>(y1) / pageH + 1u) * across;
+}
+
+// Pages touched by the 'pages' pages of 32 blocks that start at block 'block'. The start
+// need not be page-aligned (TBP0 is in blocks), so the last block can sit in the next page.
+static void BlockPages(uint64_t block, uint64_t pages, uint32_t &lo, uint32_t &hi)
+{
+    lo = static_cast<uint32_t>(block >> 5u);
+    hi = static_cast<uint32_t>(((block + pages * 32u - 1u) >> 5u) + 1u);
 }
 
 // VRAM page count (4 MiB of 8 KiB pages). Textures index pages the same way frames do.
@@ -830,24 +876,22 @@ struct TextureKey
     }
 };
 
-// Conservative page span [lo, hi) of a texture. Texels take at most four bytes, so the
-// 32-bit footprint bounds every format. A span that runs past VRAM wraps, and is
-// reported as the whole of VRAM so that any write invalidates it.
+// Conservative page span [lo, hi) of a texture, from its psm's page layout: texRows page
+// rows of pagesAcross pages each. A span that runs past VRAM wraps, and is reported as the
+// whole of VRAM so that any write invalidates it.
 static void TexturePageSpan(const TextureKey &key, uint32_t &lo, uint32_t &hi)
 {
-    const uint64_t stride = std::max<uint64_t>(key.width, uint64_t(std::max<uint32_t>(key.tbw, 1u)) * 64u);
-    // Texels take the format's bits, so bytes = texels * bits / 8 (4-bit formats round up).
-    const uint64_t bits = stride * key.height * GSInternal::bitsPerPixel(key.psm);
-    const uint64_t pages = (bits / 8u + kVramPageBytes - 1u) / kVramPageBytes + 1u;
-    const uint64_t first = uint64_t(key.tbp0) >> 5u;
-    if (first + pages > kVramPageCount)
+    uint32_t pageW = 0;
+    uint32_t pageH = 0;
+    PsmPageSize(key.psm, pageW, pageH);
+    const uint32_t across = std::max<uint32_t>(PagesAcross(key.tbw, pageW), (key.width + pageW - 1u) / pageW);
+    const uint64_t texRows = std::max<uint64_t>((uint64_t(key.height) + pageH - 1u) / pageH, 1u);
+    BlockPages(key.tbp0, texRows * across, lo, hi);
+    if (hi > kVramPageCount)
     {
         lo = 0;
         hi = kVramPageCount;
-        return;
     }
-    lo = static_cast<uint32_t>(first);
-    hi = static_cast<uint32_t>(first + pages);
 }
 
 static bool IsFourBitIndexedPsm(uint8_t psm)
@@ -858,6 +902,30 @@ static bool IsFourBitIndexedPsm(uint8_t psm)
 static bool IsEightBitIndexedPsm(uint8_t psm)
 {
     return psm == GS_PSM_T8 || psm == GS_PSM_T8H;
+}
+
+// True when GSCpuBackend::LoadClut reads CLUT pixels for this call. It applies the same early
+// returns as the CPU backend (indexed psm, CLD, CLUT psm, and the CLD 4/5 latch) without
+// changing the latch. Other calls read nothing, so they need no VRAM resolve.
+static bool ClutCallReads(const GSTex0Reg &tex0, const std::array<uint32_t, 2> &latch)
+{
+    if (!IsFourBitIndexedPsm(tex0.psm) && !IsEightBitIndexedPsm(tex0.psm))
+        return false;
+    if (tex0.cpsm != GS_PSM_CT16 && tex0.cpsm != GS_PSM_CT16S && tex0.cpsm != GS_PSM_CT32 && tex0.cpsm != GS_PSM_CT24)
+        return false;
+    switch (tex0.cld)
+    {
+    case 0u:
+    case 6u:
+    case 7u:
+        return false;
+    case 4u:
+        return latch[0] != tex0.cbp;
+    case 5u:
+        return latch[1] != tex0.cbp;
+    default:
+        return true;
+    }
 }
 
 // Mirrors swizzleClutIndexCSM1() in gs_cpu_backend.cpp.
@@ -1089,75 +1157,89 @@ static void AppendTexVertex(std::vector<float> &out, float x, float y, const Tex
 
 // True when pages [lo, hi) meet the pages a frame (base, bw) uses in rows [y0, y1]. A frame
 // covers bw pages per page row, so its span has gaps that a plain [lo, hi) range would hit.
-static bool FramePagesOverlap(uint32_t base, uint32_t bw, int32_t y0, int32_t y1, uint32_t lo, uint32_t hi)
+// True when pages [lo, hi) meet the pages a frame (base, bw, psm) uses in rows [y0, y1].
+// A frame covers pagesAcross pages per page row, so its span has gaps that a plain
+// [lo, hi) range would hit.
+static bool FramePagesOverlap(uint32_t base, uint32_t bw, uint8_t psm, int32_t y0, int32_t y1, uint32_t lo, uint32_t hi)
 {
+    uint32_t pageW = 0;
+    uint32_t pageH = 0;
+    PsmPageSize(psm, pageW, pageH);
+    const uint32_t across = PagesAcross(bw, pageW);
     const uint32_t page0 = base >> 5u;
-    const uint32_t rowFirst = static_cast<uint32_t>(y0) / kPageRows;
-    const uint32_t rowLast = static_cast<uint32_t>(y1) / kPageRows;
+    const uint32_t rowFirst = static_cast<uint32_t>(y0) / pageH;
+    const uint32_t rowLast = static_cast<uint32_t>(y1) / pageH;
     for (uint32_t row = rowFirst; row <= rowLast; ++row)
     {
-        const uint32_t rowLo = page0 + row * bw;
-        const uint32_t rowHi = rowLo + bw;
+        const uint32_t rowLo = page0 + row * across;
+        const uint32_t rowHi = rowLo + across;
         if (lo < rowHi && rowLo < hi)
             return true;
     }
     return false;
 }
 
-// Bit r is set when pages [lo, hi) meet page row r of frame (base, bw), for the rows the
-// frame's height covers. Frames are laid out in page rows of kPageRows, so 32 bits suffice.
-static uint32_t FrameRowsMeeting(uint32_t base, uint32_t bw, uint32_t height, uint32_t lo, uint32_t hi)
+// Bit r is set when pages [lo, hi) meet page row r of frame (base, bw, psm), for the rows the
+// frame's height covers. A psm's page rows are at least 32 pixels high, so 32 bits suffice.
+static uint32_t FrameRowsMeeting(uint32_t base, uint32_t bw, uint8_t psm, uint32_t height, uint32_t lo, uint32_t hi)
 {
+    uint32_t pageW = 0;
+    uint32_t pageH = 0;
+    PsmPageSize(psm, pageW, pageH);
+    const uint32_t across = PagesAcross(bw, pageW);
     const uint32_t page0 = base >> 5u;
-    const uint32_t rows = std::min<uint32_t>((height + kPageRows - 1u) / kPageRows, 32u);
+    const uint32_t rows = std::min<uint32_t>((height + pageH - 1u) / pageH, 32u);
     uint32_t mask = 0;
     for (uint32_t row = 0; row < rows; ++row)
     {
-        const uint32_t rowLo = page0 + row * bw;
-        if (lo < rowLo + bw && rowLo < hi)
+        const uint32_t rowLo = page0 + row * across;
+        if (lo < rowLo + across && rowLo < hi)
             mask |= 1u << row;
     }
     return mask;
 }
 
-// True when the texture's own pages meet the pages of a frame (base, bw) in rows [y0, y1].
-// A texture uses pages of pageW x pageH texels, with tbw / 64 * pageW... columns per row
-// set by TBW in 64-texel units. Only the page rows the texture covers are tested.
-static bool TexturePagesMeetFrame(const TextureKey &key, uint32_t frameBase, uint32_t frameBw, int32_t y0, int32_t y1)
+// Bit r is set when pixel rows [y0, y1] meet page row r of a psm's page layout.
+static uint32_t PageRowMask(uint8_t psm, int32_t y0, int32_t y1)
 {
-    uint32_t pageW = 64;
-    uint32_t pageH = 32;
-    switch (GSInternal::bitsPerPixel(key.psm))
-    {
-    case 16:
-        pageH = 64;
-        break;
-    case 8:
-        pageW = 128;
-        pageH = 64;
-        break;
-    case 4:
-        pageW = 128;
-        pageH = 128;
-        break;
-    default:
-        break;
-    }
-    const uint32_t tbw = std::max<uint32_t>(key.tbw, 1u);
-    const uint32_t pagesAcross = std::max<uint32_t>(1u, tbw * 64u / pageW);
-    const uint32_t texPage0 = key.tbp0 >> 5u;
-    const uint32_t texRows = (static_cast<uint32_t>(key.height) + pageH - 1u) / pageH;
+    uint32_t pageW = 0;
+    uint32_t pageH = 0;
+    PsmPageSize(psm, pageW, pageH);
+    const uint32_t rowFirst = static_cast<uint32_t>(y0) / pageH;
+    const uint32_t rowLast = std::min<uint32_t>(static_cast<uint32_t>(y1) / pageH, 31u);
+    uint32_t mask = 0;
+    for (uint32_t row = rowFirst; row <= rowLast; ++row)
+        mask |= 1u << row;
+    return mask;
+}
+
+// True when the texture's own pages meet the pages of a frame (frameBase, frameBw, framePsm)
+// in rows [y0, y1]. Each texture row is the pages of 32 blocks per page, pagesAcross wide;
+// only the page rows the texture covers are tested.
+static bool TexturePagesMeetFrame(const TextureKey &key, uint32_t frameBase, uint32_t frameBw, uint8_t framePsm, int32_t y0,
+                                  int32_t y1)
+{
+    uint32_t pageW = 0;
+    uint32_t pageH = 0;
+    PsmPageSize(key.psm, pageW, pageH);
+    const uint32_t across = std::max<uint32_t>(PagesAcross(key.tbw, pageW), (key.width + pageW - 1u) / pageW);
+    const uint32_t texRows = std::max<uint32_t>((static_cast<uint32_t>(key.height) + pageH - 1u) / pageH, 1u);
+    uint32_t framePageW = 0;
+    uint32_t framePageH = 0;
+    PsmPageSize(framePsm, framePageW, framePageH);
+    const uint32_t frameAcross = PagesAcross(frameBw, framePageW);
     const uint32_t framePage0 = frameBase >> 5u;
-    const uint32_t frameRowFirst = static_cast<uint32_t>(y0) / kPageRows;
-    const uint32_t frameRowLast = static_cast<uint32_t>(y1) / kPageRows;
+    const uint32_t frameRowFirst = static_cast<uint32_t>(y0) / framePageH;
+    const uint32_t frameRowLast = static_cast<uint32_t>(y1) / framePageH;
     for (uint32_t tr = 0; tr < texRows; ++tr)
     {
-        const uint32_t lo = texPage0 + tr * pagesAcross;
-        const uint32_t hi = lo + pagesAcross;
+        uint32_t lo = 0;
+        uint32_t hi = 0;
+        BlockPages(uint64_t(key.tbp0) + uint64_t(tr) * across * 32u, across, lo, hi);
         for (uint32_t fr = frameRowFirst; fr <= frameRowLast; ++fr)
         {
-            const uint32_t rowLo = framePage0 + fr * frameBw;
-            if (lo < rowLo + frameBw && rowLo < hi)
+            const uint32_t rowLo = framePage0 + fr * frameAcross;
+            if (lo < rowLo + frameAcross && rowLo < hi)
                 return true;
         }
     }
@@ -1732,7 +1814,7 @@ int GlRenderer::CreateTarget(uint32_t base, uint32_t bw, uint32_t width, uint32_
     target.bw = bw;
     target.width = width;
     target.height = height;
-    PageSpan(base, bw, 0, static_cast<int32_t>(height) - 1, target.pageLo, target.pageHi);
+    PageSpan(base, bw, GS_PSM_CT32, 0, static_cast<int32_t>(height) - 1, target.pageLo, target.pageHi);
     target.fbo = fbo;
     target.texture = texture;
     target.depth = depth;
@@ -1979,7 +2061,7 @@ void GlRenderer::UploadDepth(uint8_t *vram, Target &target, uint32_t zbp, uint8_
 {
     target.zbp = zbp;
     target.zpsm = zpsm;
-    PageSpan(zbp, target.bw, 0, static_cast<int32_t>(target.height) - 1, target.zPageLo, target.zPageHi);
+    PageSpan(zbp, target.bw, target.zpsm, 0, static_cast<int32_t>(target.height) - 1, target.zPageLo, target.zPageHi);
     UploadDepthRows(vram, target, 0, target.height - 1);
     target.zStaleRows = 0;
     target.zValid = true;
@@ -2151,7 +2233,8 @@ void GlRenderer::InvalidateOverlapping(uint32_t base, uint32_t bw, int32_t y0, i
 {
     uint32_t lo = 0;
     uint32_t hi = 0;
-    PageSpan(base, bw, y0, y1, lo, hi);
+    // Write-side invalidation keeps the CT32 page geometry it always used.
+    PageSpan(base, bw, GS_PSM_CT32, y0, y1, lo, hi);
     InvalidatePageRange(lo, hi, skip, base, bw, y0, y1);
 }
 
@@ -2169,15 +2252,15 @@ void GlRenderer::InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uin
             continue;
         Target &t = m_targets[i];
         // Only the page rows this write meets go stale; the rest of the texture still matches VRAM.
-        t.staleRows |= FrameRowsMeeting(t.base, t.bw, t.height, lo, hi);
+        t.staleRows |= FrameRowsMeeting(t.base, t.bw, GS_PSM_CT32, t.height, lo, hi);
         if (t.zValid)
-            t.zStaleRows |= FrameRowsMeeting(t.zbp, t.bw, t.height, lo, hi);
+            t.zStaleRows |= FrameRowsMeeting(t.zbp, t.bw, GS_PSM_CT32, t.height, lo, hi);
     }
     if (framed)
     {
         for (CachedTexture &texture : m_textures)
         {
-            if (texture.valid && FramePagesOverlap(base, bw, y0, y1, texture.pageLo, texture.pageHi))
+            if (texture.valid && FramePagesOverlap(base, bw, GS_PSM_CT32, y0, y1, texture.pageLo, texture.pageHi))
                 texture.valid = false;
         }
     }
@@ -2256,13 +2339,15 @@ bool GlRenderer::ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi,
     if (dirty.empty())
         return false;
     // A write makes the rows it meets stale, and a stale row is re-uploaded from VRAM. So unwritten
-    // GPU rows among them must reach VRAM first. Depth is invalidated by its whole page span.
-    uint32_t dirtyRows = 0;
-    for (int32_t row = dirty.y0 / static_cast<int32_t>(kPageRows); row <= dirty.y1 / static_cast<int32_t>(kPageRows); ++row)
-        dirtyRows |= 1u << row;
-    bool overlaps = (FrameRowsMeeting(target.base, target.bw, target.height, lo, hi) & dirtyRows) != 0u;
+    // GPU rows among them must reach VRAM first. The colour target is always CT32 (see
+    // ClassifyGpuDraw).
+    bool overlaps = (FrameRowsMeeting(target.base, target.bw, GS_PSM_CT32, target.height, lo, hi) &
+                     PageRowMask(GS_PSM_CT32, dirty.y0, dirty.y1)) != 0u;
+    // Depth keeps the CT32 page geometry: the zpsm rows missed overlaps that the CLUT resolve
+    // used to cover (shadow mismatches), so the wider test stays until that is understood.
     if (!overlaps && target.zWritten)
-        overlaps = (FrameRowsMeeting(target.zbp, target.bw, target.height, lo, hi) & dirtyRows) != 0u;
+        overlaps = (FrameRowsMeeting(target.zbp, target.bw, GS_PSM_CT32, target.height, lo, hi) &
+                    PageRowMask(GS_PSM_CT32, dirty.y0, dirty.y1)) != 0u;
     return overlaps && ReadbackActive(vram, reason);
 }
 
@@ -2312,7 +2397,7 @@ bool GlRenderer::ResolveActiveIfOverlapping(uint8_t *vram, const TextureKey &key
         UniteRect(dirty, flushedDirty.x0, flushedDirty.x1, flushedDirty.y0, flushedDirty.y1);
     if (dirty.empty())
         return false;
-    bool overlaps = TexturePagesMeetFrame(key, target.base, target.bw, dirty.y0, dirty.y1);
+    bool overlaps = TexturePagesMeetFrame(key, target.base, target.bw, GS_PSM_CT32, dirty.y0, dirty.y1);
     // Page granularity over-reports: when the texel rectangle is known exactly, use it.
     bool exact = false;
     if (overlaps && SampleMeetsDirtyExactly(key, target, sample, dirty, exact))
@@ -2323,7 +2408,7 @@ bool GlRenderer::ResolveActiveIfOverlapping(uint8_t *vram, const TextureKey &key
         uint32_t lo = 0;
         uint32_t hi = 0;
         TexturePageSpan(key, lo, hi);
-        overlaps = FramePagesOverlap(target.zbp, target.bw, dirty.y0, dirty.y1, lo, hi);
+        overlaps = FramePagesOverlap(target.zbp, target.bw, GS_PSM_CT32, dirty.y0, dirty.y1, lo, hi);
     }
     if (!overlaps)
         return false;
@@ -2930,20 +3015,24 @@ void GSGlBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
     // The CLUT is only read from VRAM, so just the GPU pixels in its own pages need to land.
+    // Calls that read no CLUT (see ClutCallReads) need no resolve.
+    if (m_vram && ClutCallReads(tex0, m_clutMirrorCbp))
+    {
 #if defined(_WIN32)
-    if (m_gl && m_gl->IsOwnerThread())
-    {
-        const uint32_t lo = tex0.cbp >> 5u;
-        // CSM2 reads row cov of a cbw-page-wide CLUT, so every page row up to it is covered.
-        const uint32_t rows = tex0.csm == 0u ? 0u : texclut.cov / kPageRows;
-        const uint32_t hi = std::min<uint32_t>(lo + (rows + 1u) * std::max<uint32_t>(texclut.cbw, 1u) + 2u, kVramPageCount);
-        if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi, GlStat::ReadClutLoad))
-            ++m_resolves;
-    }
-    else
+        if (m_gl && m_gl->IsOwnerThread())
+        {
+            const uint32_t lo = tex0.cbp >> 5u;
+            // CSM2 reads row cov of a cbw-page-wide CLUT, so every page row up to it is covered.
+            const uint32_t rows = tex0.csm == 0u ? 0u : texclut.cov / kPageRows;
+            const uint32_t hi = std::min<uint32_t>(lo + (rows + 1u) * std::max<uint32_t>(texclut.cbw, 1u) + 2u, kVramPageCount);
+            if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi, GlStat::ReadClutLoad))
+                ++m_resolves;
+        }
+        else
 #endif
-    {
-        ResolveTarget(false, GlStat::ReadClutLoad);
+        {
+            ResolveTarget(false, GlStat::ReadClutLoad);
+        }
     }
     m_cpu.LoadClut(tex0, texclut);
     if (m_shadow)
@@ -2956,14 +3045,21 @@ void GSGlBackend::BeginTransfer(const GSTransferCommand &command)
     std::lock_guard<std::mutex> lock(m_glMutex);
     if (command.direction == 0u)
     {
-        // Host-to-local writes only the destination rectangle's pages. Pages are
-        // conservative: rows are bounded by the smallest page height, pitch by DBW.
-        const uint32_t pitch = std::max<uint32_t>(command.bitbltbuf.dbw, 1u);
+        // Host-to-local writes only the destination rectangle's pages, in the destination psm's
+        // page layout. A rectangle wider than its pitch spills into the rows after it, and a
+        // pitch that rounds to no pages has no row stride, so that case covers all of VRAM.
+        uint32_t pageW = 0;
+        uint32_t pageH = 0;
+        PsmPageSize(command.bitbltbuf.dpsm, pageW, pageH);
+        const uint32_t pitch = PagesAcross(command.bitbltbuf.dbw, pageW);
+        const bool noStride = std::max<uint32_t>(command.bitbltbuf.dbw, 1u) * 64u / pageW == 0u;
+        const uint32_t endX = uint32_t(command.trxpos.dsax) + std::max<uint32_t>(command.trxreg.rrw, 1u);
+        const uint32_t spillRows = (endX - 1u) / (pitch * pageW);
         const uint32_t page0 = command.bitbltbuf.dbp >> 5u;
-        const uint32_t rowFirst = command.trxpos.dsay / 128u;
-        const uint32_t rowLast = (static_cast<uint32_t>(command.trxpos.dsay) + std::max<uint32_t>(command.trxreg.rrh, 1u) - 1u) / 32u;
-        m_uploadLo = std::min<uint32_t>(page0 + rowFirst * pitch, kVramPageCount);
-        m_uploadHi = std::min<uint32_t>(page0 + (rowLast + 1u) * pitch, kVramPageCount);
+        const uint32_t rowFirst = command.trxpos.dsay / pageH;
+        const uint32_t rowLast = (static_cast<uint32_t>(command.trxpos.dsay) + std::max<uint32_t>(command.trxreg.rrh, 1u) - 1u) / pageH + spillRows;
+        m_uploadLo = noStride ? 0u : std::min<uint32_t>(page0 + rowFirst * pitch, kVramPageCount);
+        m_uploadHi = noStride ? kVramPageCount : std::min<uint32_t>(page0 + (rowLast + 1u) * pitch, kVramPageCount);
         m_uploadSpanValid = true;
         ResolveAndInvalidatePages(m_uploadLo, m_uploadHi, GlStat::ReadHostToLocal);
     }
@@ -3065,7 +3161,7 @@ bool GSGlBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
         const int32_t y1 = static_cast<int32_t>(context.scissor.y1);
         uint32_t lo = 0;
         uint32_t hi = 0;
-        PageSpan(base, bw, y0, y1, lo, hi);
+        PageSpan(base, bw, context.frame.psm, y0, y1, lo, hi);
         if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi, GlStat::ReadClearRect))
             ++m_resolves;
         m_gl->InvalidatePageRange(lo, hi, -1, base, bw, y0, y1);
