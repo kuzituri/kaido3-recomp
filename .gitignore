@@ -8,7 +8,8 @@
 build/
 build_old/
 out/
-game/
+game/*
+!game/README.md
 imgui.ini
 
 *.exe

@@ -24,7 +24,7 @@ PS2 の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) 
 /config/       kaido3.toml（このゲームのリコンパイラ設定）
 /scripts/      build_release.ps1、build_debug.ps1、run.ps1 などの補助スクリプト
 /tools/        Python の解析ツール、tools/ghidra/（Ghidra スクリプト）
-/game/         （追跡しない）kaido3.elf を置く
+/game/         （追跡しない）ゲームのファイルを置く（game/README.md を参照）
 /build/        （追跡しない）ビルドの出力
 ```
 
@@ -41,10 +41,10 @@ powershell -NoProfile -File scripts/build_release.ps1
 ## 実行
 
 ```powershell
-build\ps2xRuntime\Release\ps2EntryRunner.exe <パス>\kaido3.elf
+build\ps2xRuntime\Release\ps2EntryRunner.exe <パス>\SLPM_660.22
 ```
 
-または `powershell -NoProfile -File scripts/run.ps1` で `game\kaido3.elf` を実行できます。
+または `powershell -NoProfile -File scripts/run.ps1` で `game\SLPM_660.22` を実行できます。
 
 ## 環境変数
 

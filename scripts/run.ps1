@@ -1,6 +1,6 @@
-# Launch the recompiled KAIDO runner against a game ELF (default: <repo>/game/kaido3.elf).
+# Launch the recompiled KAIDO runner against a game ELF (default: <repo>/game/SLPM_660.22).
 # Usage: powershell -NoProfile -File scripts/run.ps1 [-Elf <path>]
-param([string]$Elf = (Join-Path (Split-Path -Parent $PSScriptRoot) 'game\kaido3.elf'))
+param([string]$Elf = (Join-Path (Split-Path -Parent $PSScriptRoot) 'game\SLPM_660.22'))
 $Elf = (Resolve-Path $Elf).Path
 $runDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'build\ps2xRuntime\Release'
 Set-Location $runDir

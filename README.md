@@ -24,7 +24,7 @@ The original upstream README is kept as [PS2Recomp/README.md](PS2Recomp/README.m
 /config/       kaido3.toml, the recompiler config for the game
 /scripts/      build_release.ps1, build_debug.ps1, run.ps1 and small helpers
 /tools/        Python analysis helpers, and tools/ghidra/ (Ghidra scripts)
-/game/         (not tracked) your kaido3.elf
+/game/         (not tracked) your game files (see game/README.md)
 /build/        (not tracked) build output
 ```
 
@@ -41,10 +41,10 @@ The runner is built at `build/ps2xRuntime/Release/ps2EntryRunner.exe`. Regenerat
 ## Run
 
 ```powershell
-build\ps2xRuntime\Release\ps2EntryRunner.exe <path>\kaido3.elf
+build\ps2xRuntime\Release\ps2EntryRunner.exe <path>\SLPM_660.22
 ```
 
-Or run `powershell -NoProfile -File scripts/run.ps1`, which runs `game\kaido3.elf`.
+Or run `powershell -NoProfile -File scripts/run.ps1`, which runs `game\SLPM_660.22`.
 
 ## Environment variables
 

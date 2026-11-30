@@ -8,7 +8,7 @@
 [general]
 # Path to input ELF file
 # Paths are relative to the repository root: run ps2xRecomp from there.
-input = "game/kaido3.elf"
+input = "game/SLPM_660.22"
 
 # Path to Ghidra exported function map (optional CSV)
 ghidra_output = ""
