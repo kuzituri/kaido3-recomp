@@ -2569,6 +2569,16 @@ void PS2Runtime::run()
                 s_gameFps = static_cast<float>(static_cast<double>(vsync - s_fpsWindowVsync) / elapsed);
                 s_hostFps = static_cast<float>(static_cast<double>(s_fpsWindowFrames) / elapsed);
                 s_fpsWindowStart = now;
+                // PS2X_FPS_LOG=1 prints one [FPS] line per window for offline frame-rate series.
+                static const bool s_fpsLog = []() {
+                    const char *env = std::getenv("PS2X_FPS_LOG");
+                    return env != nullptr && env[0] == '1';
+                }();
+                if (s_fpsLog)
+                {
+                    std::fprintf(stderr, "[FPS] t=%.3f game=%.2f host=%.2f vsync=%llu\n", now, s_gameFps, s_hostFps,
+                                 static_cast<unsigned long long>(vsync));
+                }
                 s_fpsWindowVsync = vsync;
                 s_fpsWindowFrames = 0;
             }
