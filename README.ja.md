@@ -52,6 +52,9 @@ build\ps2xRuntime\Release\ps2EntryRunner.exe <パス>\SLPM_660.22
 |---|---|
 | `PS2X_GS_BACKEND` | 描画方式の切り替え。`cpu`（ソフトウェア描画、既定）または `gl`（試験的な OpenGL 4.3 描画） |
 | `PS2X_GS_GL_SHADOW=1` | `gl` のときのみ有効。ソフトウェア描画を並行して動かし、GPU の描画結果と毎回照合します（低速。デバッグ用） |
+| `PS2X_GS_THREAD=0` | GS の処理を専用スレッドではなく、ゲーム（EE）のスレッドで行います（既定は専用スレッドを使用） |
+| `PS2X_GS_THREAD_VSYNC_AHEAD` | ゲームのスレッドが GS スレッドより何 vsync 先行してよいか（既定 2） |
+| `PS2X_FPS_LOG=1` | ゲームとホストの FPS を 1 秒ごとにログに出力します（`[FPS]`） |
 | `PS2X_GS_GL_STATS=1` | `gl` のときのみ有効。GPU からの読み戻しの回数と時間を、原因別に 5 秒ごとに表示します（`[GS-GL-STATS]`） |
 | `PS2X_GS_GL_MMDBG=1` | `gl` かつ `PS2X_GS_GL_SHADOW=1` のときのみ有効。照合で不一致が出たとき、そのページに触れた直近の GS 操作を書き出します |
 | `PS2X_SHOW_FPS=0` | FPS 表示を無効にします（実行中は F3 キーで表示を切り替えられます） |

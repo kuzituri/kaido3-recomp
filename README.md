@@ -52,6 +52,9 @@ Or run `powershell -NoProfile -File scripts/run.ps1`, which runs `game\SLPM_660.
 |---|---|
 | `PS2X_GS_BACKEND` | `cpu` (default) or `gl` (experimental OpenGL 4.3 renderer) |
 | `PS2X_GS_GL_SHADOW=1` | GL renderer only. A CPU shadow renderer checks every GPU result against VRAM; slow, for debugging |
+| `PS2X_GS_THREAD=0` | Run GS work on the game (EE) thread instead of the dedicated GS thread (on by default) |
+| `PS2X_GS_THREAD_VSYNC_AHEAD` | How many vblanks the game thread may run ahead of the GS thread (default 2) |
+| `PS2X_FPS_LOG=1` | Print game and host FPS once per second (`[FPS]`) |
 | `PS2X_GS_GL_STATS=1` | GL renderer only. Print readback counts and timings by reason every 5 s (`[GS-GL-STATS]`) |
 | `PS2X_GS_GL_MMDBG=1` | GL renderer only, with `PS2X_GS_GL_SHADOW=1`. On a mismatch, dump the recent GS operations that touched the mismatched pages |
 | `PS2X_SHOW_FPS=0` | Hide the FPS overlay. F3 also toggles it |

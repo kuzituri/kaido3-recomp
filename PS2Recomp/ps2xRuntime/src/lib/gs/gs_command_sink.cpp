@@ -14,10 +14,11 @@ namespace
 constexpr size_t kMaxQueuedBytes = 32u * 1024u * 1024u;
 constexpr size_t kMaxPooledPayloads = 64u;
 
+// On by default; PS2X_GS_THREAD=0 runs GS work inline on the EE thread.
 bool threadEnabledFromEnv()
 {
     const char *value = std::getenv("PS2X_GS_THREAD");
-    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
+    return !(value && std::strcmp(value, "0") == 0);
 }
 
 uint32_t vsyncAheadFromEnv()
@@ -170,6 +171,7 @@ void GSCommandSink::startThread()
     m_threadRunning = true;
     m_thread = std::thread([this]() { workerMain(); });
     m_gsThreadId = m_thread.get_id();
+    std::cout << "[GS] GS thread enabled" << std::endl;
 }
 
 void GSCommandSink::stopThread()
