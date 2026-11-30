@@ -524,7 +524,7 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
     return request;
 }
 
-void GS::captureDisplayedField(uint32_t parity)
+void GS::captureDisplayedField(const GSDisplayRegs &regs, uint32_t parity)
 {
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     const uint32_t slot = parity & 1u;
@@ -533,10 +533,10 @@ void GS::captureDisplayedField(uint32_t parity)
         return;
 
     // Only interlaced output from field-height buffers needs weaving.
-    const bool interlaced = (m_privRegs->smode2 & 1ull) != 0ull;
-    const bool useCircuit1 = (m_privRegs->pmode & 1ull) != 0ull;
-    const uint64_t dispfb = useCircuit1 ? m_privRegs->dispfb1 : m_privRegs->dispfb2;
-    const uint64_t display = useCircuit1 ? m_privRegs->display1 : m_privRegs->display2;
+    const bool interlaced = (regs.smode2 & 1ull) != 0ull;
+    const bool useCircuit1 = (regs.pmode & 1ull) != 0ull;
+    const uint64_t dispfb = useCircuit1 ? regs.dispfb1 : regs.dispfb2;
+    const uint64_t display = useCircuit1 ? regs.display1 : regs.display2;
     const uint32_t height = static_cast<uint32_t>((display >> 44) & 0x7FFull) + 1u;
     if (!interlaced || height > 256u)
     {

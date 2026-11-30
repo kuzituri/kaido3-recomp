@@ -276,6 +276,16 @@ struct GSTransferSnapshot
 
 // Raw local-memory copy of the buffer that was scanned out for one field of an
 // interlaced display, taken when that field ended (see GS::captureDisplayedField).
+struct GSDisplayRegs
+{
+    uint64_t pmode = 0;
+    uint64_t smode2 = 0;
+    uint64_t dispfb1 = 0;
+    uint64_t display1 = 0;
+    uint64_t dispfb2 = 0;
+    uint64_t display2 = 0;
+};
+
 struct GSFieldCapture
 {
     uint64_t dispfb = 0;

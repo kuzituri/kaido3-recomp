@@ -747,7 +747,7 @@ bool PS2Runtime::syncCoreSubsystems()
     ps2_pad_script::setVsyncCounter(&m_memory.gs().vsyncTick);
     SelectGsRasterBackend(m_gs);
     m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
-                                    { m_gs.processGIFPacket(data, size); });
+                                    { m_gs.commands().submitGifPacket(data, size); });
     m_memory.setGifArbiter(&m_gifArbiter);
     m_memory.setVu1MscalCallback([this](uint32_t startPC, uint32_t top, uint32_t itop)
                                  {

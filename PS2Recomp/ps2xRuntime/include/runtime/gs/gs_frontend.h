@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "runtime/gs/gs_backend.h"
+#include "runtime/gs/gs_command_sink.h"
 
 struct GSDebugSnapshot
 {
@@ -115,6 +116,8 @@ public:
                            const uint8_t *data,
                            uint32_t sizeBytes);
     void writeRegister(uint8_t regAddr, uint64_t value);
+    // All EE/VU-side calls into the GS go through this sink (see gs_command_sink.h).
+    GSCommandSink &commands() { return m_commands; }
 
     const uint8_t *lockDisplaySnapshot(uint32_t &outSize);
     void unlockDisplaySnapshot();
@@ -132,7 +135,7 @@ public:
     void latchHostPresentationFrame();
     // Called at the start of vblank: remembers the buffer shown for the field that
     // just ended (parity = vsync tick & 1) so presentation can weave both fields.
-    void captureDisplayedField(uint32_t parity);
+    void captureDisplayedField(const GSDisplayRegs &regs, uint32_t parity);
     // Start of vblank: lets the backend land GPU results in VRAM before the field is captured.
     void onVblank();
     bool copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
@@ -249,6 +252,7 @@ private:
     bool m_debugHistoryPaused = true;
 
     std::unique_ptr<GSRasterBackend> m_backend;
+    GSCommandSink m_commands{*this};
 };
 
 #endif
