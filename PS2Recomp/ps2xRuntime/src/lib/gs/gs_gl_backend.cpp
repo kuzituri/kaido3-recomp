@@ -90,6 +90,70 @@ inline void GlStatAdd(GlStat which, GlStatClock start, uint64_t rows, uint64_t b
                                       .count());
 }
 
+// Why a draw stayed on the CPU backend. Ok means the GPU path takes it. Each classifier
+// check reports the first failing reason, in the order the checks run.
+enum class GpuReject : size_t
+{
+    Ok,
+    Stq,
+    TexPsm,
+    Region,
+    FrmPsm,
+    FbMask,
+    Fba,
+    Date,
+    ZbPsm,
+    ZRange,
+    AtezWrite,
+    Prim,
+    Verts,
+    TexAfail3,
+    UntexAlpha,
+    Disabled,
+    Scissor,
+    Renderer,
+    NotOwner,
+    Target,
+    Blend,
+    DepthPrep,
+    TexId0,
+    Count
+};
+constexpr const char *kGpuRejectNames[] = {
+    "ok", "stq", "texpsm", "region", "fpsm", "fbmsk", "fba", "date", "z32", "zrange", "atezw", "prim",
+    "verts", "tex_afail3", "untex_alpha", "disabled", "scissor", "renderer", "notowner", "target",
+    "blend", "depthprep", "texid0",
+};
+static_assert(sizeof(kGpuRejectNames) / sizeof(kGpuRejectNames[0]) == static_cast<size_t>(GpuReject::Count),
+              "every GpuReject needs a name");
+
+// Per-window fallback counters, reset with the GlStat buckets. Owner thread, under the mutex.
+struct GpuFallbackState
+{
+    uint64_t reject[static_cast<size_t>(GpuReject::Count)] = {};
+    uint64_t gpu = 0;
+    uint64_t cpu = 0;
+};
+GpuFallbackState g_gpuFallback;
+
+// Records the reason and returns false, so a classifier can `return RejectGpu(...)`.
+inline bool RejectGpu(GpuReject why)
+{
+    if (g_glStatsOn)
+        ++g_gpuFallback.reject[static_cast<size_t>(why)];
+    return false;
+}
+
+inline void CountGpuRoute(bool onGpu)
+{
+    if (!g_glStatsOn)
+        return;
+    if (onGpu)
+        ++g_gpuFallback.gpu;
+    else
+        ++g_gpuFallback.cpu;
+}
+
 // Prints the buckets accumulated since the last print, then clears them. Owner thread, under the mutex.
 void PrintGlStatsIfDue()
 {
@@ -129,6 +193,12 @@ void PrintGlStatsIfDue()
                   << static_cast<double>(total.ns) / 1e6 << " rows=" << total.rows << " MiB="
                   << std::setprecision(2) << static_cast<double>(total.bytes) / 1048576.0 << std::endl;
     }
+    std::cout << "[GS-GL-FALLBACK]";
+    for (size_t i = 1; i < static_cast<size_t>(GpuReject::Count); ++i)
+        std::cout << ' ' << kGpuRejectNames[i] << '=' << g_gpuFallback.reject[i];
+    std::cout << " gpu=" << g_gpuFallback.gpu << " cpu=" << g_gpuFallback.cpu
+              << " total=" << (g_gpuFallback.gpu + g_gpuFallback.cpu) << std::endl;
+    g_gpuFallback = GpuFallbackState{};
     g_glStats = GlStatsState{};
     g_glStats.lastPrint = now;
 }
@@ -2745,7 +2815,7 @@ struct GpuDrawPolicy
 
 // Depth values the GPU mirror holds exactly: integers below the format's range, and
 // Z24 and Z16 only. Z32 values need more than float precision.
-static bool DepthSupported(const GSPrimitiveBatch &batch)
+static GpuReject DepthSupported(const GSPrimitiveBatch &batch)
 {
     const GSContext &ctx = batch.state.context;
     double limit = 0.0;
@@ -2759,7 +2829,7 @@ static bool DepthSupported(const GSPrimitiveBatch &batch)
         limit = 65535.0;
         break;
     default:
-        return false;
+        return GpuReject::ZbPsm;
     }
     // Sprites use only the second vertex's Z, as DrawSprite() does.
     const uint32_t first = batch.state.prim.type == GS_PRIM_SPRITE ? 1u : 0u;
@@ -2768,9 +2838,9 @@ static bool DepthSupported(const GSPrimitiveBatch &batch)
     {
         const double z = batch.vertices[i].z;
         if (!(z >= 0.0 && z < limit) || z != std::floor(z))
-            return false;
+            return GpuReject::ZRange;
     }
-    return true;
+    return GpuReject::Ok;
 }
 
 // GS ZTST to GL depth function (0 NEVER, 1 ALWAYS, 2 GEQUAL, 3 GREATER).
@@ -2790,11 +2860,11 @@ static GLenum DepthFuncFor(uint32_t ztst)
 }
 
 // Textures the GPU path samples exactly. STQ coordinates stay on the CPU for now.
-static bool TextureSupported(const GSDrawState &state)
+static GpuReject TextureSupported(const GSDrawState &state)
 {
     const GSContext &ctx = state.context;
     if (!state.prim.fst)
-        return false;
+        return GpuReject::Stq;
     switch (ctx.tex0.psm)
     {
     case GS_PSM_CT32:
@@ -2812,7 +2882,7 @@ static bool TextureSupported(const GSDrawState &state)
     case GS_PSM_T4HH:
         break;
     default:
-        return false;
+        return GpuReject::TexPsm;
     }
     // Region modes must keep their result inside the texture, or the CPU would read
     // texels outside the decoded copy.
@@ -2826,14 +2896,14 @@ static bool TextureSupported(const GSDrawState &state)
     const uint32_t minV = static_cast<uint32_t>((clamp >> 24) & 0x3FFu);
     const uint32_t maxV = static_cast<uint32_t>((clamp >> 34) & 0x3FFu);
     if (wrapU == 2u && maxU >= texW)
-        return false;
+        return GpuReject::Region;
     if (wrapU == 3u && (minU | maxU) >= texW)
-        return false;
+        return GpuReject::Region;
     if (wrapV == 2u && maxV >= texH)
-        return false;
+        return GpuReject::Region;
     if (wrapV == 3u && (minV | maxV) >= texH)
-        return false;
-    return true;
+        return GpuReject::Region;
+    return GpuReject::Ok;
 }
 
 // Returns false for draws that phase 1a leaves to the CPU backend. Every rule
@@ -2844,41 +2914,51 @@ static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy
     const GSContext &ctx = state.context;
     const uint64_t test = ctx.test;
 
-    if (state.prim.tme && !TextureSupported(state))
-        return false;
-    if (ctx.frame.psm != GS_PSM_CT32 || ctx.frame.fbmsk != 0u)
-        return false;
+    if (state.prim.tme)
+    {
+        const GpuReject texWhy = TextureSupported(state);
+        if (texWhy != GpuReject::Ok)
+            return RejectGpu(texWhy);
+    }
+    if (ctx.frame.psm != GS_PSM_CT32)
+        return RejectGpu(GpuReject::FrmPsm);
+    if (ctx.frame.fbmsk != 0u)
+        return RejectGpu(GpuReject::FbMask);
     // FBA would OR 0x80 into the alpha byte on the CPU side.
     if ((ctx.fba & 0x1u) != 0u)
-        return false;
+        return RejectGpu(GpuReject::Fba);
     // DATE tests the destination alpha, which the GPU target does not expose.
     if (((test >> 14) & 0x1u) != 0u)
-        return false;
+        return RejectGpu(GpuReject::Date);
     // The Z test runs on the depth mirror. ZTE is ignored, as in WritePixel().
     const uint32_t ztst = static_cast<uint32_t>((test >> 17) & 0x3u);
     const bool zWrite = !ctx.zbuf.zmask;
     const bool depthNeeded = zWrite || ztst != 1u;
-    if (depthNeeded && !DepthSupported(batch))
-        return false;
+    if (depthNeeded)
+    {
+        const GpuReject depthWhy = DepthSupported(batch);
+        if (depthWhy != GpuReject::Ok)
+            return RejectGpu(depthWhy);
+    }
     // Z is written only by fragments that pass alpha. A failing alpha test would need
     // the write suppressed per fragment, so such draws stay on the CPU.
     if (zWrite && (test & 0x1u) != 0u && ((test >> 1) & 0x7u) != 1u)
-        return false;
+        return RejectGpu(GpuReject::AtezWrite);
 
     switch (state.prim.type)
     {
     case GS_PRIM_SPRITE:
         if (batch.vertexCount < 2u)
-            return false;
+            return RejectGpu(GpuReject::Verts);
         break;
     case GS_PRIM_TRIANGLE:
     case GS_PRIM_TRISTRIP:
     case GS_PRIM_TRIFAN:
         if (batch.vertexCount < 3u)
-            return false;
+            return RejectGpu(GpuReject::Verts);
         break;
     default:
-        return false;
+        return RejectGpu(GpuReject::Prim);
     }
 
     policy = GpuDrawPolicy{};
@@ -2890,7 +2970,9 @@ static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy
     {
         // Textured fragments carry their own alpha, so the test runs per fragment in the
         // shader. RGB_ONLY keeps the target's old alpha, which the shader cannot write.
-        return !((test & 0x1u) != 0u && ((test >> 12) & 0x3u) == 3u);
+        if ((test & 0x1u) != 0u && ((test >> 12) & 0x3u) == 3u)
+            return RejectGpu(GpuReject::TexAfail3);
+        return true;
     }
     if ((test & 0x1u) == 0u || ((test >> 1) & 0x7u) == 1u)
         return true;
@@ -2898,7 +2980,7 @@ static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy
     // A failing alpha test only decides the whole draw when its alpha is uniform.
     uint8_t alpha = 0;
     if (!UniformPrimitiveAlpha(batch, alpha))
-        return false;
+        return RejectGpu(GpuReject::UntexAlpha);
     if (AlphaTestPasses(test, alpha))
         return true;
 
@@ -3286,6 +3368,7 @@ void GSGlBackend::Submit(const GSPrimitiveBatch &batch)
     std::lock_guard<std::mutex> lock(m_glMutex);
     ApplyOwnerRequests();
     const bool onGpu = TryDrawOnGpu(batch);
+    CountGpuRoute(onGpu);
     if (onGpu)
     {
         ++m_gpuDraws;
@@ -3704,7 +3787,9 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
 {
 #if defined(_WIN32)
     GpuDrawPolicy policy;
-    if (m_glDisabled || !ClassifyGpuDraw(batch, policy))
+    if (m_glDisabled)
+        return RejectGpu(GpuReject::Disabled);
+    if (!ClassifyGpuDraw(batch, policy))
         return false;
 
     const GSDrawState &state = batch.state;
@@ -3716,21 +3801,21 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
     const GSScissorReg &scissor = ctx.scissor;
     // Draws that reach outside the target fall back to the CPU backend.
     if (scissor.x0 > scissor.x1 || scissor.y0 > scissor.y1 || scissor.x1 >= width || scissor.y1 >= height)
-        return false;
+        return RejectGpu(GpuReject::Scissor);
     if (policy.drawsNothing)
         return true;
     if (!EnsureRenderer())
-        return false;
+        return RejectGpu(GpuReject::Renderer);
 
     GlRenderer &gl = *m_gl;
     // Only the owner thread holds the GS context.
     if (!gl.IsOwnerThread())
-        return false;
+        return RejectGpu(GpuReject::NotOwner);
     if (!gl.ActivateTarget(m_vram, base, bw, width, height))
     {
         std::cout << "[GS-GL] target create failed, falling back to cpu" << std::endl;
         m_glDisabled = true;
-        return false;
+        return RejectGpu(GpuReject::Target);
     }
 
     if (gl.PatchOverlaps(scissor.x0, scissor.y0, scissor.x1, scissor.y1))
@@ -3741,11 +3826,11 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
     // Draws with depth use the textured stream: its shader computes exact Z per pixel.
     // Blended and fogged draws also use the shader stream, which reads the destination.
     if (policy.blend && !gl.BlendSupported())
-        return false;
+        return RejectGpu(GpuReject::Blend);
     const bool useTexStream = textured || policy.depthNeeded || policy.blend || state.prim.fge;
     if (policy.depthNeeded &&
         !gl.PrepareDepth(m_vram, GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), ctx.zbuf.psm, policy.ztst != 1u))
-        return false;
+        return RejectGpu(GpuReject::DepthPrep);
     if (textured)
     {
         const TextureKey key = MakeTextureKey(state, m_clutGen);
@@ -3771,7 +3856,7 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
             }
         }
         if (texture == 0)
-            return false;
+            return RejectGpu(GpuReject::TexId0);
     }
 
     // Textured draws queue into their own stream; plain draws keep the narrow one.
