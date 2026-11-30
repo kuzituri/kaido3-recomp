@@ -118,7 +118,7 @@ private:
     void MirrorLoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
     void MirrorResetClut();
     // PS2X_GS_GL_SHADOW=1 only: compares all of VRAM with the shadow CPU backend.
-    void CompareWithShadow() const;
+    void CompareWithShadow(GlStat reason) const;
 
     // Interface methods that only read VRAM keep the cached frames (invalidate=false).
     // The mutable members let const read paths resolve the target.

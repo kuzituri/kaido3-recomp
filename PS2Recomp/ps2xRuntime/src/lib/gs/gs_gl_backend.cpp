@@ -13,6 +13,8 @@
 #include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -843,6 +845,47 @@ static void BlockPages(uint64_t block, uint64_t pages, uint32_t &lo, uint32_t &h
     hi = static_cast<uint32_t>(((block + pages * 32u - 1u) >> 5u) + 1u);
 }
 
+// PS2X_GS_GL_MMDBG=1: a ring of recent GS operations (draws, transfers, CLUT loads, readbacks,
+// uploads), dumped with a shadow mismatch. Each entry keeps the VRAM pages it touched. Off by
+// default: a disabled run pays one bool test per operation.
+struct MmDbgEntry
+{
+    uint64_t seq = 0;
+    bool framed = false; // frame pages: bw pages per page row of psm, rows y0..y1 of base
+    uint32_t lo = 0;     // page span [lo, hi) for entries that are not framed
+    uint32_t hi = 0;
+    uint32_t base = 0;
+    uint32_t bw = 0;
+    uint8_t psm = 0;
+    int32_t y0 = 0;
+    int32_t y1 = -1;
+    std::string text;
+};
+constexpr size_t kMmDbgRing = 4096;
+static MmDbgEntry g_mmDbgRing[kMmDbgRing];
+static uint64_t g_mmDbgSeq = 0;
+static std::mutex g_mmDbgMutex;
+// Seq of the last op at a shadow compare that matched, and whether a mismatch run is open.
+static uint64_t g_mmDbgCleanSeq = 0;
+static bool g_mmDbgInEpisode = false;
+static int g_mmDbgEpisodes = 0;
+
+static bool MmDbgOn()
+{
+    static const bool on = [] {
+        const char *env = std::getenv("PS2X_GS_GL_MMDBG");
+        return env != nullptr && std::strcmp(env, "1") == 0;
+    }();
+    return on;
+}
+
+static void MmDbgPush(MmDbgEntry e)
+{
+    std::lock_guard<std::mutex> lock(g_mmDbgMutex);
+    e.seq = ++g_mmDbgSeq;
+    g_mmDbgRing[(e.seq - 1u) % kMmDbgRing] = std::move(e);
+}
+
 // VRAM page count (4 MiB of 8 KiB pages). Textures index pages the same way frames do.
 constexpr uint32_t kVramPageCount = 512u;
 // Texture cache capacity; the least recently used entry is evicted first.
@@ -1394,6 +1437,8 @@ public:
     bool ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint32_t width, uint32_t height);
     const Target *ActiveTarget() const { return m_active >= 0 ? &m_targets[static_cast<size_t>(m_active)] : nullptr; }
     bool HasDirtyActive() const { return m_active >= 0 && (!pendingDirty.empty() || !flushedDirty.empty()); }
+    // Debug text of the active target and its dirty state (PS2X_GS_GL_MMDBG dumps).
+    std::string DescribeActive() const;
     bool HasFlushedDirty() const { return m_active >= 0 && !flushedDirty.empty(); }
     bool HasPendingDraws() const { return !pendingRanges.empty(); }
     void MarkDirty(int32_t x0, int32_t x1, int32_t y0, int32_t y1);
@@ -1410,12 +1455,13 @@ public:
     bool InPendingPatch(int32_t x, int32_t y) const;
     // A CPU write to rows [y0, y1] of frame (base, bw) invalidates every cached frame
     // whose pages overlap it, except target index `skip`.
-    void InvalidateOverlapping(uint32_t base, uint32_t bw, int32_t y0, int32_t y1, int32_t skip);
+    void InvalidateOverlapping(uint32_t base, uint32_t bw, uint8_t psm, int32_t y0, int32_t y1, int32_t skip);
     void InvalidateAll();
     // Invalidates every cached frame, Z mirror and texture overlapping pages [lo, hi).
     void InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip);
-    // Frame form: textures are tested against the frame's own page stripes.
-    void InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uint32_t base, uint32_t bw, int32_t y0, int32_t y1);
+    // Frame form: textures are tested against the frame's own page stripes (framePsm).
+    void InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uint32_t base, uint32_t bw, uint8_t framePsm, int32_t y0,
+                             int32_t y1);
     // Reads back the active frame only when its dirty rows overlap pages [lo, hi).
     bool ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi, GlStat reason);
 
@@ -2087,18 +2133,37 @@ void GlRenderer::UploadDepthRows(uint8_t *vram, Target &target, uint32_t y0, uin
                           static_cast<GLsizei>(rows), GL_DEPTH_COMPONENT, GL_FLOAT, m_depthStaging.data());
     m_api.glBindTexture(GL_TEXTURE_2D, 0);
     GlStatAdd(GlStat::UploadDepth, start, rows, static_cast<uint64_t>(target.width) * rows * sizeof(float));
+    if (MmDbgOn())
+    {
+        MmDbgEntry e;
+        e.framed = true;
+        e.base = target.zbp;
+        e.bw = target.bw;
+        e.psm = target.zpsm;
+        e.y0 = static_cast<int32_t>(y0);
+        e.y1 = static_cast<int32_t>(y1);
+        std::ostringstream os;
+        os << "UPLOAD depth zbp=" << target.zbp << " zpsm=" << int(target.zpsm) << " rows " << y0 << ".." << y1;
+        e.text = os.str();
+        MmDbgPush(std::move(e));
+    }
 }
 
 void GlRenderer::UploadStaleDepthRows(uint8_t *vram, Target &target)
 {
+    // zStaleRows bits are page rows of the Z buffer's own psm (see InvalidatePageRange), so each
+    // bit covers that psm's page height, not the 32-row colour page.
+    uint32_t pageW = 0;
+    uint32_t pageH = 0;
+    PsmPageSize(target.zpsm, pageW, pageH);
     for (uint32_t row = 0; row < 32u; ++row)
     {
         if ((target.zStaleRows & (1u << row)) == 0u)
             continue;
-        const uint32_t y0 = row * kPageRows;
+        const uint32_t y0 = row * pageH;
         if (y0 >= target.height)
             break;
-        const uint32_t y1 = std::min<uint32_t>(y0 + kPageRows - 1u, target.height - 1u);
+        const uint32_t y1 = std::min<uint32_t>(y0 + pageH - 1u, target.height - 1u);
         UploadDepthRows(vram, target, y0, y1);
     }
     target.zStaleRows = 0;
@@ -2122,9 +2187,23 @@ void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw,
                             static_cast<uint32_t>(y0 + r), z);
         }
     }
+    if (MmDbgOn())
+    {
+        MmDbgEntry e;
+        e.framed = true;
+        e.base = target.zbp;
+        e.bw = target.bw;
+        e.psm = target.zpsm;
+        e.y0 = y0;
+        e.y1 = y0 + rh - 1;
+        std::ostringstream os;
+        os << "READBACK[depth] zbp=" << target.zbp << " zpsm=" << int(target.zpsm) << " rows " << y0 << ".." << (y0 + rh - 1);
+        e.text = os.str();
+        MmDbgPush(std::move(e));
+    }
     target.zWritten = false;
     // The Z rows just written are VRAM truth, so other frames and textures over them are stale.
-    InvalidateOverlapping(target.zbp, target.bw, y0, y0 + rh - 1, m_active);
+    InvalidateOverlapping(target.zbp, target.bw, target.zpsm, y0, y0 + rh - 1, m_active);
 }
 
 bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason)
@@ -2148,6 +2227,21 @@ bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason)
     const int32_t rh = flushedDirty.y1 - flushedDirty.y0 + 1;
     const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
     m_staging.resize(static_cast<size_t>(rw) * rh);
+    if (MmDbgOn())
+    {
+        MmDbgEntry e;
+        e.framed = true;
+        e.base = target.base;
+        e.bw = target.bw;
+        e.psm = GS_PSM_CT32;
+        e.y0 = y0;
+        e.y1 = flushedDirty.y1;
+        std::ostringstream os;
+        os << "READBACK[" << kGlStatNames[static_cast<size_t>(reason)] << "] frame base=" << target.base << " bw=" << target.bw
+           << " rows " << y0 << ".." << flushedDirty.y1 << " zWritten=" << target.zWritten;
+        e.text = os.str();
+        MmDbgPush(std::move(e));
+    }
     // Timed from the glReadPixels call: includes the GPU work it waits for, the depth readback
     // when Z is GPU-written, and the scatter into VRAM. Excludes FlushPending (SubmitFlush).
     const GlStatClock readStart = GlStatStart();
@@ -2161,7 +2255,7 @@ bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason)
     GlStatAdd(reason, readStart, static_cast<uint64_t>(rh), static_cast<uint64_t>(rw) * rh * sizeof(uint32_t));
 
     // The rows just written are now VRAM truth, so other cached frames over them are stale.
-    InvalidateOverlapping(target.base, target.bw, y0, flushedDirty.y1, m_active);
+    InvalidateOverlapping(target.base, target.bw, GS_PSM_CT32, y0, flushedDirty.y1, m_active);
     flushedDirty = Rect{};
     return true;
 }
@@ -2188,6 +2282,20 @@ void GlRenderer::UploadRect(uint8_t *vram, int32_t x0, int32_t y0, int32_t x1, i
     m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
     m_api.glBindTexture(GL_TEXTURE_2D, 0);
     GlStatAdd(GlStat::UploadRect, start, static_cast<uint64_t>(rh), static_cast<uint64_t>(rw) * rh * sizeof(uint32_t));
+    if (MmDbgOn())
+    {
+        MmDbgEntry e;
+        e.framed = true;
+        e.base = target.base;
+        e.bw = target.bw;
+        e.psm = GS_PSM_CT32;
+        e.y0 = y0;
+        e.y1 = y1;
+        std::ostringstream os;
+        os << "UPLOAD rect frame base=" << target.base << " rows " << y0 << ".." << y1 << " x " << x0 << ".." << x1;
+        e.text = os.str();
+        MmDbgPush(std::move(e));
+    }
 }
 
 void GlRenderer::PatchActive(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
@@ -2208,7 +2316,7 @@ void GlRenderer::PatchActive(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         m_patchY1 = std::max(m_patchY1, y1);
     }
     const Target &target = m_targets[static_cast<size_t>(m_active)];
-    InvalidateOverlapping(target.base, target.bw, y0, y1, m_active);
+    InvalidateOverlapping(target.base, target.bw, GS_PSM_CT32, y0, y1, m_active);
 }
 
 void GlRenderer::FlushPatch(uint8_t *vram)
@@ -2229,21 +2337,21 @@ bool GlRenderer::InPendingPatch(int32_t x, int32_t y) const
     return m_patchPending && x >= m_patchX0 && x <= m_patchX1 && y >= m_patchY0 && y <= m_patchY1;
 }
 
-void GlRenderer::InvalidateOverlapping(uint32_t base, uint32_t bw, int32_t y0, int32_t y1, int32_t skip)
+void GlRenderer::InvalidateOverlapping(uint32_t base, uint32_t bw, uint8_t psm, int32_t y0, int32_t y1, int32_t skip)
 {
     uint32_t lo = 0;
     uint32_t hi = 0;
-    // Write-side invalidation keeps the CT32 page geometry it always used.
-    PageSpan(base, bw, GS_PSM_CT32, y0, y1, lo, hi);
-    InvalidatePageRange(lo, hi, skip, base, bw, y0, y1);
+    PageSpan(base, bw, psm, y0, y1, lo, hi);
+    InvalidatePageRange(lo, hi, skip, base, bw, psm, y0, y1);
 }
 
 void GlRenderer::InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip)
 {
-    InvalidatePageRange(lo, hi, skip, 0, 0, 0, -1);
+    InvalidatePageRange(lo, hi, skip, 0, 0, GS_PSM_CT32, 0, -1);
 }
 
-void GlRenderer::InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uint32_t base, uint32_t bw, int32_t y0, int32_t y1)
+void GlRenderer::InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uint32_t base, uint32_t bw, uint8_t framePsm,
+                                     int32_t y0, int32_t y1)
 {
     const bool framed = bw != 0u && y1 >= y0;
     for (size_t i = 0; i < m_targets.size(); ++i)
@@ -2254,13 +2362,13 @@ void GlRenderer::InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uin
         // Only the page rows this write meets go stale; the rest of the texture still matches VRAM.
         t.staleRows |= FrameRowsMeeting(t.base, t.bw, GS_PSM_CT32, t.height, lo, hi);
         if (t.zValid)
-            t.zStaleRows |= FrameRowsMeeting(t.zbp, t.bw, GS_PSM_CT32, t.height, lo, hi);
+            t.zStaleRows |= FrameRowsMeeting(t.zbp, t.bw, t.zpsm, t.height, lo, hi);
     }
     if (framed)
     {
         for (CachedTexture &texture : m_textures)
         {
-            if (texture.valid && FramePagesOverlap(base, bw, GS_PSM_CT32, y0, y1, texture.pageLo, texture.pageHi))
+            if (texture.valid && FramePagesOverlap(base, bw, framePsm, y0, y1, texture.pageLo, texture.pageHi))
                 texture.valid = false;
         }
     }
@@ -2343,16 +2451,29 @@ bool GlRenderer::ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi,
     // ClassifyGpuDraw).
     bool overlaps = (FrameRowsMeeting(target.base, target.bw, GS_PSM_CT32, target.height, lo, hi) &
                      PageRowMask(GS_PSM_CT32, dirty.y0, dirty.y1)) != 0u;
-    // Depth keeps the CT32 page geometry: the zpsm rows missed overlaps that the CLUT resolve
-    // used to cover (shadow mismatches), so the wider test stays until that is understood.
+    // Depth uses its own psm's page rows. The Z mirror's stale bits use the same geometry.
     if (!overlaps && target.zWritten)
-        overlaps = (FrameRowsMeeting(target.zbp, target.bw, GS_PSM_CT32, target.height, lo, hi) &
-                    PageRowMask(GS_PSM_CT32, dirty.y0, dirty.y1)) != 0u;
+        overlaps = (FrameRowsMeeting(target.zbp, target.bw, target.zpsm, target.height, lo, hi) &
+                    PageRowMask(target.zpsm, dirty.y0, dirty.y1)) != 0u;
     return overlaps && ReadbackActive(vram, reason);
 }
 
 // True when a textured draw samples the active frame itself: CT32 at the frame's base and pitch,
 // with the texture inside the target. Texel (x, y) is then the frame's pixel (x, y).
+std::string GlRenderer::DescribeActive() const
+{
+    std::ostringstream os;
+    if (m_active < 0)
+        return "no active target";
+    const Target &t = m_targets[static_cast<size_t>(m_active)];
+    os << "active base=" << t.base << " bw=" << t.bw << " h=" << t.height << " zbp=" << t.zbp << " zpsm=" << int(t.zpsm)
+       << " zValid=" << t.zValid << " zWritten=" << t.zWritten << " staleRows=0x" << std::hex << t.staleRows
+       << " zStaleRows=0x" << t.zStaleRows << std::dec << " pendingDirty=[" << pendingDirty.x0 << "," << pendingDirty.x1
+       << "]x[" << pendingDirty.y0 << "," << pendingDirty.y1 << "] flushedDirty=[" << flushedDirty.x0 << ","
+       << flushedDirty.x1 << "]x[" << flushedDirty.y0 << "," << flushedDirty.y1 << "]";
+    return os.str();
+}
+
 bool GlRenderer::CanSampleActiveFrame(const TextureKey &key) const
 {
     if (m_active < 0 || m_api.glCopyImageSubData == nullptr || key.psm != GS_PSM_CT32)
@@ -2408,7 +2529,7 @@ bool GlRenderer::ResolveActiveIfOverlapping(uint8_t *vram, const TextureKey &key
         uint32_t lo = 0;
         uint32_t hi = 0;
         TexturePageSpan(key, lo, hi);
-        overlaps = FramePagesOverlap(target.zbp, target.bw, GS_PSM_CT32, dirty.y0, dirty.y1, lo, hi);
+        overlaps = FramePagesOverlap(target.zbp, target.bw, target.zpsm, dirty.y0, dirty.y1, lo, hi);
     }
     if (!overlaps)
         return false;
@@ -2950,6 +3071,116 @@ GSGlBackend::GSGlBackend() = default;
 
 GSGlBackend::~GSGlBackend() = default;
 
+// PS2X_GS_GL_MMDBG recorders and the mismatch dump (see MmDbgEntry).
+static bool MmDbgTouches(const MmDbgEntry &e, uint32_t page)
+{
+    if (e.framed)
+        return FramePagesOverlap(e.base, e.bw, e.psm, e.y0, e.y1, page, page + 1u);
+    return e.lo <= page && page < e.hi;
+}
+
+static void MmDbgRecordSpan(uint32_t lo, uint32_t hi, const std::string &text)
+{
+    MmDbgEntry e;
+    e.lo = lo;
+    e.hi = hi;
+    e.text = text;
+    MmDbgPush(std::move(e));
+}
+
+// One entry per page span a draw can write or read: colour frame, depth and texture.
+static void MmDbgRecordDraw(const GSPrimitiveBatch &batch, bool onGpu)
+{
+    const GSContext &ctx = batch.state.context;
+    float minX = 0.0f;
+    float maxX = 0.0f;
+    float minY = 0.0f;
+    float maxY = 0.0f;
+    for (size_t i = 0; i < batch.vertexCount && i < batch.vertices.size(); ++i)
+    {
+        const GSVertex &v = batch.vertices[i];
+        if (i == 0)
+        {
+            minX = maxX = v.x;
+            minY = maxY = v.y;
+        }
+        minX = std::min(minX, v.x);
+        maxX = std::max(maxX, v.x);
+        minY = std::min(minY, v.y);
+        maxY = std::max(maxY, v.y);
+    }
+    const uint32_t fbw = std::max<uint32_t>(ctx.frame.fbw, 1u);
+    const uint32_t fbBlock = GSInternal::framePageBaseToBlock(ctx.frame.fbp);
+    const uint32_t zBlock = GSInternal::framePageBaseToBlock(ctx.zbuf.zbp);
+    const int32_t y0 = std::max<int32_t>(static_cast<int32_t>(std::floor(minY)), ctx.scissor.y0);
+    const int32_t y1 = std::min<int32_t>(static_cast<int32_t>(std::ceil(maxY)), ctx.scissor.y1);
+    std::ostringstream shape;
+    shape << "prim=" << int(batch.state.prim.type) << " x=[" << minX << "," << maxX << "] y=[" << minY << "," << maxY
+          << "] scissor=[" << ctx.scissor.x0 << "," << ctx.scissor.x1 << "]x[" << ctx.scissor.y0 << "," << ctx.scissor.y1
+          << "] " << (onGpu ? "GPU" : "CPU");
+
+    MmDbgEntry c;
+    c.framed = true;
+    c.base = fbBlock;
+    c.bw = fbw;
+    c.psm = ctx.frame.psm;
+    c.y0 = y0;
+    c.y1 = y1;
+    std::ostringstream os;
+    os << "DRAW colour fbp=" << ctx.frame.fbp << " (blk " << fbBlock << ") fbw=" << fbw << " psm=" << int(ctx.frame.psm) << " "
+       << shape.str();
+    c.text = os.str();
+    MmDbgPush(c);
+
+    MmDbgEntry z;
+    z.framed = true;
+    z.base = zBlock;
+    z.bw = fbw;
+    z.psm = ctx.zbuf.psm;
+    z.y0 = y0;
+    z.y1 = y1;
+    std::ostringstream zs;
+    zs << "DRAW depth zbp=" << ctx.zbuf.zbp << " (blk " << zBlock << ") zpsm=" << int(ctx.zbuf.psm)
+       << " zmask=" << int(ctx.zbuf.zmask) << " " << shape.str();
+    z.text = zs.str();
+    MmDbgPush(z);
+
+    if (batch.state.prim.tme)
+    {
+        TextureKey key;
+        key.tbp0 = ctx.tex0.tbp0;
+        key.tbw = ctx.tex0.tbw;
+        key.psm = ctx.tex0.psm;
+        key.width = static_cast<uint16_t>(1u << std::min<uint8_t>(ctx.tex0.tw, 12u));
+        key.height = static_cast<uint16_t>(1u << std::min<uint8_t>(ctx.tex0.th, 12u));
+        uint32_t lo = 0;
+        uint32_t hi = 0;
+        TexturePageSpan(key, lo, hi);
+        std::ostringstream ts;
+        ts << "DRAW texture tbp0=" << key.tbp0 << " tbw=" << int(key.tbw) << " psm=" << int(key.psm) << " " << key.width << "x"
+           << key.height << " cbp=" << ctx.tex0.cbp << " " << shape.str();
+        MmDbgRecordSpan(lo, hi, ts.str());
+    }
+}
+
+// Lists the recorded operations after seq 'sinceSeq' that touched page 'page', oldest first.
+static void MmDbgDumpPage(uint32_t page, uint64_t sinceSeq)
+{
+    std::lock_guard<std::mutex> lock(g_mmDbgMutex);
+    const uint64_t oldest = g_mmDbgSeq > kMmDbgRing ? g_mmDbgSeq - kMmDbgRing + 1u : 1u;
+    int shown = 0;
+    for (uint64_t seq = std::max<uint64_t>(sinceSeq + 1u, oldest); seq <= g_mmDbgSeq && shown < 25; ++seq)
+    {
+        const MmDbgEntry &e = g_mmDbgRing[(seq - 1u) % kMmDbgRing];
+        if (!MmDbgTouches(e, page))
+            continue;
+        std::cout << "[GS-GL]     #" << e.seq << " " << e.text << std::endl;
+        ++shown;
+    }
+    if (shown == 0)
+        std::cout << "[GS-GL]     (no recorded op touched page " << page << " since the last clean compare)" << std::endl;
+}
+
 void GSGlBackend::Initialize(uint8_t *vram, uint32_t vramSize)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
@@ -2987,7 +3218,8 @@ void GSGlBackend::Submit(const GSPrimitiveBatch &batch)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
     ApplyOwnerRequests();
-    if (TryDrawOnGpu(batch))
+    const bool onGpu = TryDrawOnGpu(batch);
+    if (onGpu)
     {
         ++m_gpuDraws;
     }
@@ -3004,6 +3236,8 @@ void GSGlBackend::Submit(const GSPrimitiveBatch &batch)
         else
             NoteCpuWrite(batch);
     }
+    if (MmDbgOn())
+        MmDbgRecordDraw(batch, onGpu);
     // The shadow takes the batch last: its comparisons in ResolveTarget must see VRAM
     // as it was before this batch.
     if (m_shadow)
@@ -3016,6 +3250,16 @@ void GSGlBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
     std::lock_guard<std::mutex> lock(m_glMutex);
     // The CLUT is only read from VRAM, so just the GPU pixels in its own pages need to land.
     // Calls that read no CLUT (see ClutCallReads) need no resolve.
+    if (MmDbgOn())
+    {
+        const uint32_t lo = tex0.cbp >> 5u;
+        const uint32_t rows = tex0.csm == 0u ? 0u : texclut.cov / kPageRows;
+        const uint32_t hi = std::min<uint32_t>(lo + (rows + 1u) * std::max<uint32_t>(texclut.cbw, 1u) + 2u, kVramPageCount);
+        std::ostringstream os;
+        os << "CLUT cbp=" << tex0.cbp << " cpsm=" << int(tex0.cpsm) << " csm=" << int(tex0.csm) << " cld=" << int(tex0.cld)
+           << " tpsm=" << int(tex0.psm) << " reads=" << ClutCallReads(tex0, m_clutMirrorCbp);
+        MmDbgRecordSpan(lo, hi, os.str());
+    }
     if (m_vram && ClutCallReads(tex0, m_clutMirrorCbp))
     {
 #if defined(_WIN32)
@@ -3061,11 +3305,21 @@ void GSGlBackend::BeginTransfer(const GSTransferCommand &command)
         m_uploadLo = noStride ? 0u : std::min<uint32_t>(page0 + rowFirst * pitch, kVramPageCount);
         m_uploadHi = noStride ? kVramPageCount : std::min<uint32_t>(page0 + (rowLast + 1u) * pitch, kVramPageCount);
         m_uploadSpanValid = true;
+        if (MmDbgOn())
+        {
+            std::ostringstream os;
+            os << "XFER host->local dbp=" << command.bitbltbuf.dbp << " dbw=" << int(command.bitbltbuf.dbw)
+               << " dpsm=" << int(command.bitbltbuf.dpsm) << " at (" << command.trxpos.dsax << "," << command.trxpos.dsay
+               << ") size " << command.trxreg.rrw << "x" << command.trxreg.rrh;
+            MmDbgRecordSpan(m_uploadLo, m_uploadHi, os.str());
+        }
         ResolveAndInvalidatePages(m_uploadLo, m_uploadHi, GlStat::ReadHostToLocal);
     }
     else
     {
         m_uploadSpanValid = false;
+        if (MmDbgOn())
+            MmDbgRecordSpan(0u, kVramPageCount, "XFER local->host (whole VRAM)");
         ResolveTarget(true, GlStat::ReadLocalToHost);
     }
     m_cpu.BeginTransfer(command);
@@ -3164,7 +3418,19 @@ bool GSGlBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
         PageSpan(base, bw, context.frame.psm, y0, y1, lo, hi);
         if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi, GlStat::ReadClearRect))
             ++m_resolves;
-        m_gl->InvalidatePageRange(lo, hi, -1, base, bw, y0, y1);
+        m_gl->InvalidatePageRange(lo, hi, -1, base, bw, context.frame.psm, y0, y1);
+        if (MmDbgOn())
+        {
+            MmDbgEntry e;
+            e.framed = true;
+            e.base = base;
+            e.bw = bw;
+            e.psm = context.frame.psm;
+            e.y0 = y0;
+            e.y1 = y1;
+            e.text = "CLEAR colour rect (scissor rows)";
+            MmDbgPush(std::move(e));
+        }
     }
     else
     {
@@ -3560,9 +3826,9 @@ void GSGlBackend::NoteCpuWrite(const GSPrimitiveBatch &batch)
         return;
     }
     const uint32_t bw = std::max<uint32_t>(ctx.frame.fbw, 1u);
-    m_gl->InvalidateOverlapping(GSInternal::framePageBaseToBlock(ctx.frame.fbp), bw, scissor.y0, scissor.y1, -1);
+    m_gl->InvalidateOverlapping(GSInternal::framePageBaseToBlock(ctx.frame.fbp), bw, GS_PSM_CT32, scissor.y0, scissor.y1, -1);
     if (zWrite)
-        m_gl->InvalidateOverlapping(GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), bw, scissor.y0, scissor.y1, -1);
+        m_gl->InvalidateOverlapping(GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), bw, ctx.zbuf.psm, scissor.y0, scissor.y1, -1);
 #else
     (void)batch;
 #endif
@@ -3614,7 +3880,7 @@ void GSGlBackend::ResolveTarget(bool invalidate, GlStat reason) const
         ++m_resolves;
         // Only a fully resolved target can be compared: pending draws are not in VRAM yet.
         if (!m_gl->HasDirtyActive())
-            CompareWithShadow();
+            CompareWithShadow(reason);
     }
     if (invalidate)
         m_gl->InvalidateAll();
@@ -3666,13 +3932,13 @@ void GSGlBackend::ResolveForVblank() const
     if (m_gl->ReadbackActive(m_vram, GlStat::ReadVSync))
         ++m_resolves;
     if (!m_gl->HasDirtyActive())
-        CompareWithShadow();
+        CompareWithShadow(GlStat::ReadVSync);
     if (invalidate)
         m_gl->InvalidateAll();
 #endif
 }
 
-void GSGlBackend::CompareWithShadow() const
+void GSGlBackend::CompareWithShadow(GlStat reason) const
 {
 #if defined(_WIN32)
     if (!m_shadow || m_vram == nullptr)
@@ -3680,7 +3946,11 @@ void GSGlBackend::CompareWithShadow() const
     ++m_shadowCompares;
     const size_t bytes = std::min<size_t>(m_shadowVram.size(), m_vramSize);
     if (std::memcmp(m_vram, m_shadowVram.data(), bytes) == 0)
+    {
+        g_mmDbgCleanSeq = g_mmDbgSeq;
+        g_mmDbgInEpisode = false;
         return;
+    }
     // Print the first few differing words; count them all.
     constexpr uint64_t kPrintLimit = 16;
     for (size_t at = 0; at + sizeof(uint32_t) <= bytes; at += sizeof(uint32_t))
@@ -3697,6 +3967,50 @@ void GSGlBackend::CompareWithShadow() const
                       << std::dec << std::endl;
         }
         ++m_shadowMismatchWords;
+    }
+    // PS2X_GS_GL_MMDBG: for the first mismatching compare of each run (since the last clean compare),
+    // the first differing word per page and the recorded operations since that clean compare.
+    if (!MmDbgOn() || g_mmDbgInEpisode)
+        return;
+    g_mmDbgInEpisode = true;
+    if (++g_mmDbgEpisodes > 3)
+        return;
+    std::cout << "[GS-GL] mismatch episode " << g_mmDbgEpisodes << " compare #" << m_shadowCompares << " ops since seq "
+              << g_mmDbgCleanSeq << " (now " << g_mmDbgSeq << ") reason=" << kGlStatNames[static_cast<size_t>(reason)];
+    if (m_gl)
+        std::cout << " " << m_gl->DescribeActive();
+    std::cout << std::endl;
+    const size_t pageCount = bytes / 8192u + 1u;
+    std::vector<uint32_t> pageWords(pageCount, 0u);
+    std::vector<size_t> pageFirst(pageCount, static_cast<size_t>(-1));
+    for (size_t at = 0; at + sizeof(uint32_t) <= bytes; at += sizeof(uint32_t))
+    {
+        uint32_t got = 0;
+        uint32_t want = 0;
+        std::memcpy(&got, m_vram + at, sizeof(got));
+        std::memcpy(&want, m_shadowVram.data() + at, sizeof(want));
+        if (got == want)
+            continue;
+        const size_t page = at / 8192u;
+        if (pageWords[page]++ == 0u)
+            pageFirst[page] = at;
+    }
+    int listed = 0;
+    for (size_t page = 0; page < pageCount && listed < 3; ++page)
+    {
+        if (pageWords[page] == 0u)
+            continue;
+        ++listed;
+        const size_t at = pageFirst[page];
+        uint32_t got = 0;
+        uint32_t want = 0;
+        std::memcpy(&got, m_vram + at, sizeof(got));
+        std::memcpy(&want, m_shadowVram.data() + at, sizeof(want));
+        std::cout << "[GS-GL]   page " << page << " (VRAM 0x" << std::hex << (page * 8192u) << std::dec << "): " << pageWords[page]
+                  << " words, first at byte 0x" << std::hex << at << std::dec << " gpu=0x" << std::hex << got << " (lo16 0x"
+                  << (got & 0xffffu) << " hi16 0x" << (got >> 16u) << ") cpu=0x" << want << " (lo16 0x" << (want & 0xffffu)
+                  << " hi16 0x" << (want >> 16u) << ")" << std::dec << std::endl;
+        MmDbgDumpPage(static_cast<uint32_t>(page), g_mmDbgCleanSeq);
     }
 #endif
 }
