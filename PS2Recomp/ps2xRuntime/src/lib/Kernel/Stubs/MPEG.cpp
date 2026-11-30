@@ -16,6 +16,7 @@ extern "C"
 }
 #endif
 
+#include <algorithm>
 #include <deque>
 #include <memory>
 
@@ -2202,9 +2203,23 @@ namespace ps2_stubs
         std::lock_guard<std::mutex> lock(g_mpeg_stub_mutex);
         g_mpeg_stub_state.initialized = true;
         (void)getPlaybackState(mpegAddr);
+        // A movie re-registers its stream callbacks without removing the previous ones;
+        // an identical registration left over from an earlier stream would deliver every
+        // packet to the game twice.
+        std::vector<MpegRegisteredCallback> &registered = g_mpeg_stub_state.callbacksByMpeg[mpegAddr];
+        const bool alreadyRegistered = std::any_of(
+            registered.begin(), registered.end(), [&](const MpegRegisteredCallback &cb)
+            {
+                return cb.stream && cb.type == streamType && cb.streamId == streamId &&
+                       cb.func == callbackFunc && cb.data == callbackData;
+            });
+        if (alreadyRegistered)
+        {
+            setReturnU32(ctx, 0u);
+            return;
+        }
         const uint32_t handle = g_mpeg_stub_state.nextCallbackHandle++;
-        g_mpeg_stub_state.callbacksByMpeg[mpegAddr].push_back(
-            MpegRegisteredCallback{streamType, streamId, callbackFunc, callbackData, handle, true});
+        registered.push_back(MpegRegisteredCallback{streamType, streamId, callbackFunc, callbackData, handle, true});
         setReturnU32(ctx, 0u);
     }
 
