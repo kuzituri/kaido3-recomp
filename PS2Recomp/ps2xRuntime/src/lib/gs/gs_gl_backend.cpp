@@ -1416,6 +1416,32 @@ static bool TexturePagesMeetFrame(const TextureKey &key, uint32_t frameBase, uin
     return false;
 }
 
+// Size of the decoded copy a textured draw samples. Region wrap modes can produce texel
+// coordinates past the texture: REGION_CLAMP yields at most maxU, REGION_REPEAT at most
+// minU | maxU (see wrapTextureCoordinate()). The CPU reads those texels from VRAM with the
+// texture's own tbp/tbw/psm, so the copy grows to hold them; the shader's wrap math keeps
+// using the real texture size.
+static void DecodedTextureSize(const GSDrawState &state, uint32_t &width, uint32_t &height)
+{
+    const uint64_t clamp = state.context.clamp;
+    const uint32_t wrapU = static_cast<uint32_t>(clamp & 0x3u);
+    const uint32_t wrapV = static_cast<uint32_t>((clamp >> 2) & 0x3u);
+    const uint32_t minU = static_cast<uint32_t>((clamp >> 4) & 0x3FFu);
+    const uint32_t maxU = static_cast<uint32_t>((clamp >> 14) & 0x3FFu);
+    const uint32_t minV = static_cast<uint32_t>((clamp >> 24) & 0x3FFu);
+    const uint32_t maxV = static_cast<uint32_t>((clamp >> 34) & 0x3FFu);
+    width = state.textureWidth;
+    height = state.textureHeight;
+    if (wrapU == 2u)
+        width = std::max(width, maxU + 1u);
+    else if (wrapU == 3u)
+        width = std::max(width, (minU | maxU) + 1u);
+    if (wrapV == 2u)
+        height = std::max(height, maxV + 1u);
+    else if (wrapV == 3u)
+        height = std::max(height, (minV | maxV) + 1u);
+}
+
 // Texel rectangle a draw can sample, from its vertex UVs (FST). Conservative: the UV bounds
 // are widened by one texel for bilinear, and a wrap mode that can reach beyond the texture
 // gives the whole texture.
@@ -1474,9 +1500,9 @@ static SampleRect SampledTexels(const GSDrawState &state, const GSPrimitiveBatch
             a = std::min(std::max(a, regionMin), regionMax);
             b = std::min(std::max(b, regionMin), regionMax);
             break;
-        default: // REGION_REPEAT: can reach anywhere in the region.
+        default: // REGION_REPEAT: every result is a subset of [0, minU | maxU].
             a = 0;
-            b = size - 1;
+            b = regionMin | regionMax;
             break;
         }
         out0 = std::min(a, b);
@@ -3009,25 +3035,8 @@ static GpuReject TextureSupported(const GSDrawState &state)
     default:
         return GpuReject::TexPsm;
     }
-    // Region modes must keep their result inside the texture, or the CPU would read
-    // texels outside the decoded copy.
-    const uint64_t clamp = ctx.clamp;
-    const uint32_t texW = state.textureWidth;
-    const uint32_t texH = state.textureHeight;
-    const uint32_t wrapU = static_cast<uint32_t>(clamp & 0x3u);
-    const uint32_t wrapV = static_cast<uint32_t>((clamp >> 2) & 0x3u);
-    const uint32_t minU = static_cast<uint32_t>((clamp >> 4) & 0x3FFu);
-    const uint32_t maxU = static_cast<uint32_t>((clamp >> 14) & 0x3FFu);
-    const uint32_t minV = static_cast<uint32_t>((clamp >> 24) & 0x3FFu);
-    const uint32_t maxV = static_cast<uint32_t>((clamp >> 34) & 0x3FFu);
-    if (wrapU == 2u && maxU >= texW)
-        return GpuReject::Region;
-    if (wrapU == 3u && (minU | maxU) >= texW)
-        return GpuReject::Region;
-    if (wrapV == 2u && maxV >= texH)
-        return GpuReject::Region;
-    if (wrapV == 3u && (minV | maxV) >= texH)
-        return GpuReject::Region;
+    // Region wrap modes may reach texels past the texture; MakeTextureKey() decodes the
+    // copy to cover them, so every mode is sampled on the GPU.
     return GpuReject::Ok;
 }
 
@@ -3803,8 +3812,11 @@ static TextureKey MakeTextureKey(const GSDrawState &state, uint32_t clutGen)
     key.tbp0 = tex.tbp0;
     key.psm = tex.psm;
     key.tbw = tex.tbw;
-    key.width = state.textureWidth;
-    key.height = state.textureHeight;
+    uint32_t decodedWidth = 0;
+    uint32_t decodedHeight = 0;
+    DecodedTextureSize(state, decodedWidth, decodedHeight);
+    key.width = static_cast<uint16_t>(decodedWidth);
+    key.height = static_cast<uint16_t>(decodedHeight);
     key.ta0 = state.texa.ta0;
     key.ta1 = state.texa.ta1;
     key.aem = state.texa.aem;
