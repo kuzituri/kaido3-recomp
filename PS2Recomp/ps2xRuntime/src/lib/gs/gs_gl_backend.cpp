@@ -4,12 +4,14 @@
 #include "runtime/gs/ps2_gs_memory.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <iomanip>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -27,6 +29,108 @@
 #endif
 
 
+
+// PS2X_GS_GL_STATS=1 turns on resolve and timing counters, printed as [GS-GL-STATS] about
+// every 5 s. Read once at startup. When it is off, each instrumented point costs one bool test.
+// Counters are only touched on the owner thread under GSGlBackend's mutex.
+namespace
+{
+constexpr const char *kGlStatNames[] = {
+    "ReadVSync",         "ReadHostToLocal",    "ReadHostToLocalAll", "ReadLocalToHost",    "ReadClutLoad",
+    "ReadClearRect",     "ReadClearAll",       "ReadTextureOverlap", "ReadTargetSwitch",   "ReadDepthPrepare",
+    "ReadCpuFallbackDraw", "ReadVramRead",     "ReadSnapshot",       "ReadConsume",        "ReadWriteVram",
+    "ReadPresent",       "ReadOwnerRequest",   "ReadInitReset",      "SubmitFlush",        "UploadFull",
+    "UploadRect",        "UploadDepth",        "TextureDecode",      "TextureStore",       "SampleCopy",
+    "PresentCopy",       "PresenterPresent",
+};
+static_assert(sizeof(kGlStatNames) / sizeof(kGlStatNames[0]) == static_cast<size_t>(GlStat::Count),
+              "every GlStat needs a name");
+
+// Set once from the environment. Dynamic init runs before the owner thread exists.
+const bool g_glStatsOn = [] {
+    const char *value = std::getenv("PS2X_GS_GL_STATS");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+}();
+
+struct GlStatBucket
+{
+    uint64_t count = 0;
+    uint64_t rows = 0;
+    uint64_t bytes = 0;
+    uint64_t ns = 0;
+};
+
+struct GlStatsState
+{
+    GlStatBucket buckets[static_cast<size_t>(GlStat::Count)];
+    std::chrono::steady_clock::time_point lastPrint{};
+};
+GlStatsState g_glStats;
+
+using GlStatClock = std::chrono::steady_clock::time_point;
+
+// Zero time point when stats are off, so the timed path never reads the clock.
+inline GlStatClock GlStatStart()
+{
+    return g_glStatsOn ? std::chrono::steady_clock::now() : GlStatClock{};
+}
+
+inline void GlStatAdd(GlStat which, GlStatClock start, uint64_t rows, uint64_t bytes)
+{
+    if (!g_glStatsOn)
+        return;
+    GlStatBucket &b = g_glStats.buckets[static_cast<size_t>(which)];
+    ++b.count;
+    b.rows += rows;
+    b.bytes += bytes;
+    b.ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                      std::chrono::steady_clock::now() - start)
+                                      .count());
+}
+
+// Prints the buckets accumulated since the last print, then clears them. Owner thread, under the mutex.
+void PrintGlStatsIfDue()
+{
+    if (!g_glStatsOn)
+        return;
+    const auto now = std::chrono::steady_clock::now();
+    if (g_glStats.lastPrint == GlStatClock{})
+    {
+        g_glStats.lastPrint = now;
+        return;
+    }
+    const double window = std::chrono::duration<double>(now - g_glStats.lastPrint).count();
+    if (window < 5.0)
+        return;
+
+    std::cout << std::fixed << std::setprecision(2) << "[GS-GL-STATS] window_s=" << window << std::endl;
+    GlStatBucket total;
+    for (size_t i = 0; i < static_cast<size_t>(GlStat::Count); ++i)
+    {
+        const GlStatBucket &b = g_glStats.buckets[i];
+        if (b.count == 0)
+            continue;
+        if (i <= static_cast<size_t>(GlStat::ReadInitReset))
+        {
+            total.count += b.count;
+            total.rows += b.rows;
+            total.bytes += b.bytes;
+            total.ns += b.ns;
+        }
+        std::cout << "[GS-GL-STATS] " << kGlStatNames[i] << " n=" << b.count << " ms=" << std::setprecision(3)
+                  << static_cast<double>(b.ns) / 1e6 << " rows=" << b.rows << " MiB=" << std::setprecision(2)
+                  << static_cast<double>(b.bytes) / 1048576.0 << std::endl;
+    }
+    if (total.count != 0)
+    {
+        std::cout << "[GS-GL-STATS] ReadbackTotal n=" << total.count << " ms=" << std::setprecision(3)
+                  << static_cast<double>(total.ns) / 1e6 << " rows=" << total.rows << " MiB="
+                  << std::setprecision(2) << static_cast<double>(total.bytes) / 1048576.0 << std::endl;
+    }
+    g_glStats = GlStatsState{};
+    g_glStats.lastPrint = now;
+}
+} // namespace
 
 // Raylib's context is captured on the main thread after InitWindow. Guarded
 // because GSGlCaptureHostContext and GlRenderer::Create can run on different threads.
@@ -1215,7 +1319,7 @@ public:
     void FlushPending();
     void BindTargetState(const Target &target);
     // Writes the active target's dirty rectangle into VRAM. Returns true when it did.
-    bool ReadbackActive(uint8_t *vram);
+    bool ReadbackActive(uint8_t *vram, GlStat reason);
     // Owner thread only: records a CPU write into the active target. The rectangle is
     // uploaded later, once, by FlushPatch, before the GPU touches it again.
     void PatchActive(int32_t x0, int32_t y0, int32_t x1, int32_t y1);
@@ -1231,7 +1335,7 @@ public:
     // Frame form: textures are tested against the frame's own page stripes.
     void InvalidatePageRange(uint32_t lo, uint32_t hi, int32_t skip, uint32_t base, uint32_t bw, int32_t y0, int32_t y1);
     // Reads back the active frame only when its dirty rows overlap pages [lo, hi).
-    bool ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi);
+    bool ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi, GlStat reason);
 
     // Texture cache. Owner thread only. A texture entry is valid while no VRAM write has
     // overlapped its pages since it was decoded; the invalidation paths above cover that.
@@ -1639,6 +1743,7 @@ int GlRenderer::CreateTarget(uint32_t base, uint32_t bw, uint32_t width, uint32_
 // Re-uploads the whole frame from VRAM into the target's texture. Owner thread only.
 void GlRenderer::UploadFull(uint8_t *vram, Target &target)
 {
+    const GlStatClock start = GlStatStart();
     const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
     m_staging.resize(static_cast<size_t>(target.width) * target.height);
     for (size_t i = 0; i < m_staging.size(); ++i)
@@ -1649,6 +1754,8 @@ void GlRenderer::UploadFull(uint8_t *vram, Target &target)
                           GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
     m_api.glBindTexture(GL_TEXTURE_2D, 0);
     target.valid = true;
+    GlStatAdd(GlStat::UploadFull, start, target.height,
+              static_cast<uint64_t>(target.width) * target.height * sizeof(uint32_t));
 }
 
 // Re-uploads only the page rows that VRAM changed since the texture last matched it. The
@@ -1676,7 +1783,7 @@ bool GlRenderer::ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint3
     {
         // Leave the previous frame's GPU pixels in VRAM before switching away.
         FlushPatch(vram);
-        ReadbackActive(vram);
+        ReadbackActive(vram, GlStat::ReadTargetSwitch);
         m_active = -1;
 
         int index = -1;
@@ -1745,6 +1852,9 @@ void GlRenderer::FlushPending()
 {
     if (pendingRanges.empty())
         return;
+    const GlStatClock start = GlStatStart();
+    const uint64_t drawRanges = pendingRanges.size();
+    const uint64_t vertexBytes = (pendingVertices.size() + pendingTexVertices.size()) * sizeof(float);
     if (m_stateTarget != m_active)
         BindTargetState(m_targets[static_cast<size_t>(m_active)]);
 
@@ -1831,6 +1941,7 @@ void GlRenderer::FlushPending()
     for (GLuint name : m_scratch)
         m_api.glDeleteTextures(1, &name);
     m_scratch.clear();
+    GlStatAdd(GlStat::SubmitFlush, start, drawRanges, vertexBytes);
 }
 
 void GlRenderer::MarkZWritten()
@@ -1857,7 +1968,7 @@ bool GlRenderer::PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm)
     // Pending depth writes reach VRAM before the mirror is replaced from it.
     if (m_targets[static_cast<size_t>(m_active)].zWritten)
     {
-        ReadbackActive(vram);
+        ReadbackActive(vram, GlStat::ReadDepthPrepare);
     }
     Target &target = m_targets[static_cast<size_t>(m_active)];
     UploadDepth(vram, target, zbp, zpsm);
@@ -1877,6 +1988,7 @@ void GlRenderer::UploadDepth(uint8_t *vram, Target &target, uint32_t zbp, uint8_
 // Re-reads Z rows y0..y1 (inclusive) of the mirror from VRAM.
 void GlRenderer::UploadDepthRows(uint8_t *vram, Target &target, uint32_t y0, uint32_t y1)
 {
+    const GlStatClock start = GlStatStart();
     const uint32_t rows = y1 - y0 + 1u;
     m_depthStaging.resize(static_cast<size_t>(target.width) * rows);
     for (uint32_t y = y0; y <= y1; ++y)
@@ -1892,6 +2004,7 @@ void GlRenderer::UploadDepthRows(uint8_t *vram, Target &target, uint32_t y0, uin
     m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLint>(y0), static_cast<GLsizei>(target.width),
                           static_cast<GLsizei>(rows), GL_DEPTH_COMPONENT, GL_FLOAT, m_depthStaging.data());
     m_api.glBindTexture(GL_TEXTURE_2D, 0);
+    GlStatAdd(GlStat::UploadDepth, start, rows, static_cast<uint64_t>(target.width) * rows * sizeof(float));
 }
 
 void GlRenderer::UploadStaleDepthRows(uint8_t *vram, Target &target)
@@ -1932,7 +2045,7 @@ void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw,
     InvalidateOverlapping(target.zbp, target.bw, y0, y0 + rh - 1, m_active);
 }
 
-bool GlRenderer::ReadbackActive(uint8_t *vram)
+bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason)
 {
     // Owner thread only. Other threads never read the GPU: GSGlBackend::ResolveTarget
     // turns their reads into a request for the owner to resolve.
@@ -1953,6 +2066,9 @@ bool GlRenderer::ReadbackActive(uint8_t *vram)
     const int32_t rh = flushedDirty.y1 - flushedDirty.y0 + 1;
     const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
     m_staging.resize(static_cast<size_t>(rw) * rh);
+    // Timed from the glReadPixels call: includes the GPU work it waits for, the depth readback
+    // when Z is GPU-written, and the scatter into VRAM. Excludes FlushPending (SubmitFlush).
+    const GlStatClock readStart = GlStatStart();
     m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
     m_api.glReadPixels(x0, y0, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
     m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1960,6 +2076,7 @@ bool GlRenderer::ReadbackActive(uint8_t *vram)
     Scatter(vram, m_staging.data(), static_cast<size_t>(rw), x0, y0, rw, rh, target.width, map);
     if (m_targets[static_cast<size_t>(m_active)].zWritten)
         ResolveDepth(vram, x0, y0, rw, rh);
+    GlStatAdd(reason, readStart, static_cast<uint64_t>(rh), static_cast<uint64_t>(rw) * rh * sizeof(uint32_t));
 
     // The rows just written are now VRAM truth, so other cached frames over them are stale.
     InvalidateOverlapping(target.base, target.bw, y0, flushedDirty.y1, m_active);
@@ -1969,6 +2086,7 @@ bool GlRenderer::ReadbackActive(uint8_t *vram)
 
 void GlRenderer::UploadRect(uint8_t *vram, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
+    const GlStatClock start = GlStatStart();
     const Target &target = m_targets[static_cast<size_t>(m_active)];
     const int32_t rw = x1 - x0 + 1;
     const int32_t rh = y1 - y0 + 1;
@@ -1987,6 +2105,7 @@ void GlRenderer::UploadRect(uint8_t *vram, int32_t x0, int32_t y0, int32_t x1, i
     m_api.glBindTexture(GL_TEXTURE_2D, target.texture);
     m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
     m_api.glBindTexture(GL_TEXTURE_2D, 0);
+    GlStatAdd(GlStat::UploadRect, start, static_cast<uint64_t>(rh), static_cast<uint64_t>(rw) * rh * sizeof(uint32_t));
 }
 
 void GlRenderer::PatchActive(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
@@ -2126,7 +2245,7 @@ static bool SampleMeetsDirtyExactly(const TextureKey &key, const GlRenderer::Tar
     return true;
 }
 
-bool GlRenderer::ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi)
+bool GlRenderer::ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi, GlStat reason)
 {
     if (m_active < 0)
         return false;
@@ -2144,7 +2263,7 @@ bool GlRenderer::ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi)
     bool overlaps = (FrameRowsMeeting(target.base, target.bw, target.height, lo, hi) & dirtyRows) != 0u;
     if (!overlaps && target.zWritten)
         overlaps = (FrameRowsMeeting(target.zbp, target.bw, target.height, lo, hi) & dirtyRows) != 0u;
-    return overlaps && ReadbackActive(vram);
+    return overlaps && ReadbackActive(vram, reason);
 }
 
 // True when a textured draw samples the active frame itself: CT32 at the frame's base and pitch,
@@ -2164,6 +2283,7 @@ GLuint GlRenderer::CopyActiveForSampling(uint8_t *vram, const TextureKey &key)
 {
     FlushPatch(vram);
     FlushPending();
+    const GlStatClock start = GlStatStart();
     const Target &t = m_targets[static_cast<size_t>(m_active)];
     GLuint name = 0;
     m_api.glGenTextures(1, &name);
@@ -2176,6 +2296,7 @@ GLuint GlRenderer::CopyActiveForSampling(uint8_t *vram, const TextureKey &key)
     m_api.glCopyImageSubData(t.texture, GL_TEXTURE_2D, 0, 0, 0, 0, name, GL_TEXTURE_2D, 0, 0, 0, 0,
                              static_cast<GLsizei>(key.width), static_cast<GLsizei>(key.height), 1);
     m_scratch.push_back(name);
+    GlStatAdd(GlStat::SampleCopy, start, key.height, static_cast<uint64_t>(key.width) * key.height * sizeof(uint32_t));
     return name;
 }
 
@@ -2206,7 +2327,7 @@ bool GlRenderer::ResolveActiveIfOverlapping(uint8_t *vram, const TextureKey &key
     }
     if (!overlaps)
         return false;
-    return ReadbackActive(vram);
+    return ReadbackActive(vram, GlStat::ReadTextureOverlap);
 }
 
 GLuint GlRenderer::FindValidTexture(const TextureKey &key)
@@ -2230,6 +2351,7 @@ GLuint GlRenderer::StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t
     // deletes, so they are submitted first.
     if (HasPendingDraws())
         FlushPending();
+    const GlStatClock start = GlStatStart();
 
     CachedTexture *slot = nullptr;
     for (CachedTexture &texture : m_textures)
@@ -2277,6 +2399,7 @@ GLuint GlRenderer::StoreTexture(const TextureKey &key, uint32_t pageLo, uint32_t
     slot->pageHi = pageHi;
     slot->valid = true;
     slot->lastUse = ++m_clock;
+    GlStatAdd(GlStat::TextureStore, start, key.height, static_cast<uint64_t>(key.width) * key.height * sizeof(uint32_t));
     return slot->name;
 }
 
@@ -2745,7 +2868,7 @@ GSGlBackend::~GSGlBackend() = default;
 void GSGlBackend::Initialize(uint8_t *vram, uint32_t vramSize)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
-    ResolveTarget(true);
+    ResolveTarget(true, GlStat::ReadInitReset);
     m_vram = vram;
     m_vramSize = vramSize;
     m_cpu.Initialize(vram, vramSize);
@@ -2768,7 +2891,7 @@ void GSGlBackend::Initialize(uint8_t *vram, uint32_t vramSize)
 void GSGlBackend::Reset()
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
-    ResolveTarget(true);
+    ResolveTarget(true, GlStat::ReadInitReset);
     m_cpu.Reset();
     MirrorResetClut();
     if (m_shadow)
@@ -2788,7 +2911,7 @@ void GSGlBackend::Submit(const GSPrimitiveBatch &batch)
         // A CPU draw confined to the active frame's pixels keeps the target: its
         // rectangle is re-uploaded afterwards instead of invalidating the frame.
         const bool patch = CanPatchTargetForCpuDraw(batch);
-        ResolveTarget(false);
+        ResolveTarget(false, GlStat::ReadCpuFallbackDraw);
         ++m_cpuDraws;
         m_cpu.Submit(batch);
         if (patch)
@@ -2814,13 +2937,13 @@ void GSGlBackend::LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut)
         // CSM2 reads row cov of a cbw-page-wide CLUT, so every page row up to it is covered.
         const uint32_t rows = tex0.csm == 0u ? 0u : texclut.cov / kPageRows;
         const uint32_t hi = std::min<uint32_t>(lo + (rows + 1u) * std::max<uint32_t>(texclut.cbw, 1u) + 2u, kVramPageCount);
-        if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi))
+        if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi, GlStat::ReadClutLoad))
             ++m_resolves;
     }
     else
 #endif
     {
-        ResolveTarget(false);
+        ResolveTarget(false, GlStat::ReadClutLoad);
     }
     m_cpu.LoadClut(tex0, texclut);
     if (m_shadow)
@@ -2842,12 +2965,12 @@ void GSGlBackend::BeginTransfer(const GSTransferCommand &command)
         m_uploadLo = std::min<uint32_t>(page0 + rowFirst * pitch, kVramPageCount);
         m_uploadHi = std::min<uint32_t>(page0 + (rowLast + 1u) * pitch, kVramPageCount);
         m_uploadSpanValid = true;
-        ResolveAndInvalidatePages(m_uploadLo, m_uploadHi);
+        ResolveAndInvalidatePages(m_uploadLo, m_uploadHi, GlStat::ReadHostToLocal);
     }
     else
     {
         m_uploadSpanValid = false;
-        ResolveTarget(true);
+        ResolveTarget(true, GlStat::ReadLocalToHost);
     }
     m_cpu.BeginTransfer(command);
     if (m_shadow)
@@ -2858,9 +2981,9 @@ void GSGlBackend::UploadImage(const uint8_t *data, uint32_t sizeBytes)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
     if (m_uploadSpanValid)
-        ResolveAndInvalidatePages(m_uploadLo, m_uploadHi);
+        ResolveAndInvalidatePages(m_uploadLo, m_uploadHi, GlStat::ReadHostToLocal);
     else
-        ResolveTarget(true);
+        ResolveTarget(true, GlStat::ReadHostToLocalAll);
     m_cpu.UploadImage(data, sizeBytes);
     if (m_shadow)
         m_shadow->UploadImage(data, sizeBytes);
@@ -2892,6 +3015,7 @@ void GSGlBackend::Sync(GSSyncReason reason)
     {
         ResolveForVblank();
         CopyVramForPresentation();
+        PrintGlStatsIfDue();
     }
     else
     {
@@ -2905,11 +3029,14 @@ void GSGlBackend::Sync(GSSyncReason reason)
 PresentationFrame GSGlBackend::Present(const GSPresentationRequest &request)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
-    ResolveTarget(false);
+    ResolveTarget(false, GlStat::ReadPresent);
     // Before the first vblank there is no scan-out copy yet, so the live VRAM is used once.
     if (!m_presentValid)
         CopyVramForPresentation();
-    return m_presenter.Present(request);
+    const GlStatClock start = GlStatStart();
+    PresentationFrame frame = m_presenter.Present(request);
+    GlStatAdd(GlStat::PresenterPresent, start, 0, 0);
+    return frame;
 }
 
 // Copies VRAM for presentation. Called on the owner at vblank, after ResolveForVblank.
@@ -2917,8 +3044,10 @@ void GSGlBackend::CopyVramForPresentation()
 {
     if (m_vram == nullptr || m_presentVram.size() != m_vramSize)
         return;
+    const GlStatClock start = GlStatStart();
     std::memcpy(m_presentVram.data(), m_vram, m_vramSize);
     m_presentValid = true;
+    GlStatAdd(GlStat::PresentCopy, start, 0, m_vramSize);
 }
 
 bool GSGlBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
@@ -2937,13 +3066,13 @@ bool GSGlBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
         uint32_t lo = 0;
         uint32_t hi = 0;
         PageSpan(base, bw, y0, y1, lo, hi);
-        if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi))
+        if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi, GlStat::ReadClearRect))
             ++m_resolves;
         m_gl->InvalidatePageRange(lo, hi, -1, base, bw, y0, y1);
     }
     else
     {
-        ResolveTarget(true);
+        ResolveTarget(true, GlStat::ReadClearAll);
     }
     if (m_shadow)
         m_shadow->ClearFramebuffer(context, rgba);
@@ -2953,7 +3082,7 @@ bool GSGlBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
 uint32_t GSGlBackend::ConsumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
-    ResolveTarget(true);
+    ResolveTarget(true, GlStat::ReadConsume);
     if (m_shadow)
     {
         // The shadow must consume the same bytes so its transfer state stays in step.
@@ -2966,14 +3095,14 @@ uint32_t GSGlBackend::ConsumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes)
 uint32_t GSGlBackend::ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
-    ResolveTarget(false);
+    ResolveTarget(false, GlStat::ReadVramRead);
     return m_cpu.ReadVram(psm, base, bw, x, y);
 }
 
 void GSGlBackend::WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
-    ResolveTarget(true);
+    ResolveTarget(true, GlStat::ReadWriteVram);
     m_cpu.WriteVram(psm, base, bw, x, y, value);
     if (m_shadow)
         m_shadow->WriteVram(psm, base, bw, x, y, value);
@@ -2982,7 +3111,7 @@ void GSGlBackend::WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x
 void GSGlBackend::SnapshotVram(std::vector<uint8_t> &out) const
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
-    ResolveTarget(false);
+    ResolveTarget(false, GlStat::ReadSnapshot);
     m_cpu.SnapshotVram(out);
 }
 
@@ -3204,7 +3333,10 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
             texture = gl.FindValidTexture(key);
             if (texture == 0)
             {
+                const GlStatClock decodeStart = GlStatStart();
                 DecodeTexture(m_texPages, m_vram, key, state.texa, m_clutMirror, m_texStaging);
+                GlStatAdd(GlStat::TextureDecode, decodeStart, key.height,
+                          static_cast<uint64_t>(key.width) * key.height * sizeof(uint32_t));
                 texture = gl.StoreTexture(key, pageLo, pageHi, m_texStaging.data());
             }
         }
@@ -3351,15 +3483,16 @@ void GSGlBackend::PublishOwnerWork()
         return;
     }
 #endif
-    ResolveTarget(false);
+    // Non-owner: only a request is recorded; the owner's ApplyOwnerRequests does the readback.
+    ResolveTarget(false, GlStat::ReadOwnerRequest);
 }
 
-void GSGlBackend::ResolveAndInvalidatePages(uint32_t lo, uint32_t hi)
+void GSGlBackend::ResolveAndInvalidatePages(uint32_t lo, uint32_t hi, GlStat reason)
 {
 #if defined(_WIN32)
     if (!m_gl)
         return;
-    if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi))
+    if (m_gl->ResolveIfDirtyOverlaps(m_vram, lo, hi, reason))
         ++m_resolves;
     m_gl->InvalidatePageRange(lo, hi, -1);
 #else
@@ -3370,7 +3503,7 @@ void GSGlBackend::ResolveAndInvalidatePages(uint32_t lo, uint32_t hi)
 
 // Owner: writes the active target's dirty rows into VRAM, and invalidates the cached
 // frames when asked. Other threads: no GL access at all; the request is applied later.
-void GSGlBackend::ResolveTarget(bool invalidate) const
+void GSGlBackend::ResolveTarget(bool invalidate, GlStat reason) const
 {
 #if defined(_WIN32)
     if (!m_gl)
@@ -3380,7 +3513,7 @@ void GSGlBackend::ResolveTarget(bool invalidate) const
         RequestOwnerResolve(invalidate);
         return;
     }
-    if (m_gl->ReadbackActive(m_vram))
+    if (m_gl->ReadbackActive(m_vram, reason))
     {
         ++m_resolves;
         // Only a fully resolved target can be compared: pending draws are not in VRAM yet.
@@ -3413,7 +3546,7 @@ void GSGlBackend::ApplyOwnerRequests() const
     const bool resolve = m_resolveRequested.exchange(false, std::memory_order_acq_rel);
     const bool invalidate = m_invalidateRequested.exchange(false, std::memory_order_acq_rel);
     if (resolve || invalidate)
-        ResolveTarget(invalidate);
+        ResolveTarget(invalidate, GlStat::ReadOwnerRequest);
 #endif
 }
 
@@ -3434,7 +3567,7 @@ void GSGlBackend::ResolveForVblank() const
     // This resolve covers every request made so far.
     m_resolveRequested.store(false, std::memory_order_release);
     const bool invalidate = m_invalidateRequested.exchange(false, std::memory_order_acq_rel);
-    if (m_gl->ReadbackActive(m_vram))
+    if (m_gl->ReadbackActive(m_vram, GlStat::ReadVSync))
         ++m_resolves;
     if (!m_gl->HasDirtyActive())
         CompareWithShadow();
@@ -3475,6 +3608,7 @@ void GSGlBackend::CompareWithShadow() const
 void GSGlBackend::LogCountersIfDue()
 {
 #if defined(_WIN32)
+    PrintGlStatsIfDue();
     ++m_submitsSinceLog;
     const auto now = std::chrono::steady_clock::now();
     if (m_submitsSinceLog < 600u || now - m_lastLog < std::chrono::seconds(5))

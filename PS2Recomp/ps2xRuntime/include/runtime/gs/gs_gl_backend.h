@@ -13,6 +13,40 @@
 
 class GlRenderer;
 
+// Why the GL backend read GPU pixels back into VRAM (PS2X_GS_GL_STATS), one per call site.
+// The Submit/Upload/Present entries are timed work that is not a readback.
+enum class GlStat : size_t
+{
+    ReadVSync,           // GSGlBackend::ResolveForVblank (Sync VSync)
+    ReadHostToLocal,     // BeginTransfer host->local and UploadImage: pages of the destination span
+    ReadHostToLocalAll,  // UploadImage with no host->local span (ResolveTarget(true))
+    ReadLocalToHost,     // BeginTransfer with direction != 0 (ResolveTarget(true))
+    ReadClutLoad,        // LoadClut on the owner: CLUT pages only
+    ReadClearRect,       // ClearFramebuffer with a valid rectangle: scissor pages only
+    ReadClearAll,        // ClearFramebuffer without a rectangle (ResolveTarget(true))
+    ReadTextureOverlap,  // TryDrawOnGpu textured draw whose texels meet dirty rows
+    ReadTargetSwitch,    // ActivateTarget leaving the previous frame
+    ReadDepthPrepare,    // PrepareDepth reloading the Z mirror while Z is GPU-written
+    ReadCpuFallbackDraw, // Submit: CPU draw that needs the whole frame in VRAM
+    ReadVramRead,        // ReadVram (CPU read by the owner)
+    ReadSnapshot,        // SnapshotVram
+    ReadConsume,         // ConsumeLocalToHostBytes
+    ReadWriteVram,       // WriteVram
+    ReadPresent,         // Present
+    ReadOwnerRequest,    // ApplyOwnerRequests: a resolve requested by another thread
+    ReadInitReset,       // Initialize / Reset
+    SubmitFlush,         // FlushPending: queued draws issued (rows = draw ranges)
+    UploadFull,          // UploadFull: whole frame re-uploaded
+    UploadRect,          // UploadRect: CPU-written rows or patch rectangle
+    UploadDepth,         // UploadDepthRows: Z mirror rows
+    TextureDecode,       // DecodeTexture on the CPU (rows = texture height)
+    TextureStore,        // StoreTexture: texture upload
+    SampleCopy,          // CopyActiveForSampling: GPU copy of the frame
+    PresentCopy,         // CopyVramForPresentation: VRAM scan-out copy
+    PresenterPresent,    // m_presenter.Present (CPU)
+    Count
+};
+
 // Records the host (raylib) WGL context so the GS context can share objects with
 // it. Must be called on the main thread after the host window has been created.
 // Does nothing on non-Windows builds.
@@ -66,7 +100,8 @@ private:
     void NoteCpuWrite(const GSPrimitiveBatch &batch);
     // Writes the active target's dirty rectangle back into VRAM. invalidate also
     // marks every cached frame stale, for CPU operations that may write VRAM.
-    void ResolveTarget(bool invalidate) const;
+    // reason names the call site for PS2X_GS_GL_STATS.
+    void ResolveTarget(bool invalidate, GlStat reason) const;
     // Owner: flushes pending draws. Other threads: request a resolve from the owner.
     void PublishOwnerWork();
     // Non-owner threads record a resolve (and optionally an invalidation) for the owner.
@@ -77,7 +112,7 @@ private:
     void ResolveForVblank() const;
     void LogCountersIfDue();
     // Host-to-local uploads only touch the pages of their destination rectangle.
-    void ResolveAndInvalidatePages(uint32_t lo, uint32_t hi);
+    void ResolveAndInvalidatePages(uint32_t lo, uint32_t hi, GlStat reason);
     // Mirrors the CLUT state that GSCpuBackend::LoadClut keeps privately, so textures
     // can be decoded with the same palette the CPU would sample.
     void MirrorLoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut);
