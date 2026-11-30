@@ -106,6 +106,7 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
     m_dmacTailOrder = 1000;
     m_enabledIntcMask = 0xFFFFFFFFu;
     m_enabledDmacMask = 0xFFFFFFFFu;
+    m_intcDeferredInvocations.clear();
     m_currentThreadId = 0;
     m_rescheduleRequested = false;
     m_timeSliceExpired = false;
@@ -1248,8 +1249,36 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
         {
             mask &= ~(1u << cause);
         }
+        if (enabled && !dmac && !m_intcDeferredInvocations.empty())
+        {
+            std::vector<std::pair<uint32_t, GuestInvocation>> keep;
+            for (auto &[deferredCause, invocation] : m_intcDeferredInvocations)
+            {
+                if (deferredCause == cause)
+                    queueInvocation(std::move(invocation));
+                else
+                    keep.emplace_back(deferredCause, std::move(invocation));
+            }
+            m_intcDeferredInvocations = std::move(keep);
+        }
     }
     return KE_OK;
+}
+
+bool EeScheduler::isIntcCauseEnabled(uint32_t cause) const noexcept
+{
+    return cause >= 32u || (m_enabledIntcMask & (1u << cause)) != 0u;
+}
+
+void EeScheduler::queueInvocationWhenIntcEnabled(uint32_t cause, GuestInvocation invocation)
+{
+    assertExecutor();
+    if (isIntcCauseEnabled(cause))
+    {
+        queueInvocation(std::move(invocation));
+        return;
+    }
+    m_intcDeferredInvocations.emplace_back(cause, std::move(invocation));
 }
 
 void EeScheduler::dispatchIrq(bool dmac, uint32_t cause)
@@ -1867,7 +1896,13 @@ void EeScheduler::processEvent(const EeEvent &event)
         requestStop();
         break;
     case EeEventType::VBlankStart:
+        // The field shown during the tick that is ending has been scanned out.
+        // The GPU backend lands its results in VRAM first, so the captured field shows them.
+        m_runtime.gs().onVblank();
+        m_runtime.gs().captureDisplayedField(static_cast<uint32_t>(m_vsyncTick & 1u));
         ++m_vsyncTick;
+        // 48 kHz audio frames per 60 Hz field: paces the native SPU block stream by guest time.
+        m_runtime.advanceAudioClock(800u);
         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
         if ((m_vsyncTick & 1u) != 0u)
         {

@@ -343,6 +343,7 @@ public:
     void processVIF0Data(const uint8_t *data, uint32_t sizeBytes);
     void processVIF1Data(uint32_t srcPhysAddr, uint32_t sizeBytes);
     void processVIF1Data(const uint8_t *data, uint32_t sizeBytes);
+    void feedVif1Path2Direct(const uint8_t *data, uint32_t sizeBytes, bool directHl);
     void processPendingTransfers();
     std::vector<uint32_t> consumeCompletedDmacCauses();
 
@@ -407,8 +408,14 @@ public:
     uint8_t *m_vu1Code = nullptr;
     uint8_t *m_vu1Data = nullptr;
     bool m_path3Masked = false;
+    // IMAGE qwords the PATH2 GIF still expects; the next DIRECT payloads feed them.
     uint32_t m_vif1PendingPath2ImageQwc = 0u;
     bool m_vif1PendingPath2DirectHl = false;
+    // Payload qwords of a DIRECT/DIRECTHL whose data continues in the next VIF1 chunk.
+    uint32_t m_vif1PendingDirectQwc = 0u;
+    bool m_vif1PendingDirectHl = false;
+    // Bytes of a PATH2 GIF packet whose payload continues in a later DIRECT.
+    std::vector<uint8_t> m_vif1Path2PartialPacket;
     std::vector<std::vector<uint8_t>> m_path3MaskedFifo;
 
     struct PendingTransfer

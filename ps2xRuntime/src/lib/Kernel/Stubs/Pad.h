@@ -28,6 +28,12 @@ namespace ps2_stubs
     void scePadPortClose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void scePadPortOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    // libpad2 HLE (DualShock2 on socket 0 only). Used by game overrides that replace
+    // a statically linked libpad2; see game_overrides.cpp.
+    void scePad2GetState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    void scePad2GetButtonProfile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    void scePad2Read(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    void scePad2GetButtonValue(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void scePadReqIntToStr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void scePadSetActAlign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void scePadSetActDirect(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);

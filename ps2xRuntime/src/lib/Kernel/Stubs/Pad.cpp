@@ -1,5 +1,6 @@
 #include "Common.h"
 #include "Pad.h"
+#include "runtime/ps2_pad_script.h"
 
 namespace ps2_stubs
 {
@@ -96,6 +97,7 @@ namespace ps2_stubs
 
         void applyGamepadState(PadInputState &state)
         {
+            state.buttons = static_cast<uint16_t>(state.buttons & ~ps2_pad_script::pressedMask());
             if (!IsWindowReady())
             {
                 return;
@@ -140,6 +142,7 @@ namespace ps2_stubs
 
         void applyKeyboardState(PadInputState &state, bool allowAnalog)
         {
+            state.buttons = static_cast<uint16_t>(state.buttons & ~ps2_pad_script::pressedMask());
             if (!IsWindowReady())
             {
                 return;
@@ -266,6 +269,44 @@ namespace ps2_stubs
             data[19] = pressureValue(state, portState, kPadBtnR2);
         }
 
+        // Single source of pad input for both the libpad port API and the libpad2 HLE:
+        // scripted/override state first, then the host backend, then raw keyboard/gamepad.
+        PadInputState captureInputState(int port, int slot, PS2Runtime *runtime, bool allowAnalog,
+                                        bool &useOverride, bool &usedBackend)
+        {
+            PadInputState state;
+            useOverride = false;
+            usedBackend = false;
+            {
+                std::lock_guard<std::mutex> lock(g_padOverrideMutex);
+                if (g_padOverrideEnabled)
+                {
+                    state = g_padOverrideState;
+                    useOverride = true;
+                }
+            }
+
+            if (!useOverride)
+            {
+                uint8_t backendData[32]{};
+                if (runtime && runtime->padBackend().readState(port, slot, backendData, sizeof(backendData)))
+                {
+                    state.buttons = static_cast<uint16_t>(backendData[2] | (backendData[3] << 8));
+                    state.rx = backendData[4];
+                    state.ry = backendData[5];
+                    state.lx = backendData[6];
+                    state.ly = backendData[7];
+                    usedBackend = true;
+                }
+                else
+                {
+                    applyGamepadState(state);
+                    applyKeyboardState(state, allowAnalog);
+                }
+            }
+            return state;
+        }
+
         bool readPadPortData(int port, int slot, PS2Runtime *runtime, uint8_t *outData, uint32_t dataAddr)
         {
             if (!outData)
@@ -284,36 +325,10 @@ namespace ps2_stubs
                 portState = *sharedPortState;
             }
 
-            PadInputState state;
             bool useOverride = false;
-            {
-                std::lock_guard<std::mutex> lock(g_padOverrideMutex);
-                if (g_padOverrideEnabled)
-                {
-                    state = g_padOverrideState;
-                    useOverride = true;
-                }
-            }
-
             bool usedBackend = false;
-            if (!useOverride)
-            {
-                uint8_t backendData[32]{};
-                if (runtime && runtime->padBackend().readState(port, slot, backendData, sizeof(backendData)))
-                {
-                    state.buttons = static_cast<uint16_t>(backendData[2] | (backendData[3] << 8));
-                    state.rx = backendData[4];
-                    state.ry = backendData[5];
-                    state.lx = backendData[6];
-                    state.ly = backendData[7];
-                    usedBackend = true;
-                }
-                else
-                {
-                    applyGamepadState(state);
-                    applyKeyboardState(state, portState.analogMode);
-                }
-            }
+            const PadInputState state =
+                captureInputState(port, slot, runtime, portState.analogMode, useOverride, usedBackend);
 
             fillPadStatus(outData, state, portState);
 
@@ -333,6 +348,148 @@ namespace ps2_stubs
 
             return true;
         }
+    }
+
+    namespace
+    {
+        // libpad2 (statically linked into games such as kaido3) reads DualShock2 data
+        // through scePad2Read and decodes it with scePad2GetButtonValue. The 18-byte
+        // buffer is the DS2 raw report without its 3-byte header:
+        //   [0..1]  buttons, active low, same bit order as PadInputState
+        //   [2..5]  RX RY LX LY (0x80 centre)
+        //   [6..17] pressures RIGHT LEFT UP DOWN TRIANGLE CIRCLE CROSS SQUARE L1 R1 L2 R2
+        constexpr uint32_t kPad2RawSize = 18u;
+        constexpr uint32_t kPad2ProfileSize = 4u;
+
+        struct Pad2Descriptor
+        {
+            uint8_t bits;       // 1 = digital bit, 8 = byte value
+            uint8_t byteOffset;
+            uint8_t shift;
+        };
+
+        // DS2 button ids 0..15, analog sticks 16..19, pressure 20..31; others invalid.
+        bool lookupPad2Descriptor(uint32_t id, Pad2Descriptor &out)
+        {
+            if (id < 16u)
+            {
+                out = Pad2Descriptor{1u, static_cast<uint8_t>(id / 8u), static_cast<uint8_t>(id % 8u)};
+                return true;
+            }
+            if (id < 20u)
+            {
+                out = Pad2Descriptor{8u, static_cast<uint8_t>(2u + (id - 16u)), 0u};
+                return true;
+            }
+            if (id < 32u)
+            {
+                out = Pad2Descriptor{8u, static_cast<uint8_t>(6u + (id - 20u)), 0u};
+                return true;
+            }
+            return false;
+        }
+
+        void buildPad2RawData(const PadInputState &state, uint8_t *out)
+        {
+            out[0] = static_cast<uint8_t>(state.buttons & 0xFFu);
+            out[1] = static_cast<uint8_t>((state.buttons >> 8) & 0xFFu);
+            out[2] = state.rx;
+            out[3] = state.ry;
+            out[4] = state.lx;
+            out[5] = state.ly;
+
+            const uint16_t pressureMasks[12] = {
+                kPadBtnRight, kPadBtnLeft, kPadBtnUp, kPadBtnDown,
+                kPadBtnTriangle, kPadBtnCircle, kPadBtnCross, kPadBtnSquare,
+                kPadBtnL1, kPadBtnR1, kPadBtnL2, kPadBtnR2};
+            for (size_t i = 0; i < 12u; ++i)
+            {
+                out[6 + i] = ((state.buttons & pressureMasks[i]) == 0u) ? 0xFFu : 0x00u;
+            }
+        }
+    }
+
+    // Only pad 0 (socket 0) is connected; socket 1 reports no pad.
+    void scePad2GetState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        (void)rdram;
+        (void)runtime;
+        const uint32_t socket = getRegU32(ctx, 4);
+        // libpad2 state 1 = pad connected and stable.
+        setReturnS32(ctx, socket == 0u ? 1 : 0);
+    }
+
+    void scePad2GetButtonProfile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        (void)runtime;
+        const uint32_t socket = getRegU32(ctx, 4);
+        const uint32_t profileAddr = getRegU32(ctx, 5);
+        if (socket != 0u)
+        {
+            setReturnS32(ctx, 0);
+            return;
+        }
+        uint8_t *dst = getMemPtr(rdram, profileAddr);
+        uint8_t *dstEnd = getMemPtr(rdram, profileAddr + kPad2ProfileSize - 1u);
+        if (!dst || !dstEnd)
+        {
+            setReturnS32(ctx, 0);
+            return;
+        }
+        // Every DS2 button and pressure channel is supported.
+        std::memset(dst, 0xFF, kPad2ProfileSize);
+        setReturnS32(ctx, static_cast<int32_t>(kPad2ProfileSize));
+    }
+
+    void scePad2Read(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t socket = getRegU32(ctx, 4);
+        const uint32_t dataAddr = getRegU32(ctx, 5);
+        if (socket != 0u)
+        {
+            setReturnS32(ctx, 0);
+            return;
+        }
+        uint8_t *dst = getMemPtr(rdram, dataAddr);
+        uint8_t *dstEnd = getMemPtr(rdram, dataAddr + kPad2RawSize - 1u);
+        if (!dst || !dstEnd)
+        {
+            setReturnS32(ctx, 0);
+            return;
+        }
+
+        bool useOverride = false;
+        bool usedBackend = false;
+        const PadInputState state = captureInputState(0, 0, runtime, true, useOverride, usedBackend);
+        buildPad2RawData(state, dst);
+        setReturnS32(ctx, static_cast<int32_t>(kPad2RawSize));
+    }
+
+    void scePad2GetButtonValue(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        (void)runtime;
+        const uint32_t dataAddr = getRegU32(ctx, 5);
+        const uint32_t id = getRegU32(ctx, 6);
+        Pad2Descriptor desc{};
+        if (!lookupPad2Descriptor(id, desc))
+        {
+            setReturnS32(ctx, -1);
+            return;
+        }
+        const uint8_t *data = getMemPtr(rdram, dataAddr + desc.byteOffset);
+        if (!data)
+        {
+            setReturnS32(ctx, -1);
+            return;
+        }
+        if (desc.bits == 1u)
+        {
+            // Active low: a cleared bit means the button is pressed.
+            const bool pressed = ((*data >> desc.shift) & 1u) == 0u;
+            setReturnS32(ctx, pressed ? 1 : 0);
+            return;
+        }
+        setReturnS32(ctx, static_cast<int32_t>(*data));
     }
 
     void PadSyncCallback(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)

@@ -1,3 +1,4 @@
+#include <iostream>
 #include "runtime/ps2_memory.h"
 #include "runtime/ps2_address.h"
 #include "runtime/gs/gs_frontend.h"
@@ -331,6 +332,9 @@ bool PS2Memory::initialize(size_t ramSize)
     m_path3MaskedFifo.clear();
     m_vif1PendingPath2ImageQwc = 0u;
     m_vif1PendingPath2DirectHl = false;
+    m_vif1Path2PartialPacket.clear();
+    m_vif1PendingDirectQwc = 0u;
+    m_vif1PendingDirectHl = false;
     resetEeTimers();
 
     try
@@ -946,6 +950,13 @@ void PS2Memory::write16(uint32_t address, uint16_t value)
 
 void PS2Memory::write32(uint32_t address, uint32_t value)
 {
+    if (isGsPrivReg(address) && ((address - PS2_GS_PRIV_REG_BASE) & ~0xFu) <= 0xF0u)
+    {
+        static uint32_t s_gsPrivWriteLog = 0;
+        if (s_gsPrivWriteLog++ < 80u)
+            std::cerr << "[DBG:GSPRIV-W] addr=0x" << std::hex << address << " value=0x" << (uint64_t)value
+                      << " size=" << std::dec << sizeof(value) << std::endl;
+    }
     if (address & 3)
     {
         throw std::runtime_error("Unaligned 32-bit write at address: 0x" + std::to_string(address));
@@ -1006,6 +1017,13 @@ void PS2Memory::write32(uint32_t address, uint32_t value)
 
 void PS2Memory::write64(uint32_t address, uint64_t value)
 {
+    if (isGsPrivReg(address) && ((address - PS2_GS_PRIV_REG_BASE) & ~0xFu) <= 0xF0u)
+    {
+        static uint32_t s_gsPrivWriteLog = 0;
+        if (s_gsPrivWriteLog++ < 80u)
+            std::cerr << "[DBG:GSPRIV-W] addr=0x" << std::hex << address << " value=0x" << (uint64_t)value
+                      << " size=" << std::dec << sizeof(value) << std::endl;
+    }
     if (address & 7)
     {
         throw std::runtime_error("Unaligned 64-bit write at address: 0x" + std::to_string(address));
@@ -1231,6 +1249,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                 std::memset(&vif1_regs, 0, sizeof(vif1_regs));
                 m_vif1PendingPath2ImageQwc = 0u;
                 m_vif1PendingPath2DirectHl = false;
+                m_vif1Path2PartialPacket.clear();
+                m_vif1PendingDirectQwc = 0u;
+                m_vif1PendingDirectHl = false;
                 m_path3Masked = false;
                 if (wasPath3Masked)
                     flushMaskedPath3Packets();
@@ -1948,6 +1969,7 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
     if (!data || sizeBytes < 16)
         return;
 
+
     if (pathId == GifPathId::Path3)
     {
         if (m_path3Masked)
@@ -1957,6 +1979,7 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t 
         }
         flushMaskedPath3Packets(false);
     }
+
 
     if (m_gifArbiter)
         m_gifArbiter->submit(pathId, data, sizeBytes, path2DirectHl);

@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(PS2X_ENABLE_RUNNER_UNITY_BUILD "Build ps2EntryRunner with CMake unity build" ON)
 set(PS2X_RUNNER_UNITY_BUILD_BATCH_SIZE 32 CACHE STRING "Unity build batch size for ps2EntryRunner")
 option(PS2X_ENABLE_RUNNER_PCH "Precompile the heavy runtime headers for ps2EntryRunner" ON)
+option(PS2X_DISABLE_LTCG "Disable link-time code generation for faster builds" OFF)
 option(PS2X_ENABLE_SCCACHE "Use sccache as compiler launcher when available" ON)
 
 option(PS2X_ENABLE_RUNTIME_LOGS "Enable PS2 runtime logs" ON)
@@ -73,6 +74,12 @@ else()
 
     if(PS2X_IS_ANDROID)
         set(PLATFORM "Android" CACHE STRING "" FORCE)
+    endif()
+
+    # Desktop Windows/Linux request an OpenGL 4.3 context for the hardware GS
+    # renderer. Android (GLES) and Vita keep their own defaults.
+    if(WIN32 OR (UNIX AND NOT APPLE AND NOT PS2X_IS_ANDROID))
+        set(OPENGL_VERSION "4.3" CACHE STRING "" FORCE)
     endif()
 
     FetchContent_Declare(
@@ -383,9 +390,11 @@ add_library(ps2_runtime STATIC
     src/lib/gs/ps2_gs_memory.cpp
     src/lib/gs/gs_frontend.cpp
     src/lib/gs/gs_cpu_backend.cpp
+    src/lib/gs/gs_gl_backend.cpp
     src/lib/ps2_iop_host.cpp
     src/lib/ps2_memory.cpp
     src/lib/ps2_pad.cpp
+    src/lib/ps2_pad_script.cpp
     src/lib/ps2_rom_device.cpp
     src/lib/ps2_vfs.cpp
     src/lib/ps2_runtime.cpp
@@ -405,7 +414,7 @@ endif()
 if(PS2X_ENABLE_AGRESSIVE_LOGS)
     target_compile_definitions(ps2_runtime PUBLIC
         AGRESSIVE_LOGS=1
-        PS2_FUNCTION_LOG_TRACKER=1
+        # PS2_FUNCTION_LOG_TRACKER=1
     )
 endif()
 
@@ -439,6 +448,15 @@ target_sources(ps2_runtime PRIVATE
 
 file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/*.cpp"
+)
+
+# Exclude the 342K-line runner file that causes MSVC heap exhaustion (C1002).
+# Use the empty stub instead; sub_00391D00 is not executed by kaido3.elf.
+list(REMOVE_ITEM RUNNER_SRC_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/sub_00391D00_0x391d00.cpp"
+)
+list(APPEND RUNNER_SRC_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../stub_runner.cpp"
 )
 
 set(RUNNER_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/main.cpp")

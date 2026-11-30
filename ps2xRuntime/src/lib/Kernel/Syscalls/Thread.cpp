@@ -266,6 +266,7 @@ namespace ps2_syscalls
             setReturnS32(ctx, KE_NOT_DORMANT);
             return;
         }
+        std::cout << "[KAIDO-START-THREAD] id=" << id << " entry=0x" << std::hex << target->entry << " hasFunc=" << runtime->hasFunction(target->entry) << std::dec << std::endl;
         if (!runtime->hasFunction(target->entry))
         {
             setReturnS32(ctx, KE_ERROR);

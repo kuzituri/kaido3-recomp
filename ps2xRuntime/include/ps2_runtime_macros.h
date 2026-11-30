@@ -5,6 +5,7 @@
 #include <cstring>
 #include <bit>
 #if defined(_MSC_VER)
+#include <emmintrin.h>  // For _mm_cvtsi128_si64, _mm_extract_epi64, _mm_extract_epi32
 #include <intrin.h>
 #elif defined(USE_SSE2NEON)
 #include "sse2neon.h"

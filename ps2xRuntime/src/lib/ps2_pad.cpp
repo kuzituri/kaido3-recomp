@@ -1,5 +1,6 @@
 #include "runtime/ps2_pad.h"
 #include "ps2_host_backend.h"
+#include "runtime/ps2_pad_script.h"
 #include <cstring>
 
 namespace
@@ -78,16 +79,20 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
         if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_THUMB))
             clearBit(PAD_R3);
 
-        float lx = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_X);
-        float ly = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_Y);
-        float rx = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_X);
-        float ry = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_Y);
-        data[6] = static_cast<uint8_t>(128 + lx * 127);
-        data[7] = static_cast<uint8_t>(128 + ly * 127);
-        data[4] = static_cast<uint8_t>(128 + rx * 127);
-        data[5] = static_cast<uint8_t>(128 + ry * 127);
+        auto axis = [kGamepad](int a) -> uint8_t
+        {
+            float v = GetGamepadAxisMovement(kGamepad, a);
+            if (v > -0.15f && v < 0.15f)
+                v = 0.0f; // deadzone: drifting sticks must not register as input
+            return static_cast<uint8_t>(128 + v * 127);
+        };
+        data[6] = axis(GAMEPAD_AXIS_LEFT_X);
+        data[7] = axis(GAMEPAD_AXIS_LEFT_Y);
+        data[4] = axis(GAMEPAD_AXIS_RIGHT_X);
+        data[5] = axis(GAMEPAD_AXIS_RIGHT_Y);
     }
-    else
+
+    // Keyboard always works, also when a gamepad is connected.
     {
         if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
             clearBit(PAD_UP);
@@ -118,6 +123,9 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
         if (IsKeyDown(KEY_TAB))
             clearBit(PAD_SELECT);
     }
+
+    // Scripted input (PS2X_INPUT_SCRIPT): pressed buttons are active-low cleared.
+    btns &= static_cast<uint16_t>(~ps2_pad_script::pressedMask());
 
     data[2] = static_cast<uint8_t>(btns & 0xFF);
     data[3] = static_cast<uint8_t>(btns >> 8);

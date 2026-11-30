@@ -5,24 +5,31 @@
 #include "game_overrides.h"
 #include "ps2_runtime_macros.h"
 #include "runtime/gs/gs_frontend.h"
+#include "runtime/gs/gs_gl_backend.h"
+#include "runtime/ps2_pad_script.h"
 #include "runtime/ee_scheduler.h"
 #include "ThreadNaming.h"
 #include "Kernel/Stubs/Audio.h"
 #include "Kernel/Stubs/GS.h"
 #include "Kernel/Stubs/MPEG.h"
 #include "ps2_host_backend.h"
+#include "rlgl.h"
 #include "ps2_iop_host.h"
 #include "ps2x/iop/iop_subsystem.h"
 
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <fstream>
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <chrono>
 #include <atomic>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <sstream>
@@ -31,6 +38,45 @@ namespace ps2_stubs
 {
     void resetSifState();
 }
+
+#if !defined(PLATFORM_VITA)
+namespace
+{
+    // Host output for the native libsd mixer living in the IOP subsystem.
+    std::mutex g_nativeAudioMutex;
+    ps2x::iop::IopSubsystem *g_nativeAudioSource = nullptr;
+    AudioStream g_nativeAudioStream{};
+    bool g_nativeAudioStreamReady = false;
+
+    void nativeAudioCallback(void *buffer, unsigned int frames)
+    {
+        std::lock_guard<std::mutex> lock(g_nativeAudioMutex);
+        int16_t *samples = static_cast<int16_t *>(buffer);
+        if (g_nativeAudioSource)
+            g_nativeAudioSource->renderAudio(samples, frames);
+        else
+            std::memset(samples, 0, static_cast<size_t>(frames) * 2u * sizeof(int16_t));
+
+        // PS2X_AUDIO_DUMP=<path>: append raw 48 kHz stereo s16le output for offline inspection.
+        static std::FILE *dump = []() -> std::FILE *
+        {
+            const char *path = std::getenv("PS2X_AUDIO_DUMP");
+            return (path && *path) ? std::fopen(path, "wb") : nullptr;
+        }();
+        if (dump)
+        {
+            std::fwrite(samples, sizeof(int16_t) * 2u, frames, dump);
+            std::fflush(dump);
+        }
+    }
+
+    void detachNativeAudio()
+    {
+        std::lock_guard<std::mutex> lock(g_nativeAudioMutex);
+        g_nativeAudioSource = nullptr;
+    }
+}
+#endif
 
 #define ELF_MAGIC 0x464C457F // "\x7FELF" in little endian
 #define ET_EXEC 2            // Executable file
@@ -529,6 +575,15 @@ PS2Runtime::~PS2Runtime()
     try
     {
         requestStop();
+#if !defined(PLATFORM_VITA)
+        detachNativeAudio();
+        if (g_nativeAudioStreamReady)
+        {
+            StopAudioStream(g_nativeAudioStream);
+            UnloadAudioStream(g_nativeAudioStream);
+            g_nativeAudioStreamReady = false;
+        }
+#endif
         m_iopSubsystem.reset();
         m_iopHost.reset();
 #if defined(PLATFORM_VITA)
@@ -610,6 +665,12 @@ void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
     m_iopSubsystem->runEeCycles(eeCycles);
 }
 
+void PS2Runtime::advanceAudioClock(uint32_t frames) noexcept
+{
+    if (m_iopSubsystem)
+        m_iopSubsystem->advanceAudioClock(frames);
+}
+
 void PS2Runtime::resetIop()
 {
     m_iopSubsystem->reset();
@@ -650,6 +711,23 @@ bool PS2Runtime::isIopMemoryRange(uint32_t address, size_t size) const
     return m_iopSubsystem && m_iopSubsystem->isMemoryRange(address, size);
 }
 
+// PS2X_GS_BACKEND selects the GS raster backend: "cpu" (default) or "gl".
+static void SelectGsRasterBackend(GS &gs)
+{
+    const char *requested = std::getenv("PS2X_GS_BACKEND");
+    if (requested && std::strcmp(requested, "gl") == 0)
+    {
+        gs.setRasterBackend(std::make_unique<GSGlBackend>());
+        std::cout << "[GS] raster backend: gl" << std::endl;
+        return;
+    }
+    if (requested && std::strcmp(requested, "cpu") != 0)
+    {
+        std::cout << "[GS] unknown PS2X_GS_BACKEND=" << requested << ", using cpu" << std::endl;
+    }
+    std::cout << "[GS] raster backend: cpu" << std::endl;
+}
+
 bool PS2Runtime::syncCoreSubsystems()
 {
     uint8_t *const rdram = m_memory.getRDRAM();
@@ -665,6 +743,9 @@ bool PS2Runtime::syncCoreSubsystems()
     }
 
     m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
+    // Lets PS2X_INPUT_SCRIPT_VSYNC=1 time pad script entries by emulated frames.
+    ps2_pad_script::setVsyncCounter(&m_memory.gs().vsyncTick);
+    SelectGsRasterBackend(m_gs);
     m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
                                     { m_gs.processGIFPacket(data, size); });
     m_memory.setGifArbiter(&m_gifArbiter);
@@ -733,8 +814,28 @@ bool PS2Runtime::initialize(const char *title)
 #else
         SetConfigFlags(FLAG_WINDOW_RESIZABLE);
         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
+        // Share the raylib GL context with the GS backend before it is created lazily.
+        GSGlCaptureHostContext();
+        // Verifies the GL context version requested by ps2xRuntime/CMakeLists.txt.
+        std::cout << "[GS] GL context: rlGetVersion=" << rlGetVersion()
+                  << " (RL_OPENGL_43=" << RL_OPENGL_43 << ")" << std::endl;
         InitAudioDevice();
         m_audioBackend.setAudioReady(IsAudioDeviceReady());
+        if (IsAudioDeviceReady() && !g_nativeAudioStreamReady)
+        {
+            SetAudioStreamBufferSizeDefault(1024);
+            g_nativeAudioStream = LoadAudioStream(48000, 16, 2);
+            if (IsAudioStreamValid(g_nativeAudioStream))
+            {
+                {
+                    std::lock_guard<std::mutex> lock(g_nativeAudioMutex);
+                    g_nativeAudioSource = m_iopSubsystem.get();
+                }
+                SetAudioStreamCallback(g_nativeAudioStream, nativeAudioCallback);
+                PlayAudioStream(g_nativeAudioStream);
+                g_nativeAudioStreamReady = true;
+            }
+        }
 #endif
         SetTargetFPS(60);
         if (m_debugUiInitCallback)
@@ -2417,6 +2518,10 @@ void PS2Runtime::run()
                                                << " gsw=" << curGs
                                                << " vif=" << curVif
                                                << std::endl);
+                for (const auto& t : eeSnapshot.threads)
+                {
+                    RUNTIME_LOG("  [thread] id=" << t.id << " status=" << static_cast<int>(t.status) << " pc=0x" << std::hex << t.pc << " sp=0x" << t.sp << std::dec << std::endl);
+                }
 
             }
         });
@@ -2430,16 +2535,43 @@ void PS2Runtime::run()
         const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
         const float screenWidth = static_cast<float>(GetScreenWidth());
         const float screenHeight = static_cast<float>(GetScreenHeight());
-        const float scale = std::min(screenWidth / srcWidth, screenHeight / srcHeight);
-        const float dstWidth = srcWidth * scale;
-        const float dstHeight = srcHeight * scale;
+        // The PS2 output is always shown on a 4:3 TV regardless of its pixel
+        // dimensions (e.g. 640x224 field-mode frames), so stretch the
+        // presented frame to fill the whole window instead of preserving the
+        // framebuffer's pixel aspect ratio (which squashes field-mode output).
         const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
-        const Rectangle dstRect{
-            (screenWidth - dstWidth) * 0.5f,
-            (screenHeight - dstHeight) * 0.5f,
-            dstWidth,
-            dstHeight};
+        const Rectangle dstRect{0.0f, 0.0f, screenWidth, screenHeight};
         DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+        {
+            // FPS overlay (F3 toggles). "Game" is the emulated vsync rate, which
+            // is what tracks real game speed; "Host" is the window's render rate.
+            static bool s_showFps = []()
+            {
+                const char *env = std::getenv("PS2X_SHOW_FPS");
+                return env == nullptr || env[0] != '0';
+            }();
+            static double s_fpsWindowStart = GetTime();
+            static uint64_t s_fpsWindowVsync = memory().gs().vsyncTick.load(std::memory_order_acquire);
+            static float s_gameFps = 0.0f;
+            if (IsKeyPressed(KEY_F3))
+            {
+                s_showFps = !s_showFps;
+            }
+            const double now = GetTime();
+            if (now - s_fpsWindowStart >= 0.5)
+            {
+                const uint64_t vsync = memory().gs().vsyncTick.load(std::memory_order_acquire);
+                s_gameFps = static_cast<float>(static_cast<double>(vsync - s_fpsWindowVsync) / (now - s_fpsWindowStart));
+                s_fpsWindowStart = now;
+                s_fpsWindowVsync = vsync;
+            }
+            if (s_showFps)
+            {
+                const char *text = TextFormat("Game %.0f fps  Host %d fps", s_gameFps, GetFPS());
+                DrawRectangle(4, 4, MeasureText(text, 20) + 12, 28, Fade(BLACK, 0.6f));
+                DrawText(text, 10, 8, 20, LIME);
+            }
+        }
         if (m_debugUiInitialized && m_debugUiDrawCallback)
         {
             m_debugUiDrawCallback(*this, m_debugUiUserData);

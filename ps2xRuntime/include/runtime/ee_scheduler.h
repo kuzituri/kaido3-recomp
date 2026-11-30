@@ -331,6 +331,11 @@ public:
     int removeIrqHandler(bool dmac, uint32_t cause, int id);
     int setIrqHandlerEnabled(bool dmac, int id, bool enabled);
     int setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled);
+    [[nodiscard]] bool isIntcCauseEnabled(uint32_t cause) const noexcept;
+    // Queues `invocation` like queueInvocation(), but holds it back while the
+    // INTC cause is disabled (DisableIntc) and releases it on EnableIntc, the
+    // way a masked interrupt stays pending on hardware.
+    void queueInvocationWhenIntcEnabled(uint32_t cause, GuestInvocation invocation);
     void dispatchIrq(bool dmac, uint32_t cause);
     void setVSyncFlag(uint32_t flagAddress, uint32_t tickAddress);
     [[nodiscard]] uint64_t currentVSyncTick() const noexcept;
@@ -420,6 +425,7 @@ private:
     int m_dmacTailOrder = 1000;
     uint32_t m_enabledIntcMask = 0xFFFFFFFFu;
     uint32_t m_enabledDmacMask = 0xFFFFFFFFu;
+    std::vector<std::pair<uint32_t, GuestInvocation>> m_intcDeferredInvocations;
     int m_currentThreadId = 0;
     bool m_rescheduleRequested = false;
     bool m_timeSliceExpired = false;

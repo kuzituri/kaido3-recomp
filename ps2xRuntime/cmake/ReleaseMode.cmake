@@ -5,12 +5,16 @@ check_ipo_supported(RESULT IPO_SUPPORTED OUTPUT IPO_ERROR)
 function(EnableFastReleaseMode TargetName)
     message("> Enabling optimization for: ${TargetName}")
     if(MSVC)
+        set(_use_ltcg TRUE)
+        if(DEFINED PS2X_DISABLE_LTCG AND PS2X_DISABLE_LTCG)
+            set(_use_ltcg FALSE)
+        endif()
         target_compile_options(${TargetName} PRIVATE
             $<$<CONFIG:Release>:
                 /O2 # speed
                 /Ob2 # inline aggressively
                 /Oi # intrinsics
-                /GL # whole program opt
+                $<$<BOOL:${_use_ltcg}>:/GL> # whole program opt
                 /Gy # function-level linking
                 /Gw # global data in COMDAT
                 /GF # string pooling
@@ -26,7 +30,7 @@ function(EnableFastReleaseMode TargetName)
         if(TARGET ${TargetName})
             target_link_options(${TargetName} PRIVATE
                 $<$<CONFIG:Release>:
-                    /LTCG # link-time code generation
+                    $<$<BOOL:${_use_ltcg}>:/LTCG> # link-time code generation
                     /OPT:REF # remove unreferenced
                     /OPT:ICF # fold identical COMDATs
                 >

@@ -28,6 +28,7 @@ namespace ps2_stubs
     void sceMpegGetPictureRAW8xy(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceMpegInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceMpegIsEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    void kaido3MpegDrainQuery(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceMpegIsRefBuffEmpty(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceMpegReset(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceMpegResetDefaultPtsGap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
