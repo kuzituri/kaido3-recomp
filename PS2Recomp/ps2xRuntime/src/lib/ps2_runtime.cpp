@@ -2590,8 +2590,27 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
     raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
 }
 
+// Parses an unsigned decimal env var; returns def when unset or malformed.
+static uint64_t ReadEnvU64(const char *name, uint64_t def)
+{
+    const char *env = std::getenv(name);
+    if (env == nullptr || env[0] == '\0')
+    {
+        return def;
+    }
+    char *end = nullptr;
+    const unsigned long long value = std::strtoull(env, &end, 10);
+    return (end != nullptr && *end == '\0') ? static_cast<uint64_t>(value) : def;
+}
+
 void PS2Runtime::run()
 {
+    // PS2X_EXIT_AFTER_VSYNC=<n> stops once the guest vsync tick reaches n;
+    // PS2X_EXIT_AFTER_SECONDS=<s> is a wall-clock safety net from start.
+    // Both go through requestStop so logs flush and the process exits 0.
+    const uint64_t exitAfterVsync = ReadEnvU64("PS2X_EXIT_AFTER_VSYNC", 0);
+    const uint64_t exitAfterSeconds = ReadEnvU64("PS2X_EXIT_AFTER_SECONDS", 0);
+    const double exitRunStart = GetTime();
     m_stopRequested.store(false, std::memory_order_relaxed);
     ps2_stubs::resetSifState();
     resetIop();
@@ -2759,6 +2778,21 @@ void PS2Runtime::run()
         if (WindowShouldClose())
         {
             RUNTIME_LOG("[run] window close requested, breaking out of loop");
+            requestStop();
+            break;
+        }
+        if (exitAfterVsync != 0 &&
+            memory().gs().vsyncTick.load(std::memory_order_acquire) >= exitAfterVsync)
+        {
+            std::fprintf(stderr, "[run] PS2X_EXIT_AFTER_VSYNC=%llu reached, stopping\n",
+                         static_cast<unsigned long long>(exitAfterVsync));
+            requestStop();
+            break;
+        }
+        if (exitAfterSeconds != 0 && GetTime() - exitRunStart >= static_cast<double>(exitAfterSeconds))
+        {
+            std::fprintf(stderr, "[run] PS2X_EXIT_AFTER_SECONDS=%llu reached, stopping\n",
+                         static_cast<unsigned long long>(exitAfterSeconds));
             requestStop();
             break;
         }
