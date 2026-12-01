@@ -546,6 +546,10 @@ namespace GSMem
     // Batched ReadTexture over a width x height block, row-major into out. Same values, one psm dispatch.
     void ReadTextureRows(TexturePageCache& cache, const u8* data, u32 psm, u32 bp, u32 bw, u32 width, u32 height, u32* out);
 
+    // Local-memory rectangle at (x0, y0), row-major into out, for CT32 and CT24 only: returns false
+    // (and writes nothing) for other formats. Same values as ReadCT32/ReadCT24 per pixel.
+    bool ReadLocalRect32(const u8* data, u32 psm, u32 bp, u32 bw, u32 x0, u32 y0, u32 width, u32 height, u32* out);
+
 	void WriteCT32(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value);
 
 	// Word index in VRAM of CT32 pixel (x, y) of a frame at block base bp. Matches WriteCT32.

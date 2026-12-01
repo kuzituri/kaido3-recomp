@@ -693,7 +693,6 @@ void GS::requestHostPresentationFrame(uint64_t guestTick)
 
 void GS::latchHostPresentationFrameUnlocked(uint64_t guestTick)
 {
-    GSFieldCapture fieldCaptures[2];
     GSPresentationRequest request{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
@@ -711,9 +710,9 @@ void GS::latchHostPresentationFrameUnlocked(uint64_t guestTick)
         request = buildPresentationRequestUnlocked();
         if (m_fieldCaptureValid[0] && m_fieldCaptureValid[1])
         {
-            fieldCaptures[0] = m_fieldCaptures[0];
-            fieldCaptures[1] = m_fieldCaptures[1];
-            request.fieldCaptures = fieldCaptures;
+            m_latchFieldCaptures[0] = m_fieldCaptures[0];
+            m_latchFieldCaptures[1] = m_fieldCaptures[1];
+            request.fieldCaptures = m_latchFieldCaptures;
         }
     }
 

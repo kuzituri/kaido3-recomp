@@ -290,6 +290,8 @@ private:
     std::atomic<bool> m_presentationWaitAborted{false};
     static constexpr size_t kPresentationFifoCapacity = 3;
     std::deque<HostFrame> m_presentationFifo; // guarded by m_presentationMutex
+    // Field captures copied for the presenter. Reused across latches (GS thread only).
+    GSFieldCapture m_latchFieldCaptures[2];
     std::atomic<bool> m_presentationFifoEnabled{false};
     std::atomic<uint64_t> m_presentationProducerDrops{0};
     uint64_t m_nativeImageUploadCount = 0;

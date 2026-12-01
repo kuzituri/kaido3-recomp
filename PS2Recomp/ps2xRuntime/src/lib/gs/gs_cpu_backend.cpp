@@ -2127,6 +2127,30 @@ bool GSCpuBackend::CopyFrameToHostRgba(const GSFrameReg &frame,
     const uint32_t bytesPerPixel = (frame.psm == GS_PSM_CT16 || frame.psm == GS_PSM_CT16S) ? 2u : 4u;
     const uint32_t stride = fbw * 64u * bytesPerPixel;
 
+    if (useLocalMemoryLayout && (frame.psm == GS_PSM_CT32 || frame.psm == GS_PSM_CT24))
+    {
+        // Local layout, 32-bit colour: read the rectangle 8x8 tile at a time (same addresses as
+        // ReadCT32/ReadCT24 per pixel), then expand to RGBA row by row.
+        thread_local std::vector<uint32_t> words;
+        words.resize(static_cast<size_t>(width) * height);
+        GSMem::ReadLocalRect32(m_vram, frame.psm, basePtr, fbw, sourceOriginX, sourceOriginY, width, height, words.data());
+        const bool keepAlpha = preserveAlpha && frame.psm != GS_PSM_CT24;
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            uint8_t *dst = outPixels.data() + static_cast<size_t>(y) * kHostFrameWidth * 4u;
+            const uint32_t *src = words.data() + static_cast<size_t>(y) * width;
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                const uint32_t color = src[x];
+                dst[x * 4u] = static_cast<uint8_t>(color);
+                dst[x * 4u + 1u] = static_cast<uint8_t>(color >> 8u);
+                dst[x * 4u + 2u] = static_cast<uint8_t>(color >> 16u);
+                dst[x * 4u + 3u] = keepAlpha ? static_cast<uint8_t>(color >> 24u) : 255u;
+            }
+        }
+        return true;
+    }
+
     for (uint32_t y = 0; y < height; ++y)
     {
         uint8_t *dst = outPixels.data() + y * kHostFrameWidth * 4u;
@@ -2353,7 +2377,8 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
     if (valid1 && valid2)
     {
         GSFrameReg selected1{}, selected2{};
-        std::vector<uint8_t> crt1, crt2;
+        // Per-call scratch: thread_local so the CRT buffers keep their capacity between vblanks.
+        thread_local std::vector<uint8_t> crt1, crt2;
         bool preferred1 = false, preferred2 = false;
         if (copySource(displayFrame1, origin1, width1, height1, false, true, selected1, crt1, preferred1) &&
             copySource(displayFrame2, origin2, width2, height2, false, true, selected2, crt2, preferred2))

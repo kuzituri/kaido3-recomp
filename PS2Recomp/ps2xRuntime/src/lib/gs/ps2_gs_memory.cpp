@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 
 #include "runtime/gs/ps2_gs_memory.h"
@@ -305,6 +306,64 @@ namespace GSMem
                     }
                 }
             }
+        }
+    }
+
+    // Same tile math as ReadTextureRowsTiled32, but for a rectangle at (x0, y0) in absolute frame
+    // coordinates. Tile origins are aligned to 8, so BlockId/PageId/ColumnId give the same addresses
+    // Address() would for each pixel; only the loop bounds change.
+    template <PixelStorageMode P>
+    static void ReadLocalRectTiled32(const u8* data, u32 bp, u32 bw, u32 x0, u32 y0, u32 width, u32 height, u32* out)
+    {
+        using Traits = PixelStorageTraits<P>;
+        constexpr u32 kPixelsPerBlock = static_cast<u32>(Traits::PixelsPerBlock());
+        constexpr u32 kPixelsPerPage = static_cast<u32>(Traits::PixelsPerPage());
+        constexpr u32 kTile = 8;
+        constexpr u32 kByteMask = static_cast<u32>(MEMORY_SIZE - sizeof(u32));
+        constexpr u32 kValueMask = P == C24 ? 0x00FFFFFFu : 0xFFFFFFFFu;
+        const u32 blockInPage = bp % static_cast<u32>(BLOCKS_PER_PAGE);
+        const u32 x1 = x0 + width;
+        const u32 y1 = y0 + height;
+
+        for (u32 ty = y0 & ~(kTile - 1u); ty < y1; ty += kTile)
+        {
+            const u32 jBeg = std::max(ty, y0);
+            const u32 jEnd = std::min(ty + kTile, y1);
+            for (u32 tx = x0 & ~(kTile - 1u); tx < x1; tx += kTile)
+            {
+                const u32 iBeg = std::max(tx, x0);
+                const u32 iEnd = std::min(tx + kTile, x1);
+                const u32 tileBase = static_cast<u32>(Traits::PageId(bp, bw, tx, ty)) * kPixelsPerPage
+                                   + (blockInPage + static_cast<u32>(Traits::BlockId(BlockTableC32, tx, ty))) * kPixelsPerBlock;
+                for (u32 y = jBeg; y < jEnd; ++y)
+                {
+                    u32 *dst = out + static_cast<size_t>(y - y0) * width + (iBeg - x0);
+                    for (u32 x = iBeg; x < iEnd; ++x)
+                    {
+                        const u32 pixel = tileBase + static_cast<u32>(Traits::ColumnId(ColumnTable32, x, y));
+                        const u32 bits = pixel * 32u;
+                        const u32 byteAddr = (bits / 8u) & kByteMask;
+                        u32 v;
+                        std::memcpy(&v, data + byteAddr, sizeof(v));
+                        *dst++ = v & kValueMask;
+                    }
+                }
+            }
+        }
+    }
+
+    bool ReadLocalRect32(const u8* data, u32 psm, u32 bp, u32 bw, u32 x0, u32 y0, u32 width, u32 height, u32* out)
+    {
+        switch (static_cast<PixelStorageMode>(psm & 0x3Fu))
+        {
+        case C32:
+            ReadLocalRectTiled32<C32>(data, bp, bw, x0, y0, width, height, out);
+            return true;
+        case C24:
+            ReadLocalRectTiled32<C24>(data, bp, bw, x0, y0, width, height, out);
+            return true;
+        default:
+            return false;
         }
     }
 
