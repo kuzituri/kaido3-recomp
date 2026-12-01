@@ -2231,6 +2231,59 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
     return snapshotBackend.PresentFromLocalMemory(request);
 }
 
+PresentationFrame GSCpuBackend::PresentInPlace(const GSPresentationRequest &request)
+{
+    if (!m_vram || m_vramSize == 0u)
+        return {};
+
+    // Field captures are written into this VRAM at their addresses, decoded, and the bytes they
+    // overwrote are put back. Each capture's saved bytes are taken right before it is written, and
+    // the restore runs in reverse order, so overlapping captures still leave the original bytes.
+    thread_local std::vector<uint8_t> saved[2];
+    t_decodedFields.valid = false;
+    uint32_t savedCount = 0u;
+    const auto restoreCaptures = [&]()
+    {
+        for (uint32_t f = savedCount; f-- > 0u;)
+        {
+            const GSFieldCapture &capture = request.fieldCaptures[f];
+            std::memcpy(m_vram + capture.baseBytes, saved[f].data(), saved[f].size());
+        }
+        savedCount = 0u;
+    };
+    if (request.fieldCaptures)
+    {
+        bool ok = true;
+        for (uint32_t f = 0u; f < 2u && ok; ++f)
+        {
+            const GSFieldCapture &capture = request.fieldCaptures[f];
+            uint32_t width = 0u, height = 0u;
+            decodeDisplaySize(capture.display, width, height);
+            const GSFrameReg frame = decodeDisplayFrame(capture.dispfb);
+            const GSDisplayReadOrigin origin = decodeDisplayReadOrigin(capture.dispfb);
+            ok = !capture.bytes.empty() && width != 0u && height != 0u &&
+                 static_cast<size_t>(capture.baseBytes) + capture.bytes.size() <= m_vramSize &&
+                 (f == 0u || (width == t_decodedFields.width && height == t_decodedFields.height));
+            if (!ok)
+                break;
+            saved[f].assign(m_vram + capture.baseBytes, m_vram + capture.baseBytes + capture.bytes.size());
+            savedCount = f + 1u;
+            std::memcpy(m_vram + capture.baseBytes, capture.bytes.data(), capture.bytes.size());
+            ok = CopyFrameToHostRgba(frame, width, height, t_decodedFields.rows[f], false, true, true, origin.x, origin.y);
+            t_decodedFields.width = width;
+            t_decodedFields.height = height;
+        }
+        t_decodedFields.valid = ok && t_decodedFields.height * 2u <= kHostFrameHeight;
+        // Valid: present from the live memory, as Present() does. Invalid: present from the
+        // captured bytes, as Present() does, and restore afterwards.
+        if (t_decodedFields.valid)
+            restoreCaptures();
+    }
+    PresentationFrame frame = PresentFromLocalMemory(request);
+    restoreCaptures();
+    return frame;
+}
+
 PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationRequest &request)
 {
     PresentationFrame result{};

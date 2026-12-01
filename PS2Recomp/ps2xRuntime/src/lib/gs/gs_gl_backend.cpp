@@ -3909,7 +3909,8 @@ PresentationFrame GSGlBackend::Present(const GSPresentationRequest &request)
     if (!m_presentValid)
         CopyVramForPresentation();
     const GlStatClock start = GlStatStart();
-    PresentationFrame frame = m_presenter.Present(request);
+    // m_presenter owns m_presentVram and only runs here, under m_glMutex, so it can decode in place.
+    PresentationFrame frame = m_presenter.PresentInPlace(request);
     GlStatAdd(GlStat::PresenterPresent, start, 0, 0);
     return frame;
 }

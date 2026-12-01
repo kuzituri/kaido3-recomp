@@ -24,6 +24,9 @@ public:
     void TextureFlush() override;
     void Sync(GSSyncReason reason) override;
     PresentationFrame Present(const GSPresentationRequest &request) override;
+    // Same output as Present(), but works on this backend's own VRAM instead of a full copy.
+    // The caller must have exclusive use of this backend (no other thread reads or writes its VRAM).
+    PresentationFrame PresentInPlace(const GSPresentationRequest &request);
 
     bool ClearFramebuffer(const GSContext &context, uint32_t rgba) override;
     uint32_t ConsumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes) override;
