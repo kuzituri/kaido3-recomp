@@ -576,6 +576,19 @@ if(PS2X_IS_VITA)
     endif()
 endif()
 
+# Release PDB for symbolized PS2X_PROFILE_* reports. /Zi does not change code generation, and
+# /OPT:REF,ICF keep the link the same as without /DEBUG. Outside the CMAKE_BUILD_TYPE gate below,
+# which multi-config generators (Visual Studio) never enter.
+if(MSVC)
+    foreach(_pdb_target ps2_runtime ps2EntryRunner)
+        target_compile_options(${_pdb_target} PRIVATE $<$<CONFIG:Release>:/Zi>)
+    endforeach()
+    target_link_options(ps2EntryRunner PRIVATE
+        $<$<CONFIG:Release>:/DEBUG>
+        $<$<CONFIG:Release>:/OPT:REF>
+        $<$<CONFIG:Release>:/OPT:ICF>)
+endif()
+
 if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
     EnableFastReleaseMode(ps2_runtime)
     EnableFastReleaseMode(ps2EntryRunner)

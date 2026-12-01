@@ -18,7 +18,8 @@ if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 Copy-Item (Join-Path $bin 'ps2EntryRunner.exe') $Out
 Copy-Item (Join-Path $bin '*.dll') $Out
-if ($Config -eq 'RelWithDebInfo') { Copy-Item (Join-Path $bin 'ps2EntryRunner.pdb') $Out }
+$pdb = Join-Path $bin 'ps2EntryRunner.pdb'
+if (Test-Path $pdb) { Copy-Item $pdb $Out } # symbol names for the PS2X_PROFILE_* sampler
 Copy-Item (Join-Path $repo 'run.bat') $Out
 
 # run_fps.bat: same as run.bat, with the per-second [FPS] log written to run_err.log.
@@ -28,6 +29,20 @@ rem Same as run.bat, but also logs [FPS] lines (one per second) to run_err.log.
 set "PS2X_FPS_LOG=1"
 call "%~dp0run.bat" %*
 "@ | Set-Content -Encoding ascii (Join-Path $Out 'run_fps.bat')
+# run_profile.bat: FPS log plus a sampling profile. Usage: run_profile.bat <delay s> <seconds> [ELF] [cpu|gl]
+@"
+@echo off
+rem FPS log plus the sampling profiler. Usage: run_profile.bat <delay seconds> <sample seconds> [ELF] [cpu|gl]
+rem Example (copyright screen): run_profile.bat 4 8
+rem The [PROFILE] report goes to run_err.log once sampling ends. Keep ps2EntryRunner.pdb next to the exe.
+set "PS2X_FPS_LOG=1"
+rem With no arguments it profiles the opening movie: 25 s after start, for 8 s.
+set "PS2X_PROFILE_DELAY=%~1"
+set "PS2X_PROFILE_SECONDS=%~2"
+if "%PS2X_PROFILE_DELAY%"=="" set "PS2X_PROFILE_DELAY=25"
+if "%PS2X_PROFILE_SECONDS%"=="" set "PS2X_PROFILE_SECONDS=8"
+call "%~dp0run.bat" %3 %4
+"@ | Set-Content -Encoding ascii (Join-Path $Out 'run_profile.bat')
 "commit $commit, config $Config, built $((Get-Item (Join-Path $bin 'ps2EntryRunner.exe')).LastWriteTime)" |
     Set-Content -Encoding ascii (Join-Path $Out 'BUILD_INFO.txt')
 
