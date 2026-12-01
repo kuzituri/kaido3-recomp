@@ -580,6 +580,38 @@ struct GlTexStatsState
 };
 GlTexStatsState g_texStats;
 
+// PS2X_GS_GL_STATS: why a textured draw's CT32 source is or is not a non-active target (Step 1 measurement).
+// Rows are the reason from GlRenderer::ClassifySampleSource; columns are how the texture was obtained.
+enum class SampleWhy : size_t
+{
+    Psm,
+    NoTarget,
+    Active,
+    NoTexture,
+    Invalid,
+    Size,
+    Stale,
+    Ok,
+    Count
+};
+constexpr const char *kSampleWhyNames[] = {"psm", "no-target", "active", "no-texture", "invalid", "size", "stale", "ok"};
+static_assert(sizeof(kSampleWhyNames) / sizeof(kSampleWhyNames[0]) == static_cast<size_t>(SampleWhy::Count),
+              "every SampleWhy needs a name");
+enum class SampleOutcome : size_t
+{
+    Copy,
+    Cache,
+    Decode,
+    Count
+};
+uint64_t g_sampleWhy[static_cast<size_t>(SampleWhy::Count)][static_cast<size_t>(SampleOutcome::Count)] = {};
+// Textured draws by filter: [0] nearest, [1] linear (state.linearFilter).
+uint64_t g_sampleFilter[2] = {};
+// Lazy Z: parked depth resolved to VRAM, by call site (FlushParkedDepth), printed with the stats.
+uint64_t g_parkSiteWork[13] = {};
+uint64_t g_parkResolved = 0;
+uint64_t g_sampleLogged = 0;
+
 // Prints the buckets accumulated since the last print, then clears them. Owner thread, under the mutex.
 void PrintGlStatsIfDue()
 {
@@ -624,6 +656,21 @@ void PrintGlStatsIfDue()
         std::cout << ' ' << kGpuRejectNames[i] << '=' << g_gpuFallback.reject[i];
     std::cout << " gpu=" << g_gpuFallback.gpu << " cpu=" << g_gpuFallback.cpu
               << " total=" << (g_gpuFallback.gpu + g_gpuFallback.cpu) << std::endl;
+    std::cout << "[GS-GL-SAMPLESRC]";
+    for (size_t i = 0; i < static_cast<size_t>(SampleWhy::Count); ++i)
+    {
+        std::cout << ' ' << kSampleWhyNames[i] << "=" << g_sampleWhy[i][0] << "/" << g_sampleWhy[i][1] << "/" << g_sampleWhy[i][2];
+    }
+    std::cout << " (copy/cache/decode) nearest=" << g_sampleFilter[0] << " linear=" << g_sampleFilter[1] << std::endl;
+    std::memset(g_sampleWhy, 0, sizeof(g_sampleWhy));
+    std::memset(g_sampleFilter, 0, sizeof(g_sampleFilter));
+    std::cout << "[GS-GL-PARKFLUSH] resolved=" << g_parkResolved << " uploadFull=" << g_parkSiteWork[1] << " evict=" << g_parkSiteWork[2]
+              << " prepareDepth=" << g_parkSiteWork[3] << " readbackColour=" << g_parkSiteWork[4] << " readbackDepth=" << g_parkSiteWork[5]
+              << " uploadRect=" << g_parkSiteWork[6] << " dirtyOverlaps=" << g_parkSiteWork[7] << " activeOverlap=" << g_parkSiteWork[8]
+              << " resolveTarget=" << g_parkSiteWork[9] << " present=" << g_parkSiteWork[10] << " destroy=" << g_parkSiteWork[11]
+              << " shadow=" << g_parkSiteWork[12] << std::endl;
+    std::memset(g_parkSiteWork, 0, sizeof(g_parkSiteWork));
+    g_parkResolved = 0;
     if (g_texStats.lookups != 0 || g_texStats.clutLoads != 0 || g_texStats.invalidated != 0)
     {
         const GlTexStatsState &t = g_texStats;
@@ -1358,6 +1405,18 @@ const bool g_lazyRowsOn = [] {
     const char *value = std::getenv("PS2X_GS_GL_LAZY_ROWS");
     return !(value != nullptr && std::strcmp(value, "0") == 0);
 }();
+// PS2X_GS_GL_LAZY_Z=0 restores the eager Z readback at every target switch. Otherwise the leaving
+// target keeps its GPU depth pending until a VRAM Z reader or writer needs those pages (FlushParkedDepth).
+const bool g_lazyZOn = [] {
+    const char *value = std::getenv("PS2X_GS_GL_LAZY_Z");
+    return !(value != nullptr && std::strcmp(value, "0") == 0);
+}();
+// PS2X_GS_GL_LAZY_SWITCH=0 restores the eager colour readback at every target switch. Otherwise the leaving
+// target's drawn rows stay on the GPU as parked rows until a VRAM reader or writer needs their pages (see FlushParkedDepth).
+const bool g_lazySwitchOn = [] {
+    const char *value = std::getenv("PS2X_GS_GL_LAZY_SWITCH");
+    return !(value != nullptr && std::strcmp(value, "0") == 0);
+}();
 // Frames whose pages are all resident keep their textures; the rest are evicted.
 constexpr size_t kMaxTargets = 4;
 // The top-left fill rule decides pixel-centre ties on an edge, and CPU sprites
@@ -1998,6 +2057,9 @@ struct SampleRect
     int32_t u1 = 0;
     int32_t v0 = 0;
     int32_t v1 = 0;
+    // REPEAT or REGION_REPEAT on that axis: a texel index below 0 wraps to the far end of the texture.
+    bool wrapU = false;
+    bool wrapV = false;
 };
 
 static SampleRect SampledTexels(const GSDrawState &state, const GSPrimitiveBatch &batch)
@@ -2058,6 +2120,8 @@ static SampleRect SampledTexels(const GSDrawState &state, const GSPrimitiveBatch
     SampleRect r;
     axis(uMin, uMax, w, wrapU, minU, maxU, r.u0, r.u1);
     axis(vMin, vMax, h, wrapV, minV, maxV, r.v0, r.v1);
+    r.wrapU = wrapU == 0u || wrapU == 3u;
+    r.wrapV = wrapV == 0u || wrapV == 3u;
     return r;
 }
 
@@ -2121,6 +2185,10 @@ public:
         bool zValid = false;
         bool zWritten = false;
         Rect zDirty;
+        // Order in which a parked (non-active) target was left: older parks reach VRAM first.
+        uint64_t zParkSeq = 0;
+        // Colour rows drawn on the GPU that VRAM does not hold yet (the target was left without a readback).
+        Rect colourParked;
         // One flag per Z page in [zPageLo, zPageHi): set when a write since the last upload
         // covered that page. Only flagged pages are re-read on the next depth use.
         std::vector<uint8_t> zStalePages;
@@ -2162,6 +2230,28 @@ public:
     // withDepth. withDepth=false leaves depth pending: only callers that never read VRAM Z
     // (VSync, Present) may pass it. Returns true when anything was written.
     bool ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth = true);
+    // Owner thread only. Writes every parked target's pending Z to VRAM, oldest park first. A target other than
+    // the active one can hold pending Z under LAZY_Z; any VRAM Z read or write must call this first.
+    void FlushParkedDepth(uint8_t *vram, size_t site);
+    // Owner thread only: FlushParkedDepth for the parked rows and depth that meet pages [lo, hi).
+    void FlushParkedRange(uint8_t *vram, uint32_t lo, uint32_t hi, size_t site);
+    // Owner thread only: leaves the active target without a colour readback. Its queued draws are submitted and its
+    // drawn rows are parked; depth follows withDepth (eager when LAZY_Z is off).
+    void ParkActive(uint8_t *vram, bool withDepth);
+    // Owner thread only: writes one parked target's colour rows to VRAM from its texture.
+    void WriteParkedColour(uint8_t *vram, size_t index);
+    // True when a parked target's pending Z lies in pages [lo, hi).
+    bool ParkedDepthOverlaps(uint32_t lo, uint32_t hi) const;
+    // True when some target other than the active one has colour or depth parked on the GPU.
+    bool AnyParkedDepth() const
+    {
+        for (size_t i = 0; i < m_targets.size(); ++i)
+        {
+            if (static_cast<int>(i) != m_active && (m_targets[i].zWritten || !m_targets[i].colourParked.empty()))
+                return true;
+        }
+        return false;
+    }
     // Owner thread only: records a CPU write into the active target. The rectangle is
     // uploaded later, once, by FlushPatch, before the GPU touches it again.
     void PatchActive(int32_t x0, int32_t y0, int32_t x1, int32_t y1);
@@ -2188,8 +2278,13 @@ public:
     // Owner thread only. A texture whose CT32 source is a non-active target, and whose sampled texels
     // lie in that target's valid rows, can be copied from the target's GPU texture instead of decoded
     // from VRAM. outIndex receives the target. PS2X_GS_GL_SAMPLE_TARGETS=0 turns this off.
-    bool CanSampleTargetFor(const TextureKey &key, const SampleRect &sample, int &outIndex) const;
-    GLuint CopyTargetForSampling(const TextureKey &key, const SampleRect &sample, int index, const uint8_t *vram);
+    // copy receives the rectangle to copy (the sampled rectangle plus a margin, inside the frame area). shown is the
+    // backend's list of displayed frames, which gives each target its frame area.
+    bool CanSampleTargetFor(const TextureKey &key, const SampleRect &sample, const std::vector<std::array<uint32_t, 4>> &shown,
+                            SampleRect &copy, int &outIndex) const;
+    // Stats only: the reason CanSampleTargetFor would or would not take the copy path for this draw.
+    SampleWhy ClassifySampleSource(const TextureKey &key, const SampleRect &sample) const;
+    GLuint CopyTargetForSampling(const TextureKey &key, const SampleRect &copy, int index, const uint8_t *vram);
     void CheckTargetAgainstVram(const Target &t, const SampleRect &sample, const uint8_t *vram);
     // A textured draw that samples the active frame itself reads its current pixels through a
     // GPU-side copy, so no VRAM readback is needed for it.
@@ -2273,7 +2368,8 @@ private:
     void UploadStaleDepthRows(uint8_t *vram, Target &target);
     void UploadDepthRect(uint8_t *vram, Target &target, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h);
     // Writes the active frame's depth changes in rows [y0, y0 + rh) back to VRAM.
-    void ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw, int32_t rh);
+    // Writes target `index`'s depth changes in rows [y0, y0 + rh) back to VRAM. It does not flush other parked Z.
+    void ResolveDepth(uint8_t *vram, size_t index, int32_t x0, int32_t y0, int32_t rw, int32_t rh);
     void ClearStencilRect(const Target &target, int32_t x0, int32_t y0, int32_t rw, int32_t rh);
     // Copies src into the ring of vbo and returns the first vertex index it occupies.
     size_t UploadRing(GLuint vbo, const std::vector<float> &src, size_t floatsPerVertex, size_t ringVertices, size_t &used);
@@ -2301,6 +2397,16 @@ private:
     std::vector<IndexMapEntry> m_indexMaps;
     // Copies made for the draws queued since the last submit; deleted once those draws are issued.
     std::vector<GLuint> m_scratch;
+    // Copies made for sampling a non-active target. They are reused once the draws that read them are submitted:
+    // m_copyUsed holds this batch's copies, m_copyPool the free ones (same layout, reused only at the same size).
+    struct CopyTexture
+    {
+        GLuint name = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+    };
+    std::vector<CopyTexture> m_copyUsed;
+    std::vector<CopyTexture> m_copyPool;
 };
 
 GlRenderer::~GlRenderer()
@@ -2317,6 +2423,10 @@ GlRenderer::~GlRenderer()
             m_api.glDeleteTextures(1, &texture.name);
         for (GLuint name : m_scratch)
             m_api.glDeleteTextures(1, &name);
+        for (const CopyTexture &c : m_copyUsed)
+            m_api.glDeleteTextures(1, &c.name);
+        for (const CopyTexture &c : m_copyPool)
+            m_api.glDeleteTextures(1, &c.name);
         if (m_texVbo)
             m_api.glDeleteBuffers(1, &m_texVbo);
         if (m_texVao)
@@ -2618,6 +2728,13 @@ int GlRenderer::CreateTarget(uint32_t base, uint32_t bw, uint32_t width, uint32_
 // Re-uploads the whole frame from VRAM into the target's texture. Owner thread only.
 void GlRenderer::UploadFull(uint8_t *vram, Target &target)
 {
+    // The upload reads VRAM over the target's pages, so parked depth over them reaches VRAM first.
+    {
+        uint32_t lo = 0;
+        uint32_t hi = 0;
+        PageSpan(target.base, target.bw, GS_PSM_CT32, 0, static_cast<int32_t>(target.height) - 1, lo, hi);
+        FlushParkedRange(vram, lo, hi, 1);
+    }
     const GlStatClock start = GlStatStart();
     const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
     if (SwitchTrace::On())
@@ -2695,7 +2812,13 @@ bool GlRenderer::ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint3
     {
         // Leave the previous frame's GPU pixels in VRAM before switching away.
         FlushPatch(vram);
-        ReadbackActive(vram, GlStat::ReadTargetSwitch);
+        // The leaving target's pending colour and depth stay on the GPU when lazy, stamped with their park time.
+        if (m_active >= 0)
+            m_targets[static_cast<size_t>(m_active)].zParkSeq = ++m_clock;
+        if (g_lazySwitchOn)
+            ParkActive(vram, !g_lazyZOn);
+        else
+            ReadbackActive(vram, GlStat::ReadTargetSwitch, !g_lazyZOn);
         m_active = -1;
 
         int index = -1;
@@ -2710,11 +2833,35 @@ bool GlRenderer::ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint3
         }
         if (index < 0)
         {
+            // CreateTarget evicts the least recently used target. Its parked rows reach VRAM first.
+            size_t victim = 0;
+            for (size_t i = 1; i < m_targets.size(); ++i)
+            {
+                if (m_targets[i].lastUse < m_targets[victim].lastUse)
+                    victim = i;
+            }
+            if (m_targets.size() >= kMaxTargets && (m_targets[victim].zWritten || !m_targets[victim].colourParked.empty()))
+            {
+                WriteParkedColour(vram, victim);
+                if (m_targets[victim].zWritten)
+                {
+                    const Rect zr = m_targets[victim].zDirty;
+                    ResolveDepth(vram, victim, zr.x0, zr.y0, zr.x1 - zr.x0 + 1, zr.y1 - zr.y0 + 1);
+                }
+            }
             index = CreateTarget(base, bw, width, height);
             if (index < 0)
                 return false;
         }
         m_active = index;
+        // Rows parked on the GPU are this target's own drawn rows: they become its pending rows again, with no upload.
+        Target &entered = m_targets[static_cast<size_t>(index)];
+        if (!entered.colourParked.empty())
+        {
+            UniteRect(flushedDirty, entered.colourParked.x0, entered.colourParked.x1, entered.colourParked.y0,
+                      entered.colourParked.y1);
+            entered.colourParked = Rect{};
+        }
         if (SwitchTrace::On())
             SwitchTrace::OnEnter(base, bw, width, height, m_targets[static_cast<size_t>(index)].valid);
         m_stateTarget = -1;
@@ -2870,6 +3017,15 @@ void GlRenderer::FlushPending()
     for (GLuint name : m_scratch)
         m_api.glDeleteTextures(1, &name);
     m_scratch.clear();
+    // The copies this batch read are free now: keep up to a few of them for the next copies of the same size.
+    for (const CopyTexture &c : m_copyUsed)
+    {
+        if (m_copyPool.size() < 16u)
+            m_copyPool.push_back(c);
+        else
+            m_api.glDeleteTextures(1, &c.name);
+    }
+    m_copyUsed.clear();
     GlStatAdd(GlStat::SubmitFlush, start, drawRanges, vertexBytes);
 }
 
@@ -2909,6 +3065,8 @@ bool GlRenderer::PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm, bool te
             ReadbackActive(vram, GlStat::ReadDepthPrepare);
         if (target.zWritten)
             return false;
+        // The stale pages are read from VRAM, so parked depth over them reaches VRAM first.
+        FlushParkedRange(vram, target.zPageLo, target.zPageHi, 3);
         UploadStaleDepthRows(vram, target);
     }
     return true;
@@ -2977,9 +3135,9 @@ void GlRenderer::UploadDepthRect(uint8_t *vram, Target &target, uint32_t x0, uin
     GlStatAdd(GlStat::UploadDepth, start, h, static_cast<uint64_t>(w) * h * 2u * sizeof(float));
 }
 
-void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw, int32_t rh)
+void GlRenderer::ResolveDepth(uint8_t *vram, size_t index, int32_t x0, int32_t y0, int32_t rw, int32_t rh)
 {
-    Target &target = m_targets[static_cast<size_t>(m_active)];
+    Target &target = m_targets[index];
     const size_t count = static_cast<size_t>(rw) * static_cast<size_t>(rh);
     m_depthStaging.resize(count);
     m_stencilStaging.resize(count);
@@ -3029,7 +3187,118 @@ void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw,
     target.zDirty = Rect{};
     ClearStencilRect(target, x0, y0, rw, rh);
     // The Z rows just written are VRAM truth, so other frames and textures over them are stale.
-    InvalidateOverlapping(target.zbp, target.bw, target.zpsm, y0, y0 + rh - 1, m_active);
+    InvalidateOverlapping(target.zbp, target.bw, target.zpsm, y0, y0 + rh - 1, static_cast<int32_t>(index));
+}
+
+// Writes the parked colour and depth of every target that meets pages [lo, hi) to VRAM, oldest park first. Colour
+// comes before depth, as the eager switch readback wrote them. Pages neither flush: a parked target whose rows lie
+// elsewhere stays parked. `site` only labels the PARKFLUSH counters.
+void GlRenderer::FlushParkedRange(uint8_t *vram, uint32_t lo, uint32_t hi, size_t site)
+{
+    std::vector<size_t> parked;
+    for (size_t i = 0; i < m_targets.size(); ++i)
+    {
+        const Target &t = m_targets[i];
+        if (static_cast<int>(i) == m_active)
+            continue;
+        const bool colour = !t.colourParked.empty() &&
+                            FramePagesOverlap(t.base, t.bw, GS_PSM_CT32, t.colourParked.y0, t.colourParked.y1, lo, hi);
+        const bool depth = t.zWritten && FramePagesOverlap(t.zbp, t.bw, t.zpsm, t.zDirty.y0, t.zDirty.y1, lo, hi);
+        if (colour || depth)
+            parked.push_back(i);
+    }
+    std::sort(parked.begin(), parked.end(),
+              [this](size_t a, size_t b) { return m_targets[a].zParkSeq < m_targets[b].zParkSeq; });
+    if (!parked.empty())
+    {
+        g_parkResolved += parked.size();
+        ++g_parkSiteWork[site < 13 ? site : 0];
+    }
+    for (size_t i : parked)
+    {
+        Target &t = m_targets[i];
+        const bool colour = !t.colourParked.empty() &&
+                            FramePagesOverlap(t.base, t.bw, GS_PSM_CT32, t.colourParked.y0, t.colourParked.y1, lo, hi);
+        const bool depth = t.zWritten && FramePagesOverlap(t.zbp, t.bw, t.zpsm, t.zDirty.y0, t.zDirty.y1, lo, hi);
+        if (colour)
+            WriteParkedColour(vram, i);
+        if (depth)
+        {
+            const Rect zr = t.zDirty;
+            ResolveDepth(vram, i, zr.x0, zr.y0, zr.x1 - zr.x0 + 1, zr.y1 - zr.y0 + 1);
+        }
+    }
+}
+
+void GlRenderer::FlushParkedDepth(uint8_t *vram, size_t site)
+{
+    FlushParkedRange(vram, 0u, 0xFFFFFFFFu, site);
+}
+
+void GlRenderer::ParkActive(uint8_t *vram, bool withDepth)
+{
+    if (m_active < 0)
+        return;
+    Target &target = m_targets[static_cast<size_t>(m_active)];
+    if (!pendingDirty.empty() || !flushedDirty.empty())
+    {
+        // The texture must hold the queued draws before it is parked. Its stale bands in the parked rows must match
+        // VRAM first, because the parked rows are later written back from the texture as a whole.
+        FlushPending();
+        if (!pendingDirty.empty())
+            UniteRect(flushedDirty, pendingDirty.x0, pendingDirty.x1, pendingDirty.y0, pendingDirty.y1);
+        pendingDirty = Rect{};
+        if (!flushedDirty.empty())
+        {
+            UploadStaleRowsIn(vram, flushedDirty.y0, flushedDirty.y1);
+            if (target.colourParked.empty())
+                target.colourParked = flushedDirty;
+            else
+                UniteRect(target.colourParked, flushedDirty.x0, flushedDirty.x1, flushedDirty.y0, flushedDirty.y1);
+            flushedDirty = Rect{};
+        }
+    }
+    if (withDepth)
+        ReadbackActive(vram, GlStat::ReadTargetSwitch, true);
+}
+
+void GlRenderer::WriteParkedColour(uint8_t *vram, size_t index)
+{
+    Target &target = m_targets[index];
+    const Rect r = target.colourParked;
+    if (r.empty())
+        return;
+    const GlStatClock start = GlStatStart();
+    const int32_t rw = r.x1 - r.x0 + 1;
+    const int32_t rh = r.y1 - r.y0 + 1;
+    const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
+    m_staging.resize(static_cast<size_t>(rw) * rh);
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    m_api.glReadPixels(r.x0, r.y0, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    m_stateTarget = -1;
+    Scatter(vram, m_staging.data(), static_cast<size_t>(rw), r.x0, r.y0, rw, rh, target.width, map);
+    target.colourParked = Rect{};
+    // The rows just written are VRAM truth now, so other cached frames over them are stale.
+    InvalidateOverlapping(target.base, target.bw, GS_PSM_CT32, r.y0, r.y1, static_cast<int32_t>(index));
+    GlStatAdd(GlStat::ReadTargetSwitch, start, static_cast<uint64_t>(rh), static_cast<uint64_t>(rw) * rh * sizeof(uint32_t));
+}
+
+// True when a parked target's colour or pending depth lies in pages [lo, hi).
+bool GlRenderer::ParkedDepthOverlaps(uint32_t lo, uint32_t hi) const
+{
+    for (size_t i = 0; i < m_targets.size(); ++i)
+    {
+        const Target &t = m_targets[i];
+        if (static_cast<int>(i) == m_active)
+            continue;
+        if (t.zWritten && FramePagesOverlap(t.zbp, t.bw, t.zpsm, t.zDirty.y0, t.zDirty.y1, lo, hi))
+            return true;
+        if (!t.colourParked.empty() &&
+            FramePagesOverlap(t.base, t.bw, GS_PSM_CT32, t.colourParked.y0, t.colourParked.y1, lo, hi))
+            return true;
+    }
+    return false;
 }
 
 // Clears the stencil marks in a rectangle of the target, after ResolveDepth has consumed them.
@@ -3056,6 +3325,8 @@ bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth)
     // Submit what is queued, then read back the rows the GPU has drawn.
     FlushPatch(vram);
     FlushPending();
+    // Colour rows written over pages that parked depth covers: that depth is older, so it reaches VRAM first.
+    FlushParkedRange(vram, m_targets[static_cast<size_t>(m_active)].pageLo, m_targets[static_cast<size_t>(m_active)].pageHi, 4);
     // The readback covers the dirty bounding box, which can include stale bands no draw reached.
     // Those must match VRAM before glReadPixels, or the scatter would write old texels back.
     if (!flushedDirty.empty())
@@ -3109,9 +3380,11 @@ bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth)
     }
     if (depthDue)
     {
+        // Parked depth is older than the active target's, so it reaches VRAM first.
+        FlushParkedRange(vram, m_targets[static_cast<size_t>(m_active)].zPageLo, m_targets[static_cast<size_t>(m_active)].zPageHi, 5);
         // Depth goes to VRAM over its own pending rectangle, which may be larger than the colour one.
         const Rect zr = m_targets[static_cast<size_t>(m_active)].zDirty;
-        ResolveDepth(vram, zr.x0, zr.y0, zr.x1 - zr.x0 + 1, zr.y1 - zr.y0 + 1);
+        ResolveDepth(vram, static_cast<size_t>(m_active), zr.x0, zr.y0, zr.x1 - zr.x0 + 1, zr.y1 - zr.y0 + 1);
     }
     GlStatAdd(reason, readStart, rows, bytes);
     return true;
@@ -3119,6 +3392,14 @@ bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth)
 
 void GlRenderer::UploadRect(uint8_t *vram, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
+    // The upload reads VRAM over its rows, so parked depth over those pages reaches VRAM first.
+    {
+        const Target &uploaded = m_targets[static_cast<size_t>(m_active)];
+        uint32_t lo = 0;
+        uint32_t hi = 0;
+        PageSpan(uploaded.base, uploaded.bw, GS_PSM_CT32, y0, y1, lo, hi);
+        FlushParkedRange(vram, lo, hi, 6);
+    }
     const GlStatClock start = GlStatStart();
     const Target &target = m_targets[static_cast<size_t>(m_active)];
     const int32_t rw = x1 - x0 + 1;
@@ -3307,6 +3588,8 @@ static bool SampleMeetsDirtyExactly(const TextureKey &key, const GlRenderer::Tar
 
 bool GlRenderer::ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi, GlStat reason)
 {
+    // The caller reads or writes VRAM in pages [lo, hi): parked depth over them reaches VRAM first.
+    FlushParkedRange(vram, lo, hi, 7);
     if (m_active < 0)
         return false;
     const Target &target = m_targets[static_cast<size_t>(m_active)];
@@ -3433,7 +3716,86 @@ static bool SampleTargetsOn()
     return on;
 }
 
-bool GlRenderer::CanSampleTargetFor(const TextureKey &key, const SampleRect &sample, int &outIndex) const
+SampleWhy GlRenderer::ClassifySampleSource(const TextureKey &key, const SampleRect &sample) const
+{
+    if (key.psm != GS_PSM_CT32)
+        return SampleWhy::Psm;
+    SampleWhy result = SampleWhy::NoTarget;
+    bool sawActive = false;
+    for (size_t i = 0; i < m_targets.size(); ++i)
+    {
+        const Target &t = m_targets[i];
+        if (t.base != key.tbp0 || t.bw != key.tbw)
+            continue;
+        if (static_cast<int>(i) == m_active)
+        {
+            sawActive = true;
+            continue;
+        }
+        if (t.texture == 0)
+            return SampleWhy::NoTexture;
+        if (!t.valid)
+            return SampleWhy::Invalid;
+        if (sample.u0 < 0 || sample.v0 < 0 || sample.u1 >= static_cast<int32_t>(key.width) ||
+            sample.v1 >= static_cast<int32_t>(key.height) || sample.u1 >= static_cast<int32_t>(t.width) ||
+            sample.v1 >= static_cast<int32_t>(t.height))
+            return SampleWhy::Size;
+        const int32_t fullRows = std::min<int32_t>(static_cast<int32_t>(key.height), static_cast<int32_t>(t.height));
+        for (int32_t band = 0; band <= (fullRows - 1) / 32; ++band)
+        {
+            if (((t.staleRows >> band) & 1u) != 0u)
+                return SampleWhy::Stale;
+        }
+        return SampleWhy::Ok;
+    }
+    return sawActive ? SampleWhy::Active : result;
+}
+
+// Texels added on each side of the sampled rectangle when a non-active target is copied for sampling.
+// PS2X_GS_GL_SAMPLE_MARGIN=n overrides it (debug and measurement only).
+static int32_t SampleCopyMargin()
+{
+    static const int32_t margin = []()
+    {
+        const char *e = std::getenv("PS2X_GS_GL_SAMPLE_MARGIN");
+        return e != nullptr ? static_cast<int32_t>(std::atoi(e)) : 0;
+    }();
+    return margin;
+}
+
+// PS2X_GS_GL_SAMPLE_LOG=1: prints the first copies (sample, copy rectangle, frame area, filter). Debug only.
+static bool SampleLogOn()
+{
+    static const bool on = []()
+    {
+        const char *e = std::getenv("PS2X_GS_GL_SAMPLE_LOG");
+        return e != nullptr && std::strcmp(e, "0") != 0;
+    }();
+    return on;
+}
+
+// Frame area of a target: the displayed size of the same frame, if a presentation has shown it.
+static bool DisplayedFrameSize(const std::vector<std::array<uint32_t, 4>> &shown, const GlRenderer::Target &t, uint32_t &cols,
+                               uint32_t &rows)
+{
+    for (const std::array<uint32_t, 4> &f : shown)
+    {
+        if (f[0] == t.base && f[1] == t.bw)
+        {
+            cols = f[2];
+            rows = f[3];
+            return true;
+        }
+    }
+    return false;
+}
+
+// A non-active target is sampled from a copy of its GPU texture instead of a decode of VRAM. The copy rectangle
+// is the sampled texels plus a margin (PS2X_GS_GL_SAMPLE_MARGIN). It must lie inside the target's frame area (its
+// displayed size): rows and columns past it hold Z-buffer data and differ from the GPU texture, so a copy that
+// reaches them falls back to the decode. No 32-row band of the rectangle may be stale.
+bool GlRenderer::CanSampleTargetFor(const TextureKey &key, const SampleRect &sample, const std::vector<std::array<uint32_t, 4>> &shown,
+                                    SampleRect &copy, int &outIndex) const
 {
     if (!SampleTargetsOn() || m_api.glCopyImageSubData == nullptr || key.psm != GS_PSM_CT32)
         return false;
@@ -3441,6 +3803,14 @@ bool GlRenderer::CanSampleTargetFor(const TextureKey &key, const SampleRect &sam
         return false;
     if (sample.u1 >= static_cast<int32_t>(key.width) || sample.v1 >= static_cast<int32_t>(key.height))
         return false;
+    const int32_t margin = SampleCopyMargin();
+    // A wrap mode that reaches below 0 would read the far end of the texture: not expanded, so not copied.
+    if ((sample.wrapU && sample.u0 - margin < 0) || (sample.wrapV && sample.v0 - margin < 0))
+        return false;
+    copy.u0 = std::max<int32_t>(sample.u0 - margin, 0);
+    copy.v0 = std::max<int32_t>(sample.v0 - margin, 0);
+    copy.u1 = sample.u1 + margin;
+    copy.v1 = sample.v1 + margin;
     for (size_t i = 0; i < m_targets.size(); ++i)
     {
         if (static_cast<int>(i) == m_active)
@@ -3448,14 +3818,18 @@ bool GlRenderer::CanSampleTargetFor(const TextureKey &key, const SampleRect &sam
         const Target &t = m_targets[i];
         if (t.texture == 0 || !t.valid || t.base != key.tbp0 || t.bw != key.tbw)
             continue;
-        if (sample.u1 >= static_cast<int32_t>(t.width) || sample.v1 >= static_cast<int32_t>(t.height))
+        // The frame area is the target's displayed size. A frame that was never displayed has none.
+        uint32_t cols = 0;
+        uint32_t rows = 0;
+        if (!DisplayedFrameSize(shown, t, cols, rows))
             continue;
-        // Bit r: the 32-row band r no longer matches VRAM. The copy takes the whole overlap of the target and the
-        // texture, so any stale band in that overlap disqualifies it (a copy of only the sampled rectangle gave
-        // shadow mismatches: texels outside it were read).
+        const int32_t frameW = std::min<int32_t>(static_cast<int32_t>(cols), static_cast<int32_t>(t.width));
+        const int32_t frameH = std::min<int32_t>(static_cast<int32_t>(rows), static_cast<int32_t>(t.height));
+        if (copy.u1 >= frameW || copy.v1 >= frameH || copy.u1 >= static_cast<int32_t>(key.width) ||
+            copy.v1 >= static_cast<int32_t>(key.height))
+            continue;
         bool stale = false;
-        const int32_t fullRows = std::min<int32_t>(static_cast<int32_t>(key.height), static_cast<int32_t>(t.height));
-        for (int32_t band = 0; band <= (fullRows - 1) / 32; ++band)
+        for (int32_t band = copy.v0 / 32; band <= copy.v1 / 32; ++band)
             stale = stale || ((t.staleRows >> band) & 1u) != 0u;
         if (stale)
             continue;
@@ -3465,27 +3839,76 @@ bool GlRenderer::CanSampleTargetFor(const TextureKey &key, const SampleRect &sam
     return false;
 }
 
-// Copies the overlap of a non-active target's texture (up to key.width x key.height, same texel coordinates)
-// into a new texture laid out like the decoded texture, so the draw's UVs need no change. The whole overlap is
-// copied, not only the sampled rectangle: a filter or wrap can read texels outside it.
-GLuint GlRenderer::CopyTargetForSampling(const TextureKey &key, const SampleRect &sample, int index, const uint8_t *vram)
+// Copies the copy rectangle of a non-active target's GPU texture into a new texture laid out like the decoded
+// texture (key.width x key.height), at the same texel coordinates. The copy holds only the rectangle; texels
+// outside it are the new texture's initial contents, and under PS2X_GS_GL_SAMPLE_CHECK=1 a debug colour.
+GLuint GlRenderer::CopyTargetForSampling(const TextureKey &key, const SampleRect &copy, int index, const uint8_t *vram)
 {
     const GlStatClock start = GlStatStart();
     const Target &t = m_targets[static_cast<size_t>(index)];
+    // A free copy of the same size is reused: the draw reads only the copy rectangle, which is rewritten here.
     GLuint name = 0;
-    m_api.glGenTextures(1, &name);
-    m_api.glBindTexture(GL_TEXTURE_2D, name);
-    m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    m_api.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(key.width), static_cast<GLsizei>(key.height), 0,
-                       GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    for (size_t i = 0; i < m_copyPool.size(); ++i)
+    {
+        if (m_copyPool[i].width == key.width && m_copyPool[i].height == key.height)
+        {
+            name = m_copyPool[i].name;
+            m_copyPool[i] = m_copyPool.back();
+            m_copyPool.pop_back();
+            break;
+        }
+    }
+    if (name == 0)
+    {
+        m_api.glGenTextures(1, &name);
+        m_api.glBindTexture(GL_TEXTURE_2D, name);
+        m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        // Integer texture, like the decoded textures: the shader samples it with usampler2D.
+        m_api.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8UI, static_cast<GLsizei>(key.width), static_cast<GLsizei>(key.height), 0,
+                           GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, nullptr);
+    }
+    if (SampleCheckOn())
+    {
+        // Debug colour in a reused copy too, so texels outside the rectangle cannot hold an earlier copy's values.
+        m_api.glBindTexture(GL_TEXTURE_2D, name);
+        m_staging.assign(static_cast<size_t>(key.width) * key.height, 0xFF00FFFFu);
+        m_api.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(key.width), static_cast<GLsizei>(key.height),
+                              GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, m_staging.data());
+    }
     m_api.glBindTexture(GL_TEXTURE_2D, 0);
-    const GLsizei w = std::min<GLsizei>(static_cast<GLsizei>(key.width), static_cast<GLsizei>(t.width));
-    const GLsizei h = std::min<GLsizei>(static_cast<GLsizei>(key.height), static_cast<GLsizei>(t.height));
-    m_api.glCopyImageSubData(t.texture, GL_TEXTURE_2D, 0, 0, 0, 0, name, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1);
+    const GLsizei w = copy.u1 - copy.u0 + 1;
+    const GLsizei h = copy.v1 - copy.v0 + 1;
+    m_api.glCopyImageSubData(t.texture, GL_TEXTURE_2D, 0, copy.u0, copy.v0, 0, name, GL_TEXTURE_2D, 0, copy.u0, copy.v0, 0, w, h, 1);
     if (SampleCheckOn() && vram != nullptr)
-        CheckTargetAgainstVram(t, sample, vram);
-    m_scratch.push_back(name);
+    {
+        // Reads the new copy back and compares it with VRAM over the copy rectangle (the copy holds no other texels).
+        GLuint readFbo = 0;
+        m_api.glGenFramebuffers(1, &readFbo);
+        m_api.glBindFramebuffer(GL_FRAMEBUFFER, readFbo);
+        m_api.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, name, 0);
+        std::vector<uint32_t> readBack(static_cast<size_t>(w) * h);
+        m_api.glReadPixels(copy.u0, copy.v0, w, h, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, readBack.data());
+        m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        m_api.glDeleteFramebuffers(1, &readFbo);
+        m_stateTarget = -1;
+        uint64_t diff = 0;
+        for (GLsizei r = 0; r < h; ++r)
+        {
+            for (GLsizei c = 0; c < w; ++c)
+            {
+                const uint32_t index = GSMem::CT32WordIndex(key.tbp0, key.tbw, static_cast<uint32_t>(copy.u0 + c), static_cast<uint32_t>(copy.v0 + r));
+                uint32_t vramWord = 0;
+                std::memcpy(&vramWord, vram + static_cast<size_t>(index) * sizeof(vramWord), sizeof(vramWord));
+                if (readBack[static_cast<size_t>(r) * w + c] != vramWord)
+                    ++diff;
+            }
+        }
+        if (diff != 0)
+            std::fprintf(stderr, "COPYCHECK copy rect %d..%d,%d..%d differing texels=%llu\n", copy.u0, copy.u1, copy.v0, copy.v1,
+                         static_cast<unsigned long long>(diff));
+    }
+    m_copyUsed.push_back(CopyTexture{name, key.width, key.height});
     GlStatAdd(GlStat::SampleCopy, start, static_cast<uint64_t>(h), static_cast<uint64_t>(w) * h * sizeof(uint32_t));
     return name;
 }
@@ -4124,7 +4547,15 @@ void GSGlCaptureHostContext()
 
 GSGlBackend::GSGlBackend() = default;
 
-GSGlBackend::~GSGlBackend() = default;
+GSGlBackend::~GSGlBackend()
+{
+#if defined(_WIN32)
+    // Parked depth is VRAM truth that nothing else holds, so it reaches VRAM before the renderer goes.
+    std::lock_guard<std::mutex> lock(m_glMutex);
+    if (m_gl && m_vram != nullptr && m_gl->IsOwnerThread())
+        m_gl->FlushParkedDepth(m_vram, 11);
+#endif
+}
 
 // PS2X_GS_GL_MMDBG recorders and the mismatch dump (see MmDbgEntry).
 static bool MmDbgTouches(const MmDbgEntry &e, uint32_t page)
@@ -4442,6 +4873,39 @@ void GSGlBackend::Sync(GSSyncReason reason)
         m_shadow->Sync(reason);
 }
 
+// Records the CT32 frames of a presentation in shown, so that sampling knows each frame's real size. Both
+// circuits are recorded whatever PMODE says: the presenter's circuit choice is not checked here. A later
+// presentation of the same frame replaces its size.
+static void NoteDisplayedFrames(std::vector<std::array<uint32_t, 4>> &shown, const GSPresentationRequest &r)
+{
+    for (int c = 0; c < 2; ++c)
+    {
+        const uint64_t dispfb = c == 0 ? r.dispfb1 : r.dispfb2;
+        const uint64_t display = c == 0 ? r.display1 : r.display2;
+        if (((dispfb >> 15) & 0x1Fu) != 0u)
+            continue; // CT32 only
+        const uint32_t fbw = static_cast<uint32_t>((dispfb >> 9) & 0x3Fu);
+        if (fbw == 0u)
+            continue;
+        const uint32_t base = GSInternal::framePageBaseToBlock(static_cast<uint32_t>(dispfb & 0x1FFu));
+        const uint32_t cols = static_cast<uint32_t>((display >> 32) & 0xFFFu) + 1u;
+        const uint32_t rows = static_cast<uint32_t>((display >> 44) & 0x7FFu) + 1u;
+        bool found = false;
+        for (std::array<uint32_t, 4> &f : shown)
+        {
+            if (f[0] == base && f[1] == fbw)
+            {
+                f[2] = cols;
+                f[3] = rows;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            shown.push_back(std::array<uint32_t, 4>{base, fbw, cols, rows});
+    }
+}
+
 PresentationFrame GSGlBackend::Present(const GSPresentationRequest &request)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
@@ -4449,8 +4913,36 @@ PresentationFrame GSGlBackend::Present(const GSPresentationRequest &request)
     // Before the first vblank there is no scan-out copy yet, so the live VRAM is used once.
     if (!m_presentValid)
         CopyVramForPresentation();
+    // Displayed pages that parked depth covers: that depth reaches VRAM now, and the scan-out copy is refreshed
+    // over those pages (the copy was taken at vblank, before this request was known).
+    if (m_gl && m_gl->AnyParkedDepth() && m_presentVram.size() == m_vramSize)
+    {
+        for (int c = 0; c < 2; ++c)
+        {
+            const uint64_t dispfb = c == 0 ? request.dispfb1 : request.dispfb2;
+            const uint64_t display = c == 0 ? request.display1 : request.display2;
+            if (((dispfb >> 15) & 0x1Fu) != 0u)
+                continue;
+            const uint32_t fbw = static_cast<uint32_t>((dispfb >> 9) & 0x3Fu);
+            if (fbw == 0u)
+                continue;
+            const uint32_t base = GSInternal::framePageBaseToBlock(static_cast<uint32_t>(dispfb & 0x1FFu));
+            const int32_t rows = static_cast<int32_t>((display >> 44) & 0x7FFu) + 1;
+            uint32_t lo = 0;
+            uint32_t hi = 0;
+            PageSpan(base, fbw, GS_PSM_CT32, 0, rows - 1, lo, hi);
+            if (!m_gl->ParkedDepthOverlaps(lo, hi))
+                continue;
+            m_gl->FlushParkedRange(m_vram, lo, hi, 10);
+            const size_t begin = static_cast<size_t>(lo) * kVramPageBytes;
+            const size_t end = std::min<size_t>(static_cast<size_t>(hi) * kVramPageBytes, m_vramSize);
+            if (begin < end)
+                std::memcpy(m_presentVram.data() + begin, m_vram + begin, end - begin);
+        }
+    }
     if (SwitchTrace::On())
         SwitchTrace::OnPresent(request);
+    NoteDisplayedFrames(m_displayedFrames, request);
     const GlStatClock start = GlStatStart();
     // m_presenter owns m_presentVram and only runs here, under m_glMutex, so it can decode in place.
     PresentationFrame frame = m_presenter.PresentInPlace(request);
@@ -4807,10 +5299,26 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
                 ++m_resolves;
             int sourceTarget = -1;
             const SampleRect sample = SampledTexels(state, batch);
-            if (gl.CanSampleTargetFor(key, sample, sourceTarget))
-                texture = gl.CopyTargetForSampling(key, sample, sourceTarget, m_vram);
+            const size_t sampleWhy = g_glStatsOn ? static_cast<size_t>(gl.ClassifySampleSource(key, sample)) : 0u;
+            if (g_glStatsOn)
+                ++g_sampleFilter[state.linearFilter ? 1 : 0];
+            SampleRect copy;
+            if (gl.CanSampleTargetFor(key, sample, m_displayedFrames, copy, sourceTarget))
+            {
+                if (SampleLogOn() && g_sampleLogged++ < 400)
+                    std::fprintf(stderr, "[GS-GL-SAMPLELOG] key=%ux%u tbp0=%u tbw=%u linear=%d sample=%d..%d,%d..%d copy=%d..%d,%d..%d\n",
+                                 key.width, key.height, key.tbp0, key.tbw, state.linearFilter ? 1 : 0, sample.u0, sample.u1,
+                                 sample.v0, sample.v1, copy.u0, copy.u1, copy.v0, copy.v1);
+                texture = gl.CopyTargetForSampling(key, copy, sourceTarget, m_vram);
+                if (g_glStatsOn)
+                    ++g_sampleWhy[sampleWhy][static_cast<size_t>(SampleOutcome::Copy)];
+            }
             else
+            {
                 texture = gl.FindValidTexture(key);
+                if (g_glStatsOn)
+                    ++g_sampleWhy[sampleWhy][static_cast<size_t>(texture != 0 ? SampleOutcome::Cache : SampleOutcome::Decode)];
+            }
             if (SwitchTrace::On() && texture == 0)
             {
                 SwitchTrace::OnWordRange(pageLo * 2048u, pageHi * 2048u, SwitchTrace::kTexture);
@@ -4820,7 +5328,12 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
                 }
             }
             if (texture == 0)
+            {
+                // Revalidating or decoding reads VRAM over the key's pages, so parked rows there reach VRAM first.
+                // A copy or a cached texture reads no VRAM and leaves parked rows parked.
+                gl.FlushParkedRange(m_vram, pageLo, pageHi, 8);
                 texture = gl.RevalidateTexture(key, m_vram);
+            }
             if (g_glStatsOn)
             {
                 ++g_texStats.lookups;
@@ -5020,6 +5533,9 @@ void GSGlBackend::ResolveTarget(bool invalidate, GlStat reason) const
         return;
     }
     // Presentation scans out colour only, so Present leaves the pending Z rectangle alone.
+    // Every other reader may look at VRAM Z, so parked depth reaches VRAM first.
+    if (reason != GlStat::ReadPresent)
+        m_gl->FlushParkedDepth(m_vram, 9);
     if (m_gl->ReadbackActive(m_vram, reason, reason != GlStat::ReadPresent))
     {
         ++m_resolves;
@@ -5078,9 +5594,18 @@ void GSGlBackend::ResolveForVblank() const
     if (m_gl->ReadbackActive(m_vram, GlStat::ReadVSync, false))
         ++m_resolves;
     if (!m_gl->HasDirtyActive())
+    {
+        // The shadow compare reads all of VRAM, so parked depth reaches VRAM first.
+        if (m_shadow)
+            m_gl->FlushParkedDepth(m_vram, 12);
         CompareWithShadow(GlStat::ReadVSync);
+    }
     if (invalidate)
+    {
+        // Invalidation would make a target re-upload from VRAM, so parked rows reach VRAM first.
+        m_gl->FlushParkedDepth(m_vram, 0);
         m_gl->InvalidateAll();
+    }
 #endif
 }
 

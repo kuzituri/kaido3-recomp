@@ -131,6 +131,9 @@ private:
     uint8_t *m_vram = nullptr;
     bool m_glDisabled = false;
     uint32_t m_vramSize = 0;
+    // CT32 frames shown by presentations: {base block, bw, columns, rows}, one entry per (base, bw). A frame's
+    // displayed size is its real frame area for sampling. It is kept until the same frame is shown again.
+    std::vector<std::array<uint32_t, 4>> m_displayedFrames;
 
     uint64_t m_gpuDraws = 0;
     uint64_t m_cpuDraws = 0;
