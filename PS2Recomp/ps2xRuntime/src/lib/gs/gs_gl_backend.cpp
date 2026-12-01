@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
@@ -47,6 +48,398 @@ constexpr const char *kGlStatNames[] = {
 };
 static_assert(sizeof(kGlStatNames) / sizeof(kGlStatNames[0]) == static_cast<size_t>(GlStat::Count),
               "every GlStat needs a name");
+
+// PS2X_GS_GL_SWITCHDBG=1: analysis only, off by default. Each VRAM word (4 bytes) that a colour
+// readback writes is "pending" until a CPU-side reader consumes it (Read) or a write overwrites it
+// (Overwrite). Counts are kept per frame and printed by FrameEnd. Pages (8 KiB) are used only for texture reads.
+namespace SwitchTrace
+{
+enum Consumer : size_t
+{
+    kEntry = 0,    // UploadFull/UploadRect of a target: entering-target stale rows and first uploads
+    kEntryCovered, // same, but inside the rect the pending draw fully overwrites (avoidable upload)
+    kTexture,      // texture decode / revalidate, whole texture pages
+    kPresent,      // displayed rectangle read by Present (CT32 circuits only)
+    kHost,         // local->host transfer rectangle (CT32 only)
+    kCpuFallback,  // bounding box of a CPU-raster draw
+    kOther,        // SnapshotVram
+    kConsumerCount
+};
+enum Overwrite : size_t
+{
+    kOwGpu = 0, // a GPU draw fully covers the word
+    kOwCpu,     // a host->local transfer rectangle (CT32) overwrites the word
+    kOwReadback, // a newer colour readback rewrites the word
+    kOwCount
+};
+const char *const kConsumerNames[kConsumerCount] = {"entry", "entry-covered", "texture", "present", "host", "cpu-fallback", "other"};
+const char *const kOverwriteNames[kOwCount] = {"gpu-draw", "cpu-write", "readback"};
+constexpr size_t kReasons = static_cast<size_t>(GlStat::Count);
+
+struct DepthRec
+{
+    uint32_t zbp = 0;
+    uint32_t bw = 0;
+    uint8_t zpsm = 0;
+    int32_t x0 = 0, x1 = -1, y0 = 0, y1 = -1;
+    uint64_t pixels = 0;
+};
+
+struct Counters
+{
+    uint64_t readWords[kReasons][kConsumerCount] = {};
+    uint64_t overwritten[kReasons][kOwCount] = {};
+    uint64_t readbackWords[kReasons] = {};
+    uint64_t switches = 0;
+    uint64_t entryWords = 0;
+    uint64_t entryCoveredWords = 0;
+    uint64_t depthResolved = 0;
+    uint64_t depthRead = 0;
+    uint64_t depthSuperseded = 0;
+    uint64_t gpuCoverDraws = 0;
+    uint64_t cpuDraws = 0;
+    // SetCover outcomes: notSprite, abe, fbmsk, ate, ztst, empty, covered.
+    uint64_t coverWhy[7] = {};
+    uint64_t texMissLogged = 0;
+};
+
+struct State
+{
+    std::vector<uint8_t> owner; // per VRAM word: 0 = settled, else reason + 1
+    Counters c;
+    std::vector<DepthRec> depth;
+    // Rectangle of the GPU draw being submitted that fully overwrites its pixels.
+    bool coverValid = false;
+    uint32_t coverBase = 0;
+    uint32_t coverBw = 0;
+    int32_t cx0 = 0, cx1 = -1, cy0 = 0, cy1 = -1;
+    uint64_t frame = 0;
+};
+
+State &S()
+{
+    static State s;
+    return s;
+}
+
+bool On()
+{
+    static const bool on = []()
+    {
+        const char *e = std::getenv("PS2X_GS_GL_SWITCHDBG");
+        return e != nullptr && std::strcmp(e, "0") != 0;
+    }();
+    return on;
+}
+
+void Reset(uint32_t vramBytes)
+{
+    S().owner.assign(vramBytes / 4u, 0);
+}
+
+// Visits the CT32 word index of every pixel in the rectangle (inclusive bounds).
+template <class F>
+void ForCt32(uint32_t block, uint32_t bw, int32_t x0, int32_t y0, int32_t x1, int32_t y1, F &&f)
+{
+    for (int32_t y = y0; y <= y1; ++y)
+        for (int32_t x = x0; x <= x1; ++x)
+            f(GSMem::CT32WordIndex(block, bw, static_cast<uint32_t>(x), static_cast<uint32_t>(y)), x, y);
+}
+
+void Read(uint32_t w, size_t consumer)
+{
+    State &s = S();
+    if (w >= s.owner.size() || s.owner[w] == 0)
+        return;
+    s.c.readWords[s.owner[w] - 1u][consumer]++;
+    s.owner[w] = 0;
+}
+
+void Overwrite(uint32_t w, size_t kind)
+{
+    State &s = S();
+    if (w >= s.owner.size() || s.owner[w] == 0)
+        return;
+    s.c.overwritten[s.owner[w] - 1u][kind]++;
+    s.owner[w] = 0;
+}
+
+void Pend(uint32_t w, size_t reason)
+{
+    State &s = S();
+    if (w >= s.owner.size())
+        return;
+    if (s.owner[w] != 0)
+        s.c.overwritten[s.owner[w] - 1u][kOwReadback]++;
+    s.owner[w] = static_cast<uint8_t>(reason + 1u);
+}
+
+void OnColourReadback(uint32_t block, uint32_t bw, int32_t x0, int32_t y0, int32_t x1, int32_t y1, size_t reason)
+{
+    State &s = S();
+    uint64_t n = 0;
+    ForCt32(block, bw, x0, y0, x1, y1, [&](uint32_t w, int32_t, int32_t) { Pend(w, reason); ++n; });
+    s.c.readbackWords[reason] += n;
+    if (reason == static_cast<size_t>(GlStat::ReadTargetSwitch))
+    {
+        ++s.c.switches;
+        std::fprintf(stderr, "SWITCHDBG-SWITCH leave blk=%u bw=%u CT32 rect=%d..%d,%d..%d words=%llu\n", block, bw, x0, x1,
+                     y0, y1, static_cast<unsigned long long>(n));
+    }
+}
+
+void OnEnter(uint32_t block, uint32_t bw, uint32_t width, uint32_t height, bool valid)
+{
+    std::fprintf(stderr, "SWITCHDBG-SWITCH enter blk=%u bw=%u CT32 size=%ux%u valid=%d\n", block, bw, width, height,
+                 valid ? 1 : 0);
+}
+
+// Full-overwrite test for the draw being submitted. Only sprites qualify: their rectangle is known
+// exactly. The rectangle is the inner pixel set (conservative), clipped to the scissor.
+void SetCover(const GSPrimitiveBatch &batch, uint32_t base, uint32_t bw, const GSScissorReg &scissor)
+{
+    State &s = S();
+    s.coverValid = false;
+    const GSContext &ctx = batch.state.context;
+    const uint64_t test = ctx.test;
+    if (batch.state.prim.type != GS_PRIM_SPRITE)
+        { ++s.c.coverWhy[0]; return; }
+    if (batch.state.prim.abe)
+        { ++s.c.coverWhy[1]; return; }
+    if (ctx.frame.fbmsk != 0u)
+        { ++s.c.coverWhy[2]; return; }
+    const bool ate = (test & 1u) != 0u;
+    const uint32_t atst = static_cast<uint32_t>((test >> 1) & 0x7u);
+    if (ate && atst != 1u)
+        { ++s.c.coverWhy[3]; return; }
+    if (static_cast<uint32_t>((test >> 17) & 0x3u) != 1u)
+        { ++s.c.coverWhy[4]; return; }
+    const float ofx = static_cast<float>(ctx.xyoffset.ofx) / 16.0f;
+    const float ofy = static_cast<float>(ctx.xyoffset.ofy) / 16.0f;
+    const GSVertex &v0 = batch.vertices[0];
+    const GSVertex &v1 = batch.vertices[1];
+    const float ax = std::min(v0.x, v1.x) - ofx;
+    const float bx = std::max(v0.x, v1.x) - ofx;
+    const float ay = std::min(v0.y, v1.y) - ofy;
+    const float by = std::max(v0.y, v1.y) - ofy;
+    int32_t x0 = std::max<int32_t>(static_cast<int32_t>(std::ceil(ax)), scissor.x0);
+    int32_t x1 = std::min<int32_t>(static_cast<int32_t>(std::floor(bx)) - 1, scissor.x1);
+    int32_t y0 = std::max<int32_t>(static_cast<int32_t>(std::ceil(ay)), scissor.y0);
+    int32_t y1 = std::min<int32_t>(static_cast<int32_t>(std::floor(by)) - 1, scissor.y1);
+    if (x1 < x0 || y1 < y0)
+        { ++s.c.coverWhy[5]; return; }
+    ++s.c.coverWhy[6];
+    s.coverValid = true;
+    s.coverBase = base;
+    s.coverBw = bw;
+    s.cx0 = x0;
+    s.cx1 = x1;
+    s.cy0 = y0;
+    s.cy1 = y1;
+}
+
+void ClearCover()
+{
+    S().coverValid = false;
+}
+
+struct CoverScope
+{
+    ~CoverScope() { ClearCover(); }
+};
+
+void OnGpuDraw()
+{
+    State &s = S();
+    if (!s.coverValid)
+        return;
+    ++s.c.gpuCoverDraws;
+    ForCt32(s.coverBase, s.coverBw, s.cx0, s.cy0, s.cx1, s.cy1, [&](uint32_t w, int32_t, int32_t) { Overwrite(w, kOwGpu); });
+}
+
+// An upload from VRAM into a target's texture. Words inside the pending full-overwrite rect are
+// counted separately: that upload is avoidable.
+void OnEntryUpload(uint32_t block, uint32_t bw, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    State &s = S();
+    const bool cover = s.coverValid && s.coverBase == block && s.coverBw == bw;
+    ForCt32(block, bw, x0, y0, x1, y1, [&](uint32_t w, int32_t x, int32_t y)
+            {
+                const bool covered = cover && x >= s.cx0 && x <= s.cx1 && y >= s.cy0 && y <= s.cy1;
+                ++s.c.entryWords;
+                if (covered)
+                    ++s.c.entryCoveredWords;
+                Read(w, covered ? kEntryCovered : kEntry);
+            });
+}
+
+void OnCpuDraw(const GSPrimitiveBatch &batch)
+{
+    const GSContext &ctx = batch.state.context;
+    if (ctx.frame.psm != GS_PSM_CT32)
+        return;
+    State &s = S();
+    ++s.c.cpuDraws;
+    const float ofx = static_cast<float>(ctx.xyoffset.ofx) / 16.0f;
+    const float ofy = static_cast<float>(ctx.xyoffset.ofy) / 16.0f;
+    const uint32_t count = batch.state.prim.type == GS_PRIM_SPRITE ? 2u : 3u;
+    float xmin = batch.vertices[0].x, xmax = xmin, ymin = batch.vertices[0].y, ymax = ymin;
+    for (uint32_t i = 1; i < count; ++i)
+    {
+        xmin = std::min(xmin, batch.vertices[i].x);
+        xmax = std::max(xmax, batch.vertices[i].x);
+        ymin = std::min(ymin, batch.vertices[i].y);
+        ymax = std::max(ymax, batch.vertices[i].y);
+    }
+    const int32_t x0 = std::max<int32_t>(static_cast<int32_t>(std::floor(xmin - ofx)), ctx.scissor.x0);
+    const int32_t x1 = std::min<int32_t>(static_cast<int32_t>(std::ceil(xmax - ofx)), ctx.scissor.x1);
+    const int32_t y0 = std::max<int32_t>(static_cast<int32_t>(std::floor(ymin - ofy)), ctx.scissor.y0);
+    const int32_t y1 = std::min<int32_t>(static_cast<int32_t>(std::ceil(ymax - ofy)), ctx.scissor.y1);
+    const uint32_t block = GSInternal::framePageBaseToBlock(ctx.frame.fbp);
+    ForCt32(block, std::max<uint32_t>(ctx.frame.fbw, 1u), x0, y0, x1, y1,
+            [&](uint32_t w, int32_t, int32_t) { Read(w, kCpuFallback); });
+}
+
+void OnPresent(const GSPresentationRequest &r)
+{
+    for (int c = 0; c < 2; ++c)
+    {
+        if (((r.pmode >> c) & 1u) == 0u)
+            continue;
+        const uint64_t dispfb = c == 0 ? r.dispfb1 : r.dispfb2;
+        const uint64_t display = c == 0 ? r.display1 : r.display2;
+        if (((dispfb >> 15) & 0x1Fu) != 0u)
+            continue; // CT32 only
+        const uint32_t fbw = static_cast<uint32_t>((dispfb >> 9) & 0x3Fu);
+        if (fbw == 0u)
+            continue;
+        const uint32_t block = GSInternal::framePageBaseToBlock(static_cast<uint32_t>(dispfb & 0x1FFu));
+        const int32_t w = static_cast<int32_t>((display >> 32) & 0xFFFu) + 1;
+        const int32_t h = static_cast<int32_t>((display >> 44) & 0x7FFu) + 1;
+        ForCt32(block, fbw, 0, 0, w - 1, h - 1, [&](uint32_t idx, int32_t, int32_t) { Read(idx, kPresent); });
+    }
+}
+
+void OnLocalToHost(const GSTransferCommand &cmd)
+{
+    if (cmd.bitbltbuf.spsm != GS_PSM_CT32)
+        return;
+    const int32_t x0 = cmd.trxpos.ssax;
+    const int32_t y0 = cmd.trxpos.ssay;
+    ForCt32(cmd.bitbltbuf.sbp, std::max<uint32_t>(cmd.bitbltbuf.sbw, 1u), x0, y0,
+            x0 + std::max<int32_t>(cmd.trxreg.rrw, 1) - 1, y0 + std::max<int32_t>(cmd.trxreg.rrh, 1) - 1,
+            [&](uint32_t w, int32_t, int32_t) { Read(w, kHost); });
+}
+
+void OnHostWrite(const GSTransferCommand &cmd)
+{
+    if (cmd.bitbltbuf.dpsm != GS_PSM_CT32)
+        return;
+    const int32_t x0 = cmd.trxpos.dsax;
+    const int32_t y0 = cmd.trxpos.dsay;
+    ForCt32(cmd.bitbltbuf.dbp, std::max<uint32_t>(cmd.bitbltbuf.dbw, 1u), x0, y0,
+            x0 + std::max<int32_t>(cmd.trxreg.rrw, 1) - 1, y0 + std::max<int32_t>(cmd.trxreg.rrh, 1) - 1,
+            [&](uint32_t w, int32_t, int32_t) { Overwrite(w, kOwCpu); });
+}
+
+void OnTextureMiss(uint32_t tbp0, uint32_t tbw, uint32_t psm, uint32_t width, uint32_t height, uint32_t pageLo, uint32_t pageHi)
+{
+    State &s = S();
+    if (s.c.texMissLogged++ >= 12)
+        return;
+    std::fprintf(stderr, "SWITCHDBG-TEX miss tbp0=%u tbw=%u psm=%u size=%ux%u pages=%u..%u\n", tbp0, tbw, psm, width, height,
+                 pageLo, pageHi);
+}
+
+void OnWordRange(uint32_t lo, uint32_t hi, size_t consumer)
+{
+    for (uint32_t w = lo; w < hi; ++w)
+        Read(w, consumer);
+}
+
+void OnDepthResolve(uint32_t zbp, uint32_t bw, uint8_t zpsm, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint64_t pixels)
+{
+    State &s = S();
+    for (size_t i = 0; i < s.depth.size();)
+    {
+        const DepthRec &d = s.depth[i];
+        if (d.zbp == zbp && d.zpsm == zpsm && d.x0 <= x1 && x0 <= d.x1 && d.y0 <= y1 && y0 <= d.y1)
+        {
+            s.c.depthSuperseded += d.pixels;
+            s.depth.erase(s.depth.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        else
+        {
+            ++i;
+        }
+    }
+    s.depth.push_back(DepthRec{zbp, bw, zpsm, x0, x1, y0, y1, pixels});
+    s.c.depthResolved += pixels;
+}
+
+void OnDepthRead(uint32_t zbp, uint8_t zpsm, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    State &s = S();
+    for (size_t i = 0; i < s.depth.size();)
+    {
+        const DepthRec &d = s.depth[i];
+        if (d.zbp == zbp && d.zpsm == zpsm && d.x0 <= x1 && x0 <= d.x1 && d.y0 <= y1 && y0 <= d.y1)
+        {
+            s.c.depthRead += d.pixels;
+            s.depth.erase(s.depth.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        else
+        {
+            ++i;
+        }
+    }
+}
+
+// Called once per presented frame: prints this frame's counts and resets them.
+void FrameEnd()
+{
+    State &s = S();
+    const uint64_t frame = s.frame++;
+    const size_t sw = static_cast<size_t>(GlStat::ReadTargetSwitch);
+    uint64_t pendSwitch = 0, pendAll = 0;
+    for (uint8_t o : s.owner)
+    {
+        if (o == 0)
+            continue;
+        ++pendAll;
+        if (o == sw + 1u)
+            ++pendSwitch;
+    }
+    uint64_t depthPend = 0;
+    for (const DepthRec &d : s.depth)
+        depthPend += d.pixels;
+    const Counters &c = s.c;
+    std::fprintf(stderr, "SWITCHDBG-FRAME %llu switches=%llu switchReadbackWords=%llu otherReadbackWords=%llu\n",
+                 static_cast<unsigned long long>(frame), static_cast<unsigned long long>(c.switches),
+                 static_cast<unsigned long long>(c.readbackWords[sw]),
+                 static_cast<unsigned long long>([&]() { uint64_t t = 0; for (size_t r = 0; r < kReasons; ++r) if (r != sw) t += c.readbackWords[r]; return t; }()));
+    std::fprintf(stderr, "SWITCHDBG-READ switchWords by consumer:");
+    for (size_t k = 0; k < kConsumerCount; ++k)
+        std::fprintf(stderr, " %s=%llu", kConsumerNames[k], static_cast<unsigned long long>(c.readWords[sw][k]));
+    std::fprintf(stderr, "\nSWITCHDBG-OVER switchWords overwritten:");
+    for (size_t k = 0; k < kOwCount; ++k)
+        std::fprintf(stderr, " %s=%llu", kOverwriteNames[k], static_cast<unsigned long long>(c.overwritten[sw][k]));
+    std::fprintf(stderr, "\nSWITCHDBG-PEND switchWordsStillPending=%llu allWordsPending=%llu\n",
+                 static_cast<unsigned long long>(pendSwitch), static_cast<unsigned long long>(pendAll));
+    std::fprintf(stderr, "SWITCHDBG-STALE entryWords=%llu entryCoveredByNextDraw=%llu gpuCoverDraws=%llu cpuDraws=%llu\n",
+                 static_cast<unsigned long long>(c.entryWords), static_cast<unsigned long long>(c.entryCoveredWords),
+                 static_cast<unsigned long long>(c.gpuCoverDraws), static_cast<unsigned long long>(c.cpuDraws));
+    std::fprintf(stderr, "SWITCHDBG-COVER notSprite=%llu abe=%llu fbmsk=%llu ate=%llu ztst=%llu empty=%llu covered=%llu\n",
+                 static_cast<unsigned long long>(c.coverWhy[0]), static_cast<unsigned long long>(c.coverWhy[1]),
+                 static_cast<unsigned long long>(c.coverWhy[2]), static_cast<unsigned long long>(c.coverWhy[3]),
+                 static_cast<unsigned long long>(c.coverWhy[4]), static_cast<unsigned long long>(c.coverWhy[5]),
+                 static_cast<unsigned long long>(c.coverWhy[6]));
+    std::fprintf(stderr, "SWITCHDBG-DEPTH resolvedPix=%llu readPix=%llu supersededPix=%llu pendingPix=%llu\n",
+                 static_cast<unsigned long long>(c.depthResolved), static_cast<unsigned long long>(c.depthRead),
+                 static_cast<unsigned long long>(c.depthSuperseded), static_cast<unsigned long long>(depthPend));
+    s.c = Counters{};
+}
+} // namespace SwitchTrace
 
 // Set once from the environment. Dynamic init runs before the owner thread exists.
 const bool g_glStatsOn = [] {
@@ -2220,6 +2613,9 @@ void GlRenderer::UploadFull(uint8_t *vram, Target &target)
 {
     const GlStatClock start = GlStatStart();
     const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
+    if (SwitchTrace::On())
+        SwitchTrace::OnEntryUpload(target.base, target.bw, 0, 0, static_cast<int32_t>(target.width) - 1,
+                                   static_cast<int32_t>(target.height) - 1);
     m_staging.resize(static_cast<size_t>(target.width) * target.height);
     for (size_t i = 0; i < m_staging.size(); ++i)
         std::memcpy(&m_staging[i], vram + static_cast<size_t>(map[i]) * sizeof(uint32_t), sizeof(uint32_t));
@@ -2312,6 +2708,8 @@ bool GlRenderer::ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint3
                 return false;
         }
         m_active = index;
+        if (SwitchTrace::On())
+            SwitchTrace::OnEnter(base, bw, width, height, m_targets[static_cast<size_t>(index)].valid);
         m_stateTarget = -1;
     }
 
@@ -2547,6 +2945,9 @@ void GlRenderer::UploadStaleDepthRows(uint8_t *vram, Target &target)
 void GlRenderer::UploadDepthRect(uint8_t *vram, Target &target, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h)
 {
     const GlStatClock start = GlStatStart();
+    if (SwitchTrace::On())
+        SwitchTrace::OnDepthRead(target.zbp, target.zpsm, static_cast<int32_t>(x0), static_cast<int32_t>(y0),
+                                 static_cast<int32_t>(x0 + w - 1), static_cast<int32_t>(y0 + h - 1));
     // Two words per texel: the float depth, then the stencil word, which is zero. No stencil
     // marks are pending here because callers resolve them before a re-read.
     m_depthStaging.resize(static_cast<size_t>(w) * h * 2u);
@@ -2582,6 +2983,13 @@ void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw,
     m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
     m_stateTarget = -1;
     GlStatAdd(GlStat::DepthResolve, depthStart, static_cast<uint64_t>(rh), static_cast<uint64_t>(count) * 5u);
+    if (SwitchTrace::On())
+    {
+        uint64_t wr = 0;
+        for (size_t i = 0; i < count; ++i)
+            wr += m_stencilStaging[i] != 0 ? 1u : 0u;
+        SwitchTrace::OnDepthResolve(target.zbp, target.bw, target.zpsm, x0, y0, x0 + rw - 1, y0 + rh - 1, wr);
+    }
     for (int32_t r = 0; r < rh; ++r)
     {
         for (int32_t c = 0; c < rw; ++c)
@@ -2684,6 +3092,8 @@ bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth)
         m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
         m_stateTarget = -1;
         Scatter(vram, m_staging.data(), static_cast<size_t>(rw), x0, y0, rw, rh, target.width, map);
+        if (SwitchTrace::On())
+            SwitchTrace::OnColourReadback(target.base, target.bw, x0, y0, x0 + rw - 1, y0 + rh - 1, static_cast<size_t>(reason));
         rows += static_cast<uint64_t>(rh);
         bytes += static_cast<uint64_t>(rw) * rh * sizeof(uint32_t);
         // The rows just written are now VRAM truth, so other cached frames over them are stale.
@@ -2706,6 +3116,8 @@ void GlRenderer::UploadRect(uint8_t *vram, int32_t x0, int32_t y0, int32_t x1, i
     const Target &target = m_targets[static_cast<size_t>(m_active)];
     const int32_t rw = x1 - x0 + 1;
     const int32_t rh = y1 - y0 + 1;
+    if (SwitchTrace::On())
+        SwitchTrace::OnEntryUpload(target.base, target.bw, x0, y0, x1, y1);
     const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
     m_staging.resize(static_cast<size_t>(rw) * rh);
     for (int32_t r = 0; r < rh; ++r)
@@ -3709,6 +4121,8 @@ void GSGlBackend::Initialize(uint8_t *vram, uint32_t vramSize)
     ResolveTarget(true, GlStat::ReadInitReset);
     m_vram = vram;
     m_vramSize = vramSize;
+    if (SwitchTrace::On())
+        SwitchTrace::Reset(vramSize);
     m_cpu.Initialize(vram, vramSize);
     m_presentVram.assign(vramSize, 0u);
     m_presenter.Initialize(m_presentVram.data(), vramSize);
@@ -3753,6 +4167,8 @@ void GSGlBackend::Submit(const GSPrimitiveBatch &batch)
         const bool patch = CanPatchTargetForCpuDraw(batch);
         ResolveTarget(false, GlStat::ReadCpuFallbackDraw);
         ++m_cpuDraws;
+        if (SwitchTrace::On())
+            SwitchTrace::OnCpuDraw(batch);
         m_cpu.Submit(batch);
         if (patch)
             PatchTargetFromVram(batch.state.context.scissor);
@@ -3837,6 +4253,8 @@ void GSGlBackend::BeginTransfer(const GSTransferCommand &command)
             MmDbgRecordSpan(m_uploadLo, m_uploadHi, os.str());
         }
         ResolveAndInvalidatePages(m_uploadLo, m_uploadHi, GlStat::ReadHostToLocal);
+        if (SwitchTrace::On())
+            SwitchTrace::OnHostWrite(command);
     }
     else
     {
@@ -3846,6 +4264,8 @@ void GSGlBackend::BeginTransfer(const GSTransferCommand &command)
         // Local->host (direction 1) only reads VRAM, so cached frames and textures stay valid.
         // Local->local (direction 2) keeps the full invalidation.
         ResolveTarget(command.direction != 1u, GlStat::ReadLocalToHost);
+        if (SwitchTrace::On())
+            SwitchTrace::OnLocalToHost(command);
     }
     m_cpu.BeginTransfer(command);
     if (m_shadow)
@@ -3908,9 +4328,13 @@ PresentationFrame GSGlBackend::Present(const GSPresentationRequest &request)
     // Before the first vblank there is no scan-out copy yet, so the live VRAM is used once.
     if (!m_presentValid)
         CopyVramForPresentation();
+    if (SwitchTrace::On())
+        SwitchTrace::OnPresent(request);
     const GlStatClock start = GlStatStart();
     // m_presenter owns m_presentVram and only runs here, under m_glMutex, so it can decode in place.
     PresentationFrame frame = m_presenter.PresentInPlace(request);
+    if (SwitchTrace::On())
+        SwitchTrace::FrameEnd();
     GlStatAdd(GlStat::PresenterPresent, start, 0, 0);
     return frame;
 }
@@ -4001,6 +4425,8 @@ void GSGlBackend::SnapshotVram(std::vector<uint8_t> &out) const
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
     ResolveTarget(false, GlStat::ReadSnapshot);
+    if (SwitchTrace::On())
+        SwitchTrace::OnWordRange(0u, static_cast<uint32_t>(SwitchTrace::S().owner.size()), SwitchTrace::kOther);
     m_cpu.SnapshotVram(out);
 }
 
@@ -4194,6 +4620,7 @@ void GSGlBackend::MirrorResetClut()
 bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
 {
 #if defined(_WIN32)
+    SwitchTrace::CoverScope coverScope;
     GpuDrawPolicy policy;
     if (m_glDisabled)
         return RejectGpu(GpuReject::Disabled);
@@ -4219,6 +4646,8 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
     // Only the owner thread holds the GS context.
     if (!gl.IsOwnerThread())
         return RejectGpu(GpuReject::NotOwner);
+    if (SwitchTrace::On())
+        SwitchTrace::SetCover(batch, base, bw, scissor);
     if (!gl.ActivateTarget(m_vram, base, bw, width, height))
     {
         std::cout << "[GS-GL] target create failed, falling back to cpu" << std::endl;
@@ -4256,6 +4685,11 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
             if (gl.ResolveActiveIfOverlapping(m_vram, key, SampledTexels(state, batch)))
                 ++m_resolves;
             texture = gl.FindValidTexture(key);
+            if (SwitchTrace::On() && texture == 0)
+            {
+                SwitchTrace::OnWordRange(pageLo * 2048u, pageHi * 2048u, SwitchTrace::kTexture);
+                SwitchTrace::OnTextureMiss(key.tbp0, key.tbw, key.psm, key.width, key.height, pageLo, pageHi);
+            }
             if (texture == 0)
                 texture = gl.RevalidateTexture(key, m_vram);
             if (g_glStatsOn)
@@ -4334,6 +4768,8 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
     range.blend = policy.blend;
     if (policy.zWrite)
         gl.MarkZWritten(scissor.x0, scissor.x1, scissor.y0, scissor.y1);
+    if (SwitchTrace::On())
+        SwitchTrace::OnGpuDraw();
     gl.pendingRanges.push_back(range);
     gl.MarkDirty(scissor.x0, scissor.x1, scissor.y0, scissor.y1);
 
