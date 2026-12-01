@@ -1,4 +1,12 @@
 #include "Common.h"
+// Full GS/VU/pad/VFS definitions: ps2_runtime.h only forward-declares them.
+#include "runtime/gs/gs_frontend.h"
+#include "runtime/gs/ps2_gif_arbiter.h"
+#include "runtime/ps2_vu1.h"
+#include "runtime/ps2_pad.h"
+#include "runtime/ps2_vfs.h"
+#include "runtime/ps2_audio.h"
+#include "runtime/ps2_rom_device.h"
 #include "FileIO.h"
 
 namespace ps2_syscalls

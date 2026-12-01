@@ -7,11 +7,12 @@
 #include <functional>
 #include <vector>
 #include <unordered_map>
+
+#include "gs/gif_path_id.h"
 #include <atomic>
 #include <iostream>
 #include <mutex>
 
-#include "gs/ps2_gif_arbiter.h"
 #if defined(_MSC_VER)
 #include <intrin.h>
 #elif defined(USE_SSE2NEON)
@@ -22,6 +23,7 @@
 #endif
 
 class GS;
+class GifArbiter;
 
 constexpr uint32_t PS2_RAM_SIZE = 32u * 1024u * 1024u; // 32MB
 constexpr uint32_t PS2_RAM_MASK = PS2_RAM_SIZE - 1u;   // Mask for 32MB alignment

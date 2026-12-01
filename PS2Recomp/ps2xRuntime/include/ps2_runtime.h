@@ -25,14 +25,7 @@
 
 #include "ps2_log.h"
 #include "runtime/ps2_address.h"
-#include "runtime/gs/ps2_gif_arbiter.h"
 #include "runtime/ps2_memory.h"
-#include "runtime/gs/gs_frontend.h"
-#include "runtime/ps2_vu1.h"
-#include "runtime/ps2_audio.h"
-#include "runtime/ps2_pad.h"
-#include "runtime/ps2_rom_device.h"
-#include "runtime/ps2_vfs.h"
 #include "ps2x/iop/iop_types.h"
 
 namespace ps2x::iop
@@ -44,6 +37,16 @@ class PS2IopHostAdapter;
 class PS2IopTransport;
 class EeScheduler;
 struct EeEvent;
+// Heavy runtime subsystems are held by pointer so that generated game code (src/runner) does not
+// pull the GS, GIF, VU, audio, pad and VFS headers into every translation unit. Their accessors
+// are defined in ps2_runtime.cpp.
+class GS;
+class GifArbiter;
+class VU1Interpreter;
+class PS2AudioBackend;
+class PSPadBackend;
+class PS2RomDevice;
+class PS2Vfs;
 
 enum PS2Exception
 {
@@ -438,23 +441,23 @@ public:
     inline PS2Memory &memory() { return m_memory; }
     inline const PS2Memory &memory() const { return m_memory; }
 
-    inline GS &gs() { return m_gs; }
-    inline const GS &gs() const { return m_gs; }
-    inline GifArbiter &gifArbiter() { return m_gifArbiter; }
-    inline const GifArbiter &gifArbiter() const { return m_gifArbiter; }
-    inline VU1Interpreter &vu0() { return m_vu0; }
-    inline const VU1Interpreter &vu0() const { return m_vu0; }
-    inline VU1Interpreter &vu1() { return m_vu1; }
-    inline const VU1Interpreter &vu1() const { return m_vu1; }
+    GS &gs();
+    const GS &gs() const;
+    GifArbiter &gifArbiter();
+    const GifArbiter &gifArbiter() const;
+    VU1Interpreter &vu0();
+    const VU1Interpreter &vu0() const;
+    VU1Interpreter &vu1();
+    const VU1Interpreter &vu1() const;
 
-    inline PS2AudioBackend &audioBackend() { return m_audioBackend; }
-    inline const PS2AudioBackend &audioBackend() const { return m_audioBackend; }
-    inline PSPadBackend &padBackend() { return m_padBackend; }
-    inline const PSPadBackend &padBackend() const { return m_padBackend; }
-    inline PS2RomDevice &romDevice() { return m_romDevice; }
-    inline const PS2RomDevice &romDevice() const { return m_romDevice; }
-    inline PS2Vfs &vfs() { return m_vfs; }
-    inline const PS2Vfs &vfs() const { return m_vfs; }
+    PS2AudioBackend &audioBackend();
+    const PS2AudioBackend &audioBackend() const;
+    PSPadBackend &padBackend();
+    const PSPadBackend &padBackend() const;
+    PS2RomDevice &romDevice();
+    const PS2RomDevice &romDevice() const;
+    PS2Vfs &vfs();
+    const PS2Vfs &vfs() const;
 
 private:
     struct GuestHeapBlock
@@ -491,16 +494,16 @@ private:
 
 private:
     PS2Memory m_memory;
-    GifArbiter m_gifArbiter;
-    GS m_gs;
+    std::unique_ptr<GifArbiter> m_gifArbiter;
+    std::unique_ptr<GS> m_gs;
     std::unique_ptr<PS2IopHostAdapter> m_iopHost;
     std::unique_ptr<ps2x::iop::IopSubsystem> m_iopSubsystem;
-    PS2AudioBackend m_audioBackend;
-    PSPadBackend m_padBackend;
-    PS2RomDevice m_romDevice;
-    PS2Vfs m_vfs;
-    VU1Interpreter m_vu0{VU1Interpreter::Unit::VU0};
-    VU1Interpreter m_vu1{VU1Interpreter::Unit::VU1};
+    std::unique_ptr<PS2AudioBackend> m_audioBackend;
+    std::unique_ptr<PSPadBackend> m_padBackend;
+    std::unique_ptr<PS2RomDevice> m_romDevice;
+    std::unique_ptr<PS2Vfs> m_vfs;
+    std::unique_ptr<VU1Interpreter> m_vu0;
+    std::unique_ptr<VU1Interpreter> m_vu1;
     R5900Context m_cpuContext;
     std::unique_ptr<EeScheduler> m_eeScheduler;
     mutable std::mutex m_eeKernelStateMutex;
