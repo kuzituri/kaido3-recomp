@@ -43,7 +43,7 @@ constexpr const char *kGlStatNames[] = {
     "ReadCpuFallbackDraw", "ReadVramRead",     "ReadSnapshot",       "ReadConsume",        "ReadWriteVram",
     "ReadPresent",       "ReadOwnerRequest",   "ReadInitReset",      "SubmitFlush",        "UploadFull",
     "UploadRect",        "UploadDepth",        "TextureDecode",      "TextureStore",       "SampleCopy",
-    "PresentCopy",       "PresenterPresent",
+    "PresentCopy",       "PresenterPresent",   "DepthResolve",
 };
 static_assert(sizeof(kGlStatNames) / sizeof(kGlStatNames[0]) == static_cast<size_t>(GlStat::Count),
               "every GlStat needs a name");
@@ -2511,11 +2511,13 @@ void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw,
     const size_t count = static_cast<size_t>(rw) * static_cast<size_t>(rh);
     m_depthStaging.resize(count);
     m_stencilStaging.resize(count);
+    const GlStatClock depthStart = GlStatStart();
     m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
     m_api.glReadPixels(x0, y0, rw, rh, GL_DEPTH_COMPONENT, GL_FLOAT, m_depthStaging.data());
     m_api.glReadPixels(x0, y0, rw, rh, GL_STENCIL_INDEX, GL_UNSIGNED_BYTE, m_stencilStaging.data());
     m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
     m_stateTarget = -1;
+    GlStatAdd(GlStat::DepthResolve, depthStart, static_cast<uint64_t>(rh), static_cast<uint64_t>(count) * 5u);
     for (int32_t r = 0; r < rh; ++r)
     {
         for (int32_t c = 0; c < rw; ++c)
@@ -3756,7 +3758,9 @@ void GSGlBackend::BeginTransfer(const GSTransferCommand &command)
         m_uploadSpanValid = false;
         if (MmDbgOn())
             MmDbgRecordSpan(0u, kVramPageCount, "XFER local->host (whole VRAM)");
-        ResolveTarget(true, GlStat::ReadLocalToHost);
+        // Local->host (direction 1) only reads VRAM, so cached frames and textures stay valid.
+        // Local->local (direction 2) keeps the full invalidation.
+        ResolveTarget(command.direction != 1u, GlStat::ReadLocalToHost);
     }
     m_cpu.BeginTransfer(command);
     if (m_shadow)
@@ -3880,7 +3884,8 @@ bool GSGlBackend::ClearFramebuffer(const GSContext &context, uint32_t rgba)
 uint32_t GSGlBackend::ConsumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
-    ResolveTarget(true, GlStat::ReadConsume);
+    // Reads VRAM only: no cache invalidation (see BeginTransfer).
+    ResolveTarget(false, GlStat::ReadConsume);
     if (m_shadow)
     {
         // The shadow must consume the same bytes so its transfer state stays in step.

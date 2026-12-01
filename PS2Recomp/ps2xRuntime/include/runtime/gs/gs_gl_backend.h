@@ -45,6 +45,7 @@ enum class GlStat : size_t
     SampleCopy,          // CopyActiveForSampling: GPU copy of the frame
     PresentCopy,         // CopyVramForPresentation: VRAM scan-out copy
     PresenterPresent,    // m_presenter.Present (CPU)
+    DepthResolve,        // ResolveDepth: stencil-marked Z read back (rows = rect rows)
     Count
 };
 
