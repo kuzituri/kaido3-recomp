@@ -19,7 +19,10 @@ function(EnableFastReleaseMode TargetName)
                 /Gw # global data in COMDAT
                 /GF # string pooling
                 /Zc:inline # remove unreferenced inline
-                /fp:fast # fast math (graphics friendly)
+                # No /fp:fast: it can change float results of the recompiled PS2 FPU/VU code
+                # and of GS math. /fp:precise (the default) does not contract a*b+c into FMA
+                # under /arch:AVX2; /fp:contract is not passed (verified with cl 19.52).
+                /fp:precise
                 /DNDEBUG
                 /arch:AVX2 # Advanced Vector Extensions 2
                 /GS- # Disable Buffer Security Check (faster)
@@ -38,7 +41,10 @@ function(EnableFastReleaseMode TargetName)
         endif()
     endif()
 
-    if(IPO_SUPPORTED)
+    # IPO makes CMake add /GL and /LTCG itself, so it must follow the same switch as the flags above.
+    if(MSVC AND NOT _use_ltcg)
+        # PS2X_DISABLE_LTCG=ON: no IPO, no /GL, no /LTCG.
+    elseif(IPO_SUPPORTED)
         set_property(TARGET ${TargetName} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     else()
         message(WARNING "Interprocedural optimization not supported: ${ipo_error}")
