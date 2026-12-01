@@ -48,8 +48,9 @@ enum class GlStat : size_t
     Count
 };
 
-// Records the host (raylib) WGL context so the GS context can share objects with
-// it. Must be called on the main thread after the host window has been created.
+// Records the host (raylib) WGL context. The GS context is created unshared, but the
+// host's pixel format is copied from it. Must be called on the main thread after the
+// host window has been created.
 // Does nothing on non-Windows builds.
 void GSGlCaptureHostContext();
 

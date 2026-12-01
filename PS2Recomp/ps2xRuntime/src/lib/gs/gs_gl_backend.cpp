@@ -268,6 +268,7 @@ using GLboolean = unsigned char;
 using GLchar = char;
 using GLsizeiptr = std::ptrdiff_t;
 using GLuint64 = unsigned long long;
+using GLubyte = unsigned char;
 struct GLsyncObject;
 using GLsync = GLsyncObject *;
 
@@ -321,6 +322,8 @@ constexpr GLenum GL_ALWAYS = 0x0207;
 constexpr GLenum GL_NEVER = 0x0200;
 constexpr GLenum GL_TEXTURE0 = 0x84C0;
 constexpr GLenum GL_TEXTURE1 = 0x84C1;
+constexpr GLenum GL_RENDERER = 0x1F01;
+constexpr GLenum GL_VERSION = 0x1F02;
 constexpr GLboolean GL_FALSE = 0;
 constexpr GLboolean GL_TRUE = 1;
 
@@ -329,6 +332,7 @@ constexpr int WGL_CONTEXT_MINOR_VERSION_ARB = 0x2092;
 constexpr int WGL_CONTEXT_FLAGS_ARB = 0x2094;
 constexpr int WGL_CONTEXT_PROFILE_MASK_ARB = 0x9126;
 constexpr int WGL_CONTEXT_CORE_PROFILE_BIT_ARB = 0x00000001;
+constexpr int WGL_CONTEXT_COMPATIBILITY_PROFILE_BIT_ARB = 0x00000002;
 
 using PFN_wglCreateContextAttribsARB = HGLRC(WINAPI *)(HDC, HGLRC, const int *);
 
@@ -391,6 +395,7 @@ using PFN_glActiveTexture = void(WINAPI *)(GLenum);
 using PFN_glTextureBarrier = void(WINAPI *)(void);
 using PFN_glCopyImageSubData = void(WINAPI *)(GLuint, GLenum, GLint, GLint, GLint, GLint, GLuint, GLenum, GLint, GLint,
                                                GLint, GLint, GLsizei, GLsizei, GLsizei);
+using PFN_glGetString = const GLubyte *(WINAPI *)(GLenum);
 
 // X-macro over every entry point the renderer calls.
 #define GS_GL_PROCS(X)                                                                                                  \
@@ -405,7 +410,7 @@ using PFN_glCopyImageSubData = void(WINAPI *)(GLuint, GLenum, GLint, GLint, GLin
     X(glDeleteProgram) X(glUseProgram) X(glGetUniformLocation) X(glUniform2f)                                           \
     X(glGenFramebuffers) X(glDeleteFramebuffers) X(glBindFramebuffer) X(glFramebufferTexture2D)                         \
     X(glCheckFramebufferStatus) X(glFenceSync) X(glClientWaitSync) X(glDeleteSync) X(glDepthFunc) X(glDepthMask) X(glActiveTexture) X(glCopyImageSubData) \
-    X(glStencilFunc) X(glStencilOp) X(glStencilMask) X(glClearBufferiv)
+    X(glStencilFunc) X(glStencilOp) X(glStencilMask) X(glClearBufferiv) X(glGetString)
 
 #define GS_GL_DECLARE_PROC(name) PFN_##name name = nullptr;
 struct GlApi
@@ -472,9 +477,14 @@ private:
     bool m_ok = false;
 };
 
-// Creates a hidden window with the host's pixel format and a GL 4.3 core context
-// that shares objects with `share`. The context is not made current.
-static bool CreateSharedWindowContext(HDC hostDc, HGLRC share, HWND &window, HDC &dc, HGLRC &rc, std::string &reason)
+// Creates a hidden window with the host's pixel format and a GL 4.3 context that
+// does not share objects with raylib's context. Nothing is shared: the GS
+// context's GL names never leave the owner thread, and the presenter hands
+// raylib CPU pixels. Sharing is also what NVIDIA's WGL rejects (ERROR_INVALID_OPERATION)
+// when the host context is current on another thread, which is the case here.
+// Several attribute sets are tried in order; `variant` names the one that worked.
+// The context is not made current.
+static bool CreateGsWindowContext(HDC hostDc, HWND &window, HDC &dc, HGLRC &rc, std::string &variant, std::string &reason)
 {
     const wchar_t *className = L"PS2XGlHiddenWindow";
     WNDCLASSW windowClass{};
@@ -490,7 +500,7 @@ static bool CreateSharedWindowContext(HDC hostDc, HGLRC share, HWND &window, HDC
     }
     dc = GetDC(window);
 
-    // The pixel format is copied from the host so the contexts can share objects.
+    // The pixel format is copied from the host so the window matches raylib's format.
     const int pixelFormat = GetPixelFormat(hostDc);
     PIXELFORMATDESCRIPTOR pfd{};
     if (pixelFormat == 0 || DescribePixelFormat(hostDc, pixelFormat, sizeof(pfd), &pfd) == 0 ||
@@ -521,20 +531,55 @@ static bool CreateSharedWindowContext(HDC hostDc, HGLRC share, HWND &window, HDC
         return false;
     }
 
-    const int attribs[] = {
-        WGL_CONTEXT_MAJOR_VERSION_ARB, 4,
-        WGL_CONTEXT_MINOR_VERSION_ARB, 3,
-        WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
-        WGL_CONTEXT_FLAGS_ARB, 0,
-        0,
-    };
-    rc = createAttribs(dc, share, attribs);
-    if (rc == nullptr)
+    // Tried in order. The first is the target; the others only run if the driver refuses it.
+    struct ContextAttempt
     {
-        reason = "wglCreateContextAttribsARB(4.3 core) failed, error " + std::to_string(GetLastError());
-        return false;
+        const char *name;
+        const char *attribs;
+        bool sendProfile;
+        int profileBit;
+    };
+    static const ContextAttempt kAttempts[] = {
+        {"4.3 core", "version=4.3 profile=core flags=0", true, WGL_CONTEXT_CORE_PROFILE_BIT_ARB},
+        {"4.3 driver default", "version=4.3 profile=default flags=0", false, 0},
+        {"4.3 compatibility", "version=4.3 profile=compatibility flags=0", true, WGL_CONTEXT_COMPATIBILITY_PROFILE_BIT_ARB},
+    };
+    auto hex32 = [](DWORD value) {
+        std::ostringstream text;
+        text << "0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << value;
+        return text.str();
+    };
+    for (const ContextAttempt &attempt : kAttempts)
+    {
+        int attribs[9] = {};
+        int n = 0;
+        attribs[n++] = WGL_CONTEXT_MAJOR_VERSION_ARB;
+        attribs[n++] = 4;
+        attribs[n++] = WGL_CONTEXT_MINOR_VERSION_ARB;
+        attribs[n++] = 3;
+        if (attempt.sendProfile)
+        {
+            attribs[n++] = WGL_CONTEXT_PROFILE_MASK_ARB;
+            attribs[n++] = attempt.profileBit;
+        }
+        attribs[n++] = WGL_CONTEXT_FLAGS_ARB;
+        attribs[n++] = 0;
+        attribs[n] = 0;
+
+        SetLastError(0);
+        rc = createAttribs(dc, nullptr, attribs);
+        if (rc != nullptr)
+        {
+            variant = attempt.name;
+            return true;
+        }
+        const DWORD error = GetLastError();
+        std::cout << "[GS-GL] context attempt failed (" << attempt.name << ": " << attempt.attribs
+                  << "): wglCreateContextAttribsARB error " << hex32(error) << std::endl;
+        reason = std::string("wglCreateContextAttribsARB failed for every attribute set; last (") + attempt.name +
+                 ") error " + hex32(error);
     }
-    return true;
+    return false;
 }
 
 // Shader: positions are PS2 pixel units; the uniform maps them to clip space for
@@ -1896,7 +1941,8 @@ bool GlRenderer::Create(std::string &reason)
         reason = "LoadLibrary(opengl32.dll) failed";
         return false;
     }
-    if (!CreateSharedWindowContext(hostDc, hostRc, m_window, m_dc, m_rc, reason))
+    std::string variant;
+    if (!CreateGsWindowContext(hostDc, m_window, m_dc, m_rc, variant, reason))
         return false;
 
     // From here on this thread owns the GS context and keeps it current.
@@ -1913,6 +1959,13 @@ bool GlRenderer::Create(std::string &reason)
         return false;
     }
     m_apiLoaded = true;
+    // Identifies the context actually in use (our context, now current), not raylib's.
+    auto glString = [this](GLenum name) {
+        const GLubyte *text = m_api.glGetString(name);
+        return text != nullptr ? reinterpret_cast<const char *>(text) : "(null)";
+    };
+    std::cout << "[GS-GL] context ready: " << variant << " (GL_VERSION=" << glString(GL_VERSION)
+              << ", GL_RENDERER=" << glString(GL_RENDERER) << ")" << std::endl;
 
     // The GS draws only with scissored, opaque writes, so the fixed-function
     // stages that would alter the output are switched off once.
@@ -3879,6 +3932,10 @@ bool GSGlBackend::EnsureRenderer()
     if (!renderer->Create(reason))
     {
         std::cout << "[GS-GL] init failed: " << reason << std::endl;
+        const std::string warning = "[GS-GL] WARNING: OpenGL renderer unavailable (" + reason +
+                                    "); using the CPU renderer (slow)";
+        std::cout << warning << std::endl;
+        std::cerr << warning << std::endl;
         m_glDisabled = true;
         return false;
     }
