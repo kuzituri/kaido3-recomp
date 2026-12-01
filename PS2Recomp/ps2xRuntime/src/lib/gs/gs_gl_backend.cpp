@@ -958,6 +958,12 @@ constexpr size_t kMaxPendingDraws = 512;
 constexpr uint32_t kMaxTargetRows = 1024u;
 constexpr uint32_t kVramPageBytes = 8192u;
 constexpr uint32_t kPageRows = 32u;
+// PS2X_GS_GL_LAZY_ROWS=0 restores the eager upload of every stale row when a target is activated.
+// Read once at startup.
+const bool g_lazyRowsOn = [] {
+    const char *value = std::getenv("PS2X_GS_GL_LAZY_ROWS");
+    return !(value != nullptr && std::strcmp(value, "0") == 0);
+}();
 // Frames whose pages are all resident keep their textures; the rest are evicted.
 constexpr size_t kMaxTargets = 4;
 // The top-left fill rule decides pixel-centre ties on an edge, and CPU sprites
@@ -1742,6 +1748,8 @@ public:
 
     // Owner thread only: makes the frame the active target, reusing a cached texture.
     bool ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint32_t width, uint32_t height);
+    // Owner thread only: uploads the stale page-row bands of the active target that meet rows y0..y1.
+    void UploadStaleRowsIn(uint8_t *vram, int32_t y0, int32_t y1);
     const Target *ActiveTarget() const { return m_active >= 0 ? &m_targets[static_cast<size_t>(m_active)] : nullptr; }
     bool HasDirtyActive() const
     {
@@ -2242,6 +2250,40 @@ void GlRenderer::UploadStaleRows(uint8_t *vram, Target &target)
     target.staleRows = 0;
 }
 
+// Lazy form of UploadStaleRows: re-uploads only the stale bands that meet rows y0..y1, merging
+// adjacent stale bands into one UploadRect. A band is re-uploaded whole, so the rows of a band that
+// the caller does not touch also match VRAM from then on. Bits of uploaded bands are cleared; the
+// rest stay stale until a draw, sample or readback reaches them.
+void GlRenderer::UploadStaleRowsIn(uint8_t *vram, int32_t y0, int32_t y1)
+{
+    if (m_active < 0)
+        return;
+    Target &target = m_targets[static_cast<size_t>(m_active)];
+    const int32_t height = static_cast<int32_t>(target.height);
+    if (target.staleRows == 0u || y1 < y0 || y0 >= height || y1 < 0)
+        return;
+    const uint32_t first = static_cast<uint32_t>(std::max<int32_t>(y0, 0)) / kPageRows;
+    const uint32_t last = std::min<uint32_t>(static_cast<uint32_t>(std::min<int32_t>(y1, height - 1)) / kPageRows, 31u);
+    uint32_t row = first;
+    while (row <= last)
+    {
+        if ((target.staleRows & (1u << row)) == 0u)
+        {
+            ++row;
+            continue;
+        }
+        uint32_t end = row;
+        while (end < last && (target.staleRows & (1u << (end + 1))) != 0u)
+            ++end;
+        const int32_t runY0 = static_cast<int32_t>(row * kPageRows);
+        const int32_t runY1 = std::min<int32_t>(static_cast<int32_t>((end + 1) * kPageRows) - 1, height - 1);
+        UploadRect(vram, 0, runY0, static_cast<int32_t>(target.width) - 1, runY1);
+        for (uint32_t r = row; r <= end; ++r)
+            target.staleRows &= ~(1u << r);
+        row = end + 1;
+    }
+}
+
 bool GlRenderer::ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint32_t width, uint32_t height)
 {
     const Target *active = ActiveTarget();
@@ -2281,7 +2323,7 @@ bool GlRenderer::ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint3
         target.staleRows = 0;
         m_patchPending = false;
     }
-    else if (target.staleRows != 0u)
+    else if (target.staleRows != 0u && !g_lazyRowsOn)
     {
         UploadStaleRows(vram, target);
     }
@@ -2599,6 +2641,10 @@ bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth)
     // Submit what is queued, then read back the rows the GPU has drawn.
     FlushPatch(vram);
     FlushPending();
+    // The readback covers the dirty bounding box, which can include stale bands no draw reached.
+    // Those must match VRAM before glReadPixels, or the scatter would write old texels back.
+    if (!flushedDirty.empty())
+        UploadStaleRowsIn(vram, flushedDirty.y0, flushedDirty.y1);
     const bool depthDue = withDepth && m_targets[static_cast<size_t>(m_active)].zWritten;
     if (flushedDirty.empty() && !depthDue)
         return false;
@@ -2892,6 +2938,8 @@ GLuint GlRenderer::CopyActiveForSampling(uint8_t *vram, const TextureKey &key)
 {
     FlushPatch(vram);
     FlushPending();
+    // The copy takes the frame's top-left key.width x key.height rows, so those must match VRAM.
+    UploadStaleRowsIn(vram, 0, static_cast<int32_t>(key.height) - 1);
     const GlStatClock start = GlStatStart();
     const Target &t = m_targets[static_cast<size_t>(m_active)];
     GLuint name = 0;
@@ -4179,6 +4227,8 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
 
     if (gl.PatchOverlaps(scissor.x0, scissor.y0, scissor.x1, scissor.y1))
         gl.FlushPatch(m_vram);
+    // The draw writes and (for blending) reads only scissor rows, so their stale bands must match VRAM first.
+    gl.UploadStaleRowsIn(m_vram, scissor.y0, scissor.y1);
 
     GLuint texture = 0;
     const bool textured = state.prim.tme;
