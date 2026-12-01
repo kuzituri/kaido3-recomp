@@ -69,18 +69,18 @@ On Windows 10 or 11 you can also double-click `run.bat`. It uses `game\SLPM_660.
 
 ## Status
 
-- Boot, the opening movie, the title, the menu, and the CONQUEST to GARAGE path work on the CPU renderer. Menu BGM plays and loops.
-- The GL renderer produces identical output (0 shadow mismatches in the movie and the GARAGE) and is now faster than the CPU renderer:
+- Boot, the opening movie, the title, the game-mode select screen, and the CONQUEST to HOME path work on the CPU renderer. Menu BGM plays and loops.
+- The GL renderer produces identical output (0 shadow mismatches in the movie and HOME) and is now faster than the CPU renderer:
 
   | Scene | gl (vsync/s) | cpu (vsync/s) |
   |---|---|---|
   | Opening movie | about 60 | about 53 |
-  | Main menu | about 60 | about 50 |
-  | GARAGE | about 60 | about 42 |
+  | Game-mode select | about 60 | about 50 |
+  | HOME | about 60 | about 42 |
 
 - GPU readbacks dropped from about 550/s to about 150/s after fixing false overlap hits (non-indexed CLUT loads, and depth buffers tested with the wrong page geometry).
 - The GS runs on its own thread, and the game thread no longer waits for it in `sceGsSyncPath`. Decoded textures are cached by palette contents and revalidated against their source bytes.
-- Known issue: the 3D car view (GARAGE → PLAYER'S CAR) draws garbage geometry and drops to a few vsync/s on both renderers. The bad vertex data is produced by game code on the EE side; the root cause is still being investigated.
+- Known issue: the 3D car view (HOME → PLAYER'S CAR) draws garbage geometry and drops to a few vsync/s on both renderers. The bad vertex data is produced by game code on the EE side; the root cause is still being investigated.
 
 ## License and credits
 
