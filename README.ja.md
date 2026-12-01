@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-![ネイティブ実行中のオープニングムービー（OpenGL 描画）](docs/screenshot-opening.png)
+![ネイティブ実行中のオープニングムービー（OpenGL 描画）](docs/screenshot-opening-s15.png)
 
 *Windows 上でネイティブに再生しているオープニングムービー（OpenGL 描画）*
 

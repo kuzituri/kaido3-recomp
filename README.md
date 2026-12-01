@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-![Opening movie running natively (OpenGL renderer)](docs/screenshot-opening.png)
+![Opening movie running natively (OpenGL renderer)](docs/screenshot-opening-s15.png)
 
 *The opening movie running natively on Windows with the OpenGL renderer.*
 
