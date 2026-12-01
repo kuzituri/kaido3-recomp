@@ -1710,10 +1710,14 @@ public:
         uint32_t staleRows = 0;
         uint64_t lastUse = 0;
         // Depth mirror of the Z buffer at (zbp, zpsm). zValid means it equals VRAM over
-        // the Z pages. zWritten means GPU draws changed depth that VRAM does not hold yet.
+        // the Z pages. zWritten means GPU draws changed depth that VRAM does not hold yet, and
+        // zDirty is the frame rectangle of those draws. Only the active target can be zWritten:
+        // ActivateTarget resolves it before switching away. Colour-only readbacks (VSync,
+        // Present) leave it pending; anything that reads VRAM Z resolves it (ReadbackActive).
         GLuint depth = 0;
         bool zValid = false;
         bool zWritten = false;
+        Rect zDirty;
         // One flag per Z page in [zPageLo, zPageHi): set when a write since the last upload
         // covered that page. Only flagged pages are re-read on the next depth use.
         std::vector<uint8_t> zStalePages;
@@ -1736,7 +1740,11 @@ public:
     // Owner thread only: makes the frame the active target, reusing a cached texture.
     bool ActivateTarget(uint8_t *vram, uint32_t base, uint32_t bw, uint32_t width, uint32_t height);
     const Target *ActiveTarget() const { return m_active >= 0 ? &m_targets[static_cast<size_t>(m_active)] : nullptr; }
-    bool HasDirtyActive() const { return m_active >= 0 && (!pendingDirty.empty() || !flushedDirty.empty()); }
+    bool HasDirtyActive() const
+    {
+        return m_active >= 0 && (!pendingDirty.empty() || !flushedDirty.empty() ||
+                                 m_targets[static_cast<size_t>(m_active)].zWritten);
+    }
     // Debug text of the active target and its dirty state (PS2X_GS_GL_MMDBG dumps).
     std::string DescribeActive() const;
     bool HasFlushedDirty() const { return m_active >= 0 && !flushedDirty.empty(); }
@@ -1745,8 +1753,10 @@ public:
     // Owner thread only.
     void FlushPending();
     void BindTargetState(const Target &target);
-    // Writes the active target's dirty rectangle into VRAM. Returns true when it did.
-    bool ReadbackActive(uint8_t *vram, GlStat reason);
+    // Writes the active target's dirty rectangle into VRAM, and its pending depth when
+    // withDepth. withDepth=false leaves depth pending: only callers that never read VRAM Z
+    // (VSync, Present) may pass it. Returns true when anything was written.
+    bool ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth = true);
     // Owner thread only: records a CPU write into the active target. The rectangle is
     // uploaded later, once, by FlushPatch, before the GPU touches it again.
     void PatchActive(int32_t x0, int32_t y0, int32_t x1, int32_t y1);
@@ -1777,7 +1787,7 @@ public:
     bool BlendSupported() const { return m_api.glTextureBarrier != nullptr; }
     // Owner thread only: makes the active frame's depth mirror match Z buffer (zbp, zpsm).
     bool PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm, bool testsDepth);
-    void MarkZWritten();
+    void MarkZWritten(int32_t x0, int32_t x1, int32_t y0, int32_t y1);
     GLuint FindValidTexture(const TextureKey &key);
     GLuint RevalidateTexture(const TextureKey &key, const uint8_t *vram);
     TexMiss ClassifyTextureMiss(const TextureKey &key) const;
@@ -2110,6 +2120,7 @@ void GlRenderer::DeleteTargetObjects(Target &target)
     target.depth = 0;
     target.zValid = false;
     target.zWritten = false;
+    target.zDirty = Rect{};
     if (target.fbo != 0)
         m_api.glDeleteFramebuffers(1, &target.fbo);
     if (target.texture != 0)
@@ -2408,10 +2419,14 @@ void GlRenderer::FlushPending()
     GlStatAdd(GlStat::SubmitFlush, start, drawRanges, vertexBytes);
 }
 
-void GlRenderer::MarkZWritten()
+void GlRenderer::MarkZWritten(int32_t x0, int32_t x1, int32_t y0, int32_t y1)
 {
-    if (m_active >= 0)
-        m_targets[static_cast<size_t>(m_active)].zWritten = true;
+    if (m_active < 0)
+        return;
+    Target &target = m_targets[static_cast<size_t>(m_active)];
+    target.zWritten = true;
+    // The Z writes of a draw cover the same scissor rectangle as its colour dirty rectangle.
+    UniteRect(target.zDirty, x0, x1, y0, y1);
 }
 
 // Points the active target's depth mirror at the Z buffer (zbp, zpsm) and prepares its pages
@@ -2547,6 +2562,7 @@ void GlRenderer::ResolveDepth(uint8_t *vram, int32_t x0, int32_t y0, int32_t rw,
         MmDbgPush(std::move(e));
     }
     target.zWritten = false;
+    target.zDirty = Rect{};
     ClearStencilRect(target, x0, y0, rw, rh);
     // The Z rows just written are VRAM truth, so other frames and textures over them are stale.
     InvalidateOverlapping(target.zbp, target.bw, target.zpsm, y0, y0 + rh - 1, m_active);
@@ -2564,57 +2580,70 @@ void GlRenderer::ClearStencilRect(const Target &target, int32_t x0, int32_t y0, 
     m_stateTarget = -1;
 }
 
-bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason)
+bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth)
 {
     // Owner thread only. Other threads never read the GPU: GSGlBackend::ResolveTarget
     // turns their reads into a request for the owner to resolve.
     if (m_active < 0 || !IsOwnerThread())
         return false;
-    if (pendingDirty.empty() && flushedDirty.empty())
+    const bool depthRequested = withDepth && m_targets[static_cast<size_t>(m_active)].zWritten;
+    if (pendingDirty.empty() && flushedDirty.empty() && !depthRequested)
         return false;
     // Submit what is queued, then read back the rows the GPU has drawn.
     FlushPatch(vram);
     FlushPending();
-    if (flushedDirty.empty())
+    const bool depthDue = withDepth && m_targets[static_cast<size_t>(m_active)].zWritten;
+    if (flushedDirty.empty() && !depthDue)
         return false;
 
     const Target target = m_targets[static_cast<size_t>(m_active)];
-    const int32_t x0 = flushedDirty.x0;
-    const int32_t y0 = flushedDirty.y0;
-    const int32_t rw = flushedDirty.x1 - flushedDirty.x0 + 1;
-    const int32_t rh = flushedDirty.y1 - flushedDirty.y0 + 1;
-    const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
-    m_staging.resize(static_cast<size_t>(rw) * rh);
-    if (MmDbgOn())
-    {
-        MmDbgEntry e;
-        e.framed = true;
-        e.base = target.base;
-        e.bw = target.bw;
-        e.psm = GS_PSM_CT32;
-        e.y0 = y0;
-        e.y1 = flushedDirty.y1;
-        std::ostringstream os;
-        os << "READBACK[" << kGlStatNames[static_cast<size_t>(reason)] << "] frame base=" << target.base << " bw=" << target.bw
-           << " rows " << y0 << ".." << flushedDirty.y1 << " zWritten=" << target.zWritten;
-        e.text = os.str();
-        MmDbgPush(std::move(e));
-    }
-    // Timed from the glReadPixels call: includes the GPU work it waits for, the depth readback
-    // when Z is GPU-written, and the scatter into VRAM. Excludes FlushPending (SubmitFlush).
+    // Timed from the first GL call: includes the GPU work it waits for, the depth readback
+    // when Z is pending, and the scatter into VRAM. Excludes FlushPending (SubmitFlush).
     const GlStatClock readStart = GlStatStart();
-    m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
-    m_api.glReadPixels(x0, y0, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
-    m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    m_stateTarget = -1;
-    Scatter(vram, m_staging.data(), static_cast<size_t>(rw), x0, y0, rw, rh, target.width, map);
-    if (m_targets[static_cast<size_t>(m_active)].zWritten)
-        ResolveDepth(vram, x0, y0, rw, rh);
-    GlStatAdd(reason, readStart, static_cast<uint64_t>(rh), static_cast<uint64_t>(rw) * rh * sizeof(uint32_t));
-
-    // The rows just written are now VRAM truth, so other cached frames over them are stale.
-    InvalidateOverlapping(target.base, target.bw, GS_PSM_CT32, y0, flushedDirty.y1, m_active);
-    flushedDirty = Rect{};
+    uint64_t rows = 0;
+    uint64_t bytes = 0;
+    if (!flushedDirty.empty())
+    {
+        const int32_t x0 = flushedDirty.x0;
+        const int32_t y0 = flushedDirty.y0;
+        const int32_t y1 = flushedDirty.y1;
+        const int32_t rw = flushedDirty.x1 - flushedDirty.x0 + 1;
+        const int32_t rh = flushedDirty.y1 - flushedDirty.y0 + 1;
+        const std::vector<uint32_t> &map = IndexMap(target.base, target.bw, target.width, target.height);
+        m_staging.resize(static_cast<size_t>(rw) * rh);
+        if (MmDbgOn())
+        {
+            MmDbgEntry e;
+            e.framed = true;
+            e.base = target.base;
+            e.bw = target.bw;
+            e.psm = GS_PSM_CT32;
+            e.y0 = y0;
+            e.y1 = y1;
+            std::ostringstream os;
+            os << "READBACK[" << kGlStatNames[static_cast<size_t>(reason)] << "] frame base=" << target.base << " bw=" << target.bw
+               << " rows " << y0 << ".." << y1 << " zWritten=" << target.zWritten << " depthDue=" << depthDue;
+            e.text = os.str();
+            MmDbgPush(std::move(e));
+        }
+        m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+        m_api.glReadPixels(x0, y0, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
+        m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        m_stateTarget = -1;
+        Scatter(vram, m_staging.data(), static_cast<size_t>(rw), x0, y0, rw, rh, target.width, map);
+        rows += static_cast<uint64_t>(rh);
+        bytes += static_cast<uint64_t>(rw) * rh * sizeof(uint32_t);
+        // The rows just written are now VRAM truth, so other cached frames over them are stale.
+        InvalidateOverlapping(target.base, target.bw, GS_PSM_CT32, y0, y1, m_active);
+        flushedDirty = Rect{};
+    }
+    if (depthDue)
+    {
+        // Depth goes to VRAM over its own pending rectangle, which may be larger than the colour one.
+        const Rect zr = m_targets[static_cast<size_t>(m_active)].zDirty;
+        ResolveDepth(vram, zr.x0, zr.y0, zr.x1 - zr.x0 + 1, zr.y1 - zr.y0 + 1);
+    }
+    GlStatAdd(reason, readStart, rows, bytes);
     return true;
 }
 
@@ -2812,17 +2841,16 @@ bool GlRenderer::ResolveIfDirtyOverlaps(uint8_t *vram, uint32_t lo, uint32_t hi,
     Rect dirty = pendingDirty;
     if (!flushedDirty.empty())
         UniteRect(dirty, flushedDirty.x0, flushedDirty.x1, flushedDirty.y0, flushedDirty.y1);
-    if (dirty.empty())
-        return false;
     // A write makes the rows it meets stale, and a stale row is re-uploaded from VRAM. So unwritten
     // GPU rows among them must reach VRAM first. The colour target is always CT32 (see
     // ClassifyGpuDraw).
-    bool overlaps = (FrameRowsMeeting(target.base, target.bw, GS_PSM_CT32, target.height, lo, hi) &
-                     PageRowMask(GS_PSM_CT32, dirty.y0, dirty.y1)) != 0u;
-    // Depth uses its own psm's page rows. The Z mirror's stale bits use the same geometry.
+    bool overlaps = !dirty.empty() && (FrameRowsMeeting(target.base, target.bw, GS_PSM_CT32, target.height, lo, hi) &
+                                       PageRowMask(GS_PSM_CT32, dirty.y0, dirty.y1)) != 0u;
+    // Depth uses its own psm's page rows, over the rectangle of depth not yet in VRAM. The Z
+    // mirror's stale bits use the same geometry.
     if (!overlaps && target.zWritten)
         overlaps = (FrameRowsMeeting(target.zbp, target.bw, target.zpsm, target.height, lo, hi) &
-                    PageRowMask(target.zpsm, dirty.y0, dirty.y1)) != 0u;
+                    PageRowMask(target.zpsm, target.zDirty.y0, target.zDirty.y1)) != 0u;
     return overlaps && ReadbackActive(vram, reason);
 }
 
@@ -2884,20 +2912,22 @@ bool GlRenderer::ResolveActiveIfOverlapping(uint8_t *vram, const TextureKey &key
     Rect dirty = pendingDirty;
     if (!flushedDirty.empty())
         UniteRect(dirty, flushedDirty.x0, flushedDirty.x1, flushedDirty.y0, flushedDirty.y1);
-    if (dirty.empty())
-        return false;
-    bool overlaps = TexturePagesMeetFrame(key, target.base, target.bw, GS_PSM_CT32, dirty.y0, dirty.y1);
-    // Page granularity over-reports: when the texel rectangle is known exactly, use it.
-    bool exact = false;
-    if (overlaps && SampleMeetsDirtyExactly(key, target, sample, dirty, exact))
-        overlaps = exact;
+    bool overlaps = false;
+    if (!dirty.empty())
+    {
+        overlaps = TexturePagesMeetFrame(key, target.base, target.bw, GS_PSM_CT32, dirty.y0, dirty.y1);
+        // Page granularity over-reports: when the texel rectangle is known exactly, use it.
+        bool exact = false;
+        if (overlaps && SampleMeetsDirtyExactly(key, target, sample, dirty, exact))
+            overlaps = exact;
+    }
     if (!overlaps && target.zWritten)
     {
         // Depth pages are a 24/16-bit format's own layout, so the frame-stripe test is used.
         uint32_t lo = 0;
         uint32_t hi = 0;
         TexturePageSpan(key, lo, hi);
-        overlaps = FramePagesOverlap(target.zbp, target.bw, target.zpsm, dirty.y0, dirty.y1, lo, hi);
+        overlaps = FramePagesOverlap(target.zbp, target.bw, target.zpsm, target.zDirty.y0, target.zDirty.y1, lo, hi);
     }
     if (!overlaps)
         return false;
@@ -4245,7 +4275,7 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
     range.stencilWrite = policy.zWrite;
     range.blend = policy.blend;
     if (policy.zWrite)
-        gl.MarkZWritten();
+        gl.MarkZWritten(scissor.x0, scissor.x1, scissor.y0, scissor.y1);
     gl.pendingRanges.push_back(range);
     gl.MarkDirty(scissor.x0, scissor.x1, scissor.y0, scissor.y1);
 
@@ -4366,7 +4396,8 @@ void GSGlBackend::ResolveTarget(bool invalidate, GlStat reason) const
         RequestOwnerResolve(invalidate);
         return;
     }
-    if (m_gl->ReadbackActive(m_vram, reason))
+    // Presentation scans out colour only, so Present leaves the pending Z rectangle alone.
+    if (m_gl->ReadbackActive(m_vram, reason, reason != GlStat::ReadPresent))
     {
         ++m_resolves;
         // Only a fully resolved target can be compared: pending draws are not in VRAM yet.
@@ -4420,7 +4451,8 @@ void GSGlBackend::ResolveForVblank() const
     // This resolve covers every request made so far.
     m_resolveRequested.store(false, std::memory_order_release);
     const bool invalidate = m_invalidateRequested.exchange(false, std::memory_order_acq_rel);
-    if (m_gl->ReadbackActive(m_vram, GlStat::ReadVSync))
+    // Scan-out reads colour only: pending Z stays in the target until a depth reader needs it.
+    if (m_gl->ReadbackActive(m_vram, GlStat::ReadVSync, false))
         ++m_resolves;
     if (!m_gl->HasDirtyActive())
         CompareWithShadow(GlStat::ReadVSync);
