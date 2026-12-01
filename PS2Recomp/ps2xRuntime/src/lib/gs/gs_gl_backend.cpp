@@ -342,13 +342,14 @@ void OnHostWrite(const GSTransferCommand &cmd)
             [&](uint32_t w, int32_t, int32_t) { Overwrite(w, kOwCpu); });
 }
 
-void OnTextureMiss(uint32_t tbp0, uint32_t tbw, uint32_t psm, uint32_t width, uint32_t height, uint32_t pageLo, uint32_t pageHi)
+void OnTextureMiss(uint32_t tbp0, uint32_t tbw, uint32_t psm, uint32_t width, uint32_t height, uint32_t pageLo, uint32_t pageHi,
+                   int32_t u0, int32_t u1, int32_t v0, int32_t v1, uint64_t clamp)
 {
     State &s = S();
-    if (s.c.texMissLogged++ >= 12)
+    if (width < 1024u || s.c.texMissLogged++ >= 12)
         return;
-    std::fprintf(stderr, "SWITCHDBG-TEX miss tbp0=%u tbw=%u psm=%u size=%ux%u pages=%u..%u\n", tbp0, tbw, psm, width, height,
-                 pageLo, pageHi);
+    std::fprintf(stderr, "SWITCHDBG-TEX miss tbp0=%u tbw=%u psm=%u size=%ux%u pages=%u..%u sample=%d..%d,%d..%d clamp=%llx\n",
+                 tbp0, tbw, psm, width, height, pageLo, pageHi, u0, u1, v0, v1, static_cast<unsigned long long>(clamp));
 }
 
 void OnWordRange(uint32_t lo, uint32_t hi, size_t consumer)
@@ -2184,6 +2185,12 @@ public:
     // Resolves the dirty active frame when it overlaps the texture pages. Returns true
     // when a readback happened.
     bool ResolveActiveIfOverlapping(uint8_t *vram, const TextureKey &key, const SampleRect &sample);
+    // Owner thread only. A texture whose CT32 source is a non-active target, and whose sampled texels
+    // lie in that target's valid rows, can be copied from the target's GPU texture instead of decoded
+    // from VRAM. outIndex receives the target. PS2X_GS_GL_SAMPLE_TARGETS=0 turns this off.
+    bool CanSampleTargetFor(const TextureKey &key, const SampleRect &sample, int &outIndex) const;
+    GLuint CopyTargetForSampling(const TextureKey &key, const SampleRect &sample, int index, const uint8_t *vram);
+    void CheckTargetAgainstVram(const Target &t, const SampleRect &sample, const uint8_t *vram);
     // A textured draw that samples the active frame itself reads its current pixels through a
     // GPU-side copy, so no VRAM readback is needed for it.
     bool CanSampleActiveFrame(const TextureKey &key) const;
@@ -3366,6 +3373,120 @@ GLuint GlRenderer::CopyActiveForSampling(uint8_t *vram, const TextureKey &key)
                              static_cast<GLsizei>(key.width), static_cast<GLsizei>(key.height), 1);
     m_scratch.push_back(name);
     GlStatAdd(GlStat::SampleCopy, start, key.height, static_cast<uint64_t>(key.width) * key.height * sizeof(uint32_t));
+    return name;
+}
+
+// PS2X_GS_GL_SAMPLE_CHECK=1: debug only. Before a target's texture is copied for sampling, compares
+// its sampled texels with VRAM (the decode path's source). Prints the first differing texels.
+static bool SampleCheckOn()
+{
+    static const bool on = []()
+    {
+        const char *e = std::getenv("PS2X_GS_GL_SAMPLE_CHECK");
+        return e != nullptr && std::strcmp(e, "0") != 0;
+    }();
+    return on;
+}
+
+void GlRenderer::CheckTargetAgainstVram(const Target &t, const SampleRect &sample, const uint8_t *vram)
+{
+    const int32_t w = sample.u1 - sample.u0 + 1;
+    const int32_t h = sample.v1 - sample.v0 + 1;
+    m_staging.resize(static_cast<size_t>(w) * h);
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    m_api.glReadPixels(sample.u0, sample.v0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, m_staging.data());
+    m_api.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    m_stateTarget = -1;
+    const std::vector<uint32_t> &map = IndexMap(t.base, t.bw, t.width, t.height);
+    uint64_t diff = 0;
+    int printed = 0;
+    for (int32_t r = 0; r < h; ++r)
+    {
+        for (int32_t c = 0; c < w; ++c)
+        {
+            const int32_t x = sample.u0 + c;
+            const int32_t y = sample.v0 + r;
+            const uint32_t index = map[static_cast<size_t>(y) * t.width + static_cast<size_t>(x)];
+            uint32_t vramWord = 0;
+            std::memcpy(&vramWord, vram + static_cast<size_t>(index) * sizeof(uint32_t), sizeof(vramWord));
+            const uint32_t texWord = m_staging[static_cast<size_t>(r) * w + c];
+            if (texWord == vramWord)
+                continue;
+            ++diff;
+            if (printed++ < 6)
+                std::fprintf(stderr, "SAMPLECHECK target base=%u bw=%u texel=(%d,%d) word=%u vram=0x%08x target=0x%08x\n",
+                             t.base, t.bw, x, y, index, vramWord, texWord);
+        }
+    }
+    if (diff != 0)
+        std::fprintf(stderr, "SAMPLECHECK target base=%u rect=%d..%d,%d..%d differing texels=%llu\n", t.base, sample.u0,
+                     sample.u1, sample.v0, sample.v1, static_cast<unsigned long long>(diff));
+}
+
+static bool SampleTargetsOn()
+{
+    static const bool on = []()
+    {
+        const char *e = std::getenv("PS2X_GS_GL_SAMPLE_TARGETS");
+        return e == nullptr || std::strcmp(e, "0") != 0;
+    }();
+    return on;
+}
+
+bool GlRenderer::CanSampleTargetFor(const TextureKey &key, const SampleRect &sample, int &outIndex) const
+{
+    if (!SampleTargetsOn() || m_api.glCopyImageSubData == nullptr || key.psm != GS_PSM_CT32)
+        return false;
+    if (sample.u0 < 0 || sample.v0 < 0 || sample.u1 < sample.u0 || sample.v1 < sample.v0)
+        return false;
+    if (sample.u1 >= static_cast<int32_t>(key.width) || sample.v1 >= static_cast<int32_t>(key.height))
+        return false;
+    for (size_t i = 0; i < m_targets.size(); ++i)
+    {
+        if (static_cast<int>(i) == m_active)
+            continue;
+        const Target &t = m_targets[i];
+        if (t.texture == 0 || !t.valid || t.base != key.tbp0 || t.bw != key.tbw)
+            continue;
+        if (sample.u1 >= static_cast<int32_t>(t.width) || sample.v1 >= static_cast<int32_t>(t.height))
+            continue;
+        // Bit r: the 32-row band r no longer matches VRAM. The copy takes the whole overlap of the target and the
+        // texture, so any stale band in that overlap disqualifies it (a copy of only the sampled rectangle gave
+        // shadow mismatches: texels outside it were read).
+        bool stale = false;
+        const int32_t fullRows = std::min<int32_t>(static_cast<int32_t>(key.height), static_cast<int32_t>(t.height));
+        for (int32_t band = 0; band <= (fullRows - 1) / 32; ++band)
+            stale = stale || ((t.staleRows >> band) & 1u) != 0u;
+        if (stale)
+            continue;
+        outIndex = static_cast<int>(i);
+        return true;
+    }
+    return false;
+}
+
+// Copies the overlap of a non-active target's texture (up to key.width x key.height, same texel coordinates)
+// into a new texture laid out like the decoded texture, so the draw's UVs need no change. The whole overlap is
+// copied, not only the sampled rectangle: a filter or wrap can read texels outside it.
+GLuint GlRenderer::CopyTargetForSampling(const TextureKey &key, const SampleRect &sample, int index, const uint8_t *vram)
+{
+    const GlStatClock start = GlStatStart();
+    const Target &t = m_targets[static_cast<size_t>(index)];
+    GLuint name = 0;
+    m_api.glGenTextures(1, &name);
+    m_api.glBindTexture(GL_TEXTURE_2D, name);
+    m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    m_api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    m_api.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(key.width), static_cast<GLsizei>(key.height), 0,
+                       GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    m_api.glBindTexture(GL_TEXTURE_2D, 0);
+    const GLsizei w = std::min<GLsizei>(static_cast<GLsizei>(key.width), static_cast<GLsizei>(t.width));
+    const GLsizei h = std::min<GLsizei>(static_cast<GLsizei>(key.height), static_cast<GLsizei>(t.height));
+    m_api.glCopyImageSubData(t.texture, GL_TEXTURE_2D, 0, 0, 0, 0, name, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1);
+    if (SampleCheckOn() && vram != nullptr)
+        CheckTargetAgainstVram(t, sample, vram);
+    m_scratch.push_back(name);
+    GlStatAdd(GlStat::SampleCopy, start, static_cast<uint64_t>(h), static_cast<uint64_t>(w) * h * sizeof(uint32_t));
     return name;
 }
 
@@ -4684,11 +4805,19 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
         {
             if (gl.ResolveActiveIfOverlapping(m_vram, key, SampledTexels(state, batch)))
                 ++m_resolves;
-            texture = gl.FindValidTexture(key);
+            int sourceTarget = -1;
+            const SampleRect sample = SampledTexels(state, batch);
+            if (gl.CanSampleTargetFor(key, sample, sourceTarget))
+                texture = gl.CopyTargetForSampling(key, sample, sourceTarget, m_vram);
+            else
+                texture = gl.FindValidTexture(key);
             if (SwitchTrace::On() && texture == 0)
             {
                 SwitchTrace::OnWordRange(pageLo * 2048u, pageHi * 2048u, SwitchTrace::kTexture);
-                SwitchTrace::OnTextureMiss(key.tbp0, key.tbw, key.psm, key.width, key.height, pageLo, pageHi);
+                {
+                    const SampleRect sr = SampledTexels(state, batch);
+                    SwitchTrace::OnTextureMiss(key.tbp0, key.tbw, key.psm, key.width, key.height, pageLo, pageHi, sr.u0, sr.u1, sr.v0, sr.v1, ctx.clamp);
+                }
             }
             if (texture == 0)
                 texture = gl.RevalidateTexture(key, m_vram);
