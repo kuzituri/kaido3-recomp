@@ -312,6 +312,8 @@ constexpr GLenum GL_FLOAT_32_UNSIGNED_INT_24_8_REV = 0x8DAD;
 constexpr GLenum GL_STENCIL_INDEX = 0x1901;
 constexpr GLenum GL_STENCIL = 0x1802;
 constexpr GLenum GL_STENCIL_TEST = 0x0B90;
+constexpr GLenum GL_PACK_ALIGNMENT = 0x0D05;
+constexpr GLenum GL_UNPACK_ALIGNMENT = 0x0CF5;
 constexpr GLenum GL_KEEP = 0x1E00;
 constexpr GLenum GL_REPLACE = 0x1E01;
 constexpr GLint GL_DEPTH_COMPONENT32F = 0x8CAC;
@@ -343,6 +345,7 @@ using PFN_glScissor = void(WINAPI *)(GLint, GLint, GLsizei, GLsizei);
 using PFN_glReadPixels = void(WINAPI *)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
 using PFN_glGetTexImage = void(WINAPI *)(GLenum, GLint, GLenum, GLenum, void *);
 using PFN_glGetIntegerv = void(WINAPI *)(GLenum, GLint *);
+using PFN_glPixelStorei = void(WINAPI *)(GLenum, GLint);
 using PFN_glDrawArrays = void(WINAPI *)(GLenum, GLint, GLsizei);
 using PFN_glColorMask = void(WINAPI *)(GLboolean, GLboolean, GLboolean, GLboolean);
 using PFN_glFlush = void(WINAPI *)(void);
@@ -410,7 +413,7 @@ using PFN_glGetString = const GLubyte *(WINAPI *)(GLenum);
     X(glDeleteProgram) X(glUseProgram) X(glGetUniformLocation) X(glUniform2f)                                           \
     X(glGenFramebuffers) X(glDeleteFramebuffers) X(glBindFramebuffer) X(glFramebufferTexture2D)                         \
     X(glCheckFramebufferStatus) X(glFenceSync) X(glClientWaitSync) X(glDeleteSync) X(glDepthFunc) X(glDepthMask) X(glActiveTexture) X(glCopyImageSubData) \
-    X(glStencilFunc) X(glStencilOp) X(glStencilMask) X(glClearBufferiv) X(glGetString)
+    X(glStencilFunc) X(glStencilOp) X(glStencilMask) X(glClearBufferiv) X(glGetString) X(glPixelStorei)
 
 #define GS_GL_DECLARE_PROC(name) PFN_##name name = nullptr;
 struct GlApi
@@ -1984,6 +1987,10 @@ bool GlRenderer::Create(std::string &reason)
     m_api.glDisable(GL_DEPTH_TEST);
     m_api.glDisable(GL_CULL_FACE);
     m_api.glEnable(GL_SCISSOR_TEST);
+    // Rows are tightly packed in every transfer. The default 4-byte alignment pads each row of
+    // the 1-byte stencil readback, which then overruns its rw*rh buffer when rw is not a multiple of 4.
+    m_api.glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    m_api.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
     GLuint vertexShader = 0;
     GLuint fragmentShader = 0;
