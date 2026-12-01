@@ -161,7 +161,7 @@ public:
     bool hostPresentationFifoEnabled() const { return m_presentationFifoEnabled.load(std::memory_order_acquire); }
     // Called on the GS thread right after a vblank's captures. Builds the frame for guestTick and
     // queues it, dropping the oldest queued frame when the queue is full. Never blocks on the host.
-    void produceVblankPresentationFrame(uint64_t guestTick);
+    void produceVblankPresentationFrame(const GSDisplayRegs &regs, uint64_t guestTick);
     // Host thread: waits up to timeoutMs for a queued frame, then takes the oldest. When more than
     // two frames are queued the oldest are discarded first (outDiscarded counts them). Returns false
     // when no frame arrived in time (or the wait was aborted).
@@ -199,7 +199,8 @@ private:
     void initUnlocked(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs);
     void resetUnlocked();
     void setRasterBackendUnlocked(std::unique_ptr<GSRasterBackend> backend);
-    void latchHostPresentationFrameUnlocked(uint64_t guestTick);
+    // regs: the vblank snapshot to build from; null reads the live registers (latched path).
+    void latchHostPresentationFrameUnlocked(uint64_t guestTick, const GSDisplayRegs *regs = nullptr);
     GSDebugSnapshot getDebugSnapshotUnlocked() const;
     void writeRegisterUnlocked(uint8_t regAddr, uint64_t value);
     void writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi);

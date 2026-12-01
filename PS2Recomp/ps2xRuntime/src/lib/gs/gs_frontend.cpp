@@ -605,13 +605,14 @@ void GS::setHostPresentationFifoEnabled(bool enabled)
     m_presentationFifoEnabled.store(enabled, std::memory_order_release);
 }
 
-void GS::produceVblankPresentationFrame(uint64_t guestTick)
+void GS::produceVblankPresentationFrame(const GSDisplayRegs &regs, uint64_t guestTick)
 {
     if (!m_presentationFifoEnabled.load(std::memory_order_acquire))
         return;
-    // Runs on the GS thread right after this vblank's captures, so the frame uses the same inputs
-    // the latched path would. The latch takes its own locks and queues the frame.
-    latchHostPresentationFrameUnlocked(guestTick);
+    // Runs on the GS thread right after this vblank's captures. The display registers come from the
+    // EE-side snapshot taken at the vblank, not from the live registers, which the EE thread may
+    // already have rewritten; otherwise the frame depends on thread timing.
+    latchHostPresentationFrameUnlocked(guestTick, &regs);
 }
 
 bool GS::takeHostPresentationFrame(HostFrame &out, uint32_t &outDiscarded, uint32_t timeoutMs)
@@ -691,7 +692,7 @@ void GS::requestHostPresentationFrame(uint64_t guestTick)
     }
 }
 
-void GS::latchHostPresentationFrameUnlocked(uint64_t guestTick)
+void GS::latchHostPresentationFrameUnlocked(uint64_t guestTick, const GSDisplayRegs *regs)
 {
     GSPresentationRequest request{};
     {
@@ -708,6 +709,17 @@ void GS::latchHostPresentationFrameUnlocked(uint64_t guestTick)
             return;
         }
         request = buildPresentationRequestUnlocked();
+        if (regs)
+        {
+            request.pmode = regs->pmode;
+            request.smode2 = regs->smode2;
+            request.dispfb1 = regs->dispfb1;
+            request.display1 = regs->display1;
+            request.dispfb2 = regs->dispfb2;
+            request.display2 = regs->display2;
+            request.bgcolor = regs->bgcolor;
+            request.vsyncTick = regs->vsyncTick;
+        }
         if (m_fieldCaptureValid[0] && m_fieldCaptureValid[1])
         {
             m_latchFieldCaptures[0] = m_fieldCaptures[0];

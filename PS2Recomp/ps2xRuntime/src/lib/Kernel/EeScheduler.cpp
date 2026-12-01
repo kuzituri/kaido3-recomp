@@ -1908,9 +1908,10 @@ void EeScheduler::processEvent(const EeEvent &event)
         // The GPU backend lands its results in VRAM first, so the captured field shows them.
         {
             const GSRegisters &gsRegs = m_runtime.memory().gs();
-            const GSDisplayRegs displayRegs{gsRegs.pmode, gsRegs.smode2, gsRegs.dispfb1,
-                                            gsRegs.display1, gsRegs.dispfb2, gsRegs.display2};
             // Tagged with the tick this vblank starts (the value currentVSyncTick() reports after the increment below).
+            const GSDisplayRegs displayRegs{gsRegs.pmode, gsRegs.smode2, gsRegs.dispfb1,
+                                            gsRegs.display1, gsRegs.dispfb2, gsRegs.display2,
+                                            gsRegs.bgcolor, m_vsyncTick + 1u};
             m_runtime.gs().commands().vblankStart(displayRegs, static_cast<uint32_t>(m_vsyncTick & 1u), m_vsyncTick + 1u);
         }
         ++m_vsyncTick;

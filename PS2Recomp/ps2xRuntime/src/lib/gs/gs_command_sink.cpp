@@ -137,7 +137,7 @@ void GSCommandSink::vblankStart(const GSDisplayRegs &regs, uint32_t parity, uint
     {
         m_gs.onVblank();
         m_gs.captureDisplayedField(regs, parity);
-        m_gs.produceVblankPresentationFrame(guestTick);
+        m_gs.produceVblankPresentationFrame(regs, guestTick);
         return;
     }
     Command cmd;
@@ -264,7 +264,7 @@ void GSCommandSink::execute(Command &cmd)
         case Op::Vblank:
             m_gs.onVblank();
             m_gs.captureDisplayedField(cmd.regs, cmd.u32a);
-            m_gs.produceVblankPresentationFrame(cmd.q[0]);
+            m_gs.produceVblankPresentationFrame(cmd.regs, cmd.q[0]);
             break;
         case Op::Run:
             (*cmd.run)();

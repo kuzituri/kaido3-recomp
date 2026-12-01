@@ -284,6 +284,10 @@ struct GSDisplayRegs
     uint64_t display1 = 0;
     uint64_t dispfb2 = 0;
     uint64_t display2 = 0;
+    // Background colour and the vsync tick the vblank starts, so the presentation frame built
+    // on the GS thread does not read the EE-side registers after they may have changed.
+    uint64_t bgcolor = 0;
+    uint64_t vsyncTick = 0;
 };
 
 struct GSFieldCapture
