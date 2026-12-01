@@ -131,18 +131,20 @@ void GSCommandSink::clearFramebufferContext(uint32_t contextIndex, uint32_t rgba
     enqueue(std::move(cmd));
 }
 
-void GSCommandSink::vblankStart(const GSDisplayRegs &regs, uint32_t parity)
+void GSCommandSink::vblankStart(const GSDisplayRegs &regs, uint32_t parity, uint64_t guestTick)
 {
     if (!m_threadEnabled)
     {
         m_gs.onVblank();
         m_gs.captureDisplayedField(regs, parity);
+        m_gs.produceVblankPresentationFrame(guestTick);
         return;
     }
     Command cmd;
     cmd.op = Op::Vblank;
     cmd.regs = regs;
     cmd.u32a = parity;
+    cmd.q[0] = guestTick;
     enqueue(std::move(cmd));
 }
 
@@ -262,6 +264,7 @@ void GSCommandSink::execute(Command &cmd)
         case Op::Vblank:
             m_gs.onVblank();
             m_gs.captureDisplayedField(cmd.regs, cmd.u32a);
+            m_gs.produceVblankPresentationFrame(cmd.q[0]);
             break;
         case Op::Run:
             (*cmd.run)();

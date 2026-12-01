@@ -1902,7 +1902,8 @@ void EeScheduler::processEvent(const EeEvent &event)
             const GSRegisters &gsRegs = m_runtime.memory().gs();
             const GSDisplayRegs displayRegs{gsRegs.pmode, gsRegs.smode2, gsRegs.dispfb1,
                                             gsRegs.display1, gsRegs.dispfb2, gsRegs.display2};
-            m_runtime.gs().commands().vblankStart(displayRegs, static_cast<uint32_t>(m_vsyncTick & 1u));
+            // Tagged with the tick this vblank starts (the value currentVSyncTick() reports after the increment below).
+            m_runtime.gs().commands().vblankStart(displayRegs, static_cast<uint32_t>(m_vsyncTick & 1u), m_vsyncTick + 1u);
         }
         ++m_vsyncTick;
         // 48 kHz audio frames per 60 Hz field: paces the native SPU block stream by guest time.

@@ -40,7 +40,7 @@ public:
     void writeRegister(uint8_t regAddr, uint64_t value);
     void clearFramebufferContext(uint32_t contextIndex, uint32_t rgba);
     // Start of vblank. regs is the privileged display state snapshot taken on the EE side.
-    void vblankStart(const GSDisplayRegs &regs, uint32_t parity);
+    void vblankStart(const GSDisplayRegs &regs, uint32_t parity, uint64_t guestTick);
     // Sync point: returns once every queued command has run.
     void syncDrain();
     uint32_t consumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes);

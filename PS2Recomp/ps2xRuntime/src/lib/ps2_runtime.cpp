@@ -457,90 +457,99 @@ namespace
     }
 }
 
-static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight)
+// Presentation mode. "fifo" (default): the GS thread queues one frame per guest vblank and the host
+// shows them in order, paced by the guest vblanks rather than a host clock. "legacy" keeps the old
+// free-running sampling of the latest published frame (PS2X_PRESENT_MODE=legacy).
+static bool PresentFifoMode()
 {
-    static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
-    static bool s_hasLatchedInitialFrame = false;
+    static const bool s_fifo = []() -> bool
+    {
+        const char *env = std::getenv("PS2X_PRESENT_MODE");
+        return env == nullptr || std::strcmp(env, "legacy") != 0;
+    }();
+    return s_fifo;
+}
+
+// Longest the host waits for the next guest frame before redrawing the last one (keeps the window responsive).
+static constexpr uint32_t kPresentFifoWaitMs = 100u;
+
+// Shown-rate counters, reset every [FPS] window. "shown" = a new frame was uploaded; "dup" = the
+// previous frame was redrawn (fifo: nothing arrived within the wait; legacy: a repeated tick);
+// "skip" = fifo frames the consumer discarded to stay current, or (legacy) a jump of two or more ticks.
+static uint32_t s_presentShown = 0u;
+static uint32_t s_presentDup = 0u;
+static uint32_t s_presentSkip = 0u;
+static bool s_hasShownGuestTick = false;
+static uint64_t s_shownGuestTick = 0u;
+
+static void RecordPresentedGuestTick(uint64_t tick)
+{
+    if (!s_hasShownGuestTick)
+    {
+        s_hasShownGuestTick = true;
+        s_shownGuestTick = tick;
+        ++s_presentShown;
+        return;
+    }
+    if (tick <= s_shownGuestTick)
+    {
+        ++s_presentDup;
+        return;
+    }
+    ++s_presentShown;
+    if (tick - s_shownGuestTick >= 2u)
+        ++s_presentSkip;
+    s_shownGuestTick = tick;
+}
+
+// Size of the last uploaded frame, reused when the host has to redraw it.
+static bool s_hasUploadedFrame = false;
+static uint32_t s_lastUploadWidth = 0u;
+static uint32_t s_lastUploadHeight = 0u;
+
+static void UploadPixelFrame(Texture2D &tex,
+                             const std::vector<uint8_t> &pixels,
+                             uint32_t width,
+                             uint32_t height,
+                             uint32_t displayFbp,
+                             uint32_t sourceFbp,
+                             bool usedPreferred,
+                             uint64_t tick,
+                             uint32_t &outWidth,
+                             uint32_t &outHeight)
+{
     static uint32_t s_lastDisplayFbp = std::numeric_limits<uint32_t>::max();
     static uint32_t s_lastSourceFbp = std::numeric_limits<uint32_t>::max();
     static bool s_lastPreferred = false;
-    static uint32_t s_lastWidth = 0u;
-    static uint32_t s_lastHeight = 0u;
-    static bool s_hasUploadedFrame = false;
-    static std::vector<uint8_t> s_scratch;
     static std::vector<uint8_t> s_uploadBuffer(DEFAULT_FB_SIZE, 0u);
-
-    const uint64_t currentTick = rt->eeScheduler().currentVSyncTick();
-    const bool needsLatch = !s_hasLatchedInitialFrame || currentTick != s_lastPresentationTick;
-    if (needsLatch)
-    {
-        // The first latch is synchronous so the first frame is never empty; later latches are
-        // queued on the GS thread and the last published frame is copied without waiting.
-        if (s_hasLatchedInitialFrame)
-            rt->gs().requestHostPresentationFrame();
-        else
-            rt->gs().latchHostPresentationFrame();
-        s_lastPresentationTick = currentTick;
-        s_hasLatchedInitialFrame = true;
-    }
-    else if (s_hasUploadedFrame)
-    {
-        outWidth = (s_lastWidth != 0u) ? s_lastWidth : FB_WIDTH;
-        outHeight = (s_lastHeight != 0u) ? s_lastHeight : DEFAULT_DISPLAY_HEIGHT;
-        return;
-    }
-
-    s_scratch.clear();
-    uint32_t width = 0u;
-    uint32_t height = 0u;
-    uint32_t displayFbp = 0u;
-    uint32_t sourceFbp = 0u;
-    bool usedPreferredDisplaySource = false;
-    if (!rt->gs().copyLatchedHostPresentationFrame(s_scratch,
-                                                   width,
-                                                   height,
-                                                   &displayFbp,
-                                                   &sourceFbp,
-                                                   &usedPreferredDisplaySource))
-    {
-        Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
-        UpdateTexture(tex, blank.data);
-        UnloadImage(blank);
-        outWidth = FB_WIDTH;
-        outHeight = DEFAULT_DISPLAY_HEIGHT;
-        s_lastWidth = outWidth;
-        s_lastHeight = outHeight;
-        s_hasUploadedFrame = true;
-        return;
-    }
 
     PS2_IF_AGRESSIVE_LOGS({
         static uint32_t s_uploadDebugCount = 0u;
         if (s_uploadDebugCount < 128u ||
             displayFbp != s_lastDisplayFbp ||
             sourceFbp != s_lastSourceFbp ||
-            usedPreferredDisplaySource != s_lastPreferred ||
-            width != s_lastWidth ||
-            height != s_lastHeight)
+            usedPreferred != s_lastPreferred ||
+            width != s_lastUploadWidth ||
+            height != s_lastUploadHeight)
         {
             std::cout << "[frame:upload] idx=" << s_uploadDebugCount
-                      << " tick=" << currentTick
+                      << " tick=" << tick
                       << " displayFbp=" << displayFbp
                       << " sourceFbp=" << sourceFbp
                       << " size=" << width << "x" << height
-                      << " preferred=" << static_cast<uint32_t>(usedPreferredDisplaySource ? 1u : 0u)
+                      << " preferred=" << static_cast<uint32_t>(usedPreferred ? 1u : 0u)
                       << std::endl;
         }
         ++s_uploadDebugCount;
     });
     s_lastDisplayFbp = displayFbp;
     s_lastSourceFbp = sourceFbp;
-    s_lastPreferred = usedPreferredDisplaySource;
-    s_lastWidth = width;
-    s_lastHeight = height;
+    s_lastPreferred = usedPreferred;
+    s_lastUploadWidth = width;
+    s_lastUploadHeight = height;
 
     std::fill(s_uploadBuffer.begin(), s_uploadBuffer.end(), 0u);
-    if (!s_scratch.empty() && width != 0u && height != 0u)
+    if (!pixels.empty() && width != 0u && height != 0u)
     {
         const uint32_t copyWidth = std::min<uint32_t>(width, FB_WIDTH);
         const uint32_t copyHeight = std::min<uint32_t>(height, FB_HEIGHT);
@@ -551,12 +560,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
         {
             const size_t srcOffset = static_cast<size_t>(y) * srcRowBytes;
             const size_t dstOffset = static_cast<size_t>(y) * dstRowBytes;
-            if (srcOffset + copyRowBytes > s_scratch.size() ||
+            if (srcOffset + copyRowBytes > pixels.size() ||
                 dstOffset + copyRowBytes > s_uploadBuffer.size())
             {
                 break;
             }
-            std::memcpy(s_uploadBuffer.data() + dstOffset, s_scratch.data() + srcOffset, copyRowBytes);
+            std::memcpy(s_uploadBuffer.data() + dstOffset, pixels.data() + srcOffset, copyRowBytes);
         }
     }
 
@@ -564,6 +573,94 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
     outWidth = width;
     outHeight = height;
     s_hasUploadedFrame = true;
+}
+
+static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint32_t &outHeight)
+{
+    if (PresentFifoMode())
+    {
+        // One queued frame per call, in guest order. The wait paces the host loop to the guest vblanks.
+        GS::HostFrame hostFrame;
+        uint32_t discarded = 0u;
+        if (rt->gs().takeHostPresentationFrame(hostFrame, discarded, kPresentFifoWaitMs))
+        {
+            s_presentSkip += discarded;
+            ++s_presentShown;
+            s_hasShownGuestTick = true;
+            s_shownGuestTick = hostFrame.guestTick;
+            UploadPixelFrame(tex, hostFrame.pixels, hostFrame.width, hostFrame.height,
+                             hostFrame.displayFbp, hostFrame.sourceFbp, hostFrame.usedPreferred,
+                             hostFrame.guestTick, outWidth, outHeight);
+            return;
+        }
+        // No new guest frame within the wait: redraw the last one.
+        if (s_hasUploadedFrame)
+        {
+            ++s_presentDup;
+            outWidth = (s_lastUploadWidth != 0u) ? s_lastUploadWidth : FB_WIDTH;
+            outHeight = (s_lastUploadHeight != 0u) ? s_lastUploadHeight : DEFAULT_DISPLAY_HEIGHT;
+        }
+        else
+        {
+            outWidth = FB_WIDTH;
+            outHeight = DEFAULT_DISPLAY_HEIGHT;
+        }
+        return;
+    }
+
+    static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
+    static bool s_hasLatchedInitialFrame = false;
+    static std::vector<uint8_t> s_scratch;
+
+    const uint64_t currentTick = rt->eeScheduler().currentVSyncTick();
+    const bool needsLatch = !s_hasLatchedInitialFrame || currentTick != s_lastPresentationTick;
+    if (needsLatch)
+    {
+        // The first latch is synchronous so the first frame is never empty; later latches are
+        // queued on the GS thread and the last published frame is copied without waiting.
+        if (s_hasLatchedInitialFrame)
+            rt->gs().requestHostPresentationFrame(currentTick);
+        else
+            rt->gs().latchHostPresentationFrame(currentTick);
+        s_lastPresentationTick = currentTick;
+        s_hasLatchedInitialFrame = true;
+    }
+    else if (s_hasUploadedFrame)
+    {
+        outWidth = (s_lastUploadWidth != 0u) ? s_lastUploadWidth : FB_WIDTH;
+        outHeight = (s_lastUploadHeight != 0u) ? s_lastUploadHeight : DEFAULT_DISPLAY_HEIGHT;
+        return;
+    }
+
+    s_scratch.clear();
+    uint32_t width = 0u;
+    uint32_t height = 0u;
+    uint32_t displayFbp = 0u;
+    uint32_t sourceFbp = 0u;
+    bool usedPreferredDisplaySource = false;
+    uint64_t presentedGuestTick = 0u;
+    if (!rt->gs().copyLatchedHostPresentationFrame(s_scratch,
+                                                   width,
+                                                   height,
+                                                   &displayFbp,
+                                                   &sourceFbp,
+                                                   &usedPreferredDisplaySource,
+                                                   &presentedGuestTick))
+    {
+        Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
+        UpdateTexture(tex, blank.data);
+        UnloadImage(blank);
+        outWidth = FB_WIDTH;
+        outHeight = DEFAULT_DISPLAY_HEIGHT;
+        s_lastUploadWidth = outWidth;
+        s_lastUploadHeight = outHeight;
+        s_hasUploadedFrame = true;
+        return;
+    }
+
+    RecordPresentedGuestTick(presentedGuestTick);
+    UploadPixelFrame(tex, s_scratch, width, height, displayFbp, sourceFbp, usedPreferredDisplaySource,
+                     currentTick, outWidth, outHeight);
 }
 
 PS2Runtime::PS2Runtime()
@@ -856,7 +953,12 @@ bool PS2Runtime::initialize(const char *title)
 #if defined(PLATFORM_VITA)
         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
 #else
-        SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+        // PS2X_VSYNC=1 asks raylib for vsync (off by default; pacing does not depend on it).
+        unsigned int windowFlags = FLAG_WINDOW_RESIZABLE;
+        const char *vsyncEnv = std::getenv("PS2X_VSYNC");
+        if (vsyncEnv != nullptr && vsyncEnv[0] == '1')
+            windowFlags |= FLAG_VSYNC_HINT;
+        SetConfigFlags(windowFlags);
         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
         // Share the raylib GL context with the GS backend before it is created lazily.
         GSGlCaptureHostContext();
@@ -883,7 +985,8 @@ bool PS2Runtime::initialize(const char *title)
         if (!IsAudioDeviceReady())
             startHeadlessAudio(m_iopSubsystem.get());
 #endif
-        SetTargetFPS(60);
+        // Fifo mode is paced by the guest vblanks through the frame queue, so no host clock limit.
+        SetTargetFPS(PresentFifoMode() ? 0 : 60);
         if (m_debugUiInitCallback)
         {
             m_debugUiInitCallback(*this, m_debugUiUserData);
@@ -2330,6 +2433,7 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
 void PS2Runtime::requestStop()
 {
     m_stopRequested.store(true, std::memory_order_relaxed);
+    m_gs.abortHostPresentationWait();
     if (m_eeScheduler)
     {
         m_eeScheduler->requestStop();
@@ -2510,6 +2614,7 @@ void PS2Runtime::run()
     UnloadImage(blank);
 
     std::atomic<bool> gameThreadFinished{false};
+    m_gs.setHostPresentationFifoEnabled(PresentFifoMode());
 
     std::thread gameThread([&]()
                            {
@@ -2601,6 +2706,8 @@ void PS2Runtime::run()
             static float s_gameFps = 0.0f;
             static float s_hostFps = 0.0f;
             static uint64_t s_fpsWindowFrames = 0;
+            static float s_shownFps = 0.0f;
+            static uint64_t s_fpsWindowProducerDrops = 0;
             if (IsKeyPressed(KEY_F3))
             {
                 s_showFps = !s_showFps;
@@ -2614,6 +2721,10 @@ void PS2Runtime::run()
                 const double elapsed = now - s_fpsWindowStart;
                 s_gameFps = static_cast<float>(static_cast<double>(vsync - s_fpsWindowVsync) / elapsed);
                 s_hostFps = static_cast<float>(static_cast<double>(s_fpsWindowFrames) / elapsed);
+                s_shownFps = static_cast<float>(static_cast<double>(s_presentShown) / elapsed);
+                const uint64_t producerDrops = m_gs.hostPresentationProducerDrops();
+                const uint64_t producerDropsWindow = producerDrops - s_fpsWindowProducerDrops;
+                s_fpsWindowProducerDrops = producerDrops;
                 s_fpsWindowStart = now;
                 // PS2X_FPS_LOG=1 prints one [FPS] line per window for offline frame-rate series.
                 static const bool s_fpsLog = []() {
@@ -2622,15 +2733,19 @@ void PS2Runtime::run()
                 }();
                 if (s_fpsLog)
                 {
-                    std::fprintf(stderr, "[FPS] t=%.3f game=%.2f host=%.2f vsync=%llu\n", now, s_gameFps, s_hostFps,
-                                 static_cast<unsigned long long>(vsync));
+                    std::fprintf(stderr, "[FPS] t=%.3f game=%.2f host=%.2f vsync=%llu shown=%u dup=%u skip=%u pdrop=%llu\n", now, s_gameFps, s_hostFps,
+                                 static_cast<unsigned long long>(vsync), s_presentShown, s_presentDup, s_presentSkip,
+                                 static_cast<unsigned long long>(producerDropsWindow));
                 }
+                s_presentShown = 0u;
+                s_presentDup = 0u;
+                s_presentSkip = 0u;
                 s_fpsWindowVsync = vsync;
                 s_fpsWindowFrames = 0;
             }
             if (s_showFps)
             {
-                const char *text = TextFormat("Game %.2f fps  Host %.2f fps", s_gameFps, s_hostFps);
+                const char *text = TextFormat("Game %.2f fps  Host %.2f fps  Shown %.2f fps", s_gameFps, s_hostFps, s_shownFps);
                 DrawRectangle(4, 4, MeasureText(text, 20) + 12, 28, Fade(BLACK, 0.6f));
                 DrawText(text, 10, 8, 20, LIME);
             }

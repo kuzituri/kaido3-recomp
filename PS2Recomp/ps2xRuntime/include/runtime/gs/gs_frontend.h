@@ -2,6 +2,9 @@
 #define PS2_GS_FRONTEND_H
 
 #include <array>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -136,9 +139,36 @@ public:
     bool isDebugHistoryPaused() const;
     void setDebugHistoryPaused(bool paused);
     bool getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const;
-    void latchHostPresentationFrame();
+    // guestTick tags the published frame: the guest vsync tick it was requested for.
+    void latchHostPresentationFrame(uint64_t guestTick = 0);
     // Asynchronous in threaded mode: queues a latch and returns; the caller copies the last published frame.
-    void requestHostPresentationFrame();
+    // Used by the legacy presentation mode only.
+    void requestHostPresentationFrame(uint64_t guestTick);
+
+    // Presentation FIFO (fifo mode). The GS thread produces one frame per guest vblank, tagged with
+    // that vblank's tick, and queues it; the host thread takes them in order.
+    struct HostFrame
+    {
+        std::vector<uint8_t> pixels;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint32_t displayFbp = 0;
+        uint32_t sourceFbp = 0;
+        bool usedPreferred = false;
+        uint64_t guestTick = 0;
+    };
+    void setHostPresentationFifoEnabled(bool enabled);
+    bool hostPresentationFifoEnabled() const { return m_presentationFifoEnabled.load(std::memory_order_acquire); }
+    // Called on the GS thread right after a vblank's captures. Builds the frame for guestTick and
+    // queues it, dropping the oldest queued frame when the queue is full. Never blocks on the host.
+    void produceVblankPresentationFrame(uint64_t guestTick);
+    // Host thread: waits up to timeoutMs for a queued frame, then takes the oldest. When more than
+    // two frames are queued the oldest are discarded first (outDiscarded counts them). Returns false
+    // when no frame arrived in time (or the wait was aborted).
+    bool takeHostPresentationFrame(HostFrame &out, uint32_t &outDiscarded, uint32_t timeoutMs);
+    uint64_t hostPresentationProducerDrops() const { return m_presentationProducerDrops.load(std::memory_order_relaxed); }
+    // Wakes and releases any current or future takeHostPresentationFrame wait (used at shutdown).
+    void abortHostPresentationWait();
     // Called at the start of vblank: remembers the buffer shown for the field that
     // just ended (parity = vsync tick & 1) so presentation can weave both fields.
     void captureDisplayedField(const GSDisplayRegs &regs, uint32_t parity);
@@ -149,7 +179,8 @@ public:
                                           uint32_t &outHeight,
                                           uint32_t *outDisplayFbp = nullptr,
                                           uint32_t *outSourceFbp = nullptr,
-                                          bool *outUsedPreferred = nullptr) const;
+                                          bool *outUsedPreferred = nullptr,
+                                          uint64_t *outGuestTick = nullptr) const;
     bool clearFramebufferContext(uint32_t contextIndex, uint32_t rgba);
     bool clearActiveFramebuffer(uint32_t rgba);
     uint64_t nativeImageUploadCount() const { return m_nativeImageUploadCount; }
@@ -168,7 +199,7 @@ private:
     void initUnlocked(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs);
     void resetUnlocked();
     void setRasterBackendUnlocked(std::unique_ptr<GSRasterBackend> backend);
-    void latchHostPresentationFrameUnlocked();
+    void latchHostPresentationFrameUnlocked(uint64_t guestTick);
     GSDebugSnapshot getDebugSnapshotUnlocked() const;
     void writeRegisterUnlocked(uint8_t regAddr, uint64_t value);
     void writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi);
@@ -251,7 +282,16 @@ private:
     uint32_t m_hostPresentationSourceFbp = 0;
     bool m_hostPresentationUsedPreferred = false;
     std::atomic<bool> m_latchRequested{false};
+    std::atomic<uint64_t> m_pendingLatchGuestTick{0};
     bool m_hasHostPresentationFrame = false;
+    uint64_t m_hostPresentationGuestTick = 0;
+    bool m_hasHostPresentationGuestTick = false;
+    std::condition_variable m_presentationCv;
+    std::atomic<bool> m_presentationWaitAborted{false};
+    static constexpr size_t kPresentationFifoCapacity = 3;
+    std::deque<HostFrame> m_presentationFifo; // guarded by m_presentationMutex
+    std::atomic<bool> m_presentationFifoEnabled{false};
+    std::atomic<uint64_t> m_presentationProducerDrops{0};
     uint64_t m_nativeImageUploadCount = 0;
     uint64_t m_nativePackedGIFPacketCount = 0;
 

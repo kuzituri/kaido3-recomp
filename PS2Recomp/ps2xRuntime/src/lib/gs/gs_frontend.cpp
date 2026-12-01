@@ -595,12 +595,64 @@ void GS::onVblank()
         m_backend->Sync(GSSyncReason::VSync);
 }
 
-void GS::latchHostPresentationFrame()
+void GS::latchHostPresentationFrame(uint64_t guestTick)
 {
-    m_commands.runOnGsAndWait([this]() { latchHostPresentationFrameUnlocked(); });
+    m_commands.runOnGsAndWait([this, guestTick]() { latchHostPresentationFrameUnlocked(guestTick); });
 }
 
-void GS::requestHostPresentationFrame()
+void GS::setHostPresentationFifoEnabled(bool enabled)
+{
+    m_presentationFifoEnabled.store(enabled, std::memory_order_release);
+}
+
+void GS::produceVblankPresentationFrame(uint64_t guestTick)
+{
+    if (!m_presentationFifoEnabled.load(std::memory_order_acquire))
+        return;
+    // Runs on the GS thread right after this vblank's captures, so the frame uses the same inputs
+    // the latched path would. The latch takes its own locks and queues the frame.
+    latchHostPresentationFrameUnlocked(guestTick);
+}
+
+bool GS::takeHostPresentationFrame(HostFrame &out, uint32_t &outDiscarded, uint32_t timeoutMs)
+{
+    // Host thread only. The GS thread holds m_presentationMutex just long enough to queue a frame
+    // and never waits on this, so the wait cannot stall guest execution.
+    outDiscarded = 0u;
+    std::unique_lock<std::mutex> lock(m_presentationMutex);
+    m_presentationCv.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this]() {
+        return !m_presentationFifo.empty() || m_presentationWaitAborted.load(std::memory_order_acquire);
+    });
+    if (m_presentationFifo.empty())
+        return false;
+    // The consumer fell behind: discard the oldest frames until two remain, then take the oldest.
+    while (m_presentationFifo.size() > 2u)
+    {
+        m_presentationFifo.pop_front();
+        ++outDiscarded;
+    }
+    HostFrame &front = m_presentationFifo.front();
+    out.pixels.swap(front.pixels);
+    out.width = front.width;
+    out.height = front.height;
+    out.displayFbp = front.displayFbp;
+    out.sourceFbp = front.sourceFbp;
+    out.usedPreferred = front.usedPreferred;
+    out.guestTick = front.guestTick;
+    m_presentationFifo.pop_front();
+    return true;
+}
+
+void GS::abortHostPresentationWait()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_presentationMutex);
+        m_presentationWaitAborted.store(true, std::memory_order_release);
+    }
+    m_presentationCv.notify_all();
+}
+
+void GS::requestHostPresentationFrame(uint64_t guestTick)
 {
     // Diagnostic (PS2X_LATCH_TIMING=1): main-thread cost of each latch request, avg/max per 300.
     static const bool s_timing = std::getenv("PS2X_LATCH_TIMING") != nullptr;
@@ -609,17 +661,22 @@ void GS::requestHostPresentationFrame()
     const auto t0 = std::chrono::steady_clock::now();
     if (!m_commands.threadEnabled())
     {
-        latchHostPresentationFrame();
+        latchHostPresentationFrame(guestTick);
     }
-    else if (!m_latchRequested.exchange(true, std::memory_order_acq_rel))
+    else
     {
-        // Coalesce: at most one latch queued. The GS thread builds the whole frame under its
-        // state lock and publishes it under m_presentationMutex, so the caller never sees a
-        // partial frame. The caller copies whichever frame was published last.
-        m_commands.runOnGsAsync([this]()
-                                {
-                                    m_latchRequested.store(false, std::memory_order_release);
-                                    latchHostPresentationFrameUnlocked(); });
+        // Coalesce: at most one latch queued. The tick is stored before the flag exchange (all
+        // seq_cst), so a queued latch that has not started yet publishes the newest requested tick.
+        m_pendingLatchGuestTick.store(guestTick);
+        if (!m_latchRequested.exchange(true))
+        {
+            // The GS thread builds the whole frame under its state lock and publishes it under
+            // m_presentationMutex, so the caller never sees a partial frame.
+            m_commands.runOnGsAsync([this]()
+                                    {
+                                        m_latchRequested.store(false);
+                                        latchHostPresentationFrameUnlocked(m_pendingLatchGuestTick.load()); });
+        }
     }
     if (s_timing)
     {
@@ -634,7 +691,7 @@ void GS::requestHostPresentationFrame()
     }
 }
 
-void GS::latchHostPresentationFrameUnlocked()
+void GS::latchHostPresentationFrameUnlocked(uint64_t guestTick)
 {
     GSFieldCapture fieldCaptures[2];
     GSPresentationRequest request{};
@@ -646,6 +703,9 @@ void GS::latchHostPresentationFrameUnlocked()
             m_hostPresentationFrame.clear();
             m_hasHostPresentationFrame = false;
             m_hostPresentationWidth = m_hostPresentationHeight = 0u;
+            m_hostPresentationGuestTick = guestTick;
+            m_hasHostPresentationGuestTick = true;
+            m_presentationCv.notify_all();
             return;
         }
         request = buildPresentationRequestUnlocked();
@@ -676,14 +736,41 @@ void GS::latchHostPresentationFrameUnlocked()
     const bool usedPreferred = frame.usedPreferred;
     {
         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
-        m_hostPresentationFrame = std::move(frame.pixels);
-        m_hostPresentationWidth = width;
-        m_hostPresentationHeight = height;
-        m_hostPresentationDisplayFbp = displayFbp;
-        m_hostPresentationSourceFbp = sourceFbp;
-        m_hostPresentationUsedPreferred = usedPreferred;
-        m_hasHostPresentationFrame = hasFrame;
+        if (m_presentationFifoEnabled.load(std::memory_order_acquire))
+        {
+            // Fifo mode: queue every produced frame. A full queue drops its oldest frame.
+            if (hasFrame)
+            {
+                if (m_presentationFifo.size() >= kPresentationFifoCapacity)
+                {
+                    m_presentationFifo.pop_front();
+                    m_presentationProducerDrops.fetch_add(1u, std::memory_order_relaxed);
+                }
+                HostFrame queued;
+                queued.pixels = std::move(frame.pixels);
+                queued.width = width;
+                queued.height = height;
+                queued.displayFbp = displayFbp;
+                queued.sourceFbp = sourceFbp;
+                queued.usedPreferred = usedPreferred;
+                queued.guestTick = guestTick;
+                m_presentationFifo.push_back(std::move(queued));
+            }
+        }
+        else
+        {
+            m_hostPresentationFrame = std::move(frame.pixels);
+            m_hostPresentationWidth = width;
+            m_hostPresentationHeight = height;
+            m_hostPresentationDisplayFbp = displayFbp;
+            m_hostPresentationSourceFbp = sourceFbp;
+            m_hostPresentationUsedPreferred = usedPreferred;
+            m_hasHostPresentationFrame = hasFrame;
+        }
+        m_hostPresentationGuestTick = guestTick;
+        m_hasHostPresentationGuestTick = true;
     }
+    m_presentationCv.notify_all();
 
     if (hasFrame)
     {
@@ -697,9 +784,12 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
                                           uint32_t &outHeight,
                                           uint32_t *outDisplayFbp,
                                           uint32_t *outSourceFbp,
-                                          bool *outUsedPreferred) const
+                                          bool *outUsedPreferred,
+                                          uint64_t *outGuestTick) const
 {
     std::lock_guard<std::mutex> lock(m_presentationMutex);
+    if (outGuestTick)
+        *outGuestTick = m_hostPresentationGuestTick;
     if (!m_hasHostPresentationFrame || m_hostPresentationFrame.empty())
     {
         outPixels.clear();
