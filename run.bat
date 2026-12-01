@@ -2,7 +2,7 @@
 rem Launch KAIDO (SLPM_660.22) with the recompiled runner. Works on Windows 10 and 11.
 rem Usage: run.bat [path\to\SLPM_660.22] [cpu|gl]
 rem   - ELF default: game\SLPM_660.22 next to this file
-rem   - Renderer default: gl (OpenGL 4.3). Use cpu if the GPU/driver lacks OpenGL 4.3.
+rem   - Renderer default: gl (OpenGL 4.3); cpu selects the software renderer.
 rem Output goes to run.log / run_err.log in the runner folder.
 setlocal
 set "ROOT=%~dp0"
