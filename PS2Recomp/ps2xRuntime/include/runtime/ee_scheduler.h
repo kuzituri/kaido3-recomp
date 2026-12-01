@@ -281,6 +281,8 @@ public:
     [[nodiscard]] bool checkpointDue(uint32_t cycles = kGeneratedCheckpointCycles) noexcept;
     void accountCycles(uint32_t cycles) noexcept;
     [[nodiscard]] bool isExecutingGuest() const noexcept;
+    // Number of times the VBlank host deadline chain was re-based after lagging real time.
+    [[nodiscard]] uint64_t paceRebaseCount() const noexcept { return m_paceRebaseCount.load(std::memory_order_relaxed); }
 
     // Kernel object API. All calls except postEvent/requestStop execute on the
     // EE executor and therefore need no host synchronization.
@@ -455,6 +457,16 @@ private:
     uint32_t m_gsVSyncCallbackSp = 0;
     std::unordered_map<uint64_t, uint32_t> m_invocationStackTops;
     std::atomic<uint64_t> m_nextDeadlineCycle{0};
+
+    // VBlank host pacing. When the VBlankStart host deadline lags now by more
+    // than m_paceMaxLag, the chain is re-based to now instead of catching up.
+    // Guest ticks and cycle deadlines are never skipped or changed.
+    std::chrono::microseconds m_paceMaxLag{50000};
+    std::atomic<uint64_t> m_paceRebaseCount{0};
+    std::chrono::steady_clock::time_point m_paceLogLast{};
+    // Debug-only stall (PS2X_DEBUG_STALL_AT_VSYNC / PS2X_DEBUG_STALL_MS), off by default.
+    uint64_t m_debugStallTick = 0;
+    uint32_t m_debugStallMs = 0;
 
     mutable std::mutex m_snapshotMutex;
     EeKernelSnapshot m_snapshot;

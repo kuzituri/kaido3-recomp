@@ -2761,6 +2761,7 @@ void PS2Runtime::run()
             static uint64_t s_fpsWindowFrames = 0;
             static float s_shownFps = 0.0f;
             static uint64_t s_fpsWindowProducerDrops = 0;
+            static uint64_t s_fpsWindowRebases = 0;
             if (IsKeyPressed(KEY_F3))
             {
                 s_showFps = !s_showFps;
@@ -2778,6 +2779,10 @@ void PS2Runtime::run()
                 const uint64_t producerDrops = m_gs->hostPresentationProducerDrops();
                 const uint64_t producerDropsWindow = producerDrops - s_fpsWindowProducerDrops;
                 s_fpsWindowProducerDrops = producerDrops;
+                // VBlank host-chain re-bases in this window (PS2X_PACE_MAX_LAG_MS).
+                const uint64_t rebases = eeScheduler().paceRebaseCount();
+                const uint64_t rebasesWindow = rebases - s_fpsWindowRebases;
+                s_fpsWindowRebases = rebases;
                 s_fpsWindowStart = now;
                 // PS2X_FPS_LOG=1 prints one [FPS] line per window for offline frame-rate series.
                 static const bool s_fpsLog = []() {
@@ -2786,9 +2791,10 @@ void PS2Runtime::run()
                 }();
                 if (s_fpsLog)
                 {
-                    std::fprintf(stderr, "[FPS] t=%.3f game=%.2f host=%.2f vsync=%llu shown=%u dup=%u skip=%u pdrop=%llu\n", now, s_gameFps, s_hostFps,
+                    std::fprintf(stderr, "[FPS] t=%.3f game=%.2f host=%.2f vsync=%llu shown=%u dup=%u skip=%u pdrop=%llu rebase=%llu\n", now, s_gameFps, s_hostFps,
                                  static_cast<unsigned long long>(vsync), s_presentShown, s_presentDup, s_presentSkip,
-                                 static_cast<unsigned long long>(producerDropsWindow));
+                                 static_cast<unsigned long long>(producerDropsWindow),
+                                 static_cast<unsigned long long>(rebasesWindow));
                 }
                 s_presentShown = 0u;
                 s_presentDup = 0u;

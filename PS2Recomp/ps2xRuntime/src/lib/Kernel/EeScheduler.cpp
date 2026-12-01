@@ -13,7 +13,10 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <limits>
 #include <stdexcept>
 
@@ -56,6 +59,19 @@ namespace
         const uint64_t remainingCycles = cycles % EeScheduler::kEeClockHz;
         const uint64_t remainingNanoseconds = (remainingCycles * kNanosecondsPerSecond + EeScheduler::kEeClockHz - 1u) / EeScheduler::kEeClockHz;
         return std::chrono::seconds(wholeSeconds) + std::chrono::nanoseconds(remainingNanoseconds);
+    }
+
+    // Parses an unsigned decimal env var; returns def when unset or malformed.
+    uint64_t readEnvU64(const char *name, uint64_t def)
+    {
+        const char *env = std::getenv(name);
+        if (env == nullptr || env[0] == '\0')
+        {
+            return def;
+        }
+        char *end = nullptr;
+        const unsigned long long value = std::strtoull(env, &end, 10);
+        return (end != nullptr && *end == '\0') ? static_cast<uint64_t>(value) : def;
     }
 
     constexpr uint64_t kVBlankPeriodCycles = microsecondsToEeCycles(16667u);
@@ -134,6 +150,12 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
     m_eventSequence = 0;
     m_invocationSequence = 0;
     m_vsyncTick = 0;
+    // PS2X_PACE_MAX_LAG_MS: re-base the VBlank host chain when it lags now by more than this (0 = never re-base).
+    m_paceMaxLag = std::chrono::microseconds(1000u * readEnvU64("PS2X_PACE_MAX_LAG_MS", 50u));
+    m_paceRebaseCount.store(0, std::memory_order_relaxed);
+    m_paceLogLast = std::chrono::steady_clock::time_point{};
+    m_debugStallTick = readEnvU64("PS2X_DEBUG_STALL_AT_VSYNC", 0u);
+    m_debugStallMs = static_cast<uint32_t>(readEnvU64("PS2X_DEBUG_STALL_MS", 0u));
     m_vsyncFlagAddress = 0;
     m_vsyncTickAddress = 0;
     m_gsVSyncCallback = 0;
@@ -1884,11 +1906,34 @@ void EeScheduler::processDueDeadlines()
         {
             if (scheduled.event.type == EeEventType::VBlankStart)
             {
+                // Re-base the host chain if it has fallen behind real time. Without this,
+                // every deadline after a stall is already past and the guest runs unthrottled
+                // until the chain catches up. Only the host deadlines move; cycle deadlines
+                // and the tick sequence are unchanged.
+                auto hostBase = scheduled.hostDeadline;
+                if (m_paceMaxLag.count() > 0)
+                {
+                    const auto nowHost = std::chrono::steady_clock::now();
+                    const auto lag = nowHost - scheduled.hostDeadline;
+                    if (lag > m_paceMaxLag)
+                    {
+                        hostBase = nowHost;
+                        const uint64_t total = m_paceRebaseCount.fetch_add(1, std::memory_order_relaxed) + 1u;
+                        if (m_paceLogLast == std::chrono::steady_clock::time_point{} ||
+                            nowHost - m_paceLogLast >= std::chrono::seconds(1))
+                        {
+                            m_paceLogLast = nowHost;
+                            std::fprintf(stderr, "[PACE] rebase lag=%lldms total=%llu\n",
+                                         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(lag).count()),
+                                         static_cast<unsigned long long>(total));
+                        }
+                    }
+                }
                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
-                              scheduled.hostDeadline + kVBlankDuration,
+                              hostBase + kVBlankDuration,
                               EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
                 scheduleEvent(scheduled.deadlineCycle + kVBlankPeriodCycles,
-                              scheduled.hostDeadline + kVBlankPeriod,
+                              hostBase + kVBlankPeriod,
                               EeEvent{EeEventType::VBlankStart, 0, 0});
             }
             processEvent(scheduled.event);
@@ -1950,6 +1995,16 @@ void EeScheduler::processEvent(const EeEvent &event)
             queueInvocation(std::move(invocation));
         }
         dispatchIrq(false, 2u);
+        // Debug stall: sleep the EE thread once after delivering the chosen tick so the
+        // host deadline chain falls behind real time (used to test the re-base).
+        if (m_debugStallMs != 0u && m_debugStallTick != 0u && m_vsyncTick == m_debugStallTick)
+        {
+            const uint32_t stallMs = m_debugStallMs;
+            m_debugStallMs = 0u;
+            std::fprintf(stderr, "[PACE] debug stall %u ms at vsync tick %llu\n", stallMs,
+                         static_cast<unsigned long long>(m_vsyncTick));
+            std::this_thread::sleep_for(std::chrono::milliseconds(stallMs));
+        }
         break;
     case EeEventType::ExternalWake:
         completeExternalWait(event.id, event.value, KE_OK);
