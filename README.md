@@ -46,6 +46,8 @@ build\ps2xRuntime\Release\ps2EntryRunner.exe <path>\SLPM_660.22
 
 Or run `powershell -NoProfile -File scripts/run.ps1`, which runs `game\SLPM_660.22`.
 
+On Windows 10 or 11 you can also double-click `run.bat`. It uses `game\SLPM_660.22` and the gl renderer by default; `run.bat <path to SLPM_660.22> cpu` picks another ELF and the CPU renderer (for GPUs without OpenGL 4.3). Logs go to `run.log` and `run_err.log` next to the exe.
+
 ## Environment variables
 
 | Variable | Meaning |

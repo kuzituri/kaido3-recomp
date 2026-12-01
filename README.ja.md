@@ -46,6 +46,8 @@ build\ps2xRuntime\Release\ps2EntryRunner.exe <パス>\SLPM_660.22
 
 `powershell -NoProfile -File scripts/run.ps1` を実行すると、`game\SLPM_660.22` が起動します。
 
+Windows 10 / 11 では、`run.bat` をダブルクリックしても起動できます。既定では `game\SLPM_660.22` を gl 描画で起動します。`run.bat <SLPM_660.22 のパス> cpu` とすると、別の場所の ELF やソフトウェア描画を指定できます（OpenGL 4.3 に対応していない GPU 向け）。ログは exe と同じフォルダーの `run.log` と `run_err.log` に出力されます。
+
 ## 環境変数
 
 | 変数 | 内容 |
