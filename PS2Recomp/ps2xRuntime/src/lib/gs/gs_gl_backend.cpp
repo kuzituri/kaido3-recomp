@@ -1188,10 +1188,9 @@ static uint32_t MirrorLookupClut(const GSTexaReg &texa,
     return 0xFFFF00FFu;
 }
 
-// Decodes a whole texture into row-major RGBA8 bytes. Each texel is the value that
-// SampleTexture() fetches for its integer coordinate, so the GPU copy holds exactly the
-// texels the CPU backend would read. Wrap modes are applied by the shader.
-static void DecodeTexture(GSMem::TexturePageCache &cache,
+// Reference decode: one GSMem::ReadTexture call and one palette lookup per texel. Kept as the
+// oracle for PS2X_GS_GL_DECODE_CHECK; DecodeTexture must produce the same bytes.
+static void DecodeTextureReference(GSMem::TexturePageCache &cache,
                           const uint8_t *vram,
                           const TextureKey &key,
                           const GSTexaReg &texa,
@@ -1236,6 +1235,106 @@ static void DecodeTexture(GSMem::TexturePageCache &cache,
             dst[1] = static_cast<uint8_t>((texel >> 8) & 0xFFu);
             dst[2] = static_cast<uint8_t>((texel >> 16) & 0xFFu);
             dst[3] = static_cast<uint8_t>((texel >> 24) & 0xFFu);
+        }
+    }
+}
+
+// PS2X_GS_GL_DECODE_CHECK=1 decodes each texture a second time with DecodeTextureReference and
+// counts the texels that differ. Read once at startup.
+const bool g_decodeCheckOn = [] {
+    const char *value = std::getenv("PS2X_GS_GL_DECODE_CHECK");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+}();
+uint64_t g_decodeChecks = 0;
+uint64_t g_decodeMismatchTextures = 0;
+uint64_t g_decodeMismatchTexels = 0;
+
+// Decodes a whole texture into row-major RGBA8 bytes. Each texel is the value that
+// SampleTexture() fetches for its integer coordinate, so the GPU copy holds exactly the
+// texels the CPU backend would read. Wrap modes are applied by the shader.
+// The bytes equal DecodeTextureReference: one batched read supplies the raw values, and an
+// indexed format maps them through a 256-entry palette table built once per decode.
+static void DecodeTexture(GSMem::TexturePageCache &cache,
+                          const uint8_t *vram,
+                          const TextureKey &key,
+                          const GSTexaReg &texa,
+                          const std::array<uint16_t, 512> &clut,
+                          std::vector<uint8_t> &out)
+{
+    const uint32_t width = key.width;
+    const uint32_t height = key.height;
+    const size_t count = static_cast<size_t>(width) * height;
+    out.resize(count * 4u);
+
+    // Only the owner thread decodes, so one raw buffer is reused across calls.
+    static std::vector<uint32_t> raw;
+    raw.resize(count);
+    GSMem::ReadTextureRows(cache, vram, key.psm, key.tbp0, key.tbw, width, height, raw.data());
+
+    const auto store = [&out](size_t i, uint32_t texel) {
+        uint8_t *dst = &out[i * 4u];
+        dst[0] = static_cast<uint8_t>(texel & 0xFFu);
+        dst[1] = static_cast<uint8_t>((texel >> 8) & 0xFFu);
+        dst[2] = static_cast<uint8_t>((texel >> 16) & 0xFFu);
+        dst[3] = static_cast<uint8_t>((texel >> 24) & 0xFFu);
+    };
+    switch (key.psm)
+    {
+    case GS_PSM_CT32:
+    case GS_PSM_Z32:
+    case GS_PSM_CT24:
+    case GS_PSM_Z24:
+        for (size_t i = 0; i < count; ++i)
+            store(i, MirrorApplyTexa(texa, key.psm, raw[i]));
+        break;
+    case GS_PSM_CT16:
+    case GS_PSM_CT16S:
+    case GS_PSM_Z16:
+    case GS_PSM_Z16S:
+        for (size_t i = 0; i < count; ++i)
+            store(i, MirrorApplyTexa(texa, key.psm, MirrorRgba5551ToRgba8888(static_cast<uint16_t>(raw[i]))));
+        break;
+    case GS_PSM_T8:
+    case GS_PSM_T8H:
+    case GS_PSM_T4:
+    case GS_PSM_T4HL:
+    case GS_PSM_T4HH:
+    {
+        // MirrorLookupClut takes an 8-bit index, so entry i equals the per-texel lookup of raw & 0xFF.
+        uint32_t lut[256];
+        for (uint32_t index = 0; index < 256u; ++index)
+            lut[index] = MirrorLookupClut(texa, static_cast<uint8_t>(index), key.cpsm, key.csm, key.csa, key.psm, clut);
+        for (size_t i = 0; i < count; ++i)
+            store(i, lut[raw[i] & 0xFFu]);
+        break;
+    }
+    default:
+        for (size_t i = 0; i < count; ++i)
+            store(i, 0xFFFF00FFu);
+        break;
+    }
+
+    if (g_decodeCheckOn)
+    {
+        std::vector<uint8_t> reference;
+        DecodeTextureReference(cache, vram, key, texa, clut, reference);
+        uint64_t bad = 0;
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (std::memcmp(&out[i * 4u], &reference[i * 4u], 4u) != 0)
+                ++bad;
+        }
+        ++g_decodeChecks;
+        if (bad != 0)
+        {
+            ++g_decodeMismatchTextures;
+            g_decodeMismatchTexels += bad;
+        }
+        if (bad != 0 || g_decodeChecks % 100u == 0u)
+        {
+            std::cout << "[GS-GL-DECODE-CHECK] decodes=" << g_decodeChecks
+                      << " mismatched_textures=" << g_decodeMismatchTextures
+                      << " mismatches=" << g_decodeMismatchTexels << std::endl;
         }
     }
 }

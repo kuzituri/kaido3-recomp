@@ -255,6 +255,57 @@ namespace GSMem
         }
     }
 
+    // Fills out[y * width + x] with exactly what ReadTexture(cache, data, psm, bp, bw, x, y) returns.
+    // The psm is dispatched once per call instead of once per texel.
+    template <PixelStorageMode P, typename PageTable>
+    static void ReadTextureRowsAs(const PageTable& table, TexturePageCache& cache, const u8* data,
+                                  u32 bp, u32 bw, u32 width, u32 height, u32* out)
+    {
+        for (u32 y = 0; y < height; ++y)
+        {
+            for (u32 x = 0; x < width; ++x)
+                out[static_cast<size_t>(y) * width + x] = PixelStorageTraits<P>::Read(table, data, bp, bw, x, y, &cache);
+        }
+    }
+
+    void ReadTextureRows(TexturePageCache& cache, const u8* data, u32 psm, u32 bp, u32 bw, u32 width, u32 height, u32* out)
+    {
+        switch (static_cast<PixelStorageMode>(psm & 0x3Fu))
+        {
+        case C32:
+            return ReadTextureRowsAs<C32>(PageTableC32, cache, data, bp, bw, width, height, out);
+        case C24:
+            return ReadTextureRowsAs<C24>(PageTableC32, cache, data, bp, bw, width, height, out);
+        case C16:
+            return ReadTextureRowsAs<C16>(PageTableC16, cache, data, bp, bw, width, height, out);
+        case C16S:
+            return ReadTextureRowsAs<C16S>(PageTableC16S, cache, data, bp, bw, width, height, out);
+        case P8:
+            return ReadTextureRowsAs<P8>(PageTableP8, cache, data, bp, bw, width, height, out);
+        case P4:
+            return ReadTextureRowsAs<P4>(PageTableP4, cache, data, bp, bw, width, height, out);
+        case P8H:
+            return ReadTextureRowsAs<P8H>(PageTableC32, cache, data, bp, bw, width, height, out);
+        case P4HL:
+            return ReadTextureRowsAs<P4HL>(PageTableC32, cache, data, bp, bw, width, height, out);
+        case P4HH:
+            return ReadTextureRowsAs<P4HH>(PageTableC32, cache, data, bp, bw, width, height, out);
+        case Z32:
+            return ReadTextureRowsAs<Z32>(PageTableZ32, cache, data, bp, bw, width, height, out);
+        case Z24:
+            return ReadTextureRowsAs<Z24>(PageTableZ32, cache, data, bp, bw, width, height, out);
+        case Z16:
+            return ReadTextureRowsAs<Z16>(PageTableZ16, cache, data, bp, bw, width, height, out);
+        case Z16S:
+            return ReadTextureRowsAs<Z16S>(PageTableZ16S, cache, data, bp, bw, width, height, out);
+        default:
+            break;
+        }
+        const size_t count = static_cast<size_t>(width) * height;
+        for (size_t i = 0; i < count; ++i)
+            out[i] = 0u;
+    }
+
     void WriteCT32(u8* data, u32 bp, u32 bw, u32 x, u32 y, u32 value)
     {
         PixelStorageTraits<C32>::Write(PageTableC32, data, bp, bw, x, y, value);
