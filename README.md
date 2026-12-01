@@ -13,7 +13,7 @@ The original upstream README is kept as [PS2Recomp/README.md](PS2Recomp/README.m
 - **IOP / audio:** a native SPU2, libsd and cdvdstm modules, and IOP-to-EE `sceSifCallRpc`. The game's sound driver uses these to stream and loop the menu BGM.
 - **MPEG HLE:** a correct end of stream. The opening movie finishes, and then the title, PRESS START and movie loop runs.
 - **EE scheduler:** RPC end callbacks are deferred while SBUS interrupts are masked.
-- **GS:** fixes to the CPU renderer, plus an experimental **OpenGL 4.3 hardware renderer**. It is validated pixel by pixel against the CPU renderer.
+- **GS:** an **OpenGL 4.3 hardware renderer**, used by default by `run.bat` and `scripts/run.ps1`, plus fixes to the CPU (software) renderer. The OpenGL output is validated pixel by pixel against the CPU renderer.
 - **Tooling:** an FPS overlay, scripted input, frame and audio dumps, and a host sampling profiler.
 
 ## Layout
@@ -52,7 +52,7 @@ On Windows 10 or 11 you can also double-click `run.bat`. It uses `game\SLPM_660.
 
 | Variable | Meaning |
 |---|---|
-| `PS2X_GS_BACKEND` | `cpu` (default) or `gl` (experimental OpenGL 4.3 renderer) |
+| `PS2X_GS_BACKEND` | `gl` (OpenGL 4.3 renderer; set by `run.bat` and `scripts/run.ps1`) or `cpu` (software renderer; used when the variable is unset) |
 | `PS2X_GS_GL_SHADOW=1` | GL renderer only. A CPU shadow renderer checks every GPU result against VRAM; slow, for debugging |
 | `PS2X_GS_THREAD=0` | Run GS work on the game (EE) thread instead of the dedicated GS thread (on by default) |
 | `PS2X_GS_THREAD_VSYNC_AHEAD` | How many vblanks the game thread may run ahead of the GS thread (default 2) |
