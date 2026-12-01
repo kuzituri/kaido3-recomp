@@ -268,14 +268,54 @@ namespace GSMem
         }
     }
 
+    // CT32 and CT24 share one layout: an 8x8 pixel tile is one 64-word block, aligned to the
+    // tile, so Address() factors into a per-tile base (page and block, computed once) plus a
+    // fixed in-tile column offset. Output equals ReadTextureRowsAs<C32/C24> texel for texel.
+    template <PixelStorageMode P>
+    static void ReadTextureRowsTiled32(const u8* data, u32 bp, u32 bw, u32 width, u32 height, u32* out)
+    {
+        using Traits = PixelStorageTraits<P>;
+        constexpr u32 kPixelsPerBlock = static_cast<u32>(Traits::PixelsPerBlock());
+        constexpr u32 kPixelsPerPage = static_cast<u32>(Traits::PixelsPerPage());
+        constexpr u32 kTile = 8;
+        constexpr u32 kByteMask = static_cast<u32>(MEMORY_SIZE - sizeof(u32));
+        constexpr u32 kValueMask = P == C24 ? 0x00FFFFFFu : 0xFFFFFFFFu;
+        const u32 blockInPage = bp % static_cast<u32>(BLOCKS_PER_PAGE);
+
+        for (u32 ty = 0; ty < height; ty += kTile)
+        {
+            const u32 rows = (height - ty < kTile) ? height - ty : kTile;
+            for (u32 tx = 0; tx < width; tx += kTile)
+            {
+                const u32 cols = (width - tx < kTile) ? width - tx : kTile;
+                // Same terms Address() uses: PageId(bp, ...) * pixelsPerPage + (block + BlockId) * pixelsPerBlock.
+                const u32 tileBase = static_cast<u32>(Traits::PageId(bp, bw, tx, ty)) * kPixelsPerPage
+                                   + (blockInPage + static_cast<u32>(Traits::BlockId(BlockTableC32, tx, ty))) * kPixelsPerBlock;
+                for (u32 j = 0; j < rows; ++j)
+                {
+                    u32 *dst = out + static_cast<size_t>(ty + j) * width + tx;
+                    for (u32 i = 0; i < cols; ++i)
+                    {
+                        const u32 pixel = tileBase + static_cast<u32>(Traits::ColumnId(ColumnTable32, i, j));
+                        const u32 bits = pixel * 32u;
+                        const u32 byteAddr = (bits / 8u) & kByteMask;
+                        u32 v;
+                        std::memcpy(&v, data + byteAddr, sizeof(v));
+                        dst[i] = v & kValueMask;
+                    }
+                }
+            }
+        }
+    }
+
     void ReadTextureRows(TexturePageCache& cache, const u8* data, u32 psm, u32 bp, u32 bw, u32 width, u32 height, u32* out)
     {
         switch (static_cast<PixelStorageMode>(psm & 0x3Fu))
         {
         case C32:
-            return ReadTextureRowsAs<C32>(PageTableC32, cache, data, bp, bw, width, height, out);
+            return ReadTextureRowsTiled32<C32>(data, bp, bw, width, height, out);
         case C24:
-            return ReadTextureRowsAs<C24>(PageTableC32, cache, data, bp, bw, width, height, out);
+            return ReadTextureRowsTiled32<C24>(data, bp, bw, width, height, out);
         case C16:
             return ReadTextureRowsAs<C16>(PageTableC16, cache, data, bp, bw, width, height, out);
         case C16S:
