@@ -4,6 +4,10 @@
 
 #include <SDL3/SDL.h>
 
+#include "render/shaders_gen/gs_ps_dxil.h"
+#include "render/shaders_gen/gs_ps_spirv.h"
+#include "render/shaders_gen/gs_vs_dxil.h"
+#include "render/shaders_gen/gs_vs_spirv.h"
 #include "render/shaders_gen/sprite_ps_dxil.h"
 #include "render/shaders_gen/sprite_ps_spirv.h"
 #include "render/shaders_gen/sprite_vs_dxil.h"
@@ -55,12 +59,20 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
         vs_size_ = sizeof(sprite_vs_dxil);
         ps_code_ = sprite_ps_dxil;
         ps_size_ = sizeof(sprite_ps_dxil);
+        gs_vs_code_ = gs_vs_dxil;
+        gs_vs_size_ = sizeof(gs_vs_dxil);
+        gs_ps_code_ = gs_ps_dxil;
+        gs_ps_size_ = sizeof(gs_ps_dxil);
     } else if (std::strcmp(name, "vulkan") == 0) {
         shader_format_ = SDL_GPU_SHADERFORMAT_SPIRV;
         vs_code_ = sprite_vs_spirv;
         vs_size_ = sizeof(sprite_vs_spirv);
         ps_code_ = sprite_ps_spirv;
         ps_size_ = sizeof(sprite_ps_spirv);
+        gs_vs_code_ = gs_vs_spirv;
+        gs_vs_size_ = sizeof(gs_vs_spirv);
+        gs_ps_code_ = gs_ps_spirv;
+        gs_ps_size_ = sizeof(gs_ps_spirv);
     } else {
         err = std::string("no built-in shaders for the GPU driver '") + name + "'";
         return false;
@@ -112,6 +124,27 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
     if (!make_pipeline(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, pipe_offscreen_, err)) return false;
     if (!make_pipeline(swap_format_, pipe_swap_, err)) return false;
 
+    // GS-model shaders (gs_vs / gs_ps): the LOAD screen passes draw into RGBA8 targets only.
+    sci.code = gs_vs_code_;
+    sci.code_size = gs_vs_size_;
+    sci.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+    sci.num_uniform_buffers = 1;
+    sci.num_samplers = 0;
+    gs_vs_ = SDL_CreateGPUShader(device_, &sci);
+    sci.code = gs_ps_code_;
+    sci.code_size = gs_ps_size_;
+    sci.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    sci.num_uniform_buffers = 0;
+    sci.num_samplers = 1;
+    gs_ps_ = SDL_CreateGPUShader(device_, &sci);
+    if (!gs_vs_ || !gs_ps_) {
+        err = std::string("GS shaders: ") + SDL_GetError();
+        return false;
+    }
+    for (int b = 0; b < 3; ++b) {
+        if (!make_gs_pipeline(static_cast<GsBlend>(b), pipe_gs_[b], err)) return false;
+    }
+
     // Samplers: nearest for pixel-exact sprites, linear for scaling the target to the window.
     SDL_GPUSamplerCreateInfo smp{};
     smp.min_filter = smp.mag_filter = SDL_GPU_FILTER_NEAREST;
@@ -152,6 +185,9 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
 
     if (!ensure_vertex_capacity(64 * 1024, err)) return false;
     if (!ensure_upload_capacity(64 * 1024, err)) return false;
+
+    const uint8_t white[4] = {255, 255, 255, 255};
+    if (!create_texture(1, 1, white, white_, err)) return false;
     return true;
 }
 
@@ -313,7 +349,123 @@ void Renderer::draw_batch(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, co
     }
 }
 
-bool Renderer::render(const SpriteBatch& batch, std::vector<uint8_t>* capture, std::string& err) {
+bool Renderer::make_gs_pipeline(GsBlend blend, SDL_GPUGraphicsPipeline*& out, std::string& err) {
+    SDL_GPUVertexBufferDescription vb{};
+    vb.slot = 0;
+    vb.pitch = sizeof(GsVertex);
+    vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+    SDL_GPUVertexAttribute attrs[4]{};
+    attrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0};   // POSITION
+    attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 8};   // TEXCOORD0 (normalised texel)
+    attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16};  // COLOR0 (GS units)
+    attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 32};   // flags
+
+    // Colour blend per GsBlend (gs_ps.hlsl writes the GS factor as the source alpha):
+    //   kNormal:      Cs * As + Cd * (1 - As)          (GS ALPHA_BLEND, As = A / 128)
+    //   kHalfReplace: Cs * 0.5                          (GS ALPHA_HALF, first tap of GLOW40)
+    //   kHalfAdd:     Cs * 0.5 + Cd                     (GS ALPHA_ADD, second tap)
+    SDL_GPUColorTargetDescription ctd{};
+    ctd.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ctd.blend_state.enable_blend = true;
+    ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    ctd.blend_state.dst_color_blendfactor = blend == GsBlend::kNormal ? SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA
+                                          : blend == GsBlend::kHalfAdd ? SDL_GPU_BLENDFACTOR_ONE
+                                                                       : SDL_GPU_BLENDFACTOR_ZERO;
+    ctd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    ctd.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    ctd.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+    ctd.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+    SDL_GPUGraphicsPipelineCreateInfo pci{};
+    pci.vertex_shader = gs_vs_;
+    pci.fragment_shader = gs_ps_;
+    pci.vertex_input_state.vertex_buffer_descriptions = &vb;
+    pci.vertex_input_state.num_vertex_buffers = 1;
+    pci.vertex_input_state.vertex_attributes = attrs;
+    pci.vertex_input_state.num_vertex_attributes = 4;
+    pci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    pci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    pci.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    pci.target_info.color_target_descriptions = &ctd;
+    pci.target_info.num_color_targets = 1;
+    pci.target_info.has_depth_stencil_target = false;
+
+    out = SDL_CreateGPUGraphicsPipeline(device_, &pci);
+    if (!out) {
+        err = std::string("GS pipeline: ") + SDL_GetError();
+        return false;
+    }
+    return true;
+}
+
+bool Renderer::create_render_target(int w, int h, GpuTexture& out, std::string& err) {
+    SDL_GPUTextureCreateInfo tci{};
+    tci.type = SDL_GPU_TEXTURETYPE_2D;
+    tci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    tci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tci.width = static_cast<uint32_t>(w);
+    tci.height = static_cast<uint32_t>(h);
+    tci.layer_count_or_depth = 1;
+    tci.num_levels = 1;
+    tci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &tci);
+    if (!tex) {
+        err = std::string("render target: ") + SDL_GetError();
+        return false;
+    }
+    out.tex = tex;
+    out.w = w;
+    out.h = h;
+    return true;
+}
+
+// Runs the GS ops in order. A clear op begins and ends a pass with a clear load; draw ops share the pass of
+// their target, which is begun with a load (the content of the target is kept).
+void Renderer::draw_gs(SDL_GPUCommandBuffer* cmd, const GsBatch& gs, uint32_t vb_offset) {
+    SDL_GPURenderPass* pass = nullptr;
+    const GpuTexture* pass_target = nullptr;
+    SDL_GPUBufferBinding vb{vbuf_, vb_offset};
+    for (const GsOp& op : gs.ops()) {
+        if (op.clear) {
+            if (pass) {
+                SDL_EndGPURenderPass(pass);
+                pass = nullptr;
+            }
+            SDL_GPUColorTargetInfo ct{};
+            ct.texture = op.target->tex;
+            ct.clear_color = SDL_FColor{op.clear_rgba[0], op.clear_rgba[1], op.clear_rgba[2], op.clear_rgba[3]};
+            ct.load_op = SDL_GPU_LOADOP_CLEAR;
+            ct.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr));
+            pass_target = nullptr;
+            continue;
+        }
+        if (!pass || op.target != pass_target) {
+            if (pass) SDL_EndGPURenderPass(pass);
+            SDL_GPUColorTargetInfo ct{};
+            ct.texture = op.target->tex;
+            ct.load_op = SDL_GPU_LOADOP_LOAD;
+            ct.store_op = SDL_GPU_STOREOP_STORE;
+            pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+            SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+            pass_target = op.target;
+        }
+        const float xf[4] = {2.0f / static_cast<float>(op.target->w), -2.0f / static_cast<float>(op.target->h),
+                             -1.0f, 1.0f};
+        SDL_PushGPUVertexUniformData(cmd, 0, xf, sizeof(xf));
+        SDL_BindGPUGraphicsPipeline(pass, pipe_gs_[static_cast<int>(op.blend)]);
+        SDL_GPUTextureSamplerBinding tsb{};
+        tsb.texture = op.tex ? op.tex->tex : white_.tex;
+        tsb.sampler = sampler_linear_;
+        SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
+        SDL_DrawGPUPrimitives(pass, op.count, 1, op.first, 0);
+    }
+    if (pass) SDL_EndGPURenderPass(pass);
+}
+
+bool Renderer::render(const SpriteBatch& batch, const GsBatch& gs, std::vector<uint8_t>* capture, std::string& err) {
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
     if (!cmd) {
         err = std::string("acquire command buffer: ") + SDL_GetError();
@@ -340,7 +492,10 @@ bool Renderer::render(const SpriteBatch& batch, std::vector<uint8_t>* capture, s
 
     const uint32_t nscene = static_cast<uint32_t>(batch.vertices().size());
     const uint32_t nblit = static_cast<uint32_t>(blit.vertices().size());
-    const uint32_t bytes = (nscene + nblit) * sizeof(SpriteVertex);
+    // Buffer layout: [scene sprites][letterbox sprites][GS vertices]; the GS part is bound with an offset.
+    const uint32_t gs_offset = (nscene + nblit) * sizeof(SpriteVertex);
+    const uint32_t ngs = static_cast<uint32_t>(gs.vertices().size());
+    const uint32_t bytes = gs_offset + ngs * sizeof(GsVertex);
     if (!ensure_vertex_capacity(bytes, err) || !ensure_upload_capacity(bytes, err)) {
         SDL_CancelGPUCommandBuffer(cmd);
         return false;
@@ -357,6 +512,7 @@ bool Renderer::render(const SpriteBatch& batch, std::vector<uint8_t>* capture, s
         std::memcpy(static_cast<char*>(mapped) + nscene * sizeof(SpriteVertex), blit.vertices().data(),
                     nblit * sizeof(SpriteVertex));
     }
+    if (ngs) std::memcpy(static_cast<char*>(mapped) + gs_offset, gs.vertices().data(), ngs * sizeof(GsVertex));
     SDL_UnmapGPUTransferBuffer(device_, upload_);
 
     // Upload vertices.
@@ -366,11 +522,15 @@ bool Renderer::render(const SpriteBatch& batch, std::vector<uint8_t>* capture, s
     SDL_UploadToGPUBuffer(copy, &vsrc, &vdst, false);
     SDL_EndGPUCopyPass(copy);
 
+    // GS-model passes first (they write the output frame completely when present).
+    const bool gs_ran = !gs.empty();
+    if (gs_ran) draw_gs(cmd, gs, gs_offset);
+
     // Scene into the offscreen target.
     SDL_GPUColorTargetInfo ct{};
     ct.texture = target_;
     ct.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f};
-    ct.load_op = SDL_GPU_LOADOP_CLEAR;
+    ct.load_op = gs_ran ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
     ct.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
     SDL_BindGPUGraphicsPipeline(pass, pipe_offscreen_);
@@ -439,6 +599,14 @@ void Renderer::shutdown() {
     SDL_ReleaseGPUSampler(device_, sampler_nearest_);
     SDL_ReleaseGPUGraphicsPipeline(device_, pipe_swap_);
     SDL_ReleaseGPUGraphicsPipeline(device_, pipe_offscreen_);
+    for (SDL_GPUGraphicsPipeline*& p : pipe_gs_) {
+        SDL_ReleaseGPUGraphicsPipeline(device_, p);
+        p = nullptr;
+    }
+    SDL_ReleaseGPUShader(device_, gs_ps_);
+    SDL_ReleaseGPUShader(device_, gs_vs_);
+    gs_ps_ = gs_vs_ = nullptr;
+    release_texture(white_);
     SDL_ReleaseGPUShader(device_, ps_);
     SDL_ReleaseGPUShader(device_, vs_);
     SDL_ReleaseWindowFromGPUDevice(device_, window_);

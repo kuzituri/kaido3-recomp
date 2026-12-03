@@ -14,11 +14,13 @@
 #include "platform/frame_clock.h"
 #include "platform/log.h"
 #include "platform/options.h"
+#include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "formats/tim2.h"
 #include "formats/toc.h"
 #include "scenes/boot_scene.h"
 #include "scenes/test_scene.h"
+#include "ui/ui_resource.h"
 #include "vfs/game_source.h"
 
 namespace {
@@ -97,6 +99,49 @@ bool run_dump(const IFileSource& game, const Options& opt, std::string& err) {
     return true;
 }
 
+// Hidden developer check of the UI container reader (native/tools/kaido_ui.py): for the five UI packages, the
+// counts and an FNV-1a 64 hash of the decoded RGBA8 of every picture and CLUT bank. Written to --out.
+bool run_ui_check(const IFileSource& game, const std::string& out_path, std::string& err) {
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    std::string text;
+    char line[256];
+    for (size_t idx : {19669u, 19654u, 19503u, 19298u, 19308u}) {
+        std::vector<uint8_t> data;
+        UiPackage pk;
+        if (!toc.read_entry(game, idx, data, err) || !pk.parse(std::move(data), err)) {
+            err = "TOC " + std::to_string(idx) + ": " + err;
+            return false;
+        }
+        std::snprintf(line, sizeof line, "TOC %zu frames %zu t0 %zu t1 %zu t2 %zu t3 %zu pics %zu\n", idx,
+                      pk.frames.size(), pk.sprites.size(), pk.groups.size(), pk.shapes.size(), pk.others.size(),
+                      pk.pictures.size());
+        text += line;
+        for (size_t p = 0; p < pk.pictures.size(); ++p) {
+            for (int bank = 0; bank < pk.pictures[p].banks; ++bank) {
+                std::vector<uint8_t> rgba;
+                int w = 0, h = 0;
+                if (!ui_decode_picture(pk, p, bank, rgba, w, h, err)) {
+                    err = "TOC " + std::to_string(idx) + " pic " + std::to_string(p) + ": " + err;
+                    return false;
+                }
+                uint64_t hash = 0xcbf29ce484222325ull;
+                for (uint8_t b : rgba) hash = (hash ^ b) * 0x100000001b3ull;
+                std::snprintf(line, sizeof line, "  pic %zu bank %d w %d h %d fnv %016llx\n", p, bank, w, h,
+                              static_cast<unsigned long long>(hash));
+                text += line;
+            }
+        }
+    }
+    std::ofstream f(out_path, std::ios::binary);
+    f << text;
+    if (!f) {
+        err = "cannot write " + out_path;
+        return false;
+    }
+    return true;
+}
+
 // Startup self-test for the VFS: BUILD.TOC size and its first 16 bytes.
 void log_vfs_selftest(const IFileSource& src) {
     uint64_t size = 0;
@@ -130,6 +175,15 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     }
     if (app->opt.help) {
         log_info("%s", usage_text());
+        return SDL_APP_SUCCESS;
+    }
+    if (app->opt.ui_check) {
+        std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
+        auto game = game_path.empty() ? nullptr : open_game_source(game_path, err);
+        if (!game || app->opt.dump_out.empty() || !run_ui_check(*game, app->opt.dump_out, err)) {
+            log_error("ui-check: %s", err.empty() ? "no game folder found, or --out missing" : err.c_str());
+            return SDL_APP_FAILURE;
+        }
         return SDL_APP_SUCCESS;
     }
     if (app->opt.dump_entry >= 0 || app->opt.dump_tim2 >= 0) {
@@ -225,11 +279,13 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     }
 
     SpriteBatch batch;
+    GsBatch gs;
     app->scene->draw(batch);
+    app->scene->draw_gs(gs);
 
     const bool want_capture = !app->opt.capture_dir.empty();
     std::string err;
-    if (!app->renderer.render(batch, want_capture ? &app->capture : nullptr, err)) {
+    if (!app->renderer.render(batch, gs, want_capture ? &app->capture : nullptr, err)) {
         log_error("render: %s", err.c_str());
         return SDL_APP_FAILURE;
     }

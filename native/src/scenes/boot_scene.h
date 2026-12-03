@@ -3,6 +3,7 @@
 
 #include "formats/toc.h"
 #include "render/sprite_batch.h"
+#include "scenes/load_scene.h"
 #include "scenes/scene.h"
 #include "vfs/file_source.h"
 
@@ -17,6 +18,7 @@ public:
     void unload(Renderer& r) override;
     void tick() override;
     void draw(SpriteBatch& batch) override;
+    void draw_gs(GsBatch& gs) override;
 
     // Frame shown by the last tick (tick N shows frame N-1); -1 before the first tick.
     int current_frame() const { return static_cast<int>(ticks_) - 1; }
@@ -25,5 +27,6 @@ private:
     const IFileSource* game_;
     BuildToc toc_;
     std::map<int, GpuTexture> pictures_;  // BUILD.TOC index -> decoded picture (RGBA8)
+    LoadScene load_scene_;                // screen A ("LOAD SYSTEM DATA", GS-model passes)
     uint32_t ticks_ = 0;
 };

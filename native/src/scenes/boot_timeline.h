@@ -4,6 +4,7 @@
 #include <array>
 
 constexpr int kBootScreenCount = 6;
+constexpr int kLoadScreenIndex = 0;  // kBootScreens[0] = screen A, drawn by LoadScene (GS-model passes)
 constexpr int kBootMovieFrame = 992;  // the opening movie (00_OP.PSS) starts here; not part of this scene
 constexpr int kBootFadeSteps = 30;    // fade steps n in 0..30 (FORMATS.md section 4a)
 constexpr int kBootModulateUnfaded = 128;  // GS MODULATE factor M for "no change"

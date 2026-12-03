@@ -2,10 +2,8 @@
 
 #include <algorithm>
 
-// TODO(screen A, FORMATS.md section 4a/5): screen A (frames 52-168) is not reconstructed yet. Its
-// draw recipe (PSMT4 atlas at tbp 10688-10752, CLUTs at cbp 10656/10660) and its fade formula are
-// being solved; until then it is drawn as black (toc_left = toc_right = -1).
-// When it lands, fill in the TOC entries and windows here and nothing else changes.
+// Screen A (frames 52-168) is the "LOAD SYSTEM DATA" screen: it has no two-picture recipe. BootScene draws it
+// through LoadScene (draw_gs), so its toc_left / toc_right stay -1 and draw() leaves it black.
 //
 // Windows are those of native/tools/compose_boot.py (FADE_IN_START, FADE_OUT_START, COL_LAST):
 // the screen is shown on [S, T + 31]; fade-in is S..S+29, static is S+30..T-1, fade-out T..T+30.

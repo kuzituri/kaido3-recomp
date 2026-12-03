@@ -1,4 +1,5 @@
 #pragma once
+#include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "render/sprite_batch.h"
 
@@ -10,6 +11,7 @@ public:
     virtual void unload(Renderer& r) { (void)r; }
     virtual void tick() = 0;                                // one 60 Hz logic step
     virtual void draw(SpriteBatch& batch) = 0;              // build this frame's sprite list
+    virtual void draw_gs(GsBatch& gs) { (void)gs; }          // GS-model passes of this frame (before the sprites)
 
     bool finished = false;
 };

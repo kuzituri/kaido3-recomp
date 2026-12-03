@@ -695,3 +695,27 @@ packaging is refused. [fact: the recomp's FFmpeg build is LGPL shared, `PS2Recom
 2. `compare_native.py` reports PSNR >= 35 dB on every movie frame, with the per-frame list in a CSV.
 3. Live: audio in sync with the picture (checked by eye at the start: picture 0 at the first audio sample).
 4. Write the sync result in FORMATS.md section 8 and the decoder choice in section 4 above.
+
+---
+
+## 13. Implemented: LOAD SYSTEM DATA screen (boot screen A, frames 52-168)
+
+- `src/ui/ui_resource.*` ports `kaido_ui.py` (UI container, font, messages) and `picture_tex()`; `src/ui/gs_memory.*`
+  and `src/ui/gs_tables.h` give the GS block/column addressing (tables copied from the runtime headers
+  `ps2_gs_psmt4/psmt8/psmct32.h`, as `compose_load.py` does) used to un-swizzle the swizzled pictures.
+- `src/ui/gs_draw.*` converts the draw records of `compose_load.py` to GPU triangles (triangle and sprite rules of
+  the Python model, see the comment in the header). `src/scenes/load_scene.*` ports `kaido_ui_scene.py` and the
+  per-vsync lists of `compose_load2.py`.
+- Renderer: `render(batch, gs, ...)` runs the GS ops first (targets: fb0 640x448 and two 640x224 fields, persistent
+  across vsyncs), then the sprite pass with LOAD. Blend states: ALPHA_BLEND, ALPHA_HALF, ALPHA_ADD (GLOW40 taps).
+  The output frame is composed from the two fields by row parity (even rows from FBP 210, odd from FBP 140).
+- Deviations from the Python model: float blending instead of the GS integer blend. The pixel shader offsets the
+  colour by -0.5 / As for partly transparent sources so that the rounding matches the GS floor; the remaining
+  differences are +-1 LSB. Texture sampling is the GPU bilinear filter (same weights to 1/256). The last field row
+  samples fb0 row 448 as clamp-to-edge, where the GS reads VRAM.
+- Verified: D3D12 and Vulkan captures are identical (992 frames). LOAD frames 52-168 against the oracle: min 47.75 dB,
+  mean 50.2 dB (Python model: 51.9 / 57.8). Native against the Python frames: min 48.3, mean 50.6 dB.
+  B-F and black frames unchanged (static 99 dB, fades as before).
+- Hidden check: `kaido_native.exe --ui-check --out <file>` prints counts and per-picture/CLUT FNV-1a hashes of the
+  five UI packages; identical to `kaido_ui.py` + `kaido_ui_scene.picture_tex` except one picture (TOC 19654 #7,
+  168x40, img_size larger than w/2*h) that the Python reader cannot reshape and that no scene draws.

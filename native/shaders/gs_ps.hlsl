@@ -1,0 +1,56 @@
+// GS-model pixel shader. Colours are GS integers in float form (0..255, alpha 0x80 = 1.0). Output is
+// straight colour in 0..1 and the GS blend factor As = A/128 as alpha; the pipeline states of
+// native/src/render/renderer.cpp make the blend Cs*As + Cd*(1-As) (ALPHA_BLEND), Cs*0.5 (ALPHA_HALF) or
+// Cs*0.5 + Cd (ALPHA_ADD).
+//
+// flags (float, exact small integers):
+//   bit 0  textured: MODULATE out = min(255, floor(T * C / 128)) per colour channel, alpha likewise (tcc = RGBA)
+//   bit 1  alpha test ATE with ALPHA > 0 (ATST GREATER, AREF 0): fragments with A == 0 are dropped
+//   bit 2  GS FIX 0x40 colour factor: output alpha 0.5 (see the half blend states)
+//   bit 3  field compose: outputs the field texel of row (y >> 1) for rows of parity bit 4, others dropped
+//   bit 4  compose parity (0 = even output rows from the field passed as texture, 1 = odd rows)
+//
+// Texture and sampler are in space2, as SDL_GPU expects (see sprite_ps.hlsl).
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
+Texture2D<float4> gsTex : register(t0, space2);
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
+SamplerState gsSamp : register(s0, space2);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+    float4 col : COLOR0;
+    nointerpolation float flags : TEXCOORD1;
+};
+
+float4 main(PSIn i) : SV_Target0
+{
+    const uint f = (uint)(i.flags + 0.5);
+
+    if ((f & 8u) != 0u)
+    {
+        // Presented frame: the 224-row field keeps the texel of row (y >> 1); the other parity is dropped.
+        const uint row = (uint)floor(i.pos.y);
+        if ((row & 1u) != ((f >> 4) & 1u)) discard;
+        const float2 uv = float2((floor(i.pos.x) + 0.5) / 640.0, ((float)(row >> 1) + 0.5) / 224.0);
+        return float4(gsTex.Sample(gsSamp, uv).rgb, 1.0);
+    }
+
+    float3 c = i.col.rgb;
+    float  a = i.col.a;
+    if ((f & 1u) != 0u)
+    {
+        // Texel channels as 8-bit integers, then the GS MODULATE (tcc = 1, tfx = 0).
+        const float4 t = round(gsTex.Sample(gsSamp, i.uv) * 255.0);
+        c = min(255.0, floor(t.rgb * c / 128.0));
+        a = min(255.0, floor(t.a * a / 128.0));
+    }
+    if ((f & 2u) != 0u && a <= 0.0) discard;
+    const float as = (f & 4u) != 0u ? 0.5 : a / 128.0;
+    // The GS blend floors its result ((Cs - Cd) * A >> 7) + Cd, the render target rounds to nearest. For a
+    // partly transparent source the offset -0.5 / As on the colour gives -0.5 on the blended result, so the
+    // rounding lands on the GS value (black fade and opaque sources are unaffected).
+    if (as > 0.0 && as < 1.0) c = max(c - 0.5 / as, 0.0);
+    return float4(c / 255.0, as);
+}

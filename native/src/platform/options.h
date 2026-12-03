@@ -18,6 +18,7 @@ struct Options {
     int64_t dump_entry = -1;
     int64_t dump_tim2 = -1;
     std::string dump_out;
+    bool ui_check = false;    // write the UI package check (counts, decoded picture hashes) to dump_out
     bool help = false;
 };
 

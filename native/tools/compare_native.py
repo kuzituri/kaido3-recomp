@@ -31,6 +31,8 @@ TIMELINE = {
     'F': (671, 823, 701, 791),
 }
 SCREEN_ORDER = ['A', 'B', 'C', 'D', 'E', 'F']
+# Printed names: screen A is the "LOAD SYSTEM DATA" memory-card screen.
+SCREEN_NAME = {'A': 'LOAD'}
 PSNR_CAP = 99.0
 
 
@@ -132,7 +134,7 @@ def main(argv=None):
         al = stats([r[3] for r in sel])
         rng = '%d-%d' % (sel[0][0], sel[-1][0])
         fmt = lambda v: '%8s' % ('-' if v is None else ('%.2f' % v))
-        print('%-7s %-14s %s %s   %s %s   %s %s' % (s, rng, fmt(st[0]), fmt(st[1]), fmt(fd[0]), fmt(fd[1]),
+        print('%-7s %-14s %s %s   %s %s   %s %s' % (SCREEN_NAME.get(s, s), rng, fmt(st[0]), fmt(st[1]), fmt(fd[0]), fmt(fd[1]),
                                                    fmt(al[0]), fmt(al[1])))
     gap = [r for r in rows if r[2] == 'gap' or (r[1] == 'black' and r[0] > 0)]
     if gap:
@@ -141,7 +143,7 @@ def main(argv=None):
     worst = sorted(rows, key=lambda r: r[3])[:args.worst]
     print('worst %d frames:' % len(worst))
     for n, s, phase, p in worst:
-        print('  frame %4d  %-5s %-8s %6.2f dB' % (n, s, phase, p))
+        print('  frame %4d  %-5s %-8s %6.2f dB' % (n, SCREEN_NAME.get(s, s), phase, p))
     print('per-frame CSV: %s' % csv_path)
     return 0
 

@@ -43,6 +43,10 @@ add_executable(kaido_native
     src/scenes/test_scene.cpp
     src/scenes/boot_timeline.cpp
     src/scenes/boot_scene.cpp
+    src/scenes/load_scene.cpp
+    src/ui/gs_memory.cpp
+    src/ui/ui_resource.cpp
+    src/ui/gs_draw.cpp
 )
 target_include_directories(kaido_native PRIVATE src)
 target_link_libraries(kaido_native PRIVATE ${KAIDO_SDL_TARGET})

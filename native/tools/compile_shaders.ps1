@@ -42,7 +42,9 @@ function Write-Blob([string]$id, [string]$suffix, [string]$format, [string]$srcN
 # name = source file (without .hlsl), profile
 $jobs = @(
     @{ src = 'sprite_vs'; profile = 'vs_6_0'; id = 'sprite_vs' },
-    @{ src = 'sprite_ps'; profile = 'ps_6_0'; id = 'sprite_ps' }
+    @{ src = 'sprite_ps'; profile = 'ps_6_0'; id = 'sprite_ps' },
+    @{ src = 'gs_vs'; profile = 'vs_6_0'; id = 'gs_vs' },
+    @{ src = 'gs_ps'; profile = 'ps_6_0'; id = 'gs_ps' }
 )
 foreach ($j in $jobs) {
     $hlsl = Join-Path $shaders ($j.src + '.hlsl')

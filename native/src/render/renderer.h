@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL_gpu.h>
 
+#include "render/gs_batch.h"
 #include "render/sprite_batch.h"
 
 struct SDL_Window;
@@ -25,15 +26,23 @@ public:
     void shutdown();
 
     bool create_texture(int w, int h, const uint8_t* rgba, GpuTexture& out, std::string& err);
+    // Empty RGBA8 texture that can be a render target and be sampled (the GS-model passes use these).
+    bool create_render_target(int w, int h, GpuTexture& out, std::string& err);
     void release_texture(GpuTexture& t);
 
-    // Renders one frame. If capture is non-null, it receives the offscreen target (RGBA8, 640x448).
-    bool render(const SpriteBatch& batch, std::vector<uint8_t>* capture, std::string& err);
+    // The 640x448 output frame as a GS render target (GsOp::target).
+    GpuTexture output_target() const { return GpuTexture{target_, kTargetW, kTargetH}; }
+
+    // Renders one frame: first the GS-model ops (gs), then the sprite batch. If the GS ops ran, the
+    // sprite pass keeps the output they wrote. If capture is non-null, it receives the output (RGBA8, 640x448).
+    bool render(const SpriteBatch& batch, const GsBatch& gs, std::vector<uint8_t>* capture, std::string& err);
 
     const char* driver_name() const { return device_ ? SDL_GetGPUDeviceDriver(device_) : "none"; }
 
 private:
     bool make_pipeline(SDL_GPUTextureFormat format, SDL_GPUGraphicsPipeline*& out, std::string& err);
+    bool make_gs_pipeline(GsBlend blend, SDL_GPUGraphicsPipeline*& out, std::string& err);
+    void draw_gs(SDL_GPUCommandBuffer* cmd, const GsBatch& gs, uint32_t vb_offset);
     bool ensure_vertex_capacity(uint32_t bytes, std::string& err);
     bool ensure_upload_capacity(uint32_t bytes, std::string& err);
     void draw_batch(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const SpriteBatch& batch,
@@ -45,6 +54,14 @@ private:
     SDL_GPUShader* ps_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_offscreen_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_swap_ = nullptr;
+    SDL_GPUShader* gs_vs_ = nullptr;
+    SDL_GPUShader* gs_ps_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_gs_[3] = {nullptr, nullptr, nullptr};  // indexed by GsBlend
+    GpuTexture white_;                                   // 1x1 texture for untextured GS triangles
+    const uint8_t* gs_vs_code_ = nullptr;
+    size_t gs_vs_size_ = 0;
+    const uint8_t* gs_ps_code_ = nullptr;
+    size_t gs_ps_size_ = 0;
     SDL_GPUSampler* sampler_nearest_ = nullptr;
     SDL_GPUSampler* sampler_linear_ = nullptr;
     SDL_GPUTexture* target_ = nullptr;

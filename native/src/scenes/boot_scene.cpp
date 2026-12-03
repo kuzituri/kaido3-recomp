@@ -15,6 +15,7 @@ constexpr int kPictureH = 448;
 
 bool BootScene::load(Renderer& r, std::string& err) {
     if (!toc_.load(*game_, err)) return false;
+    if (!load_scene_.load(r, toc_, *game_, err)) return false;
 
     // Decode each picture the timeline needs once: the fade is applied per sprite in the shader.
     std::set<int> needed;
@@ -50,6 +51,7 @@ bool BootScene::load(Renderer& r, std::string& err) {
 }
 
 void BootScene::unload(Renderer& r) {
+    load_scene_.unload(r);
     for (auto& entry : pictures_) r.release_texture(entry.second);
     pictures_.clear();
 }
@@ -57,6 +59,12 @@ void BootScene::unload(Renderer& r) {
 void BootScene::tick() {
     ++ticks_;
     if (current_frame() >= kBootMovieFrame) finished = true;  // the movie is the next milestone
+}
+
+void BootScene::draw_gs(GsBatch& gs) {
+    const int frame = current_frame();
+    if (frame < 0) return;
+    if (boot_screen_at_frame(frame) == kLoadScreenIndex) load_scene_.draw(frame, gs);
 }
 
 void BootScene::draw(SpriteBatch& batch) {
