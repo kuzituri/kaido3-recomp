@@ -1,0 +1,154 @@
+# KAIDO opening movie (`MOV\MV0\00_OP.PSS`): spec for the native MovieScene
+
+Facts are measured on the oracle (recompiled game + GS emulation, GL backend, frame dumps
+`build/native_ref/frames_movie/`) and on the disc file. Guesses are marked **[guess]**.
+Details and evidence: `native/docs/FORMATS.md` section 8.
+Reference code: `native/tools/compose_movie.py` (Python prototype, PSNR table below).
+
+## 1. Timeline (oracle vsync numbers; presented frame index = vsync index)
+
+| Vsync | Event |
+|---|---|
+| 834 | First `sceCdStRead` of `00_OP.PSS` (lbn 0x1D55EA), 32-sector requests. |
+| 960 | Picture 0 slot. Frames 960-971 are black. |
+| 972-991 | Fade-in: pictures 4-15 are dark (the picture content itself is dark, no separate fade stage). |
+| 992 | First movie frame with content (picture 16). |
+| 992-7356 | Movie. Picture `k` is shown from vsync `960 + 2k`. |
+| 7357 | Half-brightness transition frame (not reproduced by the model). |
+| 7358 | Oracle black. Pictures 3199-3237 are not shown (see 5). |
+| 7366 | The stream read of `00_OP` reaches end of file. |
+| 7448 | Stream read of `01_TITLE.PSS` starts (lbn 0x1E4D54). |
+| 7357-7573 | Black. |
+| 7574-7578 | `01_TITLE` fades in (its picture 2 matches oracle frame 7578). Next screen after the movie; not analysed further. |
+
+Movie content in the oracle: vsyncs 992 to 7356 (6,365 vsyncs, pictures 16 to 3198).
+The file holds 3,238 pictures (108.04 s at 29.97 fps). The oracle shows pictures 0-3198 and
+not 3199-3237.
+
+Skip: no input path exists in the stub (`MPEG.cpp`). Whether the game skips on a button is not
+determined here (not tested).
+
+## 2. Picture to output frame (measured)
+
+- `k = (f - 960) // 2`. On **even** vsyncs the output is picture `k` in full.
+- On **odd** vsyncs the output is a row weave: output row `y` (absolute, 0-based) comes from picture
+  `k` when `y` is even and from picture `k + 1` when `y` is odd. The 4x4 kernel below is applied to
+  the woven source, as the fit was done that way.
+- Picture rate: one picture per 2 vsyncs (29.97 fps at the NTSC vsync). Frame 992 = picture 16,
+  frame 2000 = picture 520, frame 7356 = picture 3198.
+- Check: the search over every movie frame (992-7356) gives the predicted picture index on every
+  frame, with no drift. Only frames 7357 and later (black) are not explained by the rule.
+- The 448-row picture is **progressive**; the seam at rows 223/224 is picture content. It is not a
+  field boundary (an earlier note saying "two stacked halves" was wrong).
+
+## 3. Colour conversion (measured)
+
+- BT.601, limited range (Y 16-235, C 16-240), which is FFmpeg's default for `smpte170m` tagged
+  pictures. The stream is yuv420p, 640x448.
+- Comparison on oracle frame 1000 with the same fixed kernel:
+  - FFmpeg `rgb24` (bilinear chroma, `-pix_fmt rgb24`): **53.9 dB**
+  - numpy, BT.601 limited, nearest chroma: 46.7 dB
+  - numpy, BT.709 limited, nearest chroma: 46.5 dB
+  - numpy, BT.601 full range, nearest chroma: 24.0 dB (rejected)
+- The per-channel cross-matrix fit adds only about 1 dB, so the output is effectively identity
+  across channels after conversion.
+- Chroma upsampling matters (about 7 dB between nearest and bilinear). Use bilinear chroma.
+- No dither was detected (not tested separately; the residual is explained by the kernel fit).
+
+## 4. Spatial kernel (fitted, mechanism open)
+
+One 4x4 linear kernel applied to RGB (rows dy = -1..2, cols dx = -1..2), plus bias:
+
+```
+dy\dx   -1       0       +1      +2
+-1    -0.002  -0.020  -0.008  -0.009
+ 0     0.042   0.030   0.392   0.049
++1    -0.075  -0.018   0.428  -0.081
++2     0.031   0.010   0.191   0.038
+bias  -0.302
+```
+
+The dominant taps are one column (dx = +1, a one-pixel horizontal offset) and three rows
+(weights 0.39, 0.43, 0.19: a vertical sub-pixel interpolation). The small negative lobes make it
+a mild sharpen. **[open]** The mechanism is not identified (candidates: GS texture filter with
+an offset, or the game's own resampling of the picture). The kernel is data, not derived.
+
+## 5. Output end and audio
+
+- Oracle cut: frame 7357 is a half-brightness transition, black from 7358. Pictures 3199-3237 (39 pictures, 1.3 s) are never shown.
+  The `00_OP` read reaches end of file only at vsync 7366, so the cut comes before the file ends.
+  The stub's end-of-stream logic (`sceMpegIsEnd`, `kaido3MpegDrainQuery` in `MPEG.cpp`) is not
+  confirmed as the cause. **[open]** On real hardware these pictures may show.
+- Audio runs 0.042 s to 109.03 s (5,232,128 samples per channel at 48 kHz). Video runs
+  0.042 s to 108.04 s.
+
+## 6. Audio layout (verified)
+
+- Private stream 1 (`0xBD`) PES payloads, first 4 bytes `FF A0 00 00` removed; concatenated they
+  form an `SShd` container: codec 1, 48,000 Hz, 2 channels, interleave 512 bytes, body `SSbd` at 0x20,
+  body size 20,928,512.
+- Body: 1024-byte blocks `[512 bytes L][512 bytes R]`. Samples are **int16 little-endian** (PCM).
+- Layout check: block-boundary discontinuity ratio is 0.98 for the 512-byte layout (no jump at
+  block edges) and 17.5 / 18.9 for 256 and 1024. The 512 layout is confirmed.
+- Channel order: L first (from the layout; the data does not show it) **[guess]**.
+- WAV of the first 10 s: `build/native_ref/movie/audio_10s.wav` (not tracked).
+
+## 7. Sync
+
+- First audio PTS = 3784 (90 kHz) = 0.042044 s; first video PTS = 0.042044 s. Audio sample 0 and
+  picture 0 start together: **start offset 0**.
+- Audio period 109.03 s, video 108.04 s. The audio is about 1 s longer than the picture stream.
+- The oracle shows picture `k` at vsync `960 + 2k`. If the vsync is NTSC 59.94 Hz **[guess]**, the
+  picture spacing is 2 / 59.94 s = 33.37 ms, the same as the PTS spacing 1001/30000 s.
+- **[open]** Whether the original SPU output lags the picture (not traced).
+
+## 8. C++ recipe (for the native MovieScene)
+
+1. **Demux** the PSS in our own code: packs at 0x4000 multiples (`00 00 01 BA`), PES `E0` = video
+   ES, `BD` = audio. Strip the 4-byte audio sub-header, concatenate, parse `SShd` / `SSbd`
+   (section 6).
+2. **Video decode**: pinned LGPL FFmpeg n8.1.4 (`native/tools/fetch_ffmpeg.ps1`), `avcodec` with
+   `AV_CODEC_ID_MPEG2VIDEO`. Keep the decoded picture in yuv420p, 640x448, as 8-bit planes.
+   Decode ahead by a few pictures on a worker thread.
+3. **Colour**: convert to RGB on the CPU with `swscale` (BT.601 limited, bilinear chroma), which is the
+   reference used here, or in a shader (see 4 for the kernel and 3 for the limits). Shader CSC not
+   measured yet.
+4. **Frame selection** (per presented vsync `f`): `k = (f - 960) >> 1`.
+   - even `f`: source = picture `k`
+   - odd `f`: rows with even `y` from picture `k`, rows with odd `y` from picture `k + 1`
+   - black for `f >= 7358` (frame 7357 is a transition the model does not reproduce), and for `f < 960`.
+5. **Filter**: the 4x4 kernel and bias (section 4) on the selected source, clamp to 0-255.
+6. **Upload** the 640x448 RGBA frame to the GS-independent output texture and present it on the vsync
+   that `f` names.
+7. **Audio**: SDL3 audio stream, S16, 48 kHz, 2 channels, fed with the de-interleaved PCM. Start
+   it on the same tick as picture 0 (PTS 0.042 s = sample 0). Present picture `k` at its vsync
+   `960 + 2k`. Do not resample; keep the 60 Hz tick as the clock and let the audio ring absorb the
+   0.1 % difference between 29.97 fps and the PTS spacing. **[guess]** on the drift handling.
+
+## 9. Oracle comparison
+
+PSNR of the prototype against `frame_NNNNN.ppm`, interior 10 px margin, RGB, all movie frames:
+
+| Frames | n | min (dB) | mean (dB) | below 35 dB |
+|---|---|---|---|---|
+| Movie, 960-7356 | 6,397 | 36.59 (frame 2960) | 45.86 | 0 |
+| Frame 7357 (half-brightness transition, mean 88 vs 176 before and 0 after) | 1 | 4.54 | - | 1 |
+| Black, 7358-7439 | 82 | (all match black) | | 0 |
+
+Per 600-frame block (min / mean, dB): 960-1559 42.0/48.7; 1560-2159 37.5/43.1; 2160-2759 37.4/44.3;
+2760-3359 36.6/45.9; 3360-3959 40.4/44.9; 3960-4559 41.3/45.1; 4560-5159 41.0/46.2; 5160-5759 40.2/46.2;
+5760-6359 43.7/47.0; 6360-6959 47.4/51.5.
+
+Command: `python -I native/tools/compose_movie.py --ffmpeg <ffmpeg.exe> --table` (about 5 minutes).
+Frame 7357 is the one frame the rule does not reproduce: the oracle shows a half-brightness
+transition there, which this model does not generate.
+
+## 10. Open questions
+
+1. Cause of the cut at vsync 7357/7358 (3,198 of 3,238 pictures shown).
+2. Mechanism of the 4x4 kernel (GS filter or something else).
+3. Whether the GPU shader CSC matches the swscale reference (not measured).
+4. Button skip (not traced).
+5. Channel order of the audio (assumed L first).
+6. Next screen after `01_TITLE` (not analysed).
+7. Frame 7357 (half-brightness transition): not modelled, 4.5 dB.
