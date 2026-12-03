@@ -52,6 +52,12 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.ui_check = true;
         } else if (a == "--out") {
             if (!next(out.dump_out)) return false;
+        } else if (a == "--audio") {
+            out.audio = true;
+        } else if (a == "--no-audio") {
+            out.no_audio = true;
+        } else if (a == "--audio-dump") {
+            if (!next(out.audio_dump)) return false;
         } else if (a == "--help" || a == "-h") {
             out.help = true;
         } else {
@@ -64,5 +70,6 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
 
 const char* usage_text() {
     return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
-           "                    [--fixed-step] [--stats] [--driver NAME] [--scene boot|test]\n";
+           "                    [--fixed-step] [--stats] [--driver NAME] [--scene boot|test]\n"
+           "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n";
 }

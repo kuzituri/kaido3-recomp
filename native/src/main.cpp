@@ -18,7 +18,7 @@
 #include "render/renderer.h"
 #include "formats/tim2.h"
 #include "formats/toc.h"
-#include "scenes/boot_scene.h"
+#include "scenes/main_scene.h"
 #include "scenes/test_scene.h"
 #include "ui/ui_resource.h"
 #include "vfs/game_source.h"
@@ -247,7 +247,11 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
             log_error("scene boot: needs the game data (--game <folder>, or a game folder near the working directory)");
             return SDL_APP_FAILURE;
         }
-        app->scene = std::make_unique<BootScene>(*app->game);
+        // Audio: live runs play it; fixed-step runs only with --audio. --no-audio always turns it off.
+        MovieOptions mo;
+        mo.audio_device = !app->opt.no_audio && (!app->opt.fixed_step || app->opt.audio);
+        mo.audio_dump = app->opt.audio_dump;
+        app->scene = std::make_unique<MainScene>(*app->game, mo);
     }
     if (!app->scene->load(app->renderer, err)) {
         log_error("scene: %s", err.c_str());
@@ -285,7 +289,9 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 
     const bool want_capture = !app->opt.capture_dir.empty();
     std::string err;
-    if (!app->renderer.render(batch, gs, want_capture ? &app->capture : nullptr, err)) {
+    MoviePass movie;
+    app->scene->movie(movie);
+    if (!app->renderer.render(batch, gs, movie.active ? &movie : nullptr, want_capture ? &app->capture : nullptr, err)) {
         log_error("render: %s", err.c_str());
         return SDL_APP_FAILURE;
     }
@@ -334,6 +340,7 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
     (void)result;
     auto* app = static_cast<App*>(appstate);
     if (!app) return;
+    if (app->scene && app->opt.stats) app->scene->report();
     if (app->scene) app->scene->unload(app->renderer);
     app->renderer.shutdown();
     if (app->window) SDL_DestroyWindow(app->window);

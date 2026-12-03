@@ -6,6 +6,7 @@
 #include <SDL3/SDL_gpu.h>
 
 #include "render/gs_batch.h"
+#include "render/movie_pass.h"
 #include "render/sprite_batch.h"
 
 struct SDL_Window;
@@ -35,12 +36,16 @@ public:
 
     // Renders one frame: first the GS-model ops (gs), then the sprite batch. If the GS ops ran, the
     // sprite pass keeps the output they wrote. If capture is non-null, it receives the output (RGBA8, 640x448).
-    bool render(const SpriteBatch& batch, const GsBatch& gs, std::vector<uint8_t>* capture, std::string& err);
+    // If movie is active, the movie pass (two pictures, row weave, 4x4 kernel) is drawn after the GS ops and
+    // before the sprites; the sprites are drawn on top of it.
+    bool render(const SpriteBatch& batch, const GsBatch& gs, const MoviePass* movie, std::vector<uint8_t>* capture,
+                std::string& err);
 
     const char* driver_name() const { return device_ ? SDL_GetGPUDeviceDriver(device_) : "none"; }
 
 private:
-    bool make_pipeline(SDL_GPUTextureFormat format, SDL_GPUGraphicsPipeline*& out, std::string& err);
+    bool make_pipeline(SDL_GPUTextureFormat format, SDL_GPUShader* fs, SDL_GPUGraphicsPipeline*& out,
+                       std::string& err);
     bool make_gs_pipeline(GsBlend blend, SDL_GPUGraphicsPipeline*& out, std::string& err);
     void draw_gs(SDL_GPUCommandBuffer* cmd, const GsBatch& gs, uint32_t vb_offset);
     bool ensure_vertex_capacity(uint32_t bytes, std::string& err);
@@ -54,6 +59,8 @@ private:
     SDL_GPUShader* ps_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_offscreen_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_swap_ = nullptr;
+    SDL_GPUShader* movie_ps_ = nullptr;          // movie_ps.hlsl (sprite vertex shader)
+    SDL_GPUGraphicsPipeline* pipe_movie_ = nullptr;
     SDL_GPUShader* gs_vs_ = nullptr;
     SDL_GPUShader* gs_ps_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_gs_[3] = {nullptr, nullptr, nullptr};  // indexed by GsBlend
@@ -76,5 +83,7 @@ private:
     size_t vs_size_ = 0;
     const uint8_t* ps_code_ = nullptr;
     size_t ps_size_ = 0;
+    const uint8_t* movie_ps_code_ = nullptr;
+    size_t movie_ps_size_ = 0;
     bool fixed_step_ = false;
 };

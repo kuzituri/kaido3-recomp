@@ -152,3 +152,42 @@ transition there, which this model does not generate.
 5. Channel order of the audio (assumed L first).
 6. Next screen after `01_TITLE` (not analysed).
 7. Frame 7357 (half-brightness transition): not modelled, 4.5 dB.
+
+## 11. Native status (MovieScene, implemented)
+
+Code: `src/formats/pss.*` (PSS demux, read through the VFS in windows), `src/formats/mpeg2_decoder.*` (pinned
+LGPL FFmpeg: avcodec parser and mpeg2video, swscale to RGBA), `src/scenes/movie_scene.*` (timeline, audio),
+`src/scenes/main_scene.*` (boot then movie), `src/platform/audio_out.*` (SDL3 stream, WAV dump),
+`shaders/movie_ps.hlsl` (weave and 4x4 kernel on the GPU).
+
+- **Colour conversion is on the CPU** (swscale, bicubic flags, default BT.601 limited, the same path as
+  `ffmpeg -pix_fmt rgb24`). The GPU YUV to RGB conversion was **not** attempted; the decision allowed the
+  swscale fallback once the GPU result is compared. The GPU does the row weave and the 4x4 kernel.
+- Frame 7357 = picture 3198 on the even rows, black on the odd rows, through the same weave pass (the
+  raw picture gives 24 dB, the kernelled one 40.4 dB; the oracle's even rows are a kernelled picture).
+- Audio: pushed 800 stereo frames per 60 Hz tick from frame 960, with a 1600-frame prime. Sample 0 is at
+  frame 960. The audio runs until the end of the stream (5,232,128 frames).
+
+Verification (fixed-step D3D12 capture of frames 0-7599, `native_ref/native_movie`; `compare_native.py`):
+
+| Range | Result |
+|---|---|
+| Boot 0-959, LOAD (uncropped) | min 48.21 dB (>= 48) |
+| Boot 0-959, fades B-F | min 37.23 dB (>= 37.2) |
+| Movie 960-7356 (crop 10) | min 36.59 (frame 2960), mean 45.86, none below 35 dB. Identical to the Python table. |
+| Frame 7357 (transition) | 40.36 dB |
+| Black 7358-7573 | min 62.61 dB. The oracle has LSB noise (about 3 % of pixels at 1). |
+| 7574-7599 | the title fades in (not reproduced: black, 8-30 dB) |
+
+- Native against `compose_movie.py` per frame (960-1099): max difference 0.010 dB.
+- Vulkan vs D3D12: all 7600 frames byte-identical.
+- Audio: `--audio-dump` of frames 0-1599, first 10 s compared with `build/native_ref/movie/audio_10s.wav`:
+  960000 of 960000 samples identical (offset 0).
+- Live run, 7600 frames: 60.00 fps over the movie section, average 59.95 fps over the run. Decode 1.31 ms average,
+  4.4 ms maximum per picture; 3200 pictures decoded (one extra for the transition).
+- Fixed-step capture of 7600 frames: 19-28 s wall (the PPM write dominates).
+
+Open:
+1. GPU YUV to RGB conversion (decision in the plan; not done, swscale is used).
+2. The 4x4 kernel mechanism (section 4) is still a fit.
+3. Frames 7574+ (the title fade-in) are black.

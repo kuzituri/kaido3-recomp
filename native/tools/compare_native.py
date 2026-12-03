@@ -3,7 +3,12 @@
 
 Usage:
   python -I native/tools/compare_native.py --native <dir with frame_NNNNNN.ppm> \
-      --oracle build/native_ref/frames_boot [--from 0 --to 991] [--offset 0] [--csv <file>]
+      --oracle build/native_ref/frames_boot build/native_ref/frames_movie [--from 0 --to 7600] \
+      [--offset 0] [--crop 10] [--csv <file>]
+
+--oracle takes one or more directories; frame N is looked up in them in order (boot frames 0-959 in
+frames_boot, movie frames in frames_movie). --crop N compares only the interior, N pixels in from each
+edge (10 matches compose_movie.py's table).
 
 Frame N of the native capture is compared with oracle frame N + offset (offset 0 by default; the
 native capture of --fixed-step runs is aligned so that frame N shows oracle frame N). PSNR is over
@@ -36,8 +41,19 @@ SCREEN_NAME = {'A': 'LOAD'}
 PSNR_CAP = 99.0
 
 
+# Opening movie (native/docs/scenes/opening_movie.md sections 1-2): picture k from frame 960 + 2k, even
+# frames show picture k, odd frames weave k and k+1. 7357 is the half-brightness transition, 7358+ black.
+MOVIE_FIRST = 960
+MOVIE_LAST = 7356
+TRANSITION = 7357
+
+
 def label(frame):
-    """(screen, phase) of a frame: screen 'black' or 'A'..'F'; phase static/fade-in/fade-out/black/gap."""
+    """(screen, phase) of a frame. screen: 'black', 'A'..'F' (boot), 'MOVIE', 'TRANS'."""
+    if MOVIE_FIRST <= frame <= MOVIE_LAST:
+        return 'MOVIE', 'weave' if frame % 2 else 'even'
+    if frame == TRANSITION:
+        return 'TRANS', 'transition'
     for s in reversed(SCREEN_ORDER):  # later screen wins where windows touch (272: B end, C start)
         first, last, lo, hi = TIMELINE[s]
         if first <= frame <= last:
@@ -87,12 +103,22 @@ def find_frame(directory, index):
     return None
 
 
+def find_oracle(directories, index):
+    for d in directories:
+        path = find_frame(d, index)
+        if path:
+            return path
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--native', required=True, help='directory with the native capture (frame_NNNNNN.ppm)')
-    ap.add_argument('--oracle', required=True, help='directory with the oracle frames (frame_NNNNN.ppm)')
+    ap.add_argument('--oracle', required=True, nargs='+',
+                    help='directories with the oracle frames (frame_NNNNN.ppm), searched in order')
     ap.add_argument('--from', dest='first', type=int, default=0, help='first frame (default 0)')
     ap.add_argument('--to', dest='last', type=int, default=991, help='last frame, inclusive (default 991)')
+    ap.add_argument('--crop', type=int, default=0, help='compare the interior only, N px in from each edge')
     ap.add_argument('--offset', type=int, default=0, help='native frame N is compared with oracle N+offset')
     ap.add_argument('--csv', help='per-frame CSV (default: <native>/psnr_vs_oracle.csv)')
     ap.add_argument('--worst', type=int, default=10, help='how many worst frames to list (default 10)')
@@ -102,7 +128,7 @@ def main(argv=None):
     rows = []
     for n in range(args.first, args.last + 1):
         nat = find_frame(args.native, n)
-        ora = find_frame(args.oracle, n + args.offset)
+        ora = find_oracle(args.oracle, n + args.offset)
         if nat is None or ora is None:
             print('missing frame %d: native=%s oracle=%s' % (n, nat, ora), file=sys.stderr)
             return 1
@@ -111,6 +137,10 @@ def main(argv=None):
         if a.shape != b.shape:
             print('frame %d: size mismatch %s vs %s' % (n, a.shape, b.shape), file=sys.stderr)
             return 1
+        if args.crop:
+            c = args.crop
+            a = a[c:-c, c:-c]
+            b = b[c:-c, c:-c]
         screen, phase = label(n)
         rows.append((n, screen, phase, psnr(a, b)))
 
@@ -122,12 +152,19 @@ def main(argv=None):
     def stats(vals):
         return (min(vals), round(sum(vals) / len(vals), 2)) if vals else (None, None)
 
-    print('frames %d-%d, native=%s, oracle=%s, offset=%d' % (args.first, args.last, args.native, args.oracle, args.offset))
+    print('frames %d-%d, native=%s, oracle=%s, offset=%d, crop=%d' % (
+        args.first, args.last, args.native, ' '.join(args.oracle), args.offset, args.crop))
     print('%-7s %-14s %8s %8s   %8s %8s   %8s %8s' % ('screen', 'frames', 'stat_min', 'stat_avg',
                                                      'fade_min', 'fade_avg', 'all_min', 'all_avg'))
-    for s in ['black'] + SCREEN_ORDER:
+    for s in ['black'] + SCREEN_ORDER + ['MOVIE', 'TRANS']:
         sel = [r for r in rows if r[1] == s]
         if not sel:
+            continue
+        if s in ('MOVIE', 'TRANS'):
+            vals = [r[3] for r in sel]
+            print('%-7s %-14s min %.2f (frame %d) mean %.2f  below 35 dB: %d  n=%d' % (
+                s, '%d-%d' % (sel[0][0], sel[-1][0]), min(vals), min(sel, key=lambda r: r[3])[0],
+                sum(vals) / len(vals), sum(1 for v in vals if v < 35.0), len(vals)))
             continue
         st = stats([r[3] for r in sel if r[2] == 'static'])
         fd = stats([r[3] for r in sel if r[2] in ('fade-in', 'fade-out')])
@@ -136,6 +173,13 @@ def main(argv=None):
         fmt = lambda v: '%8s' % ('-' if v is None else ('%.2f' % v))
         print('%-7s %-14s %s %s   %s %s   %s %s' % (SCREEN_NAME.get(s, s), rng, fmt(st[0]), fmt(st[1]), fmt(fd[0]), fmt(fd[1]),
                                                    fmt(al[0]), fmt(al[1])))
+    mv = [r[3] for r in rows if r[1] == 'MOVIE']
+    if mv:
+        print('movie blocks (600 frames, min / mean dB):')
+        for lo in range(args.first, args.last + 1, 600):
+            seg = [r[3] for r in rows if r[1] == 'MOVIE' and lo <= r[0] < lo + 600]
+            if seg:
+                print('  %5d-%5d: %.2f / %.2f' % (lo, min(lo + 599, args.last), min(seg), sum(seg) / len(seg)))
     gap = [r for r in rows if r[2] == 'gap' or (r[1] == 'black' and r[0] > 0)]
     if gap:
         print('black/gap frames: %d, min %.2f' % (len(gap), min(r[3] for r in gap)))

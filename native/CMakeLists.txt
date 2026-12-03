@@ -30,6 +30,14 @@ else()
     set(KAIDO_SDL_TARGET SDL3::SDL3)
 endif()
 
+# FFmpeg for the opening movie: the pinned LGPL shared build (native/tools/fetch_ffmpeg.ps1). Only avcodec,
+# avutil and swscale are used. The GPL build is not used.
+set(KAIDO_FFMPEG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build/tools/ffmpeg/ffmpeg-n8.1.4-win64-lgpl-shared-8.1")
+if(NOT EXISTS "${KAIDO_FFMPEG_DIR}/include/libavcodec/avcodec.h")
+    message(FATAL_ERROR "FFmpeg not found in ${KAIDO_FFMPEG_DIR}. Run: powershell -NoProfile -File native\tools\fetch_ffmpeg.ps1")
+endif()
+set(KAIDO_FFMPEG_DLLS avcodec-62.dll avutil-60.dll swscale-9.dll)
+
 add_executable(kaido_native
     src/main.cpp
     src/platform/options.cpp
@@ -40,7 +48,12 @@ add_executable(kaido_native
     src/formats/toc.cpp
     src/formats/nrv2e.cpp
     src/formats/tim2.cpp
+    src/formats/pss.cpp
+    src/formats/mpeg2_decoder.cpp
+    src/platform/audio_out.cpp
     src/scenes/test_scene.cpp
+    src/scenes/main_scene.cpp
+    src/scenes/movie_scene.cpp
     src/scenes/boot_timeline.cpp
     src/scenes/boot_scene.cpp
     src/scenes/load_scene.cpp
@@ -48,8 +61,15 @@ add_executable(kaido_native
     src/ui/ui_resource.cpp
     src/ui/gs_draw.cpp
 )
-target_include_directories(kaido_native PRIVATE src)
-target_link_libraries(kaido_native PRIVATE ${KAIDO_SDL_TARGET})
+target_include_directories(kaido_native PRIVATE src "${KAIDO_FFMPEG_DIR}/include")
+target_link_libraries(kaido_native PRIVATE ${KAIDO_SDL_TARGET}
+    "${KAIDO_FFMPEG_DIR}/lib/avcodec.lib"
+    "${KAIDO_FFMPEG_DIR}/lib/avutil.lib"
+    "${KAIDO_FFMPEG_DIR}/lib/swscale.lib")
+foreach(dll IN LISTS KAIDO_FFMPEG_DLLS)
+    add_custom_command(TARGET kaido_native POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KAIDO_FFMPEG_DIR}/bin/${dll}" "$<TARGET_FILE_DIR:kaido_native>/${dll}")
+endforeach()
 
 if(MSVC)
     target_compile_options(kaido_native PRIVATE /W4 /permissive- /utf-8)

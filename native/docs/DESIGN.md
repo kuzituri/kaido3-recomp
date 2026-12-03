@@ -719,3 +719,13 @@ packaging is refused. [fact: the recomp's FFmpeg build is LGPL shared, `PS2Recom
 - Hidden check: `kaido_native.exe --ui-check --out <file>` prints counts and per-picture/CLUT FNV-1a hashes of the
   five UI packages; identical to `kaido_ui.py` + `kaido_ui_scene.picture_tex` except one picture (TOC 19654 #7,
   168x40, img_size larger than w/2*h) that the Python reader cannot reshape and that no scene draws.
+
+## 14. Implemented: opening movie (MovieScene)
+
+- `native/src/formats/pss.*` (PSS demux), `formats/mpeg2_decoder.*` (pinned LGPL FFmpeg: avcodec, avutil,
+  swscale; `native/CMakeLists.txt` copies the DLLs next to the exe and fails with a fetch hint if the FFmpeg
+  folder is missing), `scenes/movie_scene.*` and `scenes/main_scene.*` (boot, then the movie from frame 960),
+  `platform/audio_out.*` (SDL3 audio stream, `--audio-dump`, `--audio`, `--no-audio`), `shaders/movie_ps.hlsl`
+  (row weave and 4x4 kernel). Colour conversion is swscale on the CPU (the GPU YUV path was not done).
+- Verified against the oracle in `opening_movie.md` section 11: movie min 36.59 / mean 45.86 dB (the Python
+  reference's numbers), boot unchanged, Vulkan identical to D3D12, audio sample-exact for 10 s.

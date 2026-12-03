@@ -5,6 +5,8 @@
 #include <SDL3/SDL.h>
 
 #include "render/shaders_gen/gs_ps_dxil.h"
+#include "render/shaders_gen/movie_ps_dxil.h"
+#include "render/shaders_gen/movie_ps_spirv.h"
 #include "render/shaders_gen/gs_ps_spirv.h"
 #include "render/shaders_gen/gs_vs_dxil.h"
 #include "render/shaders_gen/gs_vs_spirv.h"
@@ -63,6 +65,8 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
         gs_vs_size_ = sizeof(gs_vs_dxil);
         gs_ps_code_ = gs_ps_dxil;
         gs_ps_size_ = sizeof(gs_ps_dxil);
+        movie_ps_code_ = movie_ps_dxil;
+        movie_ps_size_ = sizeof(movie_ps_dxil);
     } else if (std::strcmp(name, "vulkan") == 0) {
         shader_format_ = SDL_GPU_SHADERFORMAT_SPIRV;
         vs_code_ = sprite_vs_spirv;
@@ -73,6 +77,8 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
         gs_vs_size_ = sizeof(gs_vs_spirv);
         gs_ps_code_ = gs_ps_spirv;
         gs_ps_size_ = sizeof(gs_ps_spirv);
+        movie_ps_code_ = movie_ps_spirv;
+        movie_ps_size_ = sizeof(movie_ps_spirv);
     } else {
         err = std::string("no built-in shaders for the GPU driver '") + name + "'";
         return false;
@@ -121,8 +127,21 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
         return false;
     }
 
-    if (!make_pipeline(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, pipe_offscreen_, err)) return false;
-    if (!make_pipeline(swap_format_, pipe_swap_, err)) return false;
+    if (!make_pipeline(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, ps_, pipe_offscreen_, err)) return false;
+    if (!make_pipeline(swap_format_, ps_, pipe_swap_, err)) return false;
+
+    // Movie pass: the sprite vertex shader and movie_ps.hlsl (two picture textures, read with Load).
+    sci.code = movie_ps_code_;
+    sci.code_size = movie_ps_size_;
+    sci.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    sci.num_uniform_buffers = 0;
+    sci.num_samplers = 2;  // t0/s0 (picture k) and t1/s1 (picture k+1), space2
+    movie_ps_ = SDL_CreateGPUShader(device_, &sci);
+    if (!movie_ps_) {
+        err = std::string("movie shader: ") + SDL_GetError();
+        return false;
+    }
+    if (!make_pipeline(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, movie_ps_, pipe_movie_, err)) return false;
 
     // GS-model shaders (gs_vs / gs_ps): the LOAD screen passes draw into RGBA8 targets only.
     sci.code = gs_vs_code_;
@@ -191,7 +210,8 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
     return true;
 }
 
-bool Renderer::make_pipeline(SDL_GPUTextureFormat format, SDL_GPUGraphicsPipeline*& out, std::string& err) {
+bool Renderer::make_pipeline(SDL_GPUTextureFormat format, SDL_GPUShader* fs, SDL_GPUGraphicsPipeline*& out,
+                            std::string& err) {
     SDL_GPUVertexBufferDescription vb{};
     vb.slot = 0;
     vb.pitch = sizeof(SpriteVertex);
@@ -215,7 +235,7 @@ bool Renderer::make_pipeline(SDL_GPUTextureFormat format, SDL_GPUGraphicsPipelin
 
     SDL_GPUGraphicsPipelineCreateInfo pci{};
     pci.vertex_shader = vs_;
-    pci.fragment_shader = ps_;
+    pci.fragment_shader = fs;
     pci.vertex_input_state.vertex_buffer_descriptions = &vb;
     pci.vertex_input_state.num_vertex_buffers = 1;
     pci.vertex_input_state.vertex_attributes = attrs;
@@ -465,7 +485,8 @@ void Renderer::draw_gs(SDL_GPUCommandBuffer* cmd, const GsBatch& gs, uint32_t vb
     if (pass) SDL_EndGPURenderPass(pass);
 }
 
-bool Renderer::render(const SpriteBatch& batch, const GsBatch& gs, std::vector<uint8_t>* capture, std::string& err) {
+bool Renderer::render(const SpriteBatch& batch, const GsBatch& gs, const MoviePass* movie,
+                      std::vector<uint8_t>* capture, std::string& err) {
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
     if (!cmd) {
         err = std::string("acquire command buffer: ") + SDL_GetError();
@@ -490,10 +511,18 @@ bool Renderer::render(const SpriteBatch& batch, const GsBatch& gs, std::vector<u
         blit.draw(target, r.x, r.y, r.w, r.h, Color{}, true);
     }
 
+    // The movie quad (the whole target, weave flag in mod.x) goes after the letterbox sprites.
+    const bool movie_on = movie && movie->active && movie->a && movie->b;
+    SpriteBatch mquad;
+    if (movie_on) mquad.draw(*movie->a, 0.0f, 0.0f, kTargetW, kTargetH, Color{}, false, 0.0f, 0.0f, 1.0f, 1.0f,
+                             Modulate{movie->weave ? 1.0f : 0.0f, 0.0f});
+
     const uint32_t nscene = static_cast<uint32_t>(batch.vertices().size());
     const uint32_t nblit = static_cast<uint32_t>(blit.vertices().size());
-    // Buffer layout: [scene sprites][letterbox sprites][GS vertices]; the GS part is bound with an offset.
-    const uint32_t gs_offset = (nscene + nblit) * sizeof(SpriteVertex);
+    const uint32_t nmovie = static_cast<uint32_t>(mquad.vertices().size());
+    // Buffer layout: [scene sprites][letterbox sprites][movie quad][GS vertices]; the parts are bound with offsets.
+    const uint32_t movie_offset = (nscene + nblit) * sizeof(SpriteVertex);
+    const uint32_t gs_offset = movie_offset + nmovie * sizeof(SpriteVertex);
     const uint32_t ngs = static_cast<uint32_t>(gs.vertices().size());
     const uint32_t bytes = gs_offset + ngs * sizeof(GsVertex);
     if (!ensure_vertex_capacity(bytes, err) || !ensure_upload_capacity(bytes, err)) {
@@ -512,6 +541,9 @@ bool Renderer::render(const SpriteBatch& batch, const GsBatch& gs, std::vector<u
         std::memcpy(static_cast<char*>(mapped) + nscene * sizeof(SpriteVertex), blit.vertices().data(),
                     nblit * sizeof(SpriteVertex));
     }
+    if (nmovie) {
+        std::memcpy(static_cast<char*>(mapped) + movie_offset, mquad.vertices().data(), nmovie * sizeof(SpriteVertex));
+    }
     if (ngs) std::memcpy(static_cast<char*>(mapped) + gs_offset, gs.vertices().data(), ngs * sizeof(GsVertex));
     SDL_UnmapGPUTransferBuffer(device_, upload_);
 
@@ -526,11 +558,30 @@ bool Renderer::render(const SpriteBatch& batch, const GsBatch& gs, std::vector<u
     const bool gs_ran = !gs.empty();
     if (gs_ran) draw_gs(cmd, gs, gs_offset);
 
-    // Scene into the offscreen target.
+    // Movie pass: the whole target (opaque), black where no movie frame is shown.
+    if (movie_on) {
+        SDL_GPUColorTargetInfo mct{};
+        mct.texture = target_;
+        mct.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f};
+        mct.load_op = SDL_GPU_LOADOP_CLEAR;
+        mct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* mp = SDL_BeginGPURenderPass(cmd, &mct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(mp, pipe_movie_);
+        SDL_GPUBufferBinding mvb{vbuf_, movie_offset};
+        SDL_BindGPUVertexBuffers(mp, 0, &mvb, 1);
+        const float xf[4] = {2.0f / static_cast<float>(kTargetW), -2.0f / static_cast<float>(kTargetH), -1.0f, 1.0f};
+        SDL_PushGPUVertexUniformData(cmd, 0, xf, sizeof(xf));
+        SDL_GPUTextureSamplerBinding tsb[2] = {{movie->a->tex, sampler_nearest_}, {movie->b->tex, sampler_nearest_}};
+        SDL_BindGPUFragmentSamplers(mp, 0, tsb, 2);
+        SDL_DrawGPUPrimitives(mp, nmovie, 1, 0, 0);
+        SDL_EndGPURenderPass(mp);
+    }
+
+    // Scene into the offscreen target (kept as drawn by the GS or movie pass, if any).
     SDL_GPUColorTargetInfo ct{};
     ct.texture = target_;
     ct.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f};
-    ct.load_op = gs_ran ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
+    ct.load_op = (gs_ran || movie_on) ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
     ct.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
     SDL_BindGPUGraphicsPipeline(pass, pipe_offscreen_);
@@ -603,6 +654,10 @@ void Renderer::shutdown() {
         SDL_ReleaseGPUGraphicsPipeline(device_, p);
         p = nullptr;
     }
+    SDL_ReleaseGPUGraphicsPipeline(device_, pipe_movie_);
+    SDL_ReleaseGPUShader(device_, movie_ps_);
+    pipe_movie_ = nullptr;
+    movie_ps_ = nullptr;
     SDL_ReleaseGPUShader(device_, gs_ps_);
     SDL_ReleaseGPUShader(device_, gs_vs_);
     gs_ps_ = gs_vs_ = nullptr;
