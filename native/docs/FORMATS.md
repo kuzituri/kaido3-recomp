@@ -833,7 +833,13 @@ transition there, which this model does not generate.
 3. Shader CSC vs swscale (not measured; the reference uses swscale).
 4. Button skip (not traced).
 5. Channel order of the audio.
-6. The next screen after `01_TITLE`.
+6. The next screen after `01_TITLE`. **[resolved]** The title is followed by a restart of `00_OP` (see 8.12).
+
+### 8.12 Title screen (`01_TITLE.PSS`), pointer
+
+Full analysis, timeline and PSNR table: `native/docs/scenes/title.md`; reference `native/tools/compose_title.py`.
+Summary: title picture `k` at vsync 7574 + 2k (odd rows one vsync behind), logo overlay fades in 7658-7810,
+the title is cut at 9328 and `00_OP` restarts at vsync 9552 (picture 0 slot), so the attract loop is 00_OP -> title -> 00_OP.
 
 ---
 
