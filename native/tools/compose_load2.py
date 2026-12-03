@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
-"""KAIDO3 "LOAD SYSTEM DATA" screen, frames 52-168: rule-based draw-list generator (status: PARTIAL).
+"""KAIDO3 "LOAD SYSTEM DATA" screen, frames 52-168: trace-free generator (status: DONE, see ui_engine.md).
 
-See native/docs/scenes/load_system_data.md (sections 9-14) for the reverse-engineered pipeline.
+Default (no --trace): every draw is generated from the game's own data and logic, no oracle trace:
+  * kaido_ui.py / kaido_ui_scene.py read the UI packages (TOC 19654 backdrop, 19669 panel), the font (19068) and
+    the message table (19075) and rebuild the draw list: object tree, sprite emitter conversion, text layout,
+    smoothstep tracks of the scene script
+  * the five derived classes of the GS frame structure (CLEAR0, BG, FCLEAR, GLOW40, FADE) are generated here
+    (sections 9-11 of native/docs/scenes/load_system_data.md)
+  * kaido_ui_scene.UiComposer renders with the GS rasteriser model of compose_load.py; textures are bound directly
+    (decoded index image + 16/256 colour palette), so no VRAM slot allocation / upload schedule is reproduced.
+Reference frames (build/native_ref/frames_boot) are only used to print the PSNR.
 
-What is derived from game logic here (no trace input):
-  * the three-stage frame structure and the field parity rules
-      stage A  -> fb0 (fbp 0, 640x448 progressive): clear strips, background gradient, picture layers
-      stage B  -> field buffer (fbp 140 on even vsyncs, 210 on odd): clear strips, fb0 field-downsample copy
-                  (2 x 20 strips, FIX alpha 0x40 + add), panel / dots / text, fade overlay
-  * CLEAR0     20 flat strips on fb0
-  * BG         gradient (2 triangles, 163/105 grey) on fb0
-  * FCLEAR     20 flat strips on the field buffer
-  * GLOW40     the fb0 -> field copy (40 sprites, v-offset 9/25 even, 1/17 odd, 1/16 px units)
-  * FADE       20 black strips, A = table 128..12 (v 62..80), 0 (81..140), min(128, floor(3.2*(v-140))) (141..180)
-Everything else (picture layers with their smoothstep slide/alpha-in, panel, dots, text sprites, uploads, CLUT
-loads) is still taken from the trace table (--trace PATH): see the doc, section 13 for the per-layer status.
+With --trace PATH (diagnosis only): the old hybrid mode (--match: exact-match rate of the derived classes against
+table.json, --table: render with the trace's uploads and non-derived draws).
 
 Usage:
+  python -I native/tools/compose_load2.py --game game                 # trace-free, PSNR of frames 52-168
+  python -I native/tools/compose_load2.py --game game --frames 100 125
   python -I native/tools/compose_load2.py --game game --trace build/native_ref/load/table.json --match
-  python -I native/tools/compose_load2.py --game game --trace build/native_ref/load/table.json --table
-Without --trace nothing can be rendered (exit 2): the upload descriptors and the remaining layers are not derived.
 """
 import argparse
 import collections
@@ -228,13 +226,57 @@ def render_table(events, game):
                                                        ' '.join('%d(%.1f)' % (f, res[f]) for f in worst)))
 
 
+def ui_events(disc):
+    """Trace-free event list: derived classes + scene objects built from the game's UI packages."""
+    import kaido_ui_scene as S
+    scene = S.Scene(disc)
+    events = []
+    for v in range(V_FIRST, V_LAST + 1):
+        d = derived(v)
+        order = [d['CLEAR0'], d['BG'], scene.fb0_items(v), d['FCLEAR'], d['GLOW40'], scene.field_items(v), d['FADE']]
+        if v >= 181:
+            order = []
+        for lst in order:
+            for e in lst:
+                e = dict(e, t='draw', vs=v)
+                events.append(e)
+    return events
+
+
+def render_ui(game, frames=None):
+    import kaido_ui_scene as S
+    disc = C.Disc(game)
+    comp = S.UiComposer({'events': ui_events(disc)}, b'', disc)
+    res = {}
+
+    def on_end(vs, c):
+        f = vs - C.FIELD_OFFSET
+        if C.FRAME_FIRST <= f <= C.FRAME_LAST and (frames is None or f in frames):
+            res[f] = C.psnr(C.compose_frame(c.vram), C.load_ppm(os.path.join(FRAMES, 'frame_%05d.ppm' % f)))
+
+    comp.run(C.FRAME_LAST + C.FIELD_OFFSET, on_end)
+    print('frame  psnr_db')
+    for f in sorted(res):
+        print('%5d  %6.2f' % (f, res[f]))
+    vals = [res[f] for f in sorted(res)]
+    worst = sorted(res, key=lambda f: res[f])[:5]
+    print('trace-free frames %d-%d: min %.2f mean %.2f; worst %s' % (
+        min(res), max(res), min(vals), sum(vals) / len(vals), ' '.join('%d(%.1f)' % (f, res[f]) for f in worst)))
+    return res
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--game', default=os.path.join(REPO, 'game'))
-    ap.add_argument('--trace', help='table.json of the oracle (only for the layers that are not derived yet)')
+    ap.add_argument('--trace', help='table.json of the oracle (diagnosis: --match / --table hybrid mode)')
     ap.add_argument('--match', action='store_true', help='exact-match rate of the generated classes vs the trace')
     ap.add_argument('--table', action='store_true', help='render frames 52-168 (hybrid) and print PSNR per frame')
+    ap.add_argument('--ui', action='store_true', help='trace-free render from the UI packages (default without --trace)')
+    ap.add_argument('--frames', type=int, nargs='*', help='limit --ui to these frames')
     args = ap.parse_args(argv)
+    if args.ui or not args.trace:
+        render_ui(args.game, set(args.frames) if args.frames else None)
+        return 0
     if not args.trace:
         print('Not derived yet: upload descriptors (dbp/rect/chunk sources), CLUT loads, picture layers, panel, dots,\n'
               'text sprites. Pass --trace build/native_ref/load/table.json for the hybrid evaluation.', file=sys.stderr)

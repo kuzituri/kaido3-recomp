@@ -261,7 +261,7 @@ Phase table (draws per vsync, structure changes): 62: 142; 63-91: 148; 92: 228; 
 | CLUT loads (`tex0` with CLD) | 5,350 | **trace-dependent** | TEX0 with CLD in the 17-qw sprite packets (CLUT cbp per sprite) |
 
 `compose_load2.py --trace build/native_ref/load/table.json --match`: CLEAR0 99.2% (the 19 misses are v65), BG 100%, FCLEAR 100%, GLOW40 100%, FADE 100%.
-`--table` (hybrid: derived classes generated, everything else, including uploads, from the trace): **min 56.44 dB, mean 59.58 dB** over frames 52-168 (compose_load.py full replay: >= 56 dB). The 35 dB bar is met only in this hybrid sense. Without `--trace` the script exits 2: the screen is **not** trace-free yet.
+`--table` (hybrid: derived classes generated, everything else, including uploads, from the trace): **min 56.44 dB, mean 59.58 dB** over frames 52-168 (compose_load.py full replay: >= 56 dB). The 35 dB bar is met only in this hybrid sense. (Superseded by section 17: without `--trace` the script now renders the screen trace-free.)
 
 ## 14. C++ recipe (SDL_GPU)
 
@@ -278,7 +278,7 @@ Guesses: the meaning of 9.1's page-ring fields beyond what the code shows, the 1
 
 ## 16. Session 4: upload/texture-binding model and what blocks a trace-free run
 
-Still **not trace-free**: `compose_load2.py` without `--trace` exits 2. Measured facts that bound the remaining work (all on `table.json`, vsync 62-187):
+(Status at the time of writing; section 17 supersedes it: trace-free now.) Measured facts that bound the remaining work (all on `table.json`, vsync 62-187):
 
 * **Texture binding is a fixed 4-step macro** emitted before every textured quad: `U` image rows -> `U` CLUT row(s) (8x2 CT32 at `cbp 10656/10660/10664`, 64 B or 2x32 B) -> `TEX0 cld=1 psm=19` (load CLUT bank 0 from `cbp`) -> `TEX0 cld=0 psm=20` (select `csa`) -> draw. This is the 17-qw packet of `FUN_001989A0` (TEX0, TEX0(clut), CLAMP...). The VRAM slot `dbp 10912` is **reused by several images inside one frame** (344x256 picture, 160x80 pieces, 320x56 strip), so uploads cannot be hoisted out of the frame; the ordering is part of the item list.
 * **All upload sources are contiguous crops with a constant row stride** (63 descriptors in total): e.g. picture 10912 = TOC 19308 +78800, 256 rows x 172 B; 11424 = 19654 +172496, 200 rows x 160 B; ring 11936 = 19654 +4176, 112 rows x 480 B; 16 CLUT blocks 10660..10728 = 19654 +57936 (+1024 each); atlas cells 10688/10720 = 19669 +14416/15312/16080/19152/16848/18384/17616/20688 and 19503 +8672; pieces the trace table stores as `blob` are crops of these (resolved by search: the 4 per-vsync blob cells equal 19669 +14416..20688). The one dynamic source is the ring CLUT `dbp 10704` (chunk base moves by 8 B per vsync: palette rotation, 88 distinct contents).
@@ -288,3 +288,35 @@ Still **not trace-free**: `compose_load2.py` without `--trace` exits 2. Measured
 * Compressing the event stream into a literal inside the repo was **not done on purpose**: it would be a re-encoding of `table.json`, which the task forbids. The remaining honest work is the object engine: the 139 items correspond to 0x48-byte instances of TOC 19669 (section 12), animated by the property setters; their field map and the string/glyph table are the next RE target. Static facts needed for it: instance array at EE `0x10A4150` (+0x1710 in the entry), UV-frame table `+0x20..+0x250`.
 
 Ghidra hygiene note: run `analyzeHeadless` with a timeout and a verified script directory without `;`; the earlier hang came from a malformed `-scriptPath`.
+
+## 17. Session 5: UI object engine decoded, screen reproduced trace-free
+
+Full write-up: `native/docs/ui_engine.md`. Tools: `native/tools/kaido_ui.py` (package / font / message reader),
+`native/tools/kaido_ui_scene.py` (scene model, `UiComposer`), `native/tools/compose_load2.py` (driver).
+
+Result of `python -I native/tools/compose_load2.py --game game` (no table.json, no blob.bin): frames 52-168 **min 51.91 dB,
+mean 57.78 dB** (worst 116, 117, 115, 125, 114). Hybrid mode with the trace stays available (`--trace ... --match/--table`).
+
+Answers to the open questions of sections 12-16:
+
+* The "63 upload sources" are whole TIM2 pictures of the packages 19654 / 19669 / 19503 / 19308 (a picture is uploaded as
+  PSMT4 rows when header byte +0x10 is clear, as CT16/CT32 words when bit 4 is set: the data is stored GS-swizzled).
+* The "139 items" are the object tree of the packages (groups -> parts, drawn in reverse order); the 0x48-byte records of
+  section 12 are groups (19 of them at +0x1564, not +0x1710), sprites are 0x68-byte records at +0x58C; the 28 UV-frame
+  records `{picture, u0, v0, u1, v1}` select the picture and its flip; the 69 cmd triples are the property-setter id space.
+* Text: glyph code = cell index (cells of 352 B from font offset 0x1B0), strings = u16 code messages in TOC 19075
+  (messages 334 "checking", 347 "LOAD in progress", prefix 365), layout centred in the type-3 text box (56,142,528,132), 22 px lines,
+  advance 11/22 px. Text colour = font CLUT bank 0 (black).
+* Animation: group 18 scale S(t/15), alpha-ins S(t/30), tile slides S(t/40) and S(t/30), bubbles S((v-123)/10); the 0.549934 seen in the
+  vsync-70 RAM dump is exactly S(8/15). The tweens are measured, the script code and the fade slot 0x4C2210 owner are not located.
+* Per-layer status (frames 52-168):
+
+| Layer | Source | Status |
+|---|---|---|
+| CLEAR0, BG, FCLEAR, GLOW40, FADE | sections 9-11 (code facts) | derived, exact |
+| backdrop pictures, tiles, ring, vignette | TOC 19654 objects + tracks | derived (tracks measured); ring CLUT bank steps table measured |
+| panel (frame, shadow, flat fill, title) | TOC 19669 objects, scale track | derived |
+| text (5 + 4 lines) | TOC 19068 / 19075 + layout rule | derived |
+| progress bubbles (vsync 124-138) | TOC 19669 group 15 + shapes | derived (colour mix table measured) |
+| bokeh sprites (4) | TOC 19654 group 0 | **not generated** (path measured only, ~0.3 dB) |
+| uploads, CLUT loads, VRAM slots | - | not needed: textures are bound directly |
