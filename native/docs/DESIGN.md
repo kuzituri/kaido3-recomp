@@ -1,0 +1,494 @@
+# KAIDO native port: design memo
+
+Status: draft for review. Scope: the native (no-PS2-code) port of KAIDO -Touge no Densetsu- (SLPM-66022).
+
+Reference study: GT3-revisited (https://github.com/matt-pulsipher/GT3-revisited), commit
+`b17ea203e025dfcad5731b88276ae4d711e29026` (2026-12-02), read from a shallow clone. Its
+`LICENSE` is MIT, "Copyright (c) 2026 Matthew Pulsipher and the GT3 Revisited contributors".
+All paths in section 2 and section 8 are relative to the root of that repository.
+Anything not marked "GT3:" is our own proposal.
+
+Files the brief named that exist in GT3-revisited: `README.md`, `docs/ARCHITECTURE.md`,
+`docs/dev/RENDERING.md`, `CMakeLists.txt`, `src/`, `cmake/Dependencies.cmake`,
+`docs/dev/MOVIES.md`, `docs/formats/pss.md`, `docs/dev/TESTING.md`, `docs/dev/DIFF_HARNESS.md`,
+`THIRD-PARTY-NOTICES.md`. Nothing requested is missing.
+
+---
+
+## 1. Goal and non-goals
+
+### Goal
+- A PC executable that runs KAIDO from the user's own disc (ISO or CHD) or from an extracted
+  folder (`<repo>\game\`), with no PS2 code, no EE/IOP/VU emulation and no GS emulation at runtime.
+  Game logic is rewritten in C++; graphics are drawn by a new SDL_GPU renderer from the game's own
+  disc assets.
+- Milestone 1: the boot copyright/logo screens, shown natively.
+- Milestone 2: the opening movie (`MOV\*.PSS`, MPEG-2 program stream), decoded with FFmpeg.
+- Milestone 3 onward: title and menus, then gameplay scenes, each compared with the oracle below.
+
+### Non-goals
+- No runtime dependence on PS2Recomp, its recompiled code, or its GS backends. They are the
+  oracle, not a component.
+- No byte-exact output. Acceptance is numeric (below), not pixel equality.
+- No modding framework, online play, or VR in the first milestones (GT3 has all three; we skip them).
+- No shipping of game data. Extracted data under `<repo>\game\` is never committed, and the native
+  build never writes game data to disk.
+
+### Oracle and acceptance
+- The oracle is the existing static recompiler plus GS emulation (`PS2Recomp\`), run with
+  `PS2X_GS_BACKEND=gl` and `PS2X_FRAME_DUMP_DIR` set. Its frame dumps are the "correct picture".
+- Acceptance per scene: **PSNR >= 35 dB** between the native frame and the oracle frame for the
+  same scene and the same frame index, computed on RGB at the oracle's resolution. The metric and
+  the frame-matching rule are in section 7.
+
+---
+
+## 2. Lessons from GT3-revisited
+
+### 2.1 Layering of `src/`
+
+GT3: `docs/ARCHITECTURE.md` (diagram and "Modules" table), directory listing of `src/`.
+
+| Directory | Role in GT3 | Note for us |
+|---|---|---|
+| `base/` | logging, `File` (SDL_IOStream), INI, zlib, SHA-256, frame clock, game RNG, PS2 float helpers | Keep the small, generic parts (file, reader, log, INI, clock). Skip PS2-specific math (`ee_*`, `ps2_float`). |
+| `disc/` | ISO9660, disc identification, `CORE.GT3`, `GT3.VOL` packing, CHD (libchdr) | ISO9660 and disc open are reusable. `GT3.VOL` and `CORE.GT3` are GT3-specific; KAIDO's archive layout is ours to write. |
+| `vfs/` | mods layered over `GT3.VOL` (`files/` mirroring paths overrides, priorities) | Only a pattern. GT3 has no loose-folder game source. We add one (section 3). |
+| `formats/` | decoders: textures (`Tex1` + GS memory model), music (`.ads`), sound banks, models, courses, menus, text, databases, movies, saves | KAIDO formats are documented in our `docs/FORMATS.md` (other agent). GT3's code is a model for structure only. |
+| `video/` | own MPEG-2 decoder, PSS demux, movie player on a worker thread (~2,557 lines) | See 2.5 and section 8: we use FFmpeg, GT3's decoder is only a reference. |
+| `audio/` | SDL audio streams; SPU2-style voice mixer, reverb, sequencer, ADS music streaming | Pattern: the audio thread pulls from a copy of the voice state (ARCHITECTURE.md, "Threading"). |
+| `input/` | virtual DualShock 2, bindings, rumble, touch | Not needed for milestone 1. |
+| `render/`, `scene/` | SDL_GPU device, shaders, model upload, showroom, views | Section 2.3 and 2.4. |
+| `platform/` | tilt, display insets, render scale, recent discs, Discord status | Only the parts we need (window/user dirs). |
+| `menu/`, `race/`, `sim/`, `track/`, `game/`, `net/` | game flow and gameplay | Not relevant to our milestones; they show the scope of the original rewrite. |
+| `app/` | screens and main menu; `App` owns a screen stack | Pattern for the scene state machine (section 6). |
+
+Dependency direction (GT3: `docs/ARCHITECTURE.md`): `app/` sits at the top and calls `input/`,
+`audio/`, `formats/`, `vfs/`. `vfs/` sits on `disc/`, which sits on `base/`. Rendering and scenes
+are reached from `app/`. Principle worth keeping: "Everything through the VFS" (engine code asks
+for `"bgm/race_a05.ads"`, never for "the disc").
+
+Threads (GT3: `docs/ARCHITECTURE.md`, "Threading"): the main thread runs input, logic and
+rendering; SDL's audio thread pulls decoded audio; movie playback decodes on a worker; a background
+thread builds GPU pipelines (`GpuContext::warm_pipelines`, `src/render/gpu_context.h`). `File::read_at`
+is mutex-protected so the disc can be read from two threads (`src/base/file.h`).
+
+### 2.2 Disc image reading and VFS
+
+- **Opening.** `Disc::open(path)` in `src/disc/disc.cpp` (line ~66): opens the file with `File::open`
+  (SDL_IOStream, so Android `content://` URIs work), detects CHD by content (`ChdImage::is_chd`,
+  `src/disc/chd_image.*`, via libchdr), then parses the ISO9660 layers (`iso_layers`, dual-layer
+  aware). There is no folder-based source: `Disc::open` takes an image file only.
+- **ISO9660.** `src/disc/iso9660.h` and `src/disc/iso9660.cpp` (about 150 lines together). Read-only,
+  2048-byte sectors. `Iso9660::list(path)` lists a directory, `find(path)` looks a file up with a
+  case-insensitive comparison and strips the `;1` version suffix (`iso9660.cpp` around line 80-90),
+  `read(entry)` reads a whole file, `offset(entry)` gives the byte offset (for streaming).
+  The comment in the header says PS2 discs are ISO9660 plus a UDF bridge and that the ISO9660 view
+  is sufficient. This is a direct candidate for reuse.
+- **SYSTEM.CNF.** `Disc::open` reads `SYSTEM.CNF`, takes `BOOT2`, strips the `cdrom0:\` prefix and
+  the `;1` suffix to get the serial, and reads `VER` and `VMODE` (`src/disc/disc.cpp` lines ~86-96).
+  The same idea gives us the KAIDO serial check (SLPM_660.22).
+- **Virtual file system.** `src/vfs/vfs.h`: a `Vfs` that layers enabled mods over the base volume
+  (`scan_mods`, priorities, `files/` mirroring the archive's paths). The base is GT3's `Volume`
+  (`src/disc/volume.h`: a custom packed archive with gzip entries, `read`, `read_range` for
+  streaming). Base files are reached by path through one object, so overrides work everywhere.
+- **Concurrency.** `File::read_at` holds a mutex; `Volume::read_range` gives partial reads for
+  streaming audio and video (`src/disc/volume.h`).
+
+What GT3 does **not** have, and we need: a loose-folder base source. `<repo>\game\` (SLPM_660.22,
+SYSTEM.CNF, BUILD.DAT, BUILD.TOC, IRX\, MOV\) should be a second implementation of the same
+`read(path)` / `list(dir)` interface. `DiscSource` (ISO9660) and `FolderSource` (host folder) are
+both needed, and the rest of the engine sees only the interface. See section 3.
+
+### 2.3 SDL_GPU initialisation, frame loop and pacing
+
+**Device and renderer** (GT3: `src/render/gpu_context.cpp`, `GpuContext::init` and `open_sdl_gpu`,
+about lines 50-175; `docs/dev/RENDERING.md`, "Frame structure" and "Fallback"):
+- `SDL_CreateGPUDeviceWithProperties` with `SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN` and
+  `..._SHADERS_MSL_BOOLEAN` set. **Only SPIR-V and MSL are offered.** No DXIL; GT3's own note says
+  "we don't ship DXIL yet" (RENDERING.md, Fallback).
+- Optional features are switched off to accept more GPUs: clip distance, depth clamping and
+  indirect draw with first instance (`..._FEATURE_*_BOOLEAN` = false). Anisotropy is requested,
+  and a second attempt with it off is made if the device refuses (the `for (bool aniso : {true,
+  false})` loop). Comment in the source: SDL rejects GPUs such as Mali that lack
+  `shaderClipDistance`, so GT3 avoids needing it.
+- Debug layers follow a config flag (`SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN`).
+- The 2D renderer is created on the same device with `SDL_CreateGPURenderer(device, window)`
+  (SDL >= 3.4; `gpu_context.cpp` line ~140). It owns the swapchain. GT3 therefore does not call
+  `SDL_ClaimWindowForGPUDevice` or `SDL_SetGPUSwapchainParameters` itself; a grep of
+  `src/render/gpu_context.cpp` finds neither.
+- Fallback on failure: 2D only, or OpenGL ES 3.0 via their own `gpu_gles.*` (for PCs without a
+  Vulkan driver: NVIDIA GeForce 400/500, Intel HD 2000-4000, AMD HD 2000-6000; RENDERING.md,
+  "OpenGL ES").
+
+**Frame structure** (GT3: `docs/dev/RENDERING.md`, "Frame structure"): per frame, 3D views render
+into their own command buffer and offscreen RGBA8 targets; the 2D renderer then composites them as
+textures (`SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER`); `SDL_RenderPresent` submits last. UI is
+drawn with `SDL_Renderer`, not with a custom sprite pipeline. Our milestone 1 does not need
+GT3's UI layer; it needs a textured-quad pipeline on SDL_GPU.
+
+**Frame loop** (GT3: `src/app/main.cpp`, 46 lines): `#define SDL_MAIN_USE_CALLBACKS 1`, then
+`SDL_AppInit` / `SDL_AppIterate` / `SDL_AppEvent` / `SDL_AppQuit`. `App::iterate` (`src/app/app.cpp`,
+line ~855) reads `SDL_GetTicksNS` and computes the frame time.
+
+**Pacing** (GT3: `src/app/app.cpp`, `App::apply_frame_limit`, lines ~575-600):
+- Vsync is a flag (`[video] vsync`, default 1) applied through `SDL_SetRenderVSync` on the GPU
+  renderer (`gpu_context.cpp` line ~173).
+- The 60 fps limit is `SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, ...)`, set to the display refresh
+  divided by an integer (so 120 Hz gives 60) when `limit_60fps` is on. Otherwise the loop runs at
+  every refresh.
+- The game logic runs at a fixed 60 steps a second (GT3: `docs/dev/DIFF_HARNESS.md`, which cites
+  `docs/specs/physics.md` section 12). Rendering is decoupled from it.
+- A fixed-step clock for deterministic captures: `src/base/frame_clock.h` (`frame_clock::set_fixed`,
+  `step(ns)`). With `--shot`, each frame is exactly 1/60 s of game time, so frame N is the same
+  picture on every run (`docs/dev/TESTING.md`, "--shot" and "--pace" section, lines ~93-112).
+  This is what makes a PSNR comparison repeatable.
+
+### 2.4 Shaders and build integration
+
+GT3: `docs/dev/RENDERING.md` ("Shaders"), `src/render/shaders/compile_shaders.py` (header comment,
+lines 1-18), `src/render/shaders/` (`model.vert`, `model.frag`, `gamma.*`, `present.*`, `no_color.frag`).
+
+- **Source language: GLSL (Vulkan dialect), not HLSL.** GT3 writes GLSL and does not use
+  SDL_shadercross anywhere (a search of the repository for "shadercross" returns nothing).
+- **Offline only.** The pipeline is
+  `GLSL --glslangValidator--> SPIR-V --spirv-opt--> SPIR-V`, plus
+  `SPIR-V --spirv-cross--msl--> MSL` and `SPIR-V --spirv-cross--es--> GLSL ES 3.00` (the last for
+  their OpenGL ES backend). The script writes C headers into `src/render/shaders/generated/`
+  (`model_vert.h` etc.), each a 4-byte-aligned SPIR-V byte array plus MSL and GLSL ES strings.
+- **Committed outputs.** The generated headers are committed, so CI and the Android build need no
+  shader tools (`compile_shaders.py` header, and RENDERING.md "Shaders").
+- **Binding conventions** (RENDERING.md, "Shaders"): vertex uniforms `set = 1`, fragment samplers and
+  textures `set = 2`, fragment uniforms `set = 3`; MSL uses `--msl-decoration-binding` so the
+  buffer and texture indices match SDL's Metal slots.
+- **D3D12 (DXIL) not done.** RENDERING.md "Shaders" gives the recipe: `spirv-cross --hlsl
+  --shader-model 60`, remap bindings to D3D12 spaces (vertex `b0 space1`; fragment `t0/s0 space2`
+  and `b0 space3`), compile with `dxc -T vs_6_0 / ps_6_0`, and add `SDL_GPU_SHADERFORMAT_DXIL` to
+  the device. Note the consequence on Windows: "On Windows, SDL picks Vulkan because we only
+  offer SPIR-V and MSL" (RENDERING.md, Shaders). See open question 1.
+- **Embedding.** The headers are compiled into the binary as byte arrays, and the GLSL ES /
+  MSL variants come with the blob; `CreateGPUShader` is called with the format the driver accepts
+  (`GpuContext::create_shader`, `src/render/gpu_context.cpp` around line 257: it tries PRIVATE,
+  then SPIR-V, then MSL, with entry point `main` or `main0`).
+
+### 2.5 Dependencies: how they are fetched
+
+GT3: `cmake/Dependencies.cmake`, `CMakeLists.txt`, `THIRD-PARTY-NOTICES.md`.
+- **SDL3:** `FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+  GIT_TAG release-3.4.12 GIT_SHALLOW TRUE)`, used only if `find_package(SDL3 CONFIG)` fails, with
+  `SDL_STATIC ON` and two patches applied through `cmake/ApplyPatches.cmake`. Windows packages
+  ship `SDL3.dll` instead (`GT3R_SDL_SHARED`). The pinned tag is in one variable,
+  `GT3R_SDL_TAG`.
+- **libchdr:** FetchContent, `GIT_TAG v0.3.0`, `EXCLUDE_FROM_ALL`.
+- **zlib:** `find_package(ZLIB)` first, else FetchContent `v1.3.1`.
+- **FFmpeg:** not used. GT3's decision is recorded in `docs/dev/MOVIES.md` ("Decoder choice"): they
+  rejected FFmpeg for licence (LGPL/GPL) and for the autotools build not fitting CMake FetchContent.
+  Our repo already depends on FFmpeg (per the brief), so that objection does not apply to us. See
+  section 4 and open question 4.
+- **Licence file:** `THIRD-PARTY-NOTICES.md` lists each dependency with its version and licence
+  and quotes the texts. We copy that practice.
+
+### 2.6 Verification and docs conventions
+
+**Verification:**
+- `gt3tool video-psnr` (`tools/gt3tool/cmd_video.cpp`, function `cmd_video_psnr` around line 178):
+  decodes a movie and compares it frame by frame with a raw YUV file, using
+  `psnr = 10 log10(255^2 * bytes / sum_sq_error)` (line ~217), 99 dB when the error is zero. It
+  reports frame count match, min and mean PSNR, max sample difference and identical-frame count
+  (`docs/dev/MOVIES.md`, table at lines ~180-199). This is the template for our frame comparer.
+- The decoder accuracy claim for the movies is "PSNR above 77 dB" against FFmpeg's decode, and
+  for the IPU stills "PSNR >= 87.7 dB" (`docs/dev/MOVIES.md` line ~195; `docs/formats/pss.md`
+  lines ~115-118). They compare against FFmpeg, not against the console.
+- The differential harness (`docs/dev/DIFF_HARNESS.md`) runs original code from the user's disc in
+  a small R5900 interpreter and compares numbers with GT3's own code. It is for physics and
+  logic. We have no equivalent, and we do not need one for rendering.
+- Their rendering check is "the pictures match Vulkan's: 0.2% of pixels differ by more than 16 of
+  255" for OpenGL ES against Vulkan (RENDERING.md, "OpenGL ES", measured section). That is a
+  cross-backend check, the same idea as our oracle comparison.
+- Unit tests: `gt3r_tests` (CMake), run with `ctest` (README, "Building"); the test plan by tier
+  is in `docs/dev/TESTING.md`.
+
+**Docs conventions:**
+- `docs/` holds topic files (ARCHITECTURE.md, ROADMAP.md) and `docs/dev/` the developer notes
+  (RENDERING.md, MOVIES.md, TESTING.md) with a "measured" line and file paths for each claim. Each
+  dev doc names the source file it describes (`src/render/shaders/compile_shaders.py`, and so on).
+- `docs/formats/` holds one file per format, with byte-level tables. Our `native/docs/FORMATS.md`
+  follows the same idea.
+- Our rule is the same: every claim in a design or format note names a file or a measurement.
+
+---
+
+## 3. Proposed layout for `native\`
+
+```
+native\
+  CMakeLists.txt             top level; the gt3r-style project name is replaced by ours
+  cmake\
+    Dependencies.cmake       SDL3 (FetchContent), FFmpeg (see section 4)
+  src\
+    main.cpp                 SDL_MAIN_USE_CALLBACKS entry (adapted from GT3 src/app/main.cpp)
+    platform\                window, user dirs, config file, logging, frame clock, crash log
+    vfs\                     source interface; DiscSource (ISO9660 + CHD later), FolderSource (game\)
+    formats\                 decoders; KAIDO archive and texture formats per native\docs\FORMATS.md
+                             movie.cpp: FFmpeg-based PSS playback (milestone 2)
+    render\                  SDL_GPU device, pipelines, quad/sprite batcher, texture cache, present
+    scenes\                  scene state machine (section 6): boot, movie, title, ...
+  shaders\
+    *.hlsl                   single source (see section 4 for the decision)
+    generated\               compiled blobs or headers, committed (no shader tools needed to build)
+  tools\
+    shadercross\             script that builds the SDL_shadercross CLI at a pinned commit (dev-only)
+    psnr\                    frame comparer (section 7)
+    dump_compare\            helpers for PS2X_FRAME_DUMP_DIR output
+  tests\                     unit tests (format parsers, VFS, PSNR tool)
+  docs\
+    DESIGN.md                this file
+    FORMATS.md               owned by the other agent; not touched here
+```
+
+Rules:
+- `src/platform` is the only place that calls SDL windowing and file dialogs. Other code gets paths
+  from `platform`.
+- `src/formats` does no file I/O: it parses byte spans handed to it by `vfs`. This keeps it testable
+  without a disc (GT3 does the same with `base/reader.h`, the `Reader` interface with `read_at`).
+- `src/render` never includes game logic. Scenes build a draw list; render draws it.
+- Game data is read at runtime from either the ISO or `<repo>\game\`, chosen by the VFS, so the
+  rest of the code is unaware of the source. Extracted data is never committed (`.gitignore` must
+  cover `game\`; this is part of milestone 1).
+
+---
+
+## 4. CMake plan
+
+### 4.1 SDL3
+
+- **Recommended:** FetchContent with **`release-3.4.12`**, the tag GT3 ships and tests on Windows,
+  macOS, Linux and Android (GT3: `cmake/Dependencies.cmake`, `GT3R_SDL_TAG`). Use it with
+  `find_package(SDL3 CONFIG QUIET)` first, as GT3 does.
+- **Upgrade candidate:** `release-3.4.22` (published 2026-12-01, GitHub `libsdl-org/SDL`). Move to it
+  once it is about two weeks old and our milestone 1 runs on it.
+- SDL 3.4 is needed only for `SDL_CreateGPURenderer`. We use the SDL_GPU device directly, so 3.2 would
+  work, but the pinned version is the one GT3 has tested with the same API surface. We do not
+  patch SDL. GT3 carries two patches (`cmake/patches/`) for an AMD fullscreen issue and a haptic
+  issue; neither applies to us yet.
+
+### 4.2 SDL_shadercross (the brief's choice)
+
+What we found (2026-12-03):
+- **No releases and no tags.** `gh api repos/libsdl-org/SDL_shadercross/releases/latest` returns
+  404 and `git ls-remote --tags` returns nothing. The only ref is `HEAD`, commit
+  `44d743a8035bb1fb888ffd86c3b1ec30d4ddb2a6`, from 2026-12-02. **So we pin the commit, not a tag.**
+- Its CMake (`CMakeLists.txt`) finds SDL3 with `find_package`, and for SPIR-V translation depends on
+  SPIRV-Cross, SPIRV-Headers and SPIRV-Tools, which it vendors under `external/` with the
+  `SDLSHADERCROSS_VENDORED` option. Its README says DXIL needs `dxcompiler.dll` and `dxil.dll`
+  from DirectXShaderCompiler releases, and that SPIRV-Cross comes from the Vulkan SDK. Its CLI is
+  built with `SDLSHADERCROSS_CLI` (default ON).
+- The runtime library is optional for us: we only need the CLI, offline, to produce blobs.
+
+Trade-off:
+
+| | A. shadercross CLI, offline, committed blobs (brief's choice) | B. GT3's way: GLSL + glslangValidator + spirv-cross, committed headers | C. Precompiled blobs only, no tool in the repo |
+|---|---|---|---|
+| Output formats | SPIR-V, DXIL, MSL from one HLSL source | SPIR-V, MSL, GLSL ES; no DXIL | whatever is committed |
+| Build of the tool | Heavy: DXC (LLVM) and SPIRV-Cross/Tools, a vendored set of submodules, DXIL DLLs | Light: glslang, spirv-tools, spirv-cross from the Vulkan SDK | none |
+| Runtime in the game | none | none | none |
+| Risk | Pinned to an unreleased commit; DXC version churn | No DXIL, so Windows without a Vulkan driver is out | Cannot change shaders without the original tool |
+| Fit with "write once" | Yes | Partly | No |
+
+**Recommendation: A, with B's habit of committing the generated outputs.**
+- Write shaders once in HLSL (`shaders\*.hlsl`). Run the shadercross CLI from `tools\shadercross\`
+  to generate SPIR-V, DXIL and MSL. Commit the outputs in `shaders\generated\`. The game build
+  never runs a shader tool.
+- Reason for DXIL: the i7-4790K / Windows 10 machine the user tests on (their notes say "Win10,
+  i7-4790K") probably has an Intel HD 4600 or an older GPU. GT3 documents that Intel HD 2000-4000
+  and similar parts have no Vulkan driver for Windows, and it falls back to OpenGL ES. Our
+  equivalent of that path is D3D12 with DXIL. This is a hypothesis to verify on that machine (open
+  question 1).
+- Fallback if DXC is too heavy at milestone 1: option B for SPIR-V and MSL only, with DXIL added
+  later. The shader source changes little, since GT3 shows the binding rules are the same.
+
+### 4.3 How to fetch and pin
+
+```cmake
+# Game build (native\cmake\Dependencies.cmake): SDL3 only.
+FetchContent_Declare(SDL3
+  GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+  GIT_TAG release-3.4.12
+  GIT_SHALLOW TRUE)
+
+# Tools build (tools\shadercross, a separate CMake project or an option that is OFF by default):
+FetchContent_Declare(SDL_shadercross
+  GIT_REPOSITORY https://github.com/libsdl-org/SDL_shadercross.git
+  GIT_TAG 44d743a8035bb1fb888ffd86c3b1ec30d4ddb2a6   # pinned commit: no release tags exist
+  GIT_SUBMODULES_RECURSE TRUE)                         # if its external/ deps are submodules
+set(SDLSHADERCROSS_VENDORED ON CACHE BOOL "" FORCE)
+set(SDLSHADERCROSS_CLI ON CACHE BOOL "" FORCE)
+set(SDLSHADERCROSS_SHARED OFF CACHE BOOL "" FORCE)
+set(SDLSHADERCROSS_DXC ON CACHE BOOL "" FORCE)
+```
+
+- Keep the tools build separate from the game target so that `cmake --build` for the game does not
+  build LLVM. A top-level option `NATIVE_BUILD_SHADER_TOOLS` (default OFF) includes the subdirectory.
+- Check whether `external/` is a set of git submodules at the pinned commit. `FetchContent` does not
+  fetch submodules unless `GIT_SUBMODULES_RECURSE` is set, and the vendored build may need them
+  (open question 2).
+- Generator: `Visual Studio 18 2026`, x64, from the brief.
+
+---
+
+## 5. Frame loop and pacing plan
+
+- **Entry:** `SDL_MAIN_USE_CALLBACKS`, the GT3 pattern (`src/app/main.cpp`).
+- **Per frame** (inside `SDL_AppIterate`):
+  1. Pump events (`SDL_AppEvent` queues input; no game logic runs inside it).
+  2. Advance the fixed logic clock: an accumulator adds the frame's real time and runs whole
+     steps of 1/60 s (GT3: `docs/dev/DIFF_HARNESS.md`; `frame_clock.h`). In capture mode
+     (`--capture N`) the accumulator is replaced by exactly one step per frame.
+  3. Run the active scene's `update(step)`.
+  4. Acquire the swapchain texture and draw the scene's list (`scenes` -> `render`).
+  5. Submit. Present with vsync on by default (see below).
+- **Vsync and present mode.** GT3 gets vsync from its 2D renderer (`SDL_SetRenderVSync`). We own the
+  swapchain, so we call `SDL_SetGPUSwapchainParameters` ourselves: `SDL_GPU_PRESENTMODE_VSYNC` by
+  default, `SDL_GPU_PRESENTMODE_IMMEDIATE` when the user turns vsync off, `..._MAILBOX` where
+  supported. Confirm the names against the SDL 3.4 headers.
+- **60 fps cap.** Use `SDL_HINT_MAIN_CALLBACK_RATE` as GT3 does. Default 60, or the refresh rate
+  divided by an integer when it is higher, so a 120 Hz screen runs at 60.
+- **Device loss.** GT3 closes the game with a message (`App::iterate`, RENDERING.md "Fallback").
+  We do the same in milestone 1 and make it recoverable later.
+- **Capture mode.** `--capture <frame>` writes the presented frame to a PNG (or raw RGBA) at a fixed
+  frame index, without a window size dependency (the offscreen target is the oracle's size). Used
+  by section 7.
+
+---
+
+## 6. Scene state machine plan
+
+GT3's screens are a stack owned by `App` (`src/app/app.cpp`, `screens_`, `Screen::on_event`,
+`Screen::render`). We take the idea, but use a simpler single-active-scene machine with explicit
+transitions, since the early flow is linear.
+
+```
+Boot
+ -> CopyrightLogos   (disc art: the copyright and publisher screens, milestone 1)
+ -> OpeningMovie     (MOV\MV?, PSS, milestone 2; skippable with a button, as on the disc)
+ -> Title            (milestone 3)
+ -> MainMenu, ...    (later; the scenes the oracle shows)
+```
+
+Interface (proposal):
+
+```cpp
+struct Scene {
+    virtual ~Scene() = default;
+    virtual void enter(SceneContext&) {}
+    virtual void update(SceneContext&, float dt_seconds) = 0;  // fixed step
+    virtual void draw(render::Frame&) = 0;                    // builds a list, no GPU calls
+    virtual void exit(SceneContext&) {}
+    virtual std::optional<SceneId> next() const { return std::nullopt; }
+};
+```
+
+- `SceneManager` owns one active scene and one pending scene. `next()` is polled after `update`, and
+  a transition runs `exit` on the old scene, `enter` on the new one, and a fade overlay if the
+  design asks for one.
+- Movie playback runs on a worker thread (as GT3's `MoviePlayer` does) and hands frames to the
+  scene through a lock-free queue of decoded RGBA textures. The scene never waits on the decoder.
+- Audio is owned by the platform layer, not by scenes.
+- Which boot screens exist, in which order, and how long each stays, is not known yet. It has to be
+  taken from the disc (the program or the movie table) and checked against the oracle. See open
+  question 5.
+
+---
+
+## 7. Verification plan (PSNR)
+
+- **Metric:** PSNR over RGB, `10 log10(255^2 / MSE)`, the formula of `gt3tool video-psnr`
+  (`tools/gt3tool/cmd_video.cpp`, line ~217). Identical frames give 99 dB.
+- **Acceptance:** PSNR >= 35 dB per scene, measured on the frames the oracle dumped with
+  `PS2X_FRAME_DUMP_DIR` and `PS2X_GS_BACKEND=gl`.
+- **Matching:** the scene and frame index are the same on both sides. Our fixed-step clock
+  (section 5) gives frame N = N/60 s. The oracle must be captured with the same frame index. How
+  to get the same index on the oracle side is open question 6.
+- **Sizes:** compare at the oracle's size (640x448 for NTSC game area, per
+  `docs/formats/pss.md` "Regional releases"; the screen in our own dumps may differ). Scale our
+  output to the oracle's size with a stated filter before comparing, and record the filter in the
+  test output.
+- **Output:** one line per scene: frame index, PSNR, max sample difference, number of pixels
+  differing by more than 16. The same shape as GT3's `video-psnr` table.
+- **Not byte-exact.** Differences in texture filtering or blending between SDL_GPU and the GS
+  emulation will sit below 35 dB only if something is wrong. A per-scene report lets us see which.
+
+---
+
+## 8. Reuse list (MIT, GT3-revisited)
+
+Attribution rule (from the brief): every adapted file carries a comment at its top, and every commit
+that brings such code in names it in the commit message. The format:
+
+```
+// Adapted from GT3-revisited (MIT, (c) 2026 Matthew Pulsipher and the GT3 Revisited contributors),
+// <path in their repo> at b17ea203e025dfcad5731b88276ae4d711e29026.
+```
+
+Commit message line: `Adapted from GT3-revisited (MIT, (c) 2026 Matthew Pulsipher and the GT3 Revisited
+contributors), <path>`. Keep the MIT notice text in `THIRD-PARTY-NOTICES.md` in our repo with the
+copyright line above. Also check the MIT text in GT3's `LICENSE` is included when we copy whole files.
+
+| Priority | GT3 file(s) | Lines (approx.) | What it does | What we do with it |
+|---|---|---|---|---|
+| High | `src/base/file.h`, `src/base/file.cpp` | 75 + 196 | `File` over `SDL_IOStream`, `read_at` under a mutex, host file helpers | Adapt: our `platform` file layer and the `vfs` disc source |
+| High | `src/base/reader.h`, `src/base/reader.cpp` | 16 + 12 | `Reader` interface: `size`, `path`, `read_at` | Copy the interface idea |
+| High | `src/disc/iso9660.h`, `src/disc/iso9660.cpp` | 53 + 100 | Read-only ISO9660: list, find (case-insensitive, `;1` stripped), read, offset | Adapt: `vfs/disc_source` (KAIDO ISO) |
+| High | `src/disc/disc.cpp`, function `Disc::open` (line ~66) | 200 (whole file) | Opens an image by content, reads SYSTEM.CNF for serial, version, mode | Adapt the open and serial parts only |
+| High | `tools/gt3tool/cmd_video.cpp`, `cmd_video_psnr` (line ~178) | part of a larger file | PSNR per frame against a reference, summary table | Adapt: `tools/psnr` |
+| High | `src/app/main.cpp` | 46 | `SDL_MAIN_USE_CALLBACKS` entry, shutdown order | Adapt almost verbatim |
+| High | `src/app/app.cpp`, `App::apply_frame_limit` (line ~575) | ~25 | Frame cap through `SDL_HINT_MAIN_CALLBACK_RATE`, refresh divided by an integer | Adapt |
+| High | `src/base/frame_clock.h`, `src/base/frame_clock.cpp` | 25 + 29 | Wall clock or fixed steps for deterministic captures | Adapt: `platform/frame_clock` |
+| Medium | `src/render/gpu_context.cpp`, `open_sdl_gpu` (lines ~50-100), `create_shader` (line ~257) | selected parts of 1013 | Device properties, feature opt-outs, retry on anisotropy, shader format choice | Adapt the logic, not the file (it is tied to GT3's pipelines) |
+| Medium | `src/render/screen_batch.h`, `src/render/screen_batch.cpp` | 67 + 97 | One texture object for two renderers; screen-space triangles | Pattern for our texture class |
+| Medium | `src/base/config.cpp` (INI) | 112 | INI parser for `config.ini` | Adapt if we want a plain INI; otherwise skip |
+| Medium | `src/base/log.cpp` | 32 | Logging with levels | Adapt |
+| Medium | `cmake/Dependencies.cmake`, SDL and zlib blocks | ~70 of 150 | FetchContent for SDL3 with a single tag variable, system package first | Adapt for our SDL3 block |
+| Medium | `cmake/ApplyPatches.cmake` | small | Applies patches during FetchContent | Only if we need an SDL patch |
+| Low | `src/disc/chd_image.*` (libchdr) | 209 + 74 | CHD reading via libchdr (BSD-3) | Later, only if users have CHD images |
+| Reference only | `src/video/*` (~2,557 lines), `src/formats/pss.*`, `src/formats/ads.*` | large | Own MPEG-2 decoder, PSS demux, PS-ADPCM audio | Do not copy the decoder: FFmpeg is our decoder (section 4). Read `pss.*` only as a reference for the demux quirks, e.g. the field-split frames in `docs/formats/pss.md` lines ~60-72 |
+| Reference only | `src/render/shaders/*`, `compile_shaders.py` | small | GLSL shaders and the offline compile script | Read for the binding rules; our shaders are HLSL |
+| Reference only | `docs/dev/RENDERING.md`, `docs/dev/MOVIES.md` | doc | Measured numbers and decisions | Cite, do not copy |
+
+Not reusable as they are: `src/render/gpu_gles.*` (OpenGL ES backend, no need), `src/sim/*`,
+`src/race/*`, `src/menu/*`, `src/game/*` (their game logic and file formats are GT3's).
+
+---
+
+## 9. Open questions
+
+1. **Windows GPU backend.** Which GPU does the i7-4790K test machine have (iGPU or discrete)? Does
+   it expose a Vulkan driver? If not, DXIL (D3D12) is required on that machine, and the shader
+   pipeline in 4.2 must produce DXIL at milestone 1. Check with `vulkaninfo` or the Device Manager.
+2. **SDL_shadercross build.** Does the pinned commit need git submodules for `external/`
+   (SPIRV-Cross, SPIRV-Tools, SPIRV-Headers)? Is the DXC version it expects available? Do we
+   build it with `SDLSHADERCROSS_VENDORED=ON` or use a Vulkan SDK install? Decide before writing
+   any shader.
+3. **Shader language.** Is the HLSL + shadercross path worth it for two milestone-1 shaders
+   (a textured quad and a fade)? The fallback in 4.2 (GLSL + glslang) would be faster to start.
+   Recommend starting with A and re-evaluating after milestone 1.
+4. **FFmpeg.** Which FFmpeg build do we already link (shared or static, LGPL or GPL)? GT3 avoided it
+   for licence and build reasons (`docs/dev/MOVIES.md`). Our licence position must be checked
+   before we ship. Also confirm that FFmpeg's MPEG-PS demuxer and `mpeg2video` decoder handle
+   KAIDO's PSS files, including the field-split frames that GT3 documents for its own discs
+   (`docs/formats/pss.md` lines ~60-72). GT3 notes FFmpeg decodes these files with identical frame
+   counts (39,307 frames across 51 files), which is a useful sign for our case.
+5. **Boot sequence.** Which disc assets are the copyright and logo screens, and in which order do
+   they run? Which `MOV\MV*` file is the opening movie? Needs the FORMATS.md work and the oracle's
+   frame dumps.
+6. **Oracle frame index.** How do we obtain the oracle frame for a given scene frame index: does
+   PS2X's dump carry a frame counter, or do we need a timing reference? Also the dump's resolution
+   and whether it is the GS output before any scaling.
+7. **Texture formats.** Does KAIDO use PS2 GS swizzled textures (PSMT4, PSMT8) that need a GS-memory
+   model to decode, as GT3's `formats/` does for `Tex1` (`docs/ARCHITECTURE.md`, "Principles")? That
+   decides whether we need an equivalent of `GsMemory` in the native code.
+8. **Saves and config location.** Where do user config and saves live on Windows: `%APPDATA%`, or
+   next to the executable? GT3 uses a user-data directory (`platform/user_files.*`); we need to pick.
+9. **Licence of KAIDO assets.** The `game\` folder and the disc are the user's; confirm our repo
+   never includes any of them, including test fixtures (the tests should use generated data only,
+   as GT3's test policy does, `docs/dev/DIFF_HARNESS.md` "Running").
