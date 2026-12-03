@@ -11,4 +11,17 @@ Results: remote\<id>\ holds request.txt, run.log, run_err.log and done.txt (exit
 start/end time, applied env, ignored lines, and BUILD_INFO). done.txt is written last.
 Hard timeout: EXIT_AFTER_SECONDS + 60 s, or 180 s with only EXIT_AFTER_VSYNC; the game is killed then.
 
-Normally you do not write these files yourself: scripts\haswell_run.ps1 on the development PC does.
+CPU fields in done.txt (both runners): cpu_sec = user+kernel CPU time of the game process (all threads),
+wall_sec = start to exit, cpu_pct_core, cpu_pct_machine, cores. WATCHER_VERSION=<n> is the first line
+(version 2 and later have the native runner and CPU fields; a done.txt without it comes from an old watcher).
+
+Native runner: add PS2X_RUN_NATIVE=1 to a request. The watcher then runs kaido_native.exe from this folder:
+kaido_native.exe --game <folder>\game --frames N --stats, with N = PS2X_EXIT_AFTER_FRAMES (default 992).
+Its stdout (fps lines and the summary) goes to run.log. No other PS2X_ variables are passed to it.
+Haswell PC: after haswell_watch.ps1 is updated, restart run_watch.bat, or the old watcher is still running.
+
+PS2X_PROBE=1 writes done.txt at once without running anything (it reports WATCHER_VERSION). Old watchers
+ignore it and run the game, so send it with PS2X_EXIT_AFTER_SECONDS=1.
+
+Normally you do not write these files yourself: scripts\haswell_run.ps1 on the development PC does
+(-Native for the native runner).
