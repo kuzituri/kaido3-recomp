@@ -42,6 +42,12 @@ public:
                 std::string& err);
 
     const char* driver_name() const { return device_ ? SDL_GetGPUDeviceDriver(device_) : "none"; }
+    // Human name of the API: "Direct3D 12", "Vulkan", ...
+    const char* api_name() const;
+
+    // On-screen text drawn over the window (FPS overlay). It is drawn in the swapchain pass only, after the
+    // letterbox, so it is never in the 640x448 target and never in a capture.
+    void set_overlay(bool on, const std::string& line1, const std::string& line2);
 
 private:
     bool make_pipeline(SDL_GPUTextureFormat format, SDL_GPUShader* fs, SDL_GPUGraphicsPipeline*& out,
@@ -65,6 +71,10 @@ private:
     SDL_GPUShader* gs_ps_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_gs_[3] = {nullptr, nullptr, nullptr};  // indexed by GsBlend
     GpuTexture white_;                                   // 1x1 texture for untextured GS triangles
+    GpuTexture font_;                                    // 8x8 ASCII glyph atlas (debug_font8x8.h), RGBA8
+    bool overlay_on_ = false;
+    std::string overlay_line1_;
+    std::string overlay_line2_;
     const uint8_t* gs_vs_code_ = nullptr;
     size_t gs_vs_size_ = 0;
     const uint8_t* gs_ps_code_ = nullptr;

@@ -11,6 +11,7 @@
 #include <system_error>
 #include <vector>
 
+#include "platform/fps_counter.h"
 #include "platform/frame_clock.h"
 #include "platform/log.h"
 #include "platform/options.h"
@@ -43,6 +44,9 @@ struct App {
     uint64_t stat_frames = 0;
     uint64_t stat_ticks = 0;
     uint64_t run_start = 0;
+
+    FpsCounter fps;            // --show-fps overlay (and F3): 0.5 s averages of the frame interval
+    bool show_fps = false;
 };
 
 // Writes a binary PPM (P6) from RGBA8 pixels, dropping alpha.
@@ -218,14 +222,11 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
              app->renderer.driver_name(), Renderer::kTargetW, Renderer::kTargetH, app->opt.fixed_step ? 1 : 0);
     {
         // Window title names the rendering path so it is never confused with the emulated runner.
-        const std::string driver = app->renderer.driver_name();
-        const char* api = driver == "direct3d12" ? "Direct3D 12"
-                        : driver == "vulkan"     ? "Vulkan"
-                        : driver == "metal"      ? "Metal"
-                                                 : driver.c_str();
-        const std::string title = std::string("KAIDO native [native port, no emulation | SDL_GPU / ") + api + "]";
+        const std::string title =
+            std::string("KAIDO native [native port, no emulation | SDL_GPU / ") + app->renderer.api_name() + "]";
         SDL_SetWindowTitle(app->window, title.c_str());
     }
+    app->show_fps = app->opt.show_fps;
 
     std::string game_path = app->opt.game_path;
     if (game_path.empty()) game_path = find_default_game_folder();
@@ -282,6 +283,18 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         ++app->stat_ticks;
     }
 
+    // FPS overlay text, refreshed every 0.5 s by the counter. It is drawn on the window only (see Renderer).
+    app->fps.frame(now);
+    {
+        char line1[64];
+        if (app->fps.value()) {
+            std::snprintf(line1, sizeof line1, "%.1f FPS  %.1f ms", app->fps.fps(), app->fps.frame_ms());
+        } else {
+            std::snprintf(line1, sizeof line1, "-- FPS  -- ms");
+        }
+        app->renderer.set_overlay(app->show_fps, line1, app->renderer.api_name());
+    }
+
     SpriteBatch batch;
     GsBatch gs;
     app->scene->draw(batch);
@@ -330,9 +343,12 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 }
 
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
-    (void)appstate;
+    auto* app = static_cast<App*>(appstate);
     if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
     if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_ESCAPE) return SDL_APP_SUCCESS;
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_F3 && !event->key.repeat && app) {
+        app->show_fps = !app->show_fps;
+    }
     return SDL_APP_CONTINUE;
 }
 

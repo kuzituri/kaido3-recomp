@@ -30,6 +30,8 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.fixed_step = true;
         } else if (a == "--stats") {
             out.stats = true;
+        } else if (a == "--show-fps") {
+            out.show_fps = true;
         } else if (a == "--driver") {
             if (!next(out.driver)) return false;
         } else if (a == "--scene") {

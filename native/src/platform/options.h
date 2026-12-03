@@ -4,13 +4,14 @@
 
 // Command line: kaido_native.exe [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]
 //                                [--fixed-step] [--stats] [--driver <sdl gpu driver name>]
-//                                [--scene boot|test]
+//                                [--scene boot|test] [--show-fps]
 struct Options {
     std::string game_path;    // folder or ISO image; empty = search for a game folder
     uint64_t frames = 0;      // quit after this many rendered frames; 0 = run until closed
     std::string capture_dir;  // write the 640x448 target of every frame as PPM; empty = off
     bool fixed_step = false;  // one logic tick per rendered frame, no vsync wait
     bool stats = false;       // print fps and tick rate once per second
+    bool show_fps = false;    // --show-fps: FPS overlay on the window (F3 toggles it at run time)
     std::string driver;       // optional SDL_GPU driver name (e.g. "direct3d12")
     std::string scene = "boot";  // "boot" (default) or "test"
     // Hidden developer options (unit checks against native/tools/kaido_extract.py): write the

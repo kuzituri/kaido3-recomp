@@ -729,3 +729,10 @@ packaging is refused. [fact: the recomp's FFmpeg build is LGPL shared, `PS2Recom
   (row weave and 4x4 kernel). Colour conversion is swscale on the CPU (the GPU YUV path was not done).
 - Verified against the oracle in `opening_movie.md` section 11: movie min 36.59 / mean 45.86 dB (the Python
   reference's numbers), boot unchanged, Vulkan identical to D3D12, audio sample-exact for 10 s.
+
+## 15. Implemented: FPS overlay (`--show-fps`, F3)
+
+- `--show-fps` (default off) or F3 at run time draws two lines at the top-left of the window: the average fps and
+  frame interval over 0.5 s windows (`platform/fps_counter.h`), and the API name. The text uses the sprite pipeline
+  in the swapchain pass after the letterbox, with an integer scale of round(height / 360) and the public-domain
+  font8x8 glyphs in `render/debug_font8x8.h`. It is never drawn into the 640x448 target, so captures are unchanged.
