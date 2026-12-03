@@ -14,7 +14,7 @@ Movie background: `native/docs/scenes/opening_movie.md`. Formats: `native/docs/F
 | 7574 | Title picture 0 on the even rows. Pictures 0-9 are almost black (mean 0-1). |
 | 7594-7598 | Picture content brightens: pictures 10-12 (mean 4.6, 9.2, 55.6). This is picture content, not a GS fade. |
 | 7598-7657 | Picture only, no logo. |
-| 7658-7810 | Logo layer fades in (strength 0.02 at 7658, 0.29 at 7674, 0.57 at 7698, 0.70 at 7706, 0.71 at 7714-7750, 0.85 at 7778, 1.00 at 7810). |
+| 7658-7810 | Logo fades in (video content; fitted "strength" values of the old overlay model: 0.02 at 7658, 0.29 at 7674, 0.57 at 7698, 0.70 at 7706, 1.00 at 7810, not a game quantity). |
 | 7810-9327 | Hold: picture plus logo, the whole title. Logo strength stays 1.00 (+-1 %). |
 | 9328 | Field transition: odd rows = picture 876, even rows black, no logo (mean 78). |
 | 9329-9425 | Black. |
@@ -38,42 +38,59 @@ Input was not used. Button skip and any title-state input were not traced.
   on frames 7592-7617 and by the PSNR of both rules.
 - Frame 9328 is the half-field exception: odd rows = picture 876, even rows black, no logo (38.96 dB).
 - Pictures beyond the file (above 934) are clamped. Not reached: the cut is at 876.
-- Kernel and bias: the same 4x4 kernel as the movie (`compose_movie.KERNEL`, `KERNEL_BIAS`). Same mechanism is
-  assumed **[guess]**; the title frames match it at 36-54 dB without refitting.
+- Kernel: the exact GS field model of section 4 (same mechanism as the movie, bit-exact on both).
 - CSC: BT.601 limited, swscale/`rgb24` as for the movie (`yuv420p`, 640x448 progressive).
 
 ## 3. Fades
 
 - No GS fade stage. The fade-in is the picture itself (pictures 0-12 brighten by content).
-- The only other brightness change is the logo layer (section 4) and the 9328 field cut.
+- The only other brightness change is the logo fade, which is video content (section 4), and the 9328 field cut.
 - Brightness check: on 7598-7611 the oracle frame mean equals the picture mean within about 1-3 %, so no separate gain.
 
-## 4. Logo overlay (recipe)
+## 4. Logo, "PRESS START BUTTON" box, copyright: part of the video, not an overlay
 
-Measured: the static residual of the picture model (`oracle - model` on 8000-8400) shows the title logo
-(Japanese KAIDO logo), a rounded box with text below it (presumably "PRESS START"; text not read), and a
-copyright line at the bottom (the PNG of the residual was viewed; see `build/native_ref/title/_resid_static.png`).
+**There is no overlay.** GS trace of vsync 7655-7712 (`PS2X_TRACE_GS=1`, 58 vsyncs, 120 draws each, identical
+structure; `PS2X_TRACE_FILES=1` shows only `sceCdStRead` of `01_TITLE.PSS`, no other file is read between 7300 and
+7700) contains only the movie pipeline per vsync:
 
-Blend model (fitted per pixel, per channel, over the even frames 8000-8398):
+1. 20 flat black strips (clear of fb0, 640x448),
+2. 40 textured triangles (tbp 8992, CT32, 128x128 tiles, `tme=1 abe=0`, vertex colour 128,128,128) = the decoded
+   picture, uploaded as 16x16 RGB32 blocks (GSTRANS dbp 8992, 3,360 blocks per 3 vsyncs; EE source = IPU output ring),
+3. 20 + 20 strips of 32 px, fb0 (tbp 0, 640x448) -> field buffer (fbp 140 / 210 alternating), `abe=1`,
+   ALPHA `Cs*FIX/128` (FIX 0x40) then `Cs*FIX/128 + Cd` (0xA8 / 0x68), v = 9 and 25 (even vsync) or 1 and 17 (odd vsync).
+
+No sprite, no UI container, no CLUT texture, no alpha-blended logo draw exists. The logo (KAIDO + Japanese logo), the
+rounded "PRESS START BUTTON" box with its text, the copyright line and the fade-in of the logo (pictures ~42-118) are
+**inside the MPEG-2 pictures** of `01_TITLE.PSS`: decoded picture 60 already shows the logo, picture 500 the whole
+title (checked by viewing `pics_rgb24.raw`, and in the EE RAM dump at vsync 7701 the IPU output ring contains the
+logo at full contrast). The "PRESS START" text is therefore a pre-rendered part of the video (not UI message text, not a
+TIM2 picture). There is no blink (the video is static in the hold apart from the drifting squares). The fade of the
+logo is the video's own fade (picture content); nothing in the game code fades it. It disappears at 9328 because
+the title stream is cut there (section 1).
+
+The previous "overlay" (per-pixel alpha/L fitted on frames 8000-8400 plus a per-frame strength) was the error of the
+fitted 4x4 kernel of `compose_movie.py` on sharp edges (logo strokes, box outline, text), not a layer. It is removed.
+
+### Exact field model (replaces the fitted kernel; bit-exact against the oracle)
+
+Per output row y (full 448-row frame), T = picture shifted left by one column (x+1; column 639 and rows >= 448 read black):
 
 ```
-out = base * (1 - s * alpha) + s * alpha * L        (rounded, clipped 0-255)
+pass(y, fr, d) = (T[y+d] * (16 - fr) + T[y+d+1] * fr + 8) >> 4          d = 0, 1
+out(y)         = (pass(y, fr, 0) >> 1) + (pass(y, fr, 1) >> 1)            fr = 9 for even y, fr = 1 for odd y
 ```
 
-- `alpha[y][x][c]` = 1 - slope of `oracle` on `base` over time; `L` = intercept / alpha. Median alpha is 0.05;
-  the logo strokes reach 0.6-1.0. Border 10 px: alpha 0.
-- `s(f)` = least-squares strength of the layer on frame `f`: 0 before 7598, about 0 (-0.03..-0.08, picture
-  brightness not logo) from 7602 to 7654, ramp to 1.00 at 7810, 1.00 (+-0.02) to 9327.
-- Logo static check: the box residual (rows 245-285, cols 195-450) after the fitted layer has std 0.12 over
-  7810-9327, so the box does **not** blink in that window (text not read, so a per-glyph blink cannot be excluded).
-- **[open]** The layer `alpha`/`L` is a data fit from oracle frames. Its source is not identified: a GS sprite or
-  texture drawn with alpha, presumably from the title's UI resource. `kaido_ui.py` was not used for this (time).
-  Until the resource is parsed, ship the layer as a 448x640 RGBA asset generated from the oracle (not game data in
-  git) or re-derive it in the native port from the UI resource.
+Derivation (facts from the trace): the field copy draws strips with texture v = 9 (pass 1) / 25 (pass 2) on even vsyncs and
+1 / 17 on odd vsyncs, 1/16 texel units, 2:1 minification (uv 0..7177 over 224 rows), bilinear 4-bit weights, each pass
+`(Cs * 0x40) >> 7` (+Cd for the second): hence the two `>>1` and the `+8` rounding of the bilinear. The vertices sit at
+x - 0.5 so the horizontal sample is exactly on a texel edge (one-column shift, no horizontal blur). Even output rows come
+from the field written on an odd vsync (v offset 9/16 -> fr 9), odd rows from the field of an even vsync (fr 1); the picture
+of each field is the row-parity mapping of section 2. The same model reproduces the 00_OP restart bit-exactly (99 dB)
+with the movie rule (odd rows k+1 on odd m). Residual: output row 0 of the title differs slightly (63 dB frame), cause not
+looked at.
 
-Accuracy: the table fits `alpha`/`L` on 8000-8400 (in-sample) and uses the per-frame `s(f)` from the oracle frame
-itself. Holdout with `s = 1` on 8402-8598 (step 20): 37.5-38.5 dB. A native TitleScene needs the `s(f)` table
-(section 1 values, linear between samples).
+Result: `compose_title.py` has no fitted data; the kernel of `compose_movie.py` (fitted, 43-54 dB) is superseded by this model
+for any picture pair (not re-run on the movie table).
 
 ## 5. Audio
 
@@ -90,28 +107,27 @@ itself. Holdout with `s = 1` on 8402-8598 (step 20): 37.5-38.5 dB. A native Titl
 
 1. Why the title is cut at picture 876 (9328) and the movie at 3198 (7357), while both files still have data
    (the read was not finished). Same cause as the movie cut (opening_movie.md, section 5). **[open]**
-2. Logo source: which UI resource or GS texture, and whether the box text blinks at a period longer than the sampled
-   window (it did not in 7810-9327).
+2. ~~Logo source~~: resolved, it is in the video (section 4).
 3. Whether the title audio is started at 7574 and whether it is cut at 9328 (not traced).
-4. Kernel mechanism (same open question as the movie).
+4. ~~Kernel mechanism~~: resolved (section 4).
 5. Behaviour on button press (not tested; no input was given).
 6. The next `00_OP` cut after the restart: the movie rule predicts 15948 (9552 + 2 * 3198). Not checked (window ends
    at 10099).
 
 ## 7. Verification (what the tool does)
 
-`python -I native/tools/compose_title.py --ffmpeg <ffmpeg.exe> --table` (about 4 minutes; writes
-`build/native_ref/title/pics_rgb24.raw` and `overlay.npz` on the first run).
+`python -I native/tools/compose_title.py --ffmpeg <ffmpeg.exe> --table` (about 2.5 minutes; reads/writes the picture caches
+`build/native_ref/title/pics_rgb24.raw`, `build/native_ref/movie/pics_rgb24.raw`). PSNR over the full frame excluding x = 639.
 
 | Section (frames) | n | min (dB) | mean (dB) |
 |---|---|---|---|
-| Fade-in, pictures 0-12 (7574-7597) | 24 | 49.70 | 65.28 |
-| Picture ramp, no logo (7598-7657) | 60 | 41.80 | 44.29 |
-| Logo fade-in (7658-7809) | 152 | 36.18 (7689) | 37.95 |
-| Hold (7810-9327) | 1518 | 37.10 (8633) | 38.34 |
-| Cut frame 9328 (odd rows) | 1 | 38.96 | |
-| Black 9329-9551 | 223 | (all black) | |
-| 00_OP restart 9552-10099 | 548 | 43.55 (9856) | 49.24 |
-| **All 7574-10099** | **2526** | **36.18** | **45.71**, 0 frames below 35 dB |
+| Fade-in, pictures 0-12 (7574-7597) | 24 | 50.53 | 96.98 |
+| Picture ramp (7598-7657) | 60 | 72.68 | 95.26 |
+| Logo fade-in (7658-7809) | 152 | 62.68 | 64.53 |
+| Hold (7810-9327) | 1518 | 51.76 (8588) | 64.12 |
+| Cut 9328 and black 9329-9551 | 224 | 63.12 | 90.77 |
+| 00_OP restart 9552-10099 | 548 | 99.00 | 99.00 (bit-exact) |
+| **All 7574-10099** | **2526** | **50.53** | **75.12**, 0 below 35 dB, 784 bit-exact |
 
-Native port checks against these numbers are not done yet. Use `--frames FROM TO --out DIR` to dump frames.
+Use `--frames FROM TO --out DIR` to dump frames. Remaining mismatch in the title section is below 1 LSB in places (row 0, and
+the picture-decode difference between FFmpeg and the IPU, which is exact in most frames).
