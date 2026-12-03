@@ -5,6 +5,7 @@
 #include "runtime/gs/ps2_gs_psmt4.h"
 #include "runtime/gs/ps2_gs_psmt8.h"
 #include "runtime/gs/ps2_gs_memory.h"
+#include "runtime/ps2_pad_script.h"
 #include "ps2_log.h"
 #include <atomic>
 #include <algorithm>
@@ -535,6 +536,10 @@ namespace
     void debugDumpPresentedFrame(uint32_t presentIndex, const std::vector<uint8_t> &pixels,
                                  uint32_t width, uint32_t height)
     {
+        // Analysis trace (PS2X_TRACE_FRAME_VSYNC=1): frame dump index vs emulated vsync counter.
+        if (ps2_pad_script::traceFrameVsync())
+            std::fprintf(stderr, "[FRAMEVSYNC] frame=%u vsync=%llu\n", presentIndex,
+                         static_cast<unsigned long long>(ps2_pad_script::currentVsync()));
         static const char *dir = std::getenv("PS2X_FRAME_DUMP_DIR");
         static const uint32_t every = []()
         {

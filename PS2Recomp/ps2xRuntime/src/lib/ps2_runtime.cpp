@@ -1616,6 +1616,88 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
     }
 }
 
+
+// ---- Analysis trace (env-gated, zero cost when unset) ----------------------------------
+// PS2X_TRACE_CALLS="218920r,1ED860,..." : log [CALLTRACE] on entry of those guest functions
+//   (hex addr; trailing 'r' also logs $v0 on return): vsync, target, caller, a0..a3, ra.
+// PS2X_TRACE_WATCH="4FEB98,*4FEB98+1C" : word addresses polled at every guest call; logs
+//   [WATCH] when the value changes ('*A+O' = word at (word at A)+O). Reports the call about to run.
+namespace
+{
+    struct CallTraceCfg
+    {
+        std::vector<std::pair<uint32_t, bool>> funcs;
+        struct W { bool indirect; uint32_t a, off; uint32_t last; bool init; };
+        std::vector<W> watches;
+        bool enabled = false;
+        uint64_t allFrom = 0, allTo = 0; // PS2X_TRACE_ALLCALLS=from:to (vsync window): log every guest call
+    };
+    const CallTraceCfg &callTraceCfg()
+    {
+        static const CallTraceCfg cfg = []()
+        {
+            CallTraceCfg c;
+            if (const char *e = std::getenv("PS2X_TRACE_CALLS"))
+            {
+                std::string t(e);
+                size_t i = 0;
+                while (i < t.size())
+                {
+                    size_t j = t.find(',', i);
+                    if (j == std::string::npos) j = t.size();
+                    std::string tok = t.substr(i, j - i);
+                    i = j + 1;
+                    if (tok.empty()) continue;
+                    bool ret = (tok.back() == 'r');
+                    if (ret) tok.pop_back();
+                    c.funcs.push_back({static_cast<uint32_t>(std::strtoul(tok.c_str(), nullptr, 16)), ret});
+                }
+            }
+            if (const char *e = std::getenv("PS2X_TRACE_WATCH"))
+            {
+                std::string t(e);
+                size_t i = 0;
+                while (i < t.size())
+                {
+                    size_t j = t.find(',', i);
+                    if (j == std::string::npos) j = t.size();
+                    std::string tok = t.substr(i, j - i);
+                    i = j + 1;
+                    if (tok.empty()) continue;
+                    CallTraceCfg::W w{false, 0, 0, 0, false};
+                    if (tok[0] == '*')
+                    {
+                        w.indirect = true;
+                        tok = tok.substr(1);
+                        size_t plus = tok.find('+');
+                        if (plus != std::string::npos)
+                        {
+                            w.off = static_cast<uint32_t>(std::strtoul(tok.c_str() + plus + 1, nullptr, 16));
+                            tok = tok.substr(0, plus);
+                        }
+                    }
+                    w.a = static_cast<uint32_t>(std::strtoul(tok.c_str(), nullptr, 16));
+                    c.watches.push_back(w);
+                }
+            }
+            if (const char *e = std::getenv("PS2X_TRACE_ALLCALLS"))
+            {
+                unsigned long long a = 0, b = 0;
+                if (std::sscanf(e, "%llu:%llu", &a, &b) == 2) { c.allFrom = a; c.allTo = b; }
+            }
+            c.enabled = !c.funcs.empty() || !c.watches.empty() || c.allTo != 0;
+            return c;
+        }();
+        return cfg;
+    }
+    inline uint32_t traceRdWord(const uint8_t *rdram, uint32_t a)
+    {
+        uint32_t v = 0;
+        std::memcpy(&v, rdram + (a & 0x1FFFFFFu), 4);
+        return v;
+    }
+}
+
 bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                                      R5900Context *ctx,
                                      uint32_t targetPc,
@@ -1670,7 +1752,49 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
 
     RecompiledFunction targetFn = lookupFunction(targetPc);
     const uint32_t entryPc = ctx->pc;
+    bool traceRet = false;
+    if (callTraceCfg().enabled) [[unlikely]]
+    {
+        const CallTraceCfg &tc = callTraceCfg();
+        const auto vs = static_cast<unsigned long long>(ps2_pad_script::currentVsync());
+        static std::vector<CallTraceCfg::W> ws = tc.watches;
+        if (vs >= tc.allFrom && vs <= tc.allTo)
+            std::fprintf(stderr, "[C] %llu %06X %06X\n", vs, targetPc, sourcePc);
+        for (auto &w : ws)
+        {
+            uint32_t addr = w.a;
+            if (w.indirect)
+            {
+                addr = traceRdWord(rdram, w.a);
+                if (addr == 0) continue;
+                addr += w.off;
+            }
+            const uint32_t v = traceRdWord(rdram, addr);
+            if (!w.init || v != w.last)
+            {
+                std::fprintf(stderr, "[WATCH] vsync=%llu addr=%08X old=%08X new=%08X next_call=%08X from=%08X ra=%08X hist=%s\n",
+                             vs, addr, w.last, v, targetPc, sourcePc, GPR_U32(ctx, 31), formatDispatchHistory().c_str());
+                w.last = v;
+                w.init = true;
+            }
+        }
+        for (const auto &f : tc.funcs)
+        {
+            if (f.first == targetPc)
+            {
+                std::fprintf(stderr, "[CALLTRACE] vsync=%llu fn=%06X from=%06X a0=%08X a1=%08X a2=%08X a3=%08X ra=%08X sp=%08X f12=%g\n",
+                             vs, targetPc, sourcePc, GPR_U32(ctx, 4), GPR_U32(ctx, 5), GPR_U32(ctx, 6), GPR_U32(ctx, 7),
+                             GPR_U32(ctx, 31), GPR_U32(ctx, 29), static_cast<double>(ctx->f[12]));
+                traceRet = f.second;
+            }
+        }
+    }
     targetFn(rdram, ctx, this);
+    if (traceRet) [[unlikely]]
+    {
+        std::fprintf(stderr, "[CALLRET] vsync=%llu fn=%06X v0=%08X v1=%08X\n",
+                     static_cast<unsigned long long>(ps2_pad_script::currentVsync()), targetPc, GPR_U32(ctx, 2), GPR_U32(ctx, 3));
+    }
 
     if (isStopRequested() || ctx->pc == 0u)
     {

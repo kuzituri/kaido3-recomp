@@ -57,10 +57,13 @@ Each record is a TOC index `i` (0-based). `build/native_ref/toc.csv` lists all 1
 ### 2.2 How the runtime sees the files **[fact]**
 
 - BUILD.TOC is registered by `sceCdSearchFile` at pseudo-LBN `0x100000` (1,048,576) and is
-  156 sectors long, so the next file starts at `0x10001D` (1,048,733).
-- BUILD.DAT is registered at `0x10001D`. The game's LBNs (from BUILD.TOC) are therefore
-  `trace_lbn = 0x10001D + toc_lbn`. The mapping was checked on 100 of 106 BUILD.DAT reads in the
-  trace; the other reads start mid-entry.
+  156 sectors long; BUILD.DAT starts at `0x10009D` (1,048,733) (the earlier text said `0x10001D`, which is numerically
+  1,048,605 and does not match the trace).
+- BUILD.DAT is registered at `0x10009D` = 1,048,733. The game's LBNs (from BUILD.TOC) are therefore
+  `trace_lbn = 0x10009D + toc_lbn` (= 1048733 + toc_lbn). Evidence (build/native_ref/re/r1.err, a run to vsync 8300):
+  of 182 BUILD.DAT reads, 174 start exactly on a TOC record with 0x10009D and only 20 with 0x10001D; e.g. the read
+  `lbn=1910408 sectors=298` (vsync 8003) is TOC 19297 (lbn 861675, 298 sectors) and `lbn=1910706 sectors=556` is
+  TOC 19298 (lbn 861973, 556 sectors). The remaining reads start mid-entry (streams).
 - The MOV files are registered the same way, for example `\MOV\MV0\00_OP.PSS;1` starts at
   pseudo-LBN `0x1D55EA`.
 - The sync-load path `0x14AD90` (wrapper `kaido3SyncLoad_14ad90`) and the CD thread read
@@ -488,7 +491,7 @@ vsync=<tick> ok=<0|1> backing=<file key> args=<regs>`.
   next to the code that loads `\BUILD.TOC;1` (string `0x3D4F78`, call at `0x1A0974`) and
   `\BUILD.DAT;1` (string `0x3D4F88`, at `0x1A0A04`).
 - `vsync` is the scheduler's VSync tick (`runtime->eeScheduler().currentVSyncTick()`).
-- The TOC index is the candidate whose `lbn` equals `trace_lbn - 0x10001D`. `none:` rows start
+- The TOC index is the candidate whose `lbn` equals `trace_lbn - 0x10009D` (1048733; the tables below were generated with an older constant, check before reuse). `none:` rows start
   mid-entry.
 
 Summary of the boot-window reads (full table with 107 rows in the appendix, generated):

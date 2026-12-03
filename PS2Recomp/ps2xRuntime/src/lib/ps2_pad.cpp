@@ -1,6 +1,7 @@
 #include "runtime/ps2_pad.h"
 #include "ps2_host_backend.h"
 #include "runtime/ps2_pad_script.h"
+#include <cstdio>
 #include <cstring>
 
 namespace
@@ -126,6 +127,18 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
 
     // Scripted input (PS2X_INPUT_SCRIPT): pressed buttons are active-low cleared.
     btns &= static_cast<uint16_t>(~ps2_pad_script::pressedMask());
+
+    // Analysis trace (PS2X_TRACE_FRAME_VSYNC=1): log the pad mask the game reads, on change, when nonzero.
+    if (ps2_pad_script::traceFrameVsync())
+    {
+        static uint16_t s_lastTracedPad = 0u;
+        const uint16_t pressedPad = static_cast<uint16_t>(~btns);
+        if (pressedPad != 0u && pressedPad != s_lastTracedPad)
+            std::fprintf(stderr, "[PADREAD] vsync=%llu mask=0x%04x\n",
+                         static_cast<unsigned long long>(ps2_pad_script::currentVsync()),
+                         static_cast<unsigned>(pressedPad));
+        s_lastTracedPad = pressedPad;
+    }
 
     data[2] = static_cast<uint8_t>(btns & 0xFF);
     data[3] = static_cast<uint8_t>(btns >> 8);

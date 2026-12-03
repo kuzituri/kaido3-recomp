@@ -46,6 +46,9 @@ namespace
         // PS2X_INPUT_SCRIPT_VSYNC=1: times count emulated seconds (vsync ticks / 60).
         bool vsyncTime = false;
         const std::atomic<uint64_t> *vsyncTick = nullptr;
+        // Analysis trace (PS2X_TRACE_FRAME_VSYNC=1): last mask printed by pressedMask().
+        uint16_t tracedMask = 0u;
+        bool tracedValid = false;
         std::mutex mutex;
     };
 
@@ -148,6 +151,23 @@ namespace ps2_pad_script
         s.vsyncTick = vsyncTick;
     }
 
+    bool traceFrameVsync()
+    {
+        static const bool on = []()
+        {
+            const char *env = std::getenv("PS2X_TRACE_FRAME_VSYNC");
+            return env && std::strcmp(env, "1") == 0;
+        }();
+        return on;
+    }
+
+    uint64_t currentVsync()
+    {
+        ScriptState &s = state();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        return s.vsyncTick ? s.vsyncTick->load(std::memory_order_acquire) : 0u;
+    }
+
     uint16_t pressedMask()
     {
         ScriptState &s = state();
@@ -185,6 +205,14 @@ namespace ps2_pad_script
                                  e.mask, now, k);
                 }
             }
+        }
+        if (traceFrameVsync() && (!s.tracedValid || s.tracedMask != pressed))
+        {
+            s.tracedValid = true;
+            s.tracedMask = pressed;
+            std::fprintf(stderr, "[PADSCRIPT] vsync=%llu mask=0x%04x\n",
+                         static_cast<unsigned long long>(s.vsyncTick ? s.vsyncTick->load(std::memory_order_acquire) : 0u),
+                         static_cast<unsigned>(pressed));
         }
         return pressed;
     }

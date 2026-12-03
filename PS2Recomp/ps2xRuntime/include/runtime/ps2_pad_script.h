@@ -18,6 +18,11 @@ namespace ps2_pad_script
     // Returns the buttons scripted as pressed right now, in the PS2 pad status bit
     // layout (bit set = pressed). Returns 0 when PS2X_INPUT_SCRIPT is unset.
     uint16_t pressedMask();
+
+    // Analysis trace, enabled by PS2X_TRACE_FRAME_VSYNC=1 (getenv cached, zero-cost otherwise).
+    bool traceFrameVsync();
+    // Current emulated vsync counter (0 when not bound yet).
+    uint64_t currentVsync();
 }
 
 #endif
