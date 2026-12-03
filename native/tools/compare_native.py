@@ -39,24 +39,33 @@ TIMELINE = {
     'F': (671, 823, 701, 791),
 }
 SCREEN_ORDER = ['A', 'B', 'C', 'D', 'E', 'F']
+MOVIE_LIKE = ['MOVIE', 'TRANS', 'TITLE', 'TTRANS', 'RESTART', 'RTRANS']
 # Printed names: screen A is the "LOAD SYSTEM DATA" memory-card screen.
 SCREEN_NAME = {'A': 'LOAD'}
 PSNR_CAP = 99.0
 
 
-# Opening movie (native/docs/scenes/opening_movie.md sections 1-2): picture k from frame 960 + 2k, even
-# frames show picture k, odd frames weave k and k+1. 7357 is the half-brightness transition, 7358+ black.
+# Attract cycle (native/docs/scenes/opening_movie.md, title.md, native MovieScene): offset o = (f - 960) mod 8592.
+# o 0-6396 00_OP (cycle 0: MOVIE, later cycles: RESTART), o 6397 the 00_OP half-field transition (TRANS / RTRANS),
+# o 6614-8367 01_TITLE (TITLE), o 8368 the title's half-field transition (TTRANS), other o black.
 MOVIE_FIRST = 960
-MOVIE_LAST = 7356
-TRANSITION = 7357
+CYCLE = 8592
 
 
 def label(frame):
-    """(screen, phase) of a frame. screen: 'black', 'A'..'F' (boot), 'MOVIE', 'TRANS'."""
-    if MOVIE_FIRST <= frame <= MOVIE_LAST:
-        return 'MOVIE', 'weave' if frame % 2 else 'even'
-    if frame == TRANSITION:
-        return 'TRANS', 'transition'
+    """(screen, phase) of a frame. screen: 'black', 'A'..'F' (boot), 'MOVIE', 'TRANS', 'TITLE', 'TTRANS', 'RESTART'
+    (00_OP after the title), 'RTRANS'."""
+    if frame >= MOVIE_FIRST:
+        cycle, o = divmod(frame - MOVIE_FIRST, CYCLE)
+        if o <= 6396:
+            return ('MOVIE' if cycle == 0 else 'RESTART'), ('weave' if frame % 2 else 'even')
+        if o == 6397:
+            return ('TRANS' if cycle == 0 else 'RTRANS'), 'transition'
+        if 6614 <= o <= 8367:
+            return 'TITLE', ('weave' if frame % 2 else 'even')
+        if o == 8368:
+            return 'TTRANS', 'transition'
+        return 'black', 'black'
     for s in reversed(SCREEN_ORDER):  # later screen wins where windows touch (272: B end, C start)
         first, last, lo, hi = TIMELINE[s]
         if first <= frame <= last:
@@ -165,11 +174,11 @@ def main(argv=None):
         1 if args.drop_last_col else 0))
     print('%-7s %-14s %8s %8s   %8s %8s   %8s %8s' % ('screen', 'frames', 'stat_min', 'stat_avg',
                                                      'fade_min', 'fade_avg', 'all_min', 'all_avg'))
-    for s in ['black'] + SCREEN_ORDER + ['MOVIE', 'TRANS']:
+    for s in ['black'] + SCREEN_ORDER + MOVIE_LIKE:
         sel = [r for r in rows if r[1] == s]
         if not sel:
             continue
-        if s in ('MOVIE', 'TRANS'):
+        if s in MOVIE_LIKE:
             vals = [r[3] for r in sel]
             print('%-7s %-14s min %.2f (frame %d) mean %.2f  below 35 dB: %d  n=%d' % (
                 s, '%d-%d' % (sel[0][0], sel[-1][0]), min(vals), min(sel, key=lambda r: r[3])[0],
@@ -182,11 +191,11 @@ def main(argv=None):
         fmt = lambda v: '%8s' % ('-' if v is None else ('%.2f' % v))
         print('%-7s %-14s %s %s   %s %s   %s %s' % (SCREEN_NAME.get(s, s), rng, fmt(st[0]), fmt(st[1]), fmt(fd[0]), fmt(fd[1]),
                                                    fmt(al[0]), fmt(al[1])))
-    mv = [r[3] for r in rows if r[1] == 'MOVIE']
+    mv = [r[3] for r in rows if r[1] in ('MOVIE', 'RESTART', 'TITLE')]
     if mv:
-        print('movie blocks (600 frames, min / mean dB):')
+        print('movie/title blocks (600 frames, min / mean dB):')
         for lo in range(args.first, args.last + 1, 600):
-            seg = [r[3] for r in rows if r[1] == 'MOVIE' and lo <= r[0] < lo + 600]
+            seg = [r[3] for r in rows if r[1] in ('MOVIE', 'RESTART', 'TITLE') and lo <= r[0] < lo + 600]
             if seg:
                 print('  %5d-%5d: %.2f / %.2f' % (lo, min(lo + 599, args.last), min(seg), sum(seg) / len(seg)))
     gap = [r for r in rows if r[2] == 'gap' or (r[1] == 'black' and r[0] > 0)]

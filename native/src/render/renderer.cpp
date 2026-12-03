@@ -583,11 +583,11 @@ bool Renderer::render(const SpriteBatch& batch, const GsBatch& gs, const MoviePa
         }
     }
 
-    // The movie quad (the whole target, weave flag in mod.x) goes after the letterbox sprites.
+    // The movie quad (the whole target; movie_ps.hlsl picks A or B per row parity) goes after the letterbox sprites.
     const bool movie_on = movie && movie->active && movie->a && movie->b;
     SpriteBatch mquad;
     if (movie_on) mquad.draw(*movie->a, 0.0f, 0.0f, kTargetW, kTargetH, Color{}, false, 0.0f, 0.0f, 1.0f, 1.0f,
-                             Modulate{movie->weave ? 1.0f : 0.0f, 0.0f});
+                             Modulate{0.0f, 0.0f});
 
     const uint32_t nscene = static_cast<uint32_t>(batch.vertices().size());
     const uint32_t nblit = static_cast<uint32_t>(blit.vertices().size());

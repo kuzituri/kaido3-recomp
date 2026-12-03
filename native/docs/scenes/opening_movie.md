@@ -189,8 +189,23 @@ Verification (fixed-step D3D12 capture of frames 0-7599, `native_ref/native_movi
 
 Open:
 1. GPU YUV to RGB conversion (decision in the plan; not done, swscale is used).
-2. The 4x4 kernel mechanism (section 4) is still a fit.
+2. ~~The 4x4 kernel mechanism~~: replaced by the exact field copy (update below).
 3. Frames 7574+ (the title fade-in) are black.
+
+### Update (2026-12-03): exact field copy, attract cycle
+
+- The 4x4 kernel is replaced by the exact GS field-copy model (`title.md` section 4, `shaders/movie_ps.hlsl`):
+  integer bilinear taps on the one-column-shifted picture, row parity selects picture A (even rows) or B (odd rows).
+  The 00_OP cadence is unchanged: even frames show picture `k = (f - 960) // 2` on all rows, odd frames take even
+  rows from `k` and odd rows from `k + 1`. Frame 7357 is picture 3198 on the even rows, black on the odd rows.
+- The scene is now one attract cycle of 8592 frames from frame 960 (`MovieScene`, see `title.md` section 8): 00_OP
+  (960-7357), black, title (7574-9328), black, and 00_OP again from 9552 (frame `f` shows movie frame `f - 8592`).
+- Verified (D3D12 fixed-step, 10100 frames, `--drop-last-col`): 00_OP 960-7356 min 99.00 dB, mean 99.00 (6397 frames
+  bit-exact; previously min 36.59, mean 45.86 with the fitted kernel). Restart 9552-10099 min 99.00 (bit-exact). Frame
+  7357 65.85 dB (was 40.36). Native against `compose_title.py`: 380 frames (9320-9699) and 340 frames (7560-7899)
+  identical, max difference 0 LSB.
+- Vulkan: all 10100 frames byte-identical to D3D12. Audio: the first 10 s of the 00_OP track match
+  `compose_movie.py` (exact), see `title.md` section 8.
 
 ## Full-frame check and the oracle's black last column (2026-12-03)
 

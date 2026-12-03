@@ -36,7 +36,7 @@ public:
 
     // Renders one frame: first the GS-model ops (gs), then the sprite batch. If the GS ops ran, the
     // sprite pass keeps the output they wrote. If capture is non-null, it receives the output (RGBA8, 640x448).
-    // If movie is active, the movie pass (two pictures, row weave, 4x4 kernel) is drawn after the GS ops and
+    // If movie is active, the movie pass (two pictures, exact GS field copy) is drawn after the GS ops and
     // before the sprites; the sprites are drawn on top of it.
     bool render(const SpriteBatch& batch, const GsBatch& gs, const MoviePass* movie, std::vector<uint8_t>* capture,
                 std::string& err);

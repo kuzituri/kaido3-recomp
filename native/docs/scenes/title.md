@@ -131,3 +131,39 @@ for any picture pair (not re-run on the movie table).
 
 Use `--frames FROM TO --out DIR` to dump frames. Remaining mismatch in the title section is below 1 LSB in places (row 0, and
 the picture-decode difference between FFmpeg and the IPU, which is exact in most frames).
+
+## 8. Native status (MovieScene attract cycle, implemented 2026-12-03)
+
+Code: `src/scenes/movie_scene.*` (cycle, clips, device audio timeline), `shaders/movie_ps.hlsl` (exact field copy, integer
+taps with `Load`), `src/render/movie_pass.h` (picture A / B per row parity, black where a field is not shown).
+
+- Cycle: offset `o = (f - 960) mod 8592`. `o` 0-6396 00_OP (6397 = 00_OP transition, picture 3198 even / black odd),
+  6614-8367 01_TITLE (local `t = o - 6614`; `t` = 1754 is frame 9328, picture 876 odd / black even), other `o` black.
+  The title clip is opened 4 ticks before frame 7574 (its audio must be ready before the device reaches it).
+- Picture rule: title even rows picture `t // 2`, odd rows `max(t - 1, 0) // 2`. 00_OP as in `opening_movie.md`.
+- Audio: device timeline, 800 frames per tick, 1600 prime. The title's sample 0 is at device frame
+  `(7574 - 960) * 800`; it is cut at its picture cut (`[guess]` per the spec; the title audio runs to 9501 if not cut).
+  Device frames not covered by a clip are silence.
+
+Verification (fixed-step D3D12, frames 0-10099, `native_ref/native_title`, `compare_native.py --drop-last-col`):
+
+| Section | n | min (dB) | mean (dB) |
+|---|---|---|---|
+| Boot 0-959 (all fades) | 960 | 39.76 | 81.49 |
+| 00_OP 960-7356 | 6397 | 99.00 | 99.00 (bit-exact) |
+| 00_OP transition 7357 | 1 | 65.85 | 65.85 |
+| Black 7358-7573 | 216 | 62.82 | 86.29 |
+| Title 7574-9327 | 1754 | 50.53 | 65.64 (0 below 35 dB) |
+| Title cut 9328 | 1 | 66.14 | 66.14 |
+| Black 9329-9551 | 223 | 63.12 | 90.85 |
+| 00_OP restart 9552-10099 | 548 | 99.00 | 99.00 (bit-exact) |
+
+- Native against `compose_title.py`: 380 frames (9320-9699) and 340 frames (7560-7899): identical, max difference 0 LSB
+  (the spec's row 0 difference is in the reference too, and native matches it).
+- Vulkan: all 10100 frames byte-identical to D3D12.
+- Audio: the title PCM first 10 s and the 1754-frame cut segment match `compose_movie.py`'s demux exactly; silence after
+  the cut and between the clips.
+- Live run (audio device on), 10100 frames: 59.97 fps average, 60.00 fps steady; 11.7 s CPU over 169 s wall.
+
+Open: the second cycle (title at 16166, 00_OP cut at 15949) is predicted from the period 8592, not checked (the oracle
+ends at 10099). Button input is not modelled.

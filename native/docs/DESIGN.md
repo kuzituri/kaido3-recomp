@@ -596,6 +596,14 @@ Optional: `--stats` prints fps and tick rate once per second; `--driver direct3d
 
 ---
 
+### 11.4 Attract cycle and field copy (2026-12-03)
+
+- The movie pass is the exact GS field copy (`title.md` section 4), not a fitted kernel: integer taps in
+  `shaders/movie_ps.hlsl`, one picture per output row parity. Bit-exact against the oracle for 00_OP and the restart.
+- `MovieScene` plays the attract cycle (00_OP, black, 01_TITLE, black, period 8592 from frame 960); the title is a
+  second PSS clip with its own audio track on one device timeline. Details and measurements: `scenes/title.md` section 8,
+  `scenes/opening_movie.md` (update). The cycle is an assumption beyond frame 10099 (not verified).
+
 ## 12. Next: opening movie (plan)
 
 Input facts: FORMATS.md section 8 (container, audio, video, timing). Everything below is a
