@@ -191,3 +191,9 @@ Open:
 1. GPU YUV to RGB conversion (decision in the plan; not done, swscale is used).
 2. The 4x4 kernel mechanism (section 4) is still a fit.
 3. Frames 7574+ (the title fade-in) are black.
+
+## Full-frame check and the oracle's black last column (2026-12-03)
+
+- **[fact]** The oracle's column x=639 is exactly 0 in all 6397 movie frames (960-7356). Native draws the picture there (column 639 follows column 638). This is an edge artefact of the emulated GS's sprite coverage, the same family as the x=639 fade quirk of the copyright screens. The native port does not copy it.
+- **[fact]** No movie frame matches better at any integer shift (dx, dy in -2..2), so there is no misalignment. Top and bottom rows are bit-exact, and the left edge is about 40 dB.
+- **[fact]** Full frame without column 639 (`compare_native.py --drop-last-col`): min 36.81 dB (frame 2960), mean 46.09 dB, 0 frames below 35 dB. With the column included, the minimum is 28.7 dB, entirely due to that column.

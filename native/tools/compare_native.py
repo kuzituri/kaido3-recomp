@@ -4,11 +4,14 @@
 Usage:
   python -I native/tools/compare_native.py --native <dir with frame_NNNNNN.ppm> \
       --oracle build/native_ref/frames_boot build/native_ref/frames_movie [--from 0 --to 7600] \
-      [--offset 0] [--crop 10] [--csv <file>]
+      [--offset 0] [--crop 10 | --drop-last-col] [--csv <file>]
 
 --oracle takes one or more directories; frame N is looked up in them in order (boot frames 0-959 in
 frames_boot, movie frames in frames_movie). --crop N compares only the interior, N pixels in from each
-edge (10 matches compose_movie.py's table).
+edge (10 matches compose_movie.py's table). --drop-last-col leaves out only column x=639: the oracle
+(recomp GS emulation) draws that column black in every movie frame (a sprite-coverage edge artefact of
+the emulated GS), while the native port draws the picture there, so full-frame movie numbers should
+be taken with this option (movie 960-7356: min 36.8 dB, 0 frames below 35 dB).
 
 Frame N of the native capture is compared with oracle frame N + offset (offset 0 by default; the
 native capture of --fixed-step runs is aligned so that frame N shows oracle frame N). PSNR is over
@@ -119,6 +122,8 @@ def main(argv=None):
     ap.add_argument('--from', dest='first', type=int, default=0, help='first frame (default 0)')
     ap.add_argument('--to', dest='last', type=int, default=991, help='last frame, inclusive (default 991)')
     ap.add_argument('--crop', type=int, default=0, help='compare the interior only, N px in from each edge')
+    ap.add_argument('--drop-last-col', action='store_true',
+                    help='leave out column x=639 (black in the oracle movie frames, see the docstring)')
     ap.add_argument('--offset', type=int, default=0, help='native frame N is compared with oracle N+offset')
     ap.add_argument('--csv', help='per-frame CSV (default: <native>/psnr_vs_oracle.csv)')
     ap.add_argument('--worst', type=int, default=10, help='how many worst frames to list (default 10)')
@@ -141,6 +146,9 @@ def main(argv=None):
             c = args.crop
             a = a[c:-c, c:-c]
             b = b[c:-c, c:-c]
+        elif args.drop_last_col:
+            a = a[:, :-1]
+            b = b[:, :-1]
         screen, phase = label(n)
         rows.append((n, screen, phase, psnr(a, b)))
 
@@ -152,8 +160,9 @@ def main(argv=None):
     def stats(vals):
         return (min(vals), round(sum(vals) / len(vals), 2)) if vals else (None, None)
 
-    print('frames %d-%d, native=%s, oracle=%s, offset=%d, crop=%d' % (
-        args.first, args.last, args.native, ' '.join(args.oracle), args.offset, args.crop))
+    print('frames %d-%d, native=%s, oracle=%s, offset=%d, crop=%d, drop_last_col=%d' % (
+        args.first, args.last, args.native, ' '.join(args.oracle), args.offset, args.crop,
+        1 if args.drop_last_col else 0))
     print('%-7s %-14s %8s %8s   %8s %8s   %8s %8s' % ('screen', 'frames', 'stat_min', 'stat_avg',
                                                      'fade_min', 'fade_avg', 'all_min', 'all_avg'))
     for s in ['black'] + SCREEN_ORDER + ['MOVIE', 'TRANS']:
