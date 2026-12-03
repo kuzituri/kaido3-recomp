@@ -140,10 +140,11 @@ bool Renderer::make_pipeline(SDL_GPUTextureFormat format, SDL_GPUGraphicsPipelin
     vb.pitch = sizeof(SpriteVertex);
     vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-    SDL_GPUVertexAttribute attrs[3]{};
+    SDL_GPUVertexAttribute attrs[4]{};
     attrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0};   // POSITION
     attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 8};   // TEXCOORD0
     attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16};  // COLOR0
+    attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 32};  // MODULATE (even, odd)
 
     SDL_GPUColorTargetDescription ctd{};
     ctd.format = format;
@@ -161,7 +162,7 @@ bool Renderer::make_pipeline(SDL_GPUTextureFormat format, SDL_GPUGraphicsPipelin
     pci.vertex_input_state.vertex_buffer_descriptions = &vb;
     pci.vertex_input_state.num_vertex_buffers = 1;
     pci.vertex_input_state.vertex_attributes = attrs;
-    pci.vertex_input_state.num_vertex_attributes = 3;
+    pci.vertex_input_state.num_vertex_attributes = 4;
     pci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     pci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     pci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;

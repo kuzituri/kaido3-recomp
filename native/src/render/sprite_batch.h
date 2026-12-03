@@ -15,11 +15,19 @@ struct Color {
     float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
 };
 
-// Vertex layout shared with the shaders: pixel position, texture coordinate, colour.
+// GS MODULATE factors of a sprite (128 = unchanged), for the even and the odd output row. The pixel
+// shader computes out = min(255, (c * M) >> 7) per channel, with M chosen by the row parity.
+struct Modulate {
+    float even = 128.0f;
+    float odd = 128.0f;
+};
+
+// Vertex layout shared with the shaders: pixel position, texture coordinate, colour, modulate.
 struct SpriteVertex {
     float x, y;
     float u, v;
     float r, g, b, a;
+    float fe, fo;
 };
 
 // Consecutive vertices drawn with one texture and one sampler.
@@ -41,16 +49,19 @@ public:
 
     // Draws the (u0,v0)-(u1,v1) part of t into the rectangle x,y,w,h. Colour is multiplied
     // into the texel, so tint.a fades the sprite. Blending is src-alpha / one-minus-src-alpha.
+    // `mod` is the GS modulate applied per row parity in the pixel shader (default: unchanged).
     void draw(const GpuTexture& t, float x, float y, float w, float h, Color tint, bool linear,
-              float u0 = 0.0f, float v0 = 0.0f, float u1 = 1.0f, float v1 = 1.0f) {
+              float u0 = 0.0f, float v0 = 0.0f, float u1 = 1.0f, float v1 = 1.0f,
+              Modulate mod = Modulate{}) {
         const float x1 = x + w, y1 = y + h;
+        const float fe = mod.even, fo = mod.odd;
         const SpriteVertex q[6] = {
-            {x, y, u0, v0, tint.r, tint.g, tint.b, tint.a},
-            {x1, y, u1, v0, tint.r, tint.g, tint.b, tint.a},
-            {x, y1, u0, v1, tint.r, tint.g, tint.b, tint.a},
-            {x1, y, u1, v0, tint.r, tint.g, tint.b, tint.a},
-            {x1, y1, u1, v1, tint.r, tint.g, tint.b, tint.a},
-            {x, y1, u0, v1, tint.r, tint.g, tint.b, tint.a},
+            {x, y, u0, v0, tint.r, tint.g, tint.b, tint.a, fe, fo},
+            {x1, y, u1, v0, tint.r, tint.g, tint.b, tint.a, fe, fo},
+            {x, y1, u0, v1, tint.r, tint.g, tint.b, tint.a, fe, fo},
+            {x1, y, u1, v0, tint.r, tint.g, tint.b, tint.a, fe, fo},
+            {x1, y1, u1, v1, tint.r, tint.g, tint.b, tint.a, fe, fo},
+            {x, y1, u0, v1, tint.r, tint.g, tint.b, tint.a, fe, fo},
         };
         const uint32_t first = static_cast<uint32_t>(verts_.size());
         verts_.insert(verts_.end(), q, q + 6);

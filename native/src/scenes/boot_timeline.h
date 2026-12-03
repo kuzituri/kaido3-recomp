@@ -5,30 +5,37 @@
 
 constexpr int kBootScreenCount = 6;
 constexpr int kBootMovieFrame = 992;  // the opening movie (00_OP.PSS) starts here; not part of this scene
-constexpr int kBootFadePeriod = 30;   // frames per fade ramp (FORMATS.md section 4a)
+constexpr int kBootFadeSteps = 30;    // fade steps n in 0..30 (FORMATS.md section 4a)
+constexpr int kBootModulateUnfaded = 128;  // GS MODULATE factor M for "no change"
 
-// One screen of the timeline. The model is compose_boot.py's: the picture pair is drawn at x=0 and
-// x=320 and scaled by k(f) in the fade windows (linear ramp), 1 in the static window, 0 elsewhere.
+// One screen of the timeline. The model is compose_boot.py's (FORMATS.md section 4a): the picture
+// pair is drawn at x=0 and x=320 with a GS MODULATE out = min(255, (c*M) >> 7) per interlace field.
 struct BootScreen {
     char id;              // 'A'..'F'
     int toc_left;         // BUILD.TOC index of the left 320x448 TIM2 picture; -1 = nothing drawn
     int toc_right;        // BUILD.TOC index of the right picture
-    int first_frame;      // first frame the screen is shown (inclusive)
-    int last_frame;       // last frame the screen is shown (inclusive)
-    int fade_in_lo, fade_in_hi;    // inclusive frame windows of the model; empty (lo > hi) = none
-    int static_lo, static_hi;
-    int fade_out_lo, fade_out_hi;
-    float fade_in_start;  // k = (f - fade_in_start) / kBootFadePeriod in the fade-in window
-    float fade_out_end;   // k = (fade_out_end - f) / kBootFadePeriod in the fade-out window
+    int first_frame;      // fade-in start S (first frame shown, inclusive)
+    int fade_out_start;   // fade-out start T
+    int last_frame;       // last frame shown (inclusive): T + 31
+    int col_last;         // last frame on which column x=639 is drawn unfaded (then black)
 };
 
-// The single screen table: frame ranges, TOC entries and fade parameters (fitted, FORMATS.md 4a).
-// Screen A is a placeholder: nothing is drawn until its recipe is known (see boot_timeline.cpp).
+// The single screen table (FORMATS.md section 4a window table). Screen A is a placeholder: nothing
+// is drawn until its recipe is known (see boot_timeline.cpp).
 extern const std::array<BootScreen, kBootScreenCount> kBootScreens;
 
-// Index into kBootScreens of the screen shown at `frame`, or -1 for black.
+// Index into kBootScreens of the screen shown at `frame`, or -1 for black. Where two windows overlap
+// (frame 272: B's last frame and C's first) the later screen wins, as in compose_boot.py.
 int boot_screen_at_frame(int frame);
 
-// The one fade function: brightness multiplier k in [0, 1] applied to every colour of the screen
-// `screen` (an index into kBootScreens) at `frame`. Returns 0 outside the screen's windows.
-float fade_level(int screen, int frame);
+// Modulate factors of one frame: `even` and `odd` are the GS MODULATE factors M (0..128) of the
+// even and odd output rows (interlace fields); `last_col` is the factor of column x=639.
+struct BootModulate {
+    int even;
+    int odd;
+    int last_col;
+};
+
+// The one fade function (compose_boot.py field_steps / field_m / compose). `screen` is an index into
+// kBootScreens; returns {0, 0, 0} outside the screen's window.
+BootModulate boot_modulate(int screen, int frame);

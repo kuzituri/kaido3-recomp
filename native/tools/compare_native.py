@@ -20,15 +20,15 @@ import sys
 
 import numpy as np
 
-# (first, last, static_lo, static_hi) per screen, from FORMATS.md section 5. Fade-in is
-# [first, static_lo - 1], fade-out is [static_hi + 1, last].
+# (first, last, static_lo, static_hi) per screen, from FORMATS.md section 4a (S, T, T+31 windows).
+# Fade-in is [first, static_lo - 1], fade-out is [static_hi + 1, last].
 TIMELINE = {
     'A': (52, 168, 83, 111),
-    'B': (183, 267, 211, 240),
-    'C': (276, 358, 303, 332),
-    'D': (366, 515, 396, 485),
-    'E': (519, 668, 549, 638),
-    'F': (672, 820, 702, 791),
+    'B': (180, 272, 210, 240),
+    'C': (272, 364, 302, 332),
+    'D': (365, 517, 395, 485),
+    'E': (518, 670, 548, 638),
+    'F': (671, 823, 701, 791),
 }
 SCREEN_ORDER = ['A', 'B', 'C', 'D', 'E', 'F']
 PSNR_CAP = 99.0
@@ -36,7 +36,7 @@ PSNR_CAP = 99.0
 
 def label(frame):
     """(screen, phase) of a frame: screen 'black' or 'A'..'F'; phase static/fade-in/fade-out/black/gap."""
-    for s in SCREEN_ORDER:
+    for s in reversed(SCREEN_ORDER):  # later screen wins where windows touch (272: B end, C start)
         first, last, lo, hi = TIMELINE[s]
         if first <= frame <= last:
             if lo <= frame <= hi:

@@ -67,9 +67,18 @@ void BootScene::draw(SpriteBatch& batch) {
     const BootScreen& s = kBootScreens[screen];
     if (s.toc_left < 0) return;  // screen not reconstructed yet (A): black
 
-    const float k = fade_level(screen, frame);
-    if (k <= 0.0f) return;
-    const Color tint{k, k, k, 1.0f};  // fade = colour multiply; the picture is opaque
-    batch.draw(pictures_.at(s.toc_left), 0.0f, 0.0f, kPictureW, kPictureH, tint, false);
-    batch.draw(pictures_.at(s.toc_right), static_cast<float>(kPictureW), 0.0f, kPictureW, kPictureH, tint, false);
+    // The fade is the GS MODULATE of compose_boot.py, done per output row in the pixel shader.
+    const BootModulate m = boot_modulate(screen, frame);
+    const Modulate mod{static_cast<float>(m.even), static_cast<float>(m.odd)};
+    const Color white{};  // colour is not used by the boot screens: the modulate does the fade
+    batch.draw(pictures_.at(s.toc_left), 0.0f, 0.0f, kPictureW, kPictureH, white, false, 0.0f, 0.0f, 1.0f,
+               1.0f, mod);
+    batch.draw(pictures_.at(s.toc_right), static_cast<float>(kPictureW), 0.0f, kPictureW, kPictureH, white,
+               false, 0.0f, 0.0f, 1.0f, 1.0f, mod);
+    // Column x = 639 (texel 319 of the right picture) is not faded: drawn at M = 128 up to col_last,
+    // black after it. Drawn last, it overwrites the faded column.
+    const float u0 = static_cast<float>(kPictureW - 1) / static_cast<float>(kPictureW);
+    const float lc = static_cast<float>(m.last_col);
+    batch.draw(pictures_.at(s.toc_right), static_cast<float>(2 * kPictureW - 1), 0.0f, 1.0f,
+               kPictureH, white, false, u0, 0.0f, 1.0f, 1.0f, Modulate{lc, lc});
 }

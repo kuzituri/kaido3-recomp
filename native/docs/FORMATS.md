@@ -207,33 +207,48 @@ Per screen, each picture is uploaded just before it is drawn:
    PMODE/DISPFB was **not** traced and the exact result is taken as the reference **[fact: result;
    guess: even/odd field split]**.
 
-Fade (fact for the ramp, guess for the mechanism):
+Fade (**fact**, verified on every fade frame of B-F with `build/native_ref/fade/track_*.txt`):
 
-- Each screen has one fade-in and one fade-out of ~30 frames: brightness `k(f)` multiplies the
-  whole picture (all RGB), linear in f, slope 1/30.0 (fitted, 0.0332-0.0333 per frame).
-- The GS trace has a CLUT upload on every fade frame (`GSCLUT` changes). The mechanism is
-  therefore **[guess, likely]** a per-frame CLUT rewrite with scaled colours; the texture indices
-  are unchanged. The result is modelled as `frame = picture * k(f)`.
-- A full-screen black triangle with ALPHA 0x44 and rgbaq alpha 128 -> 0 also appears during the
-  fades. Its alpha ramp does **not** match the brightness ramp, so it is not used as the fade
-  factor **[fact]**.
+- The fade is a GS MODULATE with a per-field factor M, not a CLUT rewrite. Texel colour
+  `c` (from the TIM2 picture, final index colour) is written as `out = min(255, (c*M) >> 7)`.
+  M = 128 is unfaded. Exact match 97-100 % of channel values on the fade frames; the remaining
+  errors are +-1..2 on near-black pixels (see "open" below).
+- **The two interlace fields get different M on the same frame** (even rows = field 0, odd rows =
+  field 1). This is the reason that a single brightness k(f) fitted poorly (34-40 dB).
+- Fade steps: n in 0..30, `M = round(128*n/30)` (integer form `(256*n+30)//60`). Two step
+  sequences per screen, Q1 and Q0 (fade-in) or R0 and R1 (fade-out):
+  - Fade-in starting at frame S, d = f - S: `Q1 = min(30, 2*floor(d/2)+1)`,
+    `Q0 = min(30, 2*ceil(d/2))`. The field whose row parity equals the parity of S uses Q1,
+    the other uses Q0.
+  - Fade-out starting at frame T, d = f - T: `R0 = max(0, 30 - 2*ceil(d/2))`,
+    `R1 = max(0, 29 - 2*floor(d/2))`. The field whose row parity differs from the parity of T
+    uses R0, the other uses R1.
+  - Static between the fades: n = 30 on both fields (M = 128).
+- Window per screen (frame indices, same clock as section 5):
 
-Fade parameters (least squares over ramp frames; `native/tools/compose_boot.py`):
+| Screen | TOC pair (L,R) | Fade-in start S | Fade-out start T | Last frame shown | Last frame with unfaded x=639 |
+|---|---|---|---|---|---|
+| B | 1, 2 | 180 | 241 | 272 | 271 |
+| C | 3, 4 | 272 | 333 | 364 | 363 |
+| D | 5, 6 | 365 | 486 | 517 | 517 |
+| E | 7, 8 | 518 | 639 | 670 | 670 |
+| F | 9, 10 | 671 | 792 | 823 | 822 |
 
-| Screen | fade-in k=0 at f | k=1 at f | fade-out k=1 until f | k=0 at f |
-|---|---|---|---|---|
-| B | 179.5 | 209.5 | 240.5 | 270.5 |
-| C | 271.5 | 301.5 | 332.5 | 362.5 |
-| D | 364.5 | 394.5 | 485.5 | 515.5 |
-| E | 517.5 | 547.5 | 638.5 | 668.5 |
-| F | 670.5 | 700.5 | 791.5 | 821.5 |
+  Fade-in lasts 30 frames (S..S+30, ends at n = 30), fade-out 30 frames (T..T+30).
+- **Column x = 639 is not faded [fact]**: it stays at M = 128 until the frame listed above.
+  This is the rightmost column of the right picture (not affected by the fade).
+- Frames outside the windows are black (zero), except the one-column tail above.
+- Frame 823 (after F) is fully black; the model gives 99 dB there.
 
-Pictures per screen: B = TOC 1/2, C = 3/4, D = 5/6, E = 7/8, F = 9/10 (left/right).
-Trace vsync of the TOC reads: 189, 281, 373, 526, 679 (each shortly before its fade-in).
+**Open [fact]:** low-level residue. Near-zero fade frames carry +-1..2 noise against the formula
+(e.g. frame 515 odd field: spread of 1-2 around `c*4>>7`, no 4x4 phase pattern found). This is
+the cause of the 37-41 dB minima on D/E/F transitions (365, 517, 518, 670, 671, 822); not a dither
+matrix (checked: no spatial phase). Mechanism **[open]**.
 
 Screen A (frames 52-168) is **not** reconstructed. Its draws use a PSMT4 atlas at tbp 10688-10752
-with CLUTs at cbp 10656/10660 and many small sprites and tri-strips with varying alpha. No TIM2
-picture matched the static frame at the placements tried **[open]**.
+with CLUTs at cbp 10656-10684 (one CLUT upload per draw group, many small sprites and tri-strips
+with ALPHA 0x44 or other alpha, 238 draws at vsync 100). The trace covers vsync 62-168 only
+(vsync 52-61 is not in the logged range). No TIM2 picture matched the static frame **[open]**.
 
 ## 5. Boot-screen timeline
 
@@ -421,34 +436,32 @@ Full read table (generated, 107 rows):
 
 ## 7. Verification: composed boot screens vs frame dumps **[fact]**
 
-Tool: `native/tools/compose_boot.py` (decodes TOC pictures with `kaido_extract.py`, places
-them at x=0 and x=320, multiplies by the fade factor `k(f)` of section 4a, compares with
-`frames_boot/frame_NNNNN.ppm`, PSNR over all 640x448x3 samples).
+Tool: `native/tools/compose_boot.py` (TOC pictures via `kaido_extract.py`, placed at x=0 and x=320,
+fade by the per-field MODULATE of section 4a). Command:
+`python -I native/tools/compose_boot.py --game game --frames build/native_ref/frames_boot --table --all`
 
-Command: `python -I native/tools/compose_boot.py --game game --frames build/native_ref/frames_boot --table`
+Measured on **every frame 0-991** (not sampled). PSNR over 640x448x3 samples; 99 = bit exact.
 
-| Screen | Static frames | Static PSNR (min / mean) | Fade frames | Fade PSNR (min / mean) |
+| Screen | Frames | min PSNR | mean PSNR | Worst frames |
 |---|---|---|---|---|
-| B | 211-240 | 99.0 / 99.0 | 183-210, 241-270 | 45.9 / 48.5 |
-| C | 303-332 | 99.0 / 99.0 | 276-303, 333-362 | 47.4 / 50.7 |
-| D | 396-485 | 99.0 / 99.0 | 366-396, 486-515 | 33.8 / 40.4 |
-| E | 549-638 | 99.0 / 99.0 | 519-549, 639-669 | 34.4 / 40.3 |
-| F | 702-791 | 99.0 / 99.0 | 672-702, 792-822 | 34.1 / 40.1 |
+| black (0-51, 169-182, 824-991 gaps) | 0-991 | 37.25 | 94.10 | 991 (37.2), 990, 989, 988 (39.7) |
+| A (not modelled) | 52-168 | 5.97 | 10.13 | all frames fail |
+| B | 180-271 | 62.97 | 77.57 | 183 (63.0) |
+| C | 272-364 | 47.16 | 77.83 | 362, 363 (47.2) |
+| D | 365-517 | 37.23 | 83.29 | 365, 517 (37.2) |
+| E | 518-670 | 38.83 | 82.72 | 518, 670 (38.8) |
+| F | 671-823 | 37.83 | 83.31 | 671, 822 (37.8) |
 
-Static frames are bit-exact (99 dB = zero error) on every sampled frame. The PSNR >= 35 target
-is met on all static ranges. On fades the mean is 40-51 dB; the minimum is below 35 dB for D, E
-and F, at the dimmest frames (k close to 0), where the per-channel rounding of a palette scale
-dominates. The k(f) model is linear and is not fitted per frame, so this is the expected
-limitation of the model **[guess for the cause]**.
+Result: frames 0-51, 169-991 and B-F pass 35 dB (all >= 37.2). **Screen A fails on all 117 frames.**
+Frames 988-991 are not zero in the oracle (mean 1.3-1.9, not any TIM2 pair: the opening movie or a
+fade not yet identified **[open]**); the zero prediction scores 37-40 dB there.
 
-Screen A is not covered (section 4a).
+Earlier "fade PSNR 34-40" numbers in this file are superseded by the table above.
 
-The GS VRAM texture for screen B, dumped at the first draw, reproduces frame 240 exactly
-(PSNR 99 on the left half) when the index buffer is read with `addr_psmt8` and the CSM1 CLUT
-(`gs_decode.py`). This validates the addressing and the CLUT layout independently of the TIM2
-parser.
-
----
+Note on frames 271-275 and 359-365: these are inside the next screen's fade (or the previous
+screen's tail), not black. Against the composed model they score 64-72 dB; against a black
+prediction they score low, which is the wrong comparison. The residue on frames 271, 273 and 359
+(about 1,500-36,000 px at level 1-2) is the near-zero noise of section 4a.
 
 ## 8. Next scene: opening movie **[partly fact]**
 
