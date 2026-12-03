@@ -51,6 +51,9 @@ add_executable(kaido_native
     src/formats/pss.cpp
     src/formats/mpeg2_decoder.cpp
     src/platform/audio_out.cpp
+    src/input/pad_state.cpp
+    src/input/input_script.cpp
+    src/input/live_input.cpp
     src/scenes/test_scene.cpp
     src/scenes/main_scene.cpp
     src/scenes/movie_scene.cpp

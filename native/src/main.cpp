@@ -19,6 +19,9 @@
 #include "render/renderer.h"
 #include "formats/tim2.h"
 #include "formats/toc.h"
+#include "input/input_script.h"
+#include "input/live_input.h"
+#include "input/pad_state.h"
 #include "scenes/main_scene.h"
 #include "scenes/test_scene.h"
 #include "ui/ui_resource.h"
@@ -47,6 +50,11 @@ struct App {
 
     FpsCounter fps;            // --show-fps overlay (and F3): 0.5 s averages of the frame interval
     bool show_fps = false;
+
+    InputScript script;        // --input-script: the only input source when given
+    LiveInput live;            // keyboard and gamepad otherwise
+    PadTracker pad_tracker;    // pressed / triggered per tick
+    uint16_t logged_mask = 0;  // --input-log: last mask printed
 };
 
 // Writes a binary PPM (P6) from RGBA8 pixels, dropping alpha.
@@ -228,6 +236,14 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     }
     app->show_fps = app->opt.show_fps;
 
+    // Pad input: a script replaces live input entirely, so scripted runs do not depend on the keyboard or pads.
+    if (app->opt.input_script_set) {
+        const size_t n = app->script.parse(app->opt.input_script);
+        log_info("input: script with %zu entries (tick n = script time n/60, as PS2X_INPUT_SCRIPT_VSYNC=1)", n);
+    } else {
+        app->live.init();
+    }
+
     std::string game_path = app->opt.game_path;
     if (game_path.empty()) game_path = find_default_game_folder();
     if (game_path.empty()) {
@@ -278,6 +294,15 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     const uint64_t now = SDL_GetTicksNS();
     const int due = app->clock.advance(now, app->opt.fixed_step);
     for (int i = 0; i < due; ++i) {
+        // Pad state of this tick (tick index = app->ticks, the first tick is 0).
+        const uint16_t mask = app->opt.input_script_set ? app->script.pressed_at_tick(app->ticks) : app->live.sample();
+        const PadFrame pad = app->pad_tracker.advance(app->ticks, mask);
+        if (app->opt.input_log && pad.pressed != app->logged_mask) {
+            log_info("input: tick %llu t=%.4fs mask=0x%04x (%s)", static_cast<unsigned long long>(pad.tick),
+                     static_cast<double>(pad.tick) / 60.0, pad.pressed, pad_mask_names(pad.pressed).c_str());
+            app->logged_mask = pad.pressed;
+        }
+        app->scene->set_pad(pad);
         app->scene->tick();
         ++app->ticks;
         ++app->stat_ticks;
@@ -344,6 +369,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     auto* app = static_cast<App*>(appstate);
+    if (app) app->live.handle_event(*event);
     if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
     if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_ESCAPE) return SDL_APP_SUCCESS;
     if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_F3 && !event->key.repeat && app) {
@@ -358,6 +384,7 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
     if (!app) return;
     if (app->scene && app->opt.stats) app->scene->report();
     if (app->scene) app->scene->unload(app->renderer);
+    app->live.shutdown();
     app->renderer.shutdown();
     if (app->window) SDL_DestroyWindow(app->window);
     delete app;

@@ -57,7 +57,7 @@ GT3: `docs/ARCHITECTURE.md` (diagram and "Modules" table), directory listing of 
 | `formats/` | decoders: textures (`Tex1` + GS memory model), music (`.ads`), sound banks, models, courses, menus, text, databases, movies, saves | KAIDO formats are documented in our `docs/FORMATS.md` (other agent). GT3's code is a model for structure only. |
 | `video/` | own MPEG-2 decoder, PSS demux, movie player on a worker thread (~2,557 lines) | See 2.5 and section 8: we use FFmpeg, GT3's decoder is only a reference. |
 | `audio/` | SDL audio streams; SPU2-style voice mixer, reverb, sequencer, ADS music streaming | Pattern: the audio thread pulls from a copy of the voice state (ARCHITECTURE.md, "Threading"). |
-| `input/` | virtual DualShock 2, bindings, rumble, touch | Not needed for milestone 1. |
+| `input/` | virtual DualShock 2, bindings, rumble, touch | Implemented for the pad only (section 16). Rumble and touch not needed. |
 | `render/`, `scene/` | SDL_GPU device, shaders, model upload, showroom, views | Section 2.3 and 2.4. |
 | `platform/` | tilt, display insets, render scale, recent discs, Discord status | Only the parts we need (window/user dirs). |
 | `menu/`, `race/`, `sim/`, `track/`, `game/`, `net/` | game flow and gameplay | Not relevant to our milestones; they show the scope of the original rewrite. |
@@ -744,3 +744,101 @@ packaging is refused. [fact: the recomp's FFmpeg build is LGPL shared, `PS2Recom
   frame interval over 0.5 s windows (`platform/fps_counter.h`), and the API name. The text uses the sprite pipeline
   in the swapchain pass after the letterbox, with an integer scale of round(height / 360) and the public-domain
   font8x8 glyphs in `render/debug_font8x8.h`. It is never drawn into the 640x448 target, so captures are unchanged.
+
+## 16. Implemented: pad input (`input/`, `--input-script`, `--input-log`)
+
+No scene reacts to input yet. This section provides a per-tick PS2 pad state that scenes can read.
+
+### 16.1 Pad state and where scenes read it
+
+- `input/pad_state.h`: `pad::k*` constants use the PS2 pad status bit layout (bit set = pressed), the same bit
+  positions as the oracle (`ps2_pad_script.cpp`, `ps2_pad.cpp`). `PadFrame` holds `tick`, `pressed` (held in this
+  tick) and `triggered` (pressed in this tick and not in the previous one). `PadTracker::advance()` computes
+  `triggered`.
+- Scenes read the pad through `Scene::pad()` (returns `const PadFrame&`). `main.cpp` calls `Scene::set_pad()`
+  before every `Scene::tick()`. `Scene` had no context object before, so the accessor lives in the base class
+  (`scenes/scene.h`) and no scene subclass changed.
+- Tick numbering: the first logic tick is 0. `PadFrame::tick` is the same number used for script time.
+
+### 16.2 Sources
+
+- Without `--input-script`: live keyboard and gamepad, sampled once per logic tick (`input/live_input.*`).
+- With `--input-script`: the script is the only source. Live keyboard and gamepad are not sampled, so the run is
+  deterministic.
+- Gamepad hotplug: SDL_EVENT_GAMEPAD_ADDED opens a pad when none is active, SDL_EVENT_GAMEPAD_REMOVED of the
+  active pad closes it and opens another connected pad if one exists. Only one pad is used at a time (the first).
+  The gamepad subsystem is not initialised in scripted runs.
+
+### 16.3 Keyboard and gamepad mapping (live input)
+
+Keyboard keys are read by scancode, so they keep their position on any layout. Several sources set the same
+bit, so they are ORed.
+
+| PS2 button | Keyboard | Gamepad (SDL_Gamepad name) |
+|---|---|---|
+| Up / Down / Left / Right | Arrow keys | D-pad; left stick past 0.5 deflection |
+| Cross | Z | South (bottom face, A on Xbox layout) |
+| Circle | X | East (right face, B) |
+| Square | A | West (left face, X) |
+| Triangle | S | North (top face, Y) |
+| Start | Enter | START |
+| Select | Backspace | BACK |
+| L1 | Q | LEFT_SHOULDER |
+| R1 | W | RIGHT_SHOULDER |
+| L2 | 1 | LEFT_TRIGGER past 50% (axis > 16384 of 32767) |
+| R2 | 2 | RIGHT_TRIGGER past 50% |
+
+L3 and R3 (stick clicks) are not mapped; the oracle maps them but no scene needs them yet.
+
+### 16.4 `--input-script` syntax and timing (same as the oracle)
+
+Syntax is the oracle's `PS2X_INPUT_SCRIPT` with `PS2X_INPUT_SCRIPT_VSYNC=1`:
+
+```
+<startSec>:<button>:<holdMs>[:<repeatEverySec>[:<count>]]     entries separated by ','
+buttons: start cross circle square triangle up down left right select l1 r1 l2 r2
+```
+
+- Script time of logic tick n is `n / 60.0` (double). This matches the oracle's vsync counter / 60, which is the
+  number of vblanks so far. Native tick n is assumed to correspond to oracle vsync count n (one tick = one presented
+  frame, 1:1).
+- Hold is `holdMs / 1000.0`. Entry is pressed at time `now` when `now >= startSec` and
+  `now - occStart < hold`, where `occStart = startSec + k * repeatSec` and `k = (uint32)((now - startSec) / repeatSec)`
+  clamped to `count - 1` (`k = 0` when there is no repeat). The arithmetic is the oracle's (same double operations),
+  so boundary ticks come out the same.
+- Rejected entries (wrong field count, unknown button, hold <= 0, negative start or repeat) print
+  `[input-script] ignoring bad entry` and are skipped, as the oracle does. The whole run is not refused.
+- Count is `max(1, atoi(count))`. It is ignored without a repeat.
+
+Tick table, computed with the code above and checked against the binary (`--input-log`, `--fixed-step`):
+
+| Script | Pressed ticks (inclusive) | Times | Log lines |
+|---|---|---|---|
+| `20:start:150` | 1200 to 1209 | 20.0000 s to 20.15 s (tick 1209 is still pressed, see notes) | tick 1200 mask 0x0008; tick 1210 mask 0x0000 |
+| `1:start:150` | 60 to 69 | 1.0000 to 1.1500 s | tick 60; tick 70 |
+| `2:down:100:1:3` | 120 to 125, 180 to 185, 240 to 246 | presses at 2, 3, 4 s, 0.1 s each | ticks 120, 126, 180, 186, 240, 247 |
+| `1:start:150,2:down:100:1:3` | start 60 to 69; down as above | | ticks 60, 70, 120, 126, 180, 186, 240, 247 |
+
+Notes on the table:
+
+- The end of a hold is not at a round tick. 1209/60 is 20.15 in exact arithmetic, but the double nearest to it is
+  below 20.15, so the hold check still passes there. This is the oracle's behaviour, and it is why the table is
+  computed with the same arithmetic instead of an exact rational.
+- The repeat example `2:down:100:1:3`: presses start at 2, 3 and 4 s. The third press is the last one: from tick 300
+  (5 s) on the index k would be 3, and the clamp to `count - 1 = 2` keeps it at the third press, whose hold
+  ends after tick 246 (tick 247 is the first released tick). Without the clamp the script would repeat forever.
+- Within a tick the mask is constant; `--input-log` prints a line only when the pressed mask changes.
+
+### 16.5 Options
+
+- `--input-script "<script>"`: described above. An empty string means no presses (no entries).
+- `--input-log`: prints `input: tick N t=<s> mask=0x.... (names)` whenever the pressed mask changes. Off by default.
+  Ticks are logical ticks, so the log is the same in fixed-step and live runs.
+
+### 16.6 Checks run (2026-12-03)
+
+- `--fixed-step --frames 200` with and without `--input-script "1:start:150"`: all 200 PPM frames identical to a run
+  of the build before this change (SHA-256 per file).
+- `--input-script "1:start:150,2:down:100:1:3" --input-log --fixed-step --frames 400`: the log matches the table above.
+- Live mode: connected Xbox pad detected (`input: gamepad "Xbox One Controller" connected`); no spurious input
+  without key or pad presses.

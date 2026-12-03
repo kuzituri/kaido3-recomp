@@ -2,6 +2,7 @@
 #include "render/gs_batch.h"
 #include "render/movie_pass.h"
 #include "render/renderer.h"
+#include "input/pad_state.h"
 #include "render/sprite_batch.h"
 
 // A scene is driven by the fixed 60 Hz logic clock (tick) and drawn once per rendered frame.
@@ -20,5 +21,12 @@ public:
     }
     virtual void report() const {}  // end-of-run statistics (--stats)
 
+    // Pad state of the tick being run. The main loop calls set_pad() before each tick(). No scene reads it yet.
+    void set_pad(const PadFrame& pad) { pad_ = pad; }
+    const PadFrame& pad() const { return pad_; }
+
     bool finished = false;
+
+private:
+    PadFrame pad_;
 };
