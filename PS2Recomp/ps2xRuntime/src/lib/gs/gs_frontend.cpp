@@ -29,6 +29,7 @@ namespace
         uint64_t from = 0;
         uint64_t to = UINT64_MAX;
         std::string dumpDir;
+        std::string hostDir; // PS2X_TRACE_GS_HOSTDUMP=<dir>: raw host->local bytes + index
     };
 
     const GsTraceConfig &gsTraceConfig()
@@ -44,6 +45,8 @@ namespace
                 c.to = std::strtoull(v, nullptr, 10);
             if (const char *v = std::getenv("PS2X_TRACE_GS_DUMPTEX"))
                 c.dumpDir = v;
+            if (const char *v = std::getenv("PS2X_TRACE_GS_HOSTDUMP"))
+                c.hostDir = v;
             return c;
         }();
         return cfg;
@@ -90,6 +93,7 @@ namespace
            << " csa=" << int(tex.csa) << " cld=" << int(tex.cld)
            << " | clamp=0x" << std::hex << ctx.clamp << " alpha=0x" << ctx.alpha << " test=0x" << ctx.test
            << " texa=" << std::dec << int(batch.state.texa.ta0) << "/" << batch.state.texa.aem
+           << " lin=" << int(batch.state.linearFilter) << " tex1=0x" << std::hex << ctx.tex1 << std::dec
            << " | frame fbp=" << ctx.frame.fbp << " fbw=" << ctx.frame.fbw << " psm=" << int(ctx.frame.psm)
            << " fbmsk=0x" << std::hex << ctx.frame.fbmsk << std::dec
            << " | xyoffset ofx=" << ctx.xyoffset.ofx << " ofy=" << ctx.xyoffset.ofy
@@ -1600,6 +1604,10 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
         t.csm = static_cast<uint8_t>((value >> 55) & 0x1);
         t.csa = static_cast<uint8_t>((value >> 56) & 0x1F);
         t.cld = static_cast<uint8_t>((value >> 61) & 0x7);
+        if (gsTraceInRange(g_gsTraceVsync.load()))
+            std::cerr << "GSTEX0 vsync=" << g_gsTraceVsync.load() << " ctx=" << ci << " cbp=" << t.cbp
+                      << " cpsm=" << int(t.cpsm) << " csm=" << int(t.csm) << " csa=" << int(t.csa)
+                      << " cld=" << int(t.cld) << " psm=" << int(t.psm) << " tbp0=" << t.tbp0 << " tbw=" << int(t.tbw) << "\n";
         m_backend->LoadClut(t, m_texclut);
         break;
     }
@@ -1631,6 +1639,10 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
         t.csm = static_cast<uint8_t>((value >> 55) & 0x1);
         t.csa = static_cast<uint8_t>((value >> 56) & 0x1F);
         t.cld = static_cast<uint8_t>((value >> 61) & 0x7);
+        if (gsTraceInRange(g_gsTraceVsync.load()))
+            std::cerr << "GSTEX0 vsync=" << g_gsTraceVsync.load() << " ctx=" << ci << " cbp=" << t.cbp
+                      << " cpsm=" << int(t.cpsm) << " csm=" << int(t.csm) << " csa=" << int(t.csa)
+                      << " cld=" << int(t.cld) << " psm=" << int(t.psm) << " tbp0=" << t.tbp0 << " tbw=" << int(t.tbw) << "\n";
         m_backend->LoadClut(t, m_texclut);
         break;
     }
@@ -1981,6 +1993,29 @@ void GS::vertexKick(bool drawing)
 
 void GS::processImageData(const uint8_t *data, uint32_t sizeBytes)
 {
+    // PS2X_TRACE_GS_HOSTDUMP=<dir> (trace only): append each host->local chunk to <dir>/host.bin and
+    // one line to <dir>/host_index.txt: seq vsync dbp dbw dpsm dsax dsay rrw rrh offset size.
+    const GsTraceConfig &tc = gsTraceConfig();
+    if (!tc.hostDir.empty() && data && sizeBytes && gsTraceInRange(g_gsTraceVsync.load()))
+    {
+        static std::ofstream binOut;
+        static std::ofstream idxOut;
+        static uint64_t fileOffset = 0;
+        static uint64_t seq = 0;
+        if (!binOut.is_open())
+        {
+            binOut.open(tc.hostDir + "/host.bin", std::ios::binary | std::ios::trunc);
+            idxOut.open(tc.hostDir + "/host_index.txt");
+        }
+        idxOut << seq++ << ' ' << g_gsTraceVsync.load() << ' ' << m_bitbltbuf.dbp << ' '
+               << int(m_bitbltbuf.dbw) << ' ' << int(m_bitbltbuf.dpsm) << ' ' << m_trxpos.dsax << ' '
+               << m_trxpos.dsay << ' ' << m_trxreg.rrw << ' ' << m_trxreg.rrh << ' ' << fileOffset << ' '
+               << sizeBytes << '\n';
+        binOut.write(reinterpret_cast<const char *>(data), sizeBytes);
+        fileOffset += sizeBytes;
+        binOut.flush();
+        idxOut.flush();
+    }
     if (m_backend)
         m_backend->UploadImage(data, sizeBytes);
 }

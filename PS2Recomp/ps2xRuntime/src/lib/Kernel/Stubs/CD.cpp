@@ -520,6 +520,20 @@ namespace ps2_stubs
                 bytes = maxBytes;
             }
 
+            // PS2X_TRACE_FILES=1: chain reads bypass sceCdRead, log them as well.
+            static const bool traceChain = []()
+            {
+                const char *env = std::getenv("PS2X_TRACE_FILES");
+                return env != nullptr && env[0] != '\0' && env[0] != '0';
+            }();
+            if (traceChain)
+            {
+                std::cerr << "FILETRACE sceCdReadChain lbn=" << lbn << " sectors=" << sectors
+                          << " bytes=" << static_cast<uint64_t>(sectors) * kCdSectorSize
+                          << " dst=0x" << std::hex << offset << std::dec
+                          << " vsync=" << currentCdStreamTick(runtime) << std::endl;
+            }
+
             if (!readCdSectors(lbn, sectors, rdram + offset, bytes))
             {
                 ok = false;
@@ -832,6 +846,17 @@ namespace ps2_stubs
                 }
 
                 const uint32_t readLbn = g_cdStreamingLbn;
+                static const bool traceStream = []()
+                {
+                    const char *env = std::getenv("PS2X_TRACE_FILES");
+                    return env != nullptr && env[0] != '\0' && env[0] != '0';
+                }();
+                if (traceStream)
+                {
+                    std::cerr << "FILETRACE sceCdStRead lbn=" << readLbn << " sectors=" << sectors
+                              << " bytes=" << static_cast<uint64_t>(sectors) * kCdSectorSize << " dst=0x" << std::hex << offset << std::dec
+                              << " vsync=" << currentCdStreamTick(runtime) << std::endl;
+                }
                 const size_t readBytes = static_cast<size_t>(sectors) * kCdSectorSize;
                 if (!readCdSectors(readLbn, sectors, rdram + offset, readBytes))
                 {
