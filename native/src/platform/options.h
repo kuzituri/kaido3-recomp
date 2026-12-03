@@ -5,7 +5,7 @@
 // Command line: kaido_native.exe [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]
 //                                [--fixed-step] [--stats] [--driver <sdl gpu driver name>]
 //                                [--scene boot|test] [--show-fps]
-//                                [--input-script SCRIPT] [--input-log]
+//                                [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]
 struct Options {
     std::string game_path;    // folder or ISO image; empty = search for a game folder
     uint64_t frames = 0;      // quit after this many rendered frames; 0 = run until closed
@@ -29,6 +29,10 @@ struct Options {
     // oracle's PS2X_INPUT_SCRIPT with PS2X_INPUT_SCRIPT_VSYNC=1, see native/docs/DESIGN.md section 16).
     bool input_script_set = false;
     std::string input_script;
+    // --input-vsync-offset N: native tick t reads the script at oracle vsync t + N. The oracle's presented-frame index
+    // runs N vsyncs behind its vsync counter (16 in the frames_modesel reference run, 13 in frames_opskip; it varies per
+    // oracle run because the oracle paces vblank on host time).
+    int input_vsync_offset = 16;
     bool input_log = false;   // --input-log: print tick and pressed mask whenever the mask changes
     bool help = false;
 };

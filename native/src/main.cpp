@@ -239,7 +239,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     // Pad input: a script replaces live input entirely, so scripted runs do not depend on the keyboard or pads.
     if (app->opt.input_script_set) {
         const size_t n = app->script.parse(app->opt.input_script);
-        log_info("input: script with %zu entries (tick n = script time n/60, as PS2X_INPUT_SCRIPT_VSYNC=1)", n);
+        log_info("input: script with %zu entries (tick n = oracle vsync n%+d, script time vsync/60)", n,
+                 app->opt.input_vsync_offset);
     } else {
         app->live.init();
     }
@@ -295,7 +296,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     const int due = app->clock.advance(now, app->opt.fixed_step);
     for (int i = 0; i < due; ++i) {
         // Pad state of this tick (tick index = app->ticks, the first tick is 0).
-        const uint16_t mask = app->opt.input_script_set ? app->script.pressed_at_tick(app->ticks) : app->live.sample();
+        const uint16_t mask = app->opt.input_script_set ? app->script.pressed_at_tick(app->ticks + static_cast<uint64_t>(app->opt.input_vsync_offset)) : app->live.sample();
         const PadFrame pad = app->pad_tracker.advance(app->ticks, mask);
         if (app->opt.input_log && pad.pressed != app->logged_mask) {
             log_info("input: tick %llu t=%.4fs mask=0x%04x (%s)", static_cast<unsigned long long>(pad.tick),
