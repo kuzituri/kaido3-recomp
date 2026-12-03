@@ -725,9 +725,65 @@ void GS::captureDisplayedField(const GSDisplayRegs &regs, uint32_t parity)
     m_fieldCaptureValid[slot] = true;
 }
 
+// PS2X_TRACE_DMASRC (see ps2_memory.cpp): active inside the PS2X_TRACE_GS_FROM/_TO vsync window.
+bool ps2DmaSrcTraceActive()
+{
+    static const bool on = []
+    {
+        const char *v = std::getenv("PS2X_TRACE_DMASRC");
+        return v != nullptr && v[0] != '\0' && v[0] != '0';
+    }();
+    if (!on)
+        return false;
+    const GsTraceConfig &c = gsTraceConfig();
+    const uint64_t v = g_gsTraceVsync.load();
+    return v >= c.from && v <= c.to;
+}
+
+uint64_t ps2DmaSrcVsync() { return g_gsTraceVsync.load(); }
+
+// PS2X_DUMP_RDRAM_VSYNC=N1,N2,... writes the 32 MB EE RAM to <PS2X_DUMP_RDRAM_DIR or build/native_ref/ram>/
+// rdram_vNNNN.bin right after vblank N (vsync counter after the increment). Off by default.
+extern uint8_t *g_ps2TraceRdram;
+static void dumpRdramIfRequested(uint64_t vsync)
+{
+    static const std::set<uint64_t> wanted = []
+    {
+        std::set<uint64_t> s;
+        const char *v = std::getenv("PS2X_DUMP_RDRAM_VSYNC");
+        if (!v)
+            return s;
+        std::string list(v);
+        size_t start = 0;
+        while (start <= list.size())
+        {
+            const size_t comma = list.find(',', start);
+            const std::string item = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+            if (!item.empty())
+                s.insert(std::strtoull(item.c_str(), nullptr, 10));
+            if (comma == std::string::npos)
+                break;
+            start = comma + 1;
+        }
+        return s;
+    }();
+    if (!wanted.count(vsync) || !g_ps2TraceRdram)
+        return;
+    const char *dirEnv = std::getenv("PS2X_DUMP_RDRAM_DIR");
+    const std::filesystem::path dir = dirEnv ? std::filesystem::path(dirEnv) : std::filesystem::path("build/native_ref/ram");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    char name[64];
+    std::snprintf(name, sizeof(name), "rdram_v%04llu.bin", static_cast<unsigned long long>(vsync));
+    std::ofstream out(dir / name, std::ios::binary);
+    out.write(reinterpret_cast<const char *>(g_ps2TraceRdram), PS2_RAM_SIZE);
+    std::cerr << "RDRAMDUMP vsync=" << vsync << " file=" << (dir / name).string() << "\n";
+}
+
 void GS::onVblank()
 {
-    g_gsTraceVsync.fetch_add(1);
+    const uint64_t vsyncNow = g_gsTraceVsync.fetch_add(1) + 1;
+    dumpRdramIfRequested(vsyncNow);
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
     if (m_backend)

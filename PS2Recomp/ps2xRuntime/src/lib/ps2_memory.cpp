@@ -18,9 +18,104 @@
 #include <algorithm>
 #include <string>
 #include <vector>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+
+// PS2X_TRACE_DMASRC=1 (off by default): logs "DMASRC" lines for GIF DMA transfers (channel 2),
+// VIF1 (channel 1) and VIF0 (channel 0) inside the PS2X_TRACE_GS_FROM/_TO vsync window: each
+// transfer start, each chain tag, and each GS IMAGE block with its EE source address.
+// Defined in gs/gs_frontend.cpp.
+bool ps2DmaSrcTraceActive();
+uint64_t ps2DmaSrcVsync();
+// Host RAM pointer for PS2X_DUMP_RDRAM_VSYNC (set by PS2Memory when RAM is allocated).
+uint8_t *g_ps2TraceRdram = nullptr;
 
 namespace
 {
+    bool dmaSrcOn()
+    {
+        static const bool on = [] {
+            const char *v = std::getenv("PS2X_TRACE_DMASRC");
+            return v != nullptr && v[0] != '\0' && v[0] != '0';
+        }();
+        return on;
+    }
+
+    // Walks a GIF stream of n bytes at d. Logs every A+D write of BITBLTBUF (0x50), TRXPOS (0x51),
+    // TRXREG (0x52), TRXDIR (0x53) and every IMAGE block (FLG 2) with its EE address, found from
+    // segs = triples (stream offset, EE address, bytes). PACKED tags only are decoded; REGLIST is skipped.
+    void dmaSrcScanGif(const uint8_t *d, uint32_t n, const std::vector<uint32_t> &segs, const char *where)
+    {
+        auto eeOf = [&](uint32_t off) -> uint32_t
+        {
+            for (size_t i = 0; i + 2 < segs.size(); i += 3)
+                if (off >= segs[i] && off - segs[i] < segs[i + 2])
+                    return segs[i + 1] + (off - segs[i]);
+            return 0xFFFFFFFFu;
+        };
+        uint64_t bitbltbuf = 0, trxpos = 0, trxreg = 0, trxdir = 0;
+        uint32_t pos = 0;
+        while (pos + 16u <= n)
+        {
+            uint64_t lo = 0, hi = 0;
+            std::memcpy(&lo, d + pos, 8);
+            std::memcpy(&hi, d + pos + 8, 8);
+            const uint32_t nloop = static_cast<uint32_t>(lo & 0x7FFFu);
+            const uint32_t flg = static_cast<uint32_t>((lo >> 58) & 3u);
+            uint32_t nreg = static_cast<uint32_t>((lo >> 60) & 0xFu);
+            if (nreg == 0u)
+                nreg = 16u;
+            const uint32_t tagOff = pos;
+            pos += 16u;
+            if (flg == 2u || flg == 3u)
+            {
+                if (flg == 2u)
+                {
+                    const uint32_t bytes = nloop * 16u;
+                    std::cerr << "DMASRC image where=" << where << " streamOff=" << tagOff
+                              << " ee=0x" << std::hex << eeOf(pos) << std::dec << " bytes=" << bytes
+                              << " bitbltbuf=0x" << std::hex << bitbltbuf << " trxpos=0x" << trxpos
+                              << " trxreg=0x" << trxreg << " trxdir=" << std::dec << trxdir << "\n";
+                }
+                pos += nloop * 16u;
+                continue;
+            }
+            if (flg != 0u)
+            {
+                std::cerr << "DMASRC reglist-skip where=" << where << " streamOff=" << tagOff << " nloop=" << nloop << "\n";
+                pos += nloop * ((nreg + 1u) / 2u) * 16u;
+                continue;
+            }
+            for (uint32_t i = 0; i < nloop && pos + 16u <= n; ++i)
+            {
+                for (uint32_t r = 0; r < nreg && pos + 16u <= n; ++r)
+                {
+                    uint64_t dlo = 0, dhi = 0;
+                    std::memcpy(&dlo, d + pos, 8);
+                    std::memcpy(&dhi, d + pos + 8, 8);
+                    const uint32_t reg = static_cast<uint32_t>((hi >> (4u * r)) & 0xFu);
+                    pos += 16u;
+                    if (reg != 0xEu)
+                        continue;
+                    switch (dhi & 0xFFu)
+                    {
+                    case 0x50u: bitbltbuf = dlo; break;
+                    case 0x51u: trxpos = dlo; break;
+                    case 0x52u: trxreg = dlo; break;
+                    case 0x53u:
+                        trxdir = dlo;
+                        std::cerr << "DMASRC trxdir where=" << where << " streamOff=" << (pos - 16u)
+                                  << " value=" << dlo << " bitbltbuf=0x" << std::hex << bitbltbuf
+                                  << " trxpos=0x" << trxpos << " trxreg=0x" << trxreg << std::dec << "\n";
+                        break;
+                    default: break;
+                    }
+                }
+            }
+        }
+    }
+
     inline void inRange(uint32_t offset, size_t bytes, size_t regionSize, const char *op, uint32_t address)
     {
         if (static_cast<uint64_t>(offset) + static_cast<uint64_t>(bytes) > static_cast<uint64_t>(regionSize))
@@ -350,6 +445,7 @@ bool PS2Memory::initialize(size_t ramSize)
         // Allocate main RAM
         m_rdram = new uint8_t[ramSize];
         std::memset(m_rdram, 0, ramSize);
+        g_ps2TraceRdram = m_rdram;
 
         // Allocate scratchpad
         m_scratchpad = new uint8_t[PS2_SCRATCHPAD_SIZE];
@@ -1361,6 +1457,15 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
 
                 uint32_t chcr = value;
                 uint32_t mode = (chcr >> 2) & 0x3;
+                const uint32_t dmaChannelNo = (channelBase - 0x10008000u) >> 12;
+                if (ps2DmaSrcTraceActive())
+                {
+                    const char *modeName = mode == 0 ? "normal" : (mode == 1 ? "chain" : "interleave");
+                    std::cerr << "DMASRC xfer vsync=" << ps2DmaSrcVsync() << " ch=" << dmaChannelNo
+                              << " mode=" << modeName << " chcr=0x" << std::hex << chcr << " madr=0x" << madr
+                              << " qwc=" << std::dec << qwc << " tadr=0x" << std::hex
+                              << m_ioRegisters[channelBase + 0x30] << std::dec << "\n";
+                }
 
                 if (mode == 0 && qwc > 0)
                 {
@@ -1375,6 +1480,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                     const bool tieEnabled = (chcr & (1u << 7)) != 0u;
                     const int kMaxChainTags = 4096;
                     std::vector<uint8_t> chainBuf;
+                    std::vector<uint32_t> dmaSegs; // PS2X_TRACE_DMASRC: (chainBuf offset, EE addr, bytes)
 
                     auto appendData = [&](uint32_t srcAddr, uint32_t qwCount)
                     {
@@ -1383,6 +1489,12 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                         const bool scratch = isScratchpad(srcAddr);
                         uint32_t src = 0;
                         src = translateAddress(srcAddr);
+                        if (dmaSrcOn())
+                        {
+                            dmaSegs.push_back(static_cast<uint32_t>(chainBuf.size()));
+                            dmaSegs.push_back(srcAddr);
+                            dmaSegs.push_back(bytes);
+                        }
                         const uint8_t *base2;
                         uint32_t maxSz2;
                         if (scratch)
@@ -1470,6 +1582,13 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                         uint32_t addr = static_cast<uint32_t>((tag >> 32) & 0x7FFFFFFF);
                         lastTagUpper = static_cast<uint32_t>((tag >> 16) & 0xFFFFu);
                         ++tagsProcessed;
+                        if (ps2DmaSrcTraceActive())
+                        {
+                            std::cerr << "DMASRC chain vsync=" << ps2DmaSrcVsync() << " ch=" << dmaChannelNo
+                                      << " tag=0x" << std::hex << currentTagAddr << std::dec << " id=" << id
+                                      << " qwc=" << tagQwc << " addr=0x" << std::hex << addr << std::dec
+                                      << " irq=" << (irq ? 1 : 0) << "\n";
+                        }
 
                         uint32_t dataAddr = 0;
                         bool hasPayload = (tagQwc > 0);
@@ -1564,6 +1683,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                         pt.srcAddr = 0;
                         pt.qwc = 0;
                         pt.chainData = std::move(chainBuf);
+                        pt.dmaSegs = std::move(dmaSegs);
                         if (channelBase == 0x1000A000)
                         {
                             m_pendingGifTransfers.push_back(std::move(pt));
@@ -1700,6 +1820,14 @@ void PS2Memory::processPendingTransfers()
                                          : transfer.qwc;
         observedGifQwc = static_cast<uint32_t>(std::min<uint64_t>(16u, static_cast<uint64_t>(observedGifQwc) + transferQwc));
     }
+    if (ps2DmaSrcTraceActive())
+    {
+        for (const auto &transfer : m_pendingGifTransfers)
+        {
+            if (!transfer.chainData.empty())
+                dmaSrcScanGif(transfer.chainData.data(), static_cast<uint32_t>(transfer.chainData.size()), transfer.dmaSegs, "chain");
+        }
+    }
     if (observedGifQwc != 0u)
     {
         constexpr uint32_t kGifStat = 0x10003020u;
@@ -1729,6 +1857,16 @@ void PS2Memory::processPendingTransfers()
             catch (const std::exception &)
             {
                 continue;
+            }
+            if (ps2DmaSrcTraceActive())
+            {
+                const uint32_t limit = p.fromScratchpad ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
+                const uint8_t *base = p.fromScratchpad ? m_scratchpad : m_rdram;
+                if (base && srcPhys < limit)
+                {
+                    const uint32_t n = std::min<uint32_t>(sizeBytes, limit - srcPhys);
+                    dmaSrcScanGif(base + srcPhys, n, {0u, p.srcAddr, n}, "normal");
+                }
             }
             if (p.fromScratchpad)
             {
@@ -2203,6 +2341,13 @@ bool PS2Memory::tryProcessNativeGifImageUploadChain(GS &gs, uint32_t tadr, uint3
     m_dmaStartCount.fetch_add(1, std::memory_order_relaxed);
     m_seenGifCopy = true;
     m_gifCopyCount.fetch_add(1, std::memory_order_relaxed);
+    if (ps2DmaSrcTraceActive())
+    {
+        std::cerr << "DMASRC image where=native-chain vsync=" << ps2DmaSrcVsync() << " ch=2 tadr=0x" << std::hex
+                  << tadr << " ee=0x" << imageDataAddr << std::dec << " bytes=" << imageBytes
+                  << " bitbltbuf=0x" << std::hex << setupRegs[0] << " trxpos=0x" << setupRegs[1]
+                  << " trxreg=0x" << setupRegs[2] << " trxdir=" << std::dec << setupRegs[3] << "\n";
+    }
     gs.commands().submitNativeImageUpload(setupRegs[0], setupRegs[1], setupRegs[2], setupRegs[3], imageData, imageBytes);
 
     m_ioRegisters[GIF_CHANNEL + 0x30u] = finalTadr;

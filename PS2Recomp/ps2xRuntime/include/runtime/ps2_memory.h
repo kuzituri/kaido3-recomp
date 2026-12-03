@@ -426,6 +426,9 @@ public:
         uint32_t srcAddr = 0;
         uint32_t qwc = 0;
         std::vector<uint8_t> chainData;
+        // PS2X_TRACE_DMASRC only: triples (stream offset, EE source address, bytes) mapping
+        // chainData (or the linear transfer) back to EE memory.
+        std::vector<uint32_t> dmaSegs;
     };
     std::vector<PendingTransfer> m_pendingGifTransfers;
     std::vector<PendingTransfer> m_pendingVif0Transfers;

@@ -3,6 +3,8 @@
 
 #include <cstring>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <vector>
 #include <string>
 #include <string_view>
@@ -240,6 +242,68 @@ inline uint8_t ps2PathWatchExtractByteFromWrite(uint32_t writeAddr, uint32_t wat
     return static_cast<uint8_t>((valueHi >> ((byteIndex - 8u) * 8u)) & 0xFFu);
 }
 
+// PS2X_WATCH_RANGES=lo:hi[,lo:hi...] (hex or decimal, up to 8 ranges) with PS2X_TRACE_DMASRC=1:
+// logs every guest store that touches a range as "WATCH vsync pc addr size value" (pc = ctx->pc,
+// the instruction that stores). The window is PS2X_TRACE_GS_FROM/_TO. Off by default.
+// Compiled in only with -DPS2X_ENABLE_STORE_WATCH, because every guest store goes through this hook.
+uint64_t ps2DmaSrcVsync();   // gs/gs_frontend.cpp
+bool ps2DmaSrcTraceActive(); // gs/gs_frontend.cpp
+struct Ps2WatchConfig
+{
+    int n = 0;
+    uint32_t lo[8] = {};
+    uint32_t hi[8] = {};
+};
+inline const Ps2WatchConfig &ps2WatchConfig()
+{
+    static const Ps2WatchConfig cfg = []
+    {
+        Ps2WatchConfig c;
+        const char *v = std::getenv("PS2X_WATCH_RANGES");
+        if (!v)
+            return c;
+        const char *p = v;
+        while (*p && c.n < 8)
+        {
+            char *end = nullptr;
+            const unsigned long a = std::strtoul(p, &end, 0);
+            if (end == p || *end != ':')
+                break;
+            p = end + 1;
+            const unsigned long b = std::strtoul(p, &end, 0);
+            if (end == p)
+                break;
+            c.lo[c.n] = static_cast<uint32_t>(a);
+            c.hi[c.n] = static_cast<uint32_t>(b);
+            ++c.n;
+            p = end;
+            if (*p == ',')
+                ++p;
+            else
+                break;
+        }
+        return c;
+    }();
+    return cfg;
+}
+
+inline void ps2WatchStore(uint32_t addr, uint32_t size, uint64_t valueLo, uint64_t valueHi, const char *op, const R5900Context *ctx)
+{
+    const Ps2WatchConfig &w = ps2WatchConfig();
+    for (int i = 0; i < w.n; ++i)
+    {
+        if (addr < w.hi[i] && addr + size > w.lo[i])
+        {
+            if (!ps2DmaSrcTraceActive())
+                return;
+            std::fprintf(stderr, "WATCH vsync=%llu pc=0x%08x op=%s addr=0x%08x size=%u lo=0x%llx hi=0x%llx\n",
+                         static_cast<unsigned long long>(ps2DmaSrcVsync()), ctx ? ctx->pc : 0u, op, addr, size,
+                         static_cast<unsigned long long>(valueLo), static_cast<unsigned long long>(valueHi));
+            return;
+        }
+    }
+}
+
 inline void ps2TraceGuestWrite(uint8_t *rdram,
                                uint32_t guestAddr,
                                uint32_t size,
@@ -249,12 +313,17 @@ inline void ps2TraceGuestWrite(uint8_t *rdram,
                                const R5900Context *ctx)
 {
     (void)rdram;
+#if defined(PS2X_ENABLE_STORE_WATCH)
+    if (ps2WatchConfig().n != 0)
+        ps2WatchStore(guestAddr, size, valueLo, valueHi, op, ctx);
+#else
     (void)guestAddr;
     (void)size;
     (void)valueLo;
     (void)valueHi;
     (void)op;
     (void)ctx;
+#endif
     // TODO we dont need this anymore so on next release it will be deleted
 }
 
@@ -265,10 +334,15 @@ inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
                                     const R5900Context *ctx)
 {
     (void)rdram;
+#if defined(PS2X_ENABLE_STORE_WATCH)
+    if (ps2WatchConfig().n != 0)
+        ps2WatchStore(guestAddr, size, 0u, 0u, op, ctx);
+#else
     (void)guestAddr;
     (void)size;
     (void)op;
     (void)ctx;
+#endif
     // TODO we dont need this anymore so on next release it will be deleted
 }
 
