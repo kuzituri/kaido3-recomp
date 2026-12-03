@@ -274,6 +274,23 @@ Rules:
 
 ### 4.2 SDL_shadercross (the brief's choice)
 
+**Status (2026-12-03): SPIR-V is now produced, and the Vulkan path is verified.** The shadercross
+CLI was not used. The shaders are compiled by `tools\compile_shaders.ps1` with two compilers:
+- DXIL: Windows SDK dxc 10.0.26100.0. Its output for the current HLSL is byte-identical to the
+  committed `shaders_gen\*_dxil.h`.
+- SPIR-V: DirectXShaderCompiler **v1.10.2611** (GitHub release, published 2026-12-02, not a
+  prerelease), asset `dxc_2026_11_26.zip`, SHA-256
+  `c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113`. `tools\fetch_dxc.ps1`
+  downloads it into `build\tools\dxc\`, checks the hash and extracts it. Target `vulkan1.0`.
+
+The HLSL carries `[[vk::binding]]` and `[[vk::combinedImageSampler]]` attributes that give
+SDL_GPU's set layout (VS uniforms set 1; PS combined image sampler set 2). The DXIL compile ignores
+them. The renderer requests both formats and uses the blob that matches the driver SDL creates:
+`direct3d12` gets DXIL, `vulkan` gets SPIR-V. A 992-frame capture on Vulkan is byte-identical to the
+D3D12 capture, so SDL's Vulkan backend already handles the Y convention; the shaders are unchanged.
+
+The notes below are the original shadercross investigation, kept for the record.
+
 What we found (2026-12-03):
 - **No releases and no tags.** `gh api repos/libsdl-org/SDL_shadercross/releases/latest` returns
   404 and `git ls-remote --tags` returns nothing. The only ref is `HEAD`, commit

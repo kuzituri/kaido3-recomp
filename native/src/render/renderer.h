@@ -20,6 +20,7 @@ public:
     ~Renderer();
 
     // driver: SDL_GPU driver name ("direct3d12", "vulkan") or nullptr for SDL's choice.
+    // Both DXIL and SPIR-V are requested; the blob used follows the driver SDL creates.
     bool init(SDL_Window* window, bool fixed_step, const char* driver, std::string& err);
     void shutdown();
 
@@ -53,5 +54,10 @@ private:
     uint32_t upload_cap_ = 0;
     SDL_GPUTransferBuffer* download_ = nullptr;
     SDL_GPUTextureFormat swap_format_ = SDL_GPU_TEXTUREFORMAT_INVALID;
+    SDL_GPUShaderFormat shader_format_ = 0;      // DXIL for direct3d12, SPIR-V for vulkan
+    const uint8_t* vs_code_ = nullptr;           // blob for shader_format_, built into the exe
+    size_t vs_size_ = 0;
+    const uint8_t* ps_code_ = nullptr;
+    size_t ps_size_ = 0;
     bool fixed_step_ = false;
 };

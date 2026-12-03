@@ -5,7 +5,9 @@
 #include <SDL3/SDL.h>
 
 #include "render/shaders_gen/sprite_ps_dxil.h"
+#include "render/shaders_gen/sprite_ps_spirv.h"
 #include "render/shaders_gen/sprite_vs_dxil.h"
+#include "render/shaders_gen/sprite_vs_spirv.h"
 
 namespace {
 
@@ -35,6 +37,7 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
 
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
     if (driver && *driver) SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, driver);
     device_ = SDL_CreateGPUDeviceWithProperties(props);
     SDL_DestroyProperties(props);
@@ -43,9 +46,27 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
         return false;
     }
 
-    // Only DXIL blobs are built into the exe (see native/docs/DESIGN.md, section 4.2).
-    if (!(SDL_GetGPUShaderFormats(device_) & SDL_GPU_SHADERFORMAT_DXIL)) {
-        err = std::string("the GPU driver '") + driver_name() + "' does not accept DXIL shaders";
+    // One blob per backend is built into the exe (see native/docs/DESIGN.md, section 4.2):
+    // D3D12 takes DXIL, Vulkan takes SPIR-V. The driver SDL chose decides which one is used.
+    const char* name = SDL_GetGPUDeviceDriver(device_);
+    if (std::strcmp(name, "direct3d12") == 0) {
+        shader_format_ = SDL_GPU_SHADERFORMAT_DXIL;
+        vs_code_ = sprite_vs_dxil;
+        vs_size_ = sizeof(sprite_vs_dxil);
+        ps_code_ = sprite_ps_dxil;
+        ps_size_ = sizeof(sprite_ps_dxil);
+    } else if (std::strcmp(name, "vulkan") == 0) {
+        shader_format_ = SDL_GPU_SHADERFORMAT_SPIRV;
+        vs_code_ = sprite_vs_spirv;
+        vs_size_ = sizeof(sprite_vs_spirv);
+        ps_code_ = sprite_ps_spirv;
+        ps_size_ = sizeof(sprite_ps_spirv);
+    } else {
+        err = std::string("no built-in shaders for the GPU driver '") + name + "'";
+        return false;
+    }
+    if (!(SDL_GetGPUShaderFormats(device_) & shader_format_)) {
+        err = std::string("the GPU driver '") + name + "' does not accept the shader format it was given";
         return false;
     }
 
@@ -67,9 +88,9 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
     // Shaders.
     SDL_GPUShaderCreateInfo sci{};
     sci.entrypoint = "main";
-    sci.format = SDL_GPU_SHADERFORMAT_DXIL;
-    sci.code = sprite_vs_dxil;
-    sci.code_size = sizeof(sprite_vs_dxil);
+    sci.format = shader_format_;
+    sci.code = vs_code_;
+    sci.code_size = vs_size_;
     sci.stage = SDL_GPU_SHADERSTAGE_VERTEX;
     sci.num_uniform_buffers = 1;  // b0 space1
     vs_ = SDL_CreateGPUShader(device_, &sci);
@@ -77,8 +98,8 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
         err = std::string("vertex shader: ") + SDL_GetError();
         return false;
     }
-    sci.code = sprite_ps_dxil;
-    sci.code_size = sizeof(sprite_ps_dxil);
+    sci.code = ps_code_;
+    sci.code_size = ps_size_;
     sci.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
     sci.num_uniform_buffers = 0;
     sci.num_samplers = 1;  // t0 / s0 space2

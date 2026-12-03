@@ -1,5 +1,7 @@
 // Sprite vertex shader. Pixel coordinates in, NDC out.
-// Binding convention for SDL_GPU: vertex uniform buffers are b0 in space1.
+// Binding convention for SDL_GPU: vertex uniform buffers are b0 in space1. For SPIR-V the same
+// slot is set 1, binding 0 (SDL_gpu.h, SDL_CreateGPUPipeline: vertex uniforms in set 1).
+[[vk::binding(0, 1)]]
 cbuffer SpriteParams : register(b0, space1)
 {
     // xy = scale (2/W, -2/H), zw = offset (-1, 1): maps pixels (top-left origin) to NDC.
