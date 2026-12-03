@@ -1,0 +1,216 @@
+// kaido_native: entry point. SDL_MAIN_USE_CALLBACKS: SDL calls the SDL_App* functions below.
+#define SDL_MAIN_USE_CALLBACKS 1
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "platform/frame_clock.h"
+#include "platform/log.h"
+#include "platform/options.h"
+#include "render/renderer.h"
+#include "scenes/test_scene.h"
+#include "vfs/game_source.h"
+
+namespace {
+
+constexpr int kWindowW = 1280;
+constexpr int kWindowH = 960;
+
+struct App {
+    Options opt;
+    SDL_Window* window = nullptr;
+    Renderer renderer;
+    std::unique_ptr<IFileSource> game;
+    std::unique_ptr<Scene> scene;
+    FrameClock clock;
+    std::vector<uint8_t> capture;
+
+    uint64_t frames = 0;       // rendered frames
+    uint64_t ticks = 0;        // logic ticks
+    uint64_t stat_start = 0;   // ns
+    uint64_t stat_frames = 0;
+    uint64_t stat_ticks = 0;
+    uint64_t run_start = 0;
+};
+
+// Writes a binary PPM (P6) from RGBA8 pixels, dropping alpha.
+bool write_ppm(const std::string& path, const std::vector<uint8_t>& rgba, int w, int h) {
+    std::ofstream out(path, std::ios::binary);
+    if (!out) return false;
+    out << "P6\n" << w << " " << h << "\n255\n";
+    std::vector<uint8_t> rgb(static_cast<size_t>(w) * h * 3);
+    for (size_t i = 0, j = 0; i < rgba.size(); i += 4, j += 3) {
+        rgb[j] = rgba[i];
+        rgb[j + 1] = rgba[i + 1];
+        rgb[j + 2] = rgba[i + 2];
+    }
+    out.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+    return static_cast<bool>(out);
+}
+
+// Startup self-test for the VFS: BUILD.TOC size and its first 16 bytes.
+void log_vfs_selftest(const IFileSource& src) {
+    uint64_t size = 0;
+    if (!src.size("BUILD.TOC", size)) {
+        log_info("vfs: BUILD.TOC not found in %s", src.describe().c_str());
+        return;
+    }
+    unsigned char head[16] = {};
+    const uint64_t n = size < 16 ? size : 16;
+    src.read("BUILD.TOC", 0, head, n);
+    std::string hex;
+    for (uint64_t i = 0; i < n; ++i) {
+        char b[4];
+        std::snprintf(b, sizeof b, "%02x ", head[i]);
+        hex += b;
+    }
+    log_info("vfs: %s: BUILD.TOC size=%llu first16=%s", src.describe().c_str(),
+             static_cast<unsigned long long>(size), hex.c_str());
+}
+
+}  // namespace
+
+SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
+    auto* app = new App();
+    *appstate = app;
+
+    std::string err;
+    if (!parse_options(argc, argv, app->opt, err)) {
+        log_error("%s\n%s", err.c_str(), usage_text());
+        return SDL_APP_FAILURE;
+    }
+    if (app->opt.help) {
+        log_info("%s", usage_text());
+        return SDL_APP_SUCCESS;
+    }
+
+    // Live runs render at 60 fps even on a higher-refresh display (vsync alone would give the refresh
+    // rate). Fixed-step runs are not paced: they render as fast as they can, one tick per frame.
+    if (!app->opt.fixed_step) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "60");
+
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        log_error("SDL_Init failed: %s", SDL_GetError());
+        return SDL_APP_FAILURE;
+    }
+    app->window = SDL_CreateWindow("KAIDO native", kWindowW, kWindowH, SDL_WINDOW_RESIZABLE);
+    if (!app->window) {
+        log_error("SDL_CreateWindow failed: %s", SDL_GetError());
+        return SDL_APP_FAILURE;
+    }
+
+    if (!app->renderer.init(app->window, app->opt.fixed_step, app->opt.driver.c_str(), err)) {
+        log_error("renderer: %s", err.c_str());
+        return SDL_APP_FAILURE;
+    }
+    log_info("renderer: GPU driver %s, offscreen %dx%d RGBA8, fixed-step=%d",
+             app->renderer.driver_name(), Renderer::kTargetW, Renderer::kTargetH, app->opt.fixed_step ? 1 : 0);
+
+    std::string game_path = app->opt.game_path;
+    if (game_path.empty()) game_path = find_default_game_folder();
+    if (game_path.empty()) {
+        log_info("game: no game folder found (looked for game\\BUILD.TOC); continuing without game data");
+    } else {
+        app->game = open_game_source(game_path, err);
+        if (!app->game) {
+            log_error("game: %s", err.c_str());
+            return SDL_APP_FAILURE;
+        }
+        log_vfs_selftest(*app->game);
+    }
+
+    app->scene = std::make_unique<TestScene>();
+    if (!app->scene->load(app->renderer, err)) {
+        log_error("scene: %s", err.c_str());
+        return SDL_APP_FAILURE;
+    }
+
+    if (!app->opt.capture_dir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(app->opt.capture_dir, ec);
+        if (ec) {
+            log_error("capture dir %s: %s", app->opt.capture_dir.c_str(), ec.message().c_str());
+            return SDL_APP_FAILURE;
+        }
+    }
+
+    app->run_start = app->stat_start = SDL_GetTicksNS();
+    return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDL_AppIterate(void* appstate) {
+    auto* app = static_cast<App*>(appstate);
+
+    const uint64_t now = SDL_GetTicksNS();
+    const int due = app->clock.advance(now, app->opt.fixed_step);
+    for (int i = 0; i < due; ++i) {
+        app->scene->tick();
+        ++app->ticks;
+        ++app->stat_ticks;
+    }
+
+    SpriteBatch batch;
+    app->scene->draw(batch);
+
+    const bool want_capture = !app->opt.capture_dir.empty();
+    std::string err;
+    if (!app->renderer.render(batch, want_capture ? &app->capture : nullptr, err)) {
+        log_error("render: %s", err.c_str());
+        return SDL_APP_FAILURE;
+    }
+    if (want_capture) {
+        char name[64];
+        std::snprintf(name, sizeof name, "frame_%06llu.ppm", static_cast<unsigned long long>(app->frames));
+        const std::filesystem::path path = std::filesystem::path(app->opt.capture_dir) / name;
+        if (!write_ppm(path.string(), app->capture, Renderer::kTargetW, Renderer::kTargetH)) {
+            log_error("cannot write %s", path.string().c_str());
+            return SDL_APP_FAILURE;
+        }
+    }
+    ++app->frames;
+    ++app->stat_frames;
+
+    if (app->opt.stats && now - app->stat_start >= 1000000000ull) {
+        const double secs = static_cast<double>(now - app->stat_start) / 1e9;
+        log_info("stats: fps=%.2f ticks/s=%.2f (frames=%llu ticks=%llu)", app->stat_frames / secs,
+                 app->stat_ticks / secs, static_cast<unsigned long long>(app->frames),
+                 static_cast<unsigned long long>(app->ticks));
+        app->stat_start = now;
+        app->stat_frames = 0;
+        app->stat_ticks = 0;
+    }
+
+    if (app->opt.frames > 0 && app->frames >= app->opt.frames) {
+        const double secs = static_cast<double>(now - app->run_start) / 1e9;
+        if (app->opt.stats) {
+            log_info("summary: %llu frames, %llu ticks in %.2f s (avg fps=%.2f, ticks/s=%.2f)",
+                     static_cast<unsigned long long>(app->frames), static_cast<unsigned long long>(app->ticks),
+                     secs, app->frames / secs, app->ticks / secs);
+        }
+        return SDL_APP_SUCCESS;
+    }
+    return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
+    (void)appstate;
+    if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_ESCAPE) return SDL_APP_SUCCESS;
+    return SDL_APP_CONTINUE;
+}
+
+void SDL_AppQuit(void* appstate, SDL_AppResult result) {
+    (void)result;
+    auto* app = static_cast<App*>(appstate);
+    if (!app) return;
+    if (app->scene) app->scene->unload(app->renderer);
+    app->renderer.shutdown();
+    if (app->window) SDL_DestroyWindow(app->window);
+    delete app;
+}

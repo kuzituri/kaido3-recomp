@@ -1,0 +1,431 @@
+#include "render/renderer.h"
+
+#include <cstring>
+
+#include <SDL3/SDL.h>
+
+#include "render/shaders_gen/sprite_ps_dxil.h"
+#include "render/shaders_gen/sprite_vs_dxil.h"
+
+namespace {
+
+// Fits a 4:3 rectangle into the window and centres it. The 640x448 target is stretched to it.
+SDL_FRect letterbox_rect(int win_w, int win_h) {
+    SDL_FRect r{};
+    const float ww = static_cast<float>(win_w), wh = static_cast<float>(win_h);
+    if (ww * 3.0f > wh * 4.0f) {  // window is wider than 4:3: pillarbox
+        r.h = wh;
+        r.w = wh * 4.0f / 3.0f;
+    } else {                      // window is taller than 4:3: letterbox
+        r.w = ww;
+        r.h = ww * 3.0f / 4.0f;
+    }
+    r.x = (ww - r.w) * 0.5f;
+    r.y = (wh - r.h) * 0.5f;
+    return r;
+}
+
+}  // namespace
+
+Renderer::~Renderer() { shutdown(); }
+
+bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std::string& err) {
+    window_ = window;
+    fixed_step_ = fixed_step;
+
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
+    if (driver && *driver) SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, driver);
+    device_ = SDL_CreateGPUDeviceWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (!device_) {
+        err = std::string("SDL_CreateGPUDeviceWithProperties failed: ") + SDL_GetError();
+        return false;
+    }
+
+    // Only DXIL blobs are built into the exe (see native/docs/DESIGN.md, section 4.2).
+    if (!(SDL_GetGPUShaderFormats(device_) & SDL_GPU_SHADERFORMAT_DXIL)) {
+        err = std::string("the GPU driver '") + driver_name() + "' does not accept DXIL shaders";
+        return false;
+    }
+
+    if (!SDL_ClaimWindowForGPUDevice(device_, window_)) {
+        err = std::string("SDL_ClaimWindowForGPUDevice failed: ") + SDL_GetError();
+        return false;
+    }
+    // Fixed-step captures should not wait for vsync; live runs use vsync for 60 fps pacing.
+    SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
+    if (fixed_step_ && SDL_WindowSupportsGPUPresentMode(device_, window_, SDL_GPU_PRESENTMODE_IMMEDIATE)) {
+        mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
+    }
+    if (!SDL_SetGPUSwapchainParameters(device_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode)) {
+        err = std::string("SDL_SetGPUSwapchainParameters failed: ") + SDL_GetError();
+        return false;
+    }
+    swap_format_ = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+
+    // Shaders.
+    SDL_GPUShaderCreateInfo sci{};
+    sci.entrypoint = "main";
+    sci.format = SDL_GPU_SHADERFORMAT_DXIL;
+    sci.code = sprite_vs_dxil;
+    sci.code_size = sizeof(sprite_vs_dxil);
+    sci.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+    sci.num_uniform_buffers = 1;  // b0 space1
+    vs_ = SDL_CreateGPUShader(device_, &sci);
+    if (!vs_) {
+        err = std::string("vertex shader: ") + SDL_GetError();
+        return false;
+    }
+    sci.code = sprite_ps_dxil;
+    sci.code_size = sizeof(sprite_ps_dxil);
+    sci.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    sci.num_uniform_buffers = 0;
+    sci.num_samplers = 1;  // t0 / s0 space2
+    ps_ = SDL_CreateGPUShader(device_, &sci);
+    if (!ps_) {
+        err = std::string("fragment shader: ") + SDL_GetError();
+        return false;
+    }
+
+    if (!make_pipeline(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, pipe_offscreen_, err)) return false;
+    if (!make_pipeline(swap_format_, pipe_swap_, err)) return false;
+
+    // Samplers: nearest for pixel-exact sprites, linear for scaling the target to the window.
+    SDL_GPUSamplerCreateInfo smp{};
+    smp.min_filter = smp.mag_filter = SDL_GPU_FILTER_NEAREST;
+    smp.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    smp.address_mode_u = smp.address_mode_v = smp.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sampler_nearest_ = SDL_CreateGPUSampler(device_, &smp);
+    smp.min_filter = smp.mag_filter = SDL_GPU_FILTER_LINEAR;
+    sampler_linear_ = SDL_CreateGPUSampler(device_, &smp);
+    if (!sampler_nearest_ || !sampler_linear_) {
+        err = std::string("SDL_CreateGPUSampler failed: ") + SDL_GetError();
+        return false;
+    }
+
+    // Offscreen 640x448 RGBA8 target: rendered into, sampled for the letterbox, downloaded for capture.
+    SDL_GPUTextureCreateInfo tci{};
+    tci.type = SDL_GPU_TEXTURETYPE_2D;
+    tci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    tci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tci.width = kTargetW;
+    tci.height = kTargetH;
+    tci.layer_count_or_depth = 1;
+    tci.num_levels = 1;
+    tci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    target_ = SDL_CreateGPUTexture(device_, &tci);
+    if (!target_) {
+        err = std::string("offscreen target: ") + SDL_GetError();
+        return false;
+    }
+
+    SDL_GPUTransferBufferCreateInfo dci{};
+    dci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    dci.size = kTargetW * kTargetH * 4;
+    download_ = SDL_CreateGPUTransferBuffer(device_, &dci);
+    if (!download_) {
+        err = std::string("capture buffer: ") + SDL_GetError();
+        return false;
+    }
+
+    if (!ensure_vertex_capacity(64 * 1024, err)) return false;
+    if (!ensure_upload_capacity(64 * 1024, err)) return false;
+    return true;
+}
+
+bool Renderer::make_pipeline(SDL_GPUTextureFormat format, SDL_GPUGraphicsPipeline*& out, std::string& err) {
+    SDL_GPUVertexBufferDescription vb{};
+    vb.slot = 0;
+    vb.pitch = sizeof(SpriteVertex);
+    vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+    SDL_GPUVertexAttribute attrs[3]{};
+    attrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0};   // POSITION
+    attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 8};   // TEXCOORD0
+    attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16};  // COLOR0
+
+    SDL_GPUColorTargetDescription ctd{};
+    ctd.format = format;
+    ctd.blend_state.enable_blend = true;
+    ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    ctd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    ctd.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    ctd.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    ctd.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+    SDL_GPUGraphicsPipelineCreateInfo pci{};
+    pci.vertex_shader = vs_;
+    pci.fragment_shader = ps_;
+    pci.vertex_input_state.vertex_buffer_descriptions = &vb;
+    pci.vertex_input_state.num_vertex_buffers = 1;
+    pci.vertex_input_state.vertex_attributes = attrs;
+    pci.vertex_input_state.num_vertex_attributes = 3;
+    pci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    pci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    pci.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    pci.target_info.color_target_descriptions = &ctd;
+    pci.target_info.num_color_targets = 1;
+    pci.target_info.has_depth_stencil_target = false;
+
+    out = SDL_CreateGPUGraphicsPipeline(device_, &pci);
+    if (!out) {
+        err = std::string("sprite pipeline: ") + SDL_GetError();
+        return false;
+    }
+    return true;
+}
+
+bool Renderer::ensure_vertex_capacity(uint32_t bytes, std::string& err) {
+    if (vbuf_ && vbuf_cap_ >= bytes) return true;
+    // SDL defers releasing a buffer that the GPU is still reading, so this is safe mid-run.
+    SDL_ReleaseGPUBuffer(device_, vbuf_);
+    SDL_GPUBufferCreateInfo bci{};
+    bci.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    bci.size = bytes;
+    vbuf_ = SDL_CreateGPUBuffer(device_, &bci);
+    vbuf_cap_ = vbuf_ ? bytes : 0;
+    if (!vbuf_) {
+        err = std::string("vertex buffer: ") + SDL_GetError();
+        return false;
+    }
+    return true;
+}
+
+bool Renderer::ensure_upload_capacity(uint32_t bytes, std::string& err) {
+    if (upload_ && upload_cap_ >= bytes) return true;
+    SDL_ReleaseGPUTransferBuffer(device_, upload_);
+    SDL_GPUTransferBufferCreateInfo tci{};
+    tci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tci.size = bytes;
+    upload_ = SDL_CreateGPUTransferBuffer(device_, &tci);
+    upload_cap_ = upload_ ? bytes : 0;
+    if (!upload_) {
+        err = std::string("upload buffer: ") + SDL_GetError();
+        return false;
+    }
+    return true;
+}
+
+bool Renderer::create_texture(int w, int h, const uint8_t* rgba, GpuTexture& out, std::string& err) {
+    const uint32_t bytes = static_cast<uint32_t>(w) * static_cast<uint32_t>(h) * 4;
+
+    SDL_GPUTextureCreateInfo tci{};
+    tci.type = SDL_GPU_TEXTURETYPE_2D;
+    tci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    tci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tci.width = static_cast<uint32_t>(w);
+    tci.height = static_cast<uint32_t>(h);
+    tci.layer_count_or_depth = 1;
+    tci.num_levels = 1;
+    tci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &tci);
+    if (!tex) {
+        err = std::string("texture: ") + SDL_GetError();
+        return false;
+    }
+
+    SDL_GPUTransferBufferCreateInfo bci{};
+    bci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    bci.size = bytes;
+    SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(device_, &bci);
+    if (!tb) {
+        SDL_ReleaseGPUTexture(device_, tex);
+        err = std::string("texture upload buffer: ") + SDL_GetError();
+        return false;
+    }
+    void* mapped = SDL_MapGPUTransferBuffer(device_, tb, false);
+    if (!mapped) {
+        SDL_ReleaseGPUTransferBuffer(device_, tb);
+        SDL_ReleaseGPUTexture(device_, tex);
+        err = std::string("map: ") + SDL_GetError();
+        return false;
+    }
+    std::memcpy(mapped, rgba, bytes);
+    SDL_UnmapGPUTransferBuffer(device_, tb);
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureTransferInfo src{};
+    src.transfer_buffer = tb;
+    src.pixels_per_row = static_cast<uint32_t>(w);
+    src.rows_per_layer = static_cast<uint32_t>(h);
+    SDL_GPUTextureRegion dst{};
+    dst.texture = tex;
+    dst.w = static_cast<uint32_t>(w);
+    dst.h = static_cast<uint32_t>(h);
+    dst.d = 1;
+    SDL_UploadToGPUTexture(copy, &src, &dst, false);
+    SDL_EndGPUCopyPass(copy);
+    bool ok = SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(device_, tb);  // released after submit; SDL keeps it until the copy ends
+    if (!ok) {
+        SDL_ReleaseGPUTexture(device_, tex);
+        err = std::string("texture upload submit: ") + SDL_GetError();
+        return false;
+    }
+    out.tex = tex;
+    out.w = w;
+    out.h = h;
+    return true;
+}
+
+void Renderer::release_texture(GpuTexture& t) {
+    if (device_ && t.tex) SDL_ReleaseGPUTexture(device_, t.tex);
+    t = GpuTexture{};
+}
+
+void Renderer::draw_batch(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const SpriteBatch& batch,
+                          uint32_t base_vertex, int target_w, int target_h) {
+    // Pixel space to NDC: x' = x*2/W - 1, y' = 1 - y*2/H. The vertex shader does x*xf.xy + xf.zw.
+    const float xf[4] = {2.0f / static_cast<float>(target_w), -2.0f / static_cast<float>(target_h), -1.0f, 1.0f};
+    SDL_PushGPUVertexUniformData(cmd, 0, xf, sizeof(xf));
+    for (const SpriteDraw& d : batch.draws()) {
+        SDL_GPUTextureSamplerBinding tsb{};
+        tsb.texture = d.tex;
+        tsb.sampler = d.linear ? sampler_linear_ : sampler_nearest_;
+        SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
+        SDL_DrawGPUPrimitives(pass, d.count, 1, base_vertex + d.first, 0);
+    }
+}
+
+bool Renderer::render(const SpriteBatch& batch, std::vector<uint8_t>* capture, std::string& err) {
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
+    if (!cmd) {
+        err = std::string("acquire command buffer: ") + SDL_GetError();
+        return false;
+    }
+
+    // Acquire first: the letterbox depends on the real swapchain size. A null texture means the
+    // window is minimised; the scene still renders and captures, it is just not presented.
+    SDL_GPUTexture* swap = nullptr;
+    uint32_t sw = 0, sh = 0;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &swap, &sw, &sh)) {
+        err = std::string("swapchain: ") + SDL_GetError();
+        SDL_CancelGPUCommandBuffer(cmd);
+        return false;
+    }
+
+    // The letterbox quad goes into the same vertex buffer, after the scene's vertices.
+    SpriteBatch blit;
+    if (swap) {
+        const SDL_FRect r = letterbox_rect(static_cast<int>(sw), static_cast<int>(sh));
+        GpuTexture target{target_, kTargetW, kTargetH};
+        blit.draw(target, r.x, r.y, r.w, r.h, Color{}, true);
+    }
+
+    const uint32_t nscene = static_cast<uint32_t>(batch.vertices().size());
+    const uint32_t nblit = static_cast<uint32_t>(blit.vertices().size());
+    const uint32_t bytes = (nscene + nblit) * sizeof(SpriteVertex);
+    if (!ensure_vertex_capacity(bytes, err) || !ensure_upload_capacity(bytes, err)) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        return false;
+    }
+
+    void* mapped = SDL_MapGPUTransferBuffer(device_, upload_, true);
+    if (!mapped) {
+        err = std::string("map upload: ") + SDL_GetError();
+        SDL_CancelGPUCommandBuffer(cmd);
+        return false;
+    }
+    if (nscene) std::memcpy(mapped, batch.vertices().data(), nscene * sizeof(SpriteVertex));
+    if (nblit) {
+        std::memcpy(static_cast<char*>(mapped) + nscene * sizeof(SpriteVertex), blit.vertices().data(),
+                    nblit * sizeof(SpriteVertex));
+    }
+    SDL_UnmapGPUTransferBuffer(device_, upload_);
+
+    // Upload vertices.
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTransferBufferLocation vsrc{upload_, 0};
+    SDL_GPUBufferRegion vdst{vbuf_, 0, bytes};
+    SDL_UploadToGPUBuffer(copy, &vsrc, &vdst, false);
+    SDL_EndGPUCopyPass(copy);
+
+    // Scene into the offscreen target.
+    SDL_GPUColorTargetInfo ct{};
+    ct.texture = target_;
+    ct.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f};
+    ct.load_op = SDL_GPU_LOADOP_CLEAR;
+    ct.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+    SDL_BindGPUGraphicsPipeline(pass, pipe_offscreen_);
+    SDL_GPUBufferBinding vb{vbuf_, 0};
+    SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+    draw_batch(cmd, pass, batch, 0, kTargetW, kTargetH);
+    SDL_EndGPURenderPass(pass);
+
+    // Capture: copy the offscreen target to the download buffer, before this frame's submit.
+    if (capture) {
+        SDL_GPUCopyPass* dl = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureRegion src{};
+        src.texture = target_;
+        src.w = kTargetW;
+        src.h = kTargetH;
+        src.d = 1;
+        SDL_GPUTextureTransferInfo dst{};
+        dst.transfer_buffer = download_;
+        dst.pixels_per_row = kTargetW;
+        dst.rows_per_layer = kTargetH;
+        SDL_DownloadFromGPUTexture(dl, &src, &dst);
+        SDL_EndGPUCopyPass(dl);
+    }
+
+    // Letterbox the target onto the window.
+    if (swap) {
+        SDL_GPUColorTargetInfo st{};
+        st.texture = swap;
+        st.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f};
+        st.load_op = SDL_GPU_LOADOP_CLEAR;
+        st.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* sp = SDL_BeginGPURenderPass(cmd, &st, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(sp, pipe_swap_);
+        SDL_BindGPUVertexBuffers(sp, 0, &vb, 1);
+        draw_batch(cmd, sp, blit, nscene, static_cast<int>(sw), static_cast<int>(sh));
+        SDL_EndGPURenderPass(sp);
+    }
+
+    if (!SDL_SubmitGPUCommandBuffer(cmd)) {
+        err = std::string("submit: ") + SDL_GetError();
+        return false;
+    }
+
+    if (capture) {
+        SDL_WaitForGPUIdle(device_);  // capture is slow by design; the download must be finished to read it
+        void* mapped_dl = SDL_MapGPUTransferBuffer(device_, download_, false);
+        if (!mapped_dl) {
+            err = std::string("map capture: ") + SDL_GetError();
+            return false;
+        }
+        capture->resize(static_cast<size_t>(kTargetW) * kTargetH * 4);
+        std::memcpy(capture->data(), mapped_dl, capture->size());
+        SDL_UnmapGPUTransferBuffer(device_, download_);
+    }
+    return true;
+}
+
+void Renderer::shutdown() {
+    if (!device_) return;
+    SDL_WaitForGPUIdle(device_);
+    SDL_ReleaseGPUTransferBuffer(device_, download_);
+    SDL_ReleaseGPUTransferBuffer(device_, upload_);
+    SDL_ReleaseGPUBuffer(device_, vbuf_);
+    SDL_ReleaseGPUTexture(device_, target_);
+    SDL_ReleaseGPUSampler(device_, sampler_linear_);
+    SDL_ReleaseGPUSampler(device_, sampler_nearest_);
+    SDL_ReleaseGPUGraphicsPipeline(device_, pipe_swap_);
+    SDL_ReleaseGPUGraphicsPipeline(device_, pipe_offscreen_);
+    SDL_ReleaseGPUShader(device_, ps_);
+    SDL_ReleaseGPUShader(device_, vs_);
+    SDL_ReleaseWindowFromGPUDevice(device_, window_);
+    SDL_DestroyGPUDevice(device_);
+    device_ = nullptr;
+    download_ = upload_ = nullptr;
+    vbuf_ = nullptr;
+    target_ = nullptr;
+    sampler_linear_ = sampler_nearest_ = nullptr;
+    pipe_swap_ = pipe_offscreen_ = nullptr;
+    ps_ = vs_ = nullptr;
+}

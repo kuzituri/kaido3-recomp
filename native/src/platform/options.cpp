@@ -1,0 +1,48 @@
+#include "platform/options.h"
+
+#include <cstdlib>
+
+bool parse_options(int argc, char** argv, Options& out, std::string& err) {
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        auto next = [&](std::string& dst) -> bool {
+            if (i + 1 >= argc) {
+                err = "missing value after " + a;
+                return false;
+            }
+            dst = argv[++i];
+            return true;
+        };
+        if (a == "--game") {
+            if (!next(out.game_path)) return false;
+        } else if (a == "--frames") {
+            std::string v;
+            if (!next(v)) return false;
+            char* end = nullptr;
+            out.frames = std::strtoull(v.c_str(), &end, 10);
+            if (v.empty() || *end != '\0') {
+                err = "bad --frames value: " + v;
+                return false;
+            }
+        } else if (a == "--capture-dir") {
+            if (!next(out.capture_dir)) return false;
+        } else if (a == "--fixed-step") {
+            out.fixed_step = true;
+        } else if (a == "--stats") {
+            out.stats = true;
+        } else if (a == "--driver") {
+            if (!next(out.driver)) return false;
+        } else if (a == "--help" || a == "-h") {
+            out.help = true;
+        } else {
+            err = "unknown argument: " + a;
+            return false;
+        }
+    }
+    return true;
+}
+
+const char* usage_text() {
+    return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
+           "                    [--fixed-step] [--stats] [--driver NAME]\n";
+}

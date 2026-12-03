@@ -31,3 +31,6 @@ PS2Recomp/ps2xRuntime/output
 PS2Recomp/android/app/.cxx/
 PS2Recomp/android/local.properties
 PS2Recomp/android/.gradle/
+
+# Python caches
+__pycache__/

@@ -307,6 +307,16 @@ Trade-off:
 - Fallback if DXC is too heavy at milestone 1: option B for SPIR-V and MSL only, with DXIL added
   later. The shader source changes little, since GT3 shows the binding rules are the same.
 
+**Decision: shaders (2026-12-03, milestone 0 build).** SDL_shadercross is deferred. Its CLI
+pins an unreleased commit and needs a DXC build with DXIL and SPIR-V tooling. For milestone 0 we
+write HLSL in `native\shaders\*.hlsl`, compile it offline with the Windows SDK `dxc` (10.0.26100.0)
+through `native\tools\compile_shaders.ps1`, and commit the DXIL as byte arrays in
+`native\src\render\shaders_gen\`. The game build never runs a shader tool. The SDK's `dxc` has no
+SPIR-V codegen (`dxc -spirv` fails with "SPIR-V CodeGen not available"), and no Vulkan SDK or glslang
+is installed, so only DXIL is built. The device requests `SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL`
+and runs on Direct3D 12 on the dev machine. A SPIR-V blob (for Vulkan) and SDL_shadercross are
+the next step, once a Vulkan-capable compiler is available.
+
 ### 4.3 How to fetch and pin
 
 ```cmake
