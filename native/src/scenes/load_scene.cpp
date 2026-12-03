@@ -375,6 +375,26 @@ void LoadScene::fb0_items(std::vector<GsDraw>& out, int v) {
         const double a = 0.3;
         sprite_quad(out, bg_, kKeyBg, sp[p], gx, 224.0, 1, 1, 1, v, false, 0, &a);
     }
+    // part 9: group 0 = 4 bokeh sprites (48x48, alpha 0.2), drawn in reverse order 3..0
+    if (v >= 93) {
+        const double a = 0.2 * smooth((v - 92) / 30.0);
+        for (size_t i : {3u, 2u, 1u, 0u}) {
+            sprite_quad(out, bg_, kKeyBg, sp[i], bokeh_x(static_cast<int>(i), v), 312.0, 1, 1, 1, v, false, 0, &a);
+        }
+    }
+}
+
+double LoadScene::bokeh_x(int i, int v) {
+    // Travel legs (start vsync, duration) per sprite, fitted (load_system_data.md section 18)
+    static const std::vector<std::pair<int, int>> kLegs[4] = {
+        {{62, 40}, {172, 30}}, {{72, 25}, {122, 30}}, {{82, 30}}, {{97, 45}}};
+    double x = -48.0;
+    for (const auto& leg : kLegs[i]) {
+        if (v >= leg.first) {
+            x = -48.0 + 688.0 * smooth(std::min(1.0, (v - leg.first) / static_cast<double>(leg.second)));
+        }
+    }
+    return x;
 }
 
 void LoadScene::field_items(std::vector<GsDraw>& out, int v) {

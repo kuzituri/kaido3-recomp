@@ -46,6 +46,7 @@ private:
 
     // Stage items of the scene script
     void fb0_items(std::vector<GsDraw>& out, int v);
+    static double bokeh_x(int i, int v);  // left edge of bokeh sprite i (px), part 9
     void field_items(std::vector<GsDraw>& out, int v);
     void text_items(std::vector<GsDraw>& out, int v);
     void dots_items(std::vector<GsDraw>& out, int v);

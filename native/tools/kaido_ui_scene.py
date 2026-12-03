@@ -278,7 +278,24 @@ class Scene:
         gx = -320.0 * (1.0 - smooth(t / 40.0))
         for p in (6, 5, 4):
             out += self.sprite_quad(pk, 'bg', sp[p], gx, 224.0, 1, 1, 1, v, 'fb0', alpha_override=0.3)
+        # part 9: group 0 = 4 bokeh sprites (48x48, alpha 0.2), travelling right across the screen
+        if v >= 93:
+            ba = 0.2 * smooth((v - 92) / 30.0)
+            for i in (3, 2, 1, 0):
+                out += self.sprite_quad(pk, 'bg', sp[i], self.bokeh_x(i, v), 312.0, 1, 1, 1, v, 'fb0',
+                                        alpha_override=ba)
         return out
+
+    # bokeh travel legs (start vsync, duration) per sprite: left edge -48 -> 640 px, smoothstep.  FITTED to the
+    # oracle draw list (rms 0.3 of 1/16 px); the script code that starts the tweens was not located.
+    BOKEH_LEGS = {0: [(62, 40), (172, 30)], 1: [(72, 25), (122, 30)], 2: [(82, 30)], 3: [(97, 45)]}
+
+    def bokeh_x(self, i, v):
+        x = -48.0
+        for s0, d in self.BOKEH_LEGS[i]:
+            if v >= s0:
+                x = -48.0 + 688.0 * smooth(min(1.0, (v - s0) / float(d)))
+        return x
 
     # ---- stage B (field): panel
     def field_items(self, v):

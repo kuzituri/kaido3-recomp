@@ -318,5 +318,11 @@ Answers to the open questions of sections 12-16:
 | panel (frame, shadow, flat fill, title) | TOC 19669 objects, scale track | derived |
 | text (5 + 4 lines) | TOC 19068 / 19075 + layout rule | derived |
 | progress bubbles (vsync 124-138) | TOC 19669 group 15 + shapes | derived (colour mix table measured) |
-| bokeh sprites (4) | TOC 19654 group 0 | **not generated** (path measured only, ~0.3 dB) |
+| bokeh sprites (4) | TOC 19654 group 0 | derived (objects from file; leg start/duration FITTED, section 18) |
 | uploads, CLUT loads, VRAM slots | - | not needed: textures are bound directly |
+
+## 18. Bokeh sprites (the faint ">>" at lower right), trace-free
+
+* **Objects [fact, file]**: TOC 19654 group 0 (backdrop part 9, drawn last of the backdrop) = sprites 0-3, 48x48, UV frame 0 (picture 10752), alpha 0.2, anchor (-24,-24), at (24, 24/32/64/80) in the group at (0,312): rows y = 312, 320, 352, 368 px. Drawn in reverse (3,2,1,0), fb0 stage, vertex alpha `26 * S((v-92)/30)` (visible from v93).
+* **Motion [fitted, rms 0.3 of 1/16 px over 6 legs]**: sprite left edge `-48 + 688*S((v-s)/d)` (S = smoothstep), parked at -48 otherwise. Legs (s, d): sprite 0 (62,40), (172,30); sprite 1 (72,25), (122,30); sprite 2 (82,30); sprite 3 (97,45). The starts/durations are not in the package (no cmd triples for group 0); they come from the script that issues the tweens (not located), so they stay a measured table (`Scene.BOKEH_LEGS`). Legs after v180 are unobserved.
+* Result (trace-free, frames 52-168): min 51.91 -> 54.52 dB, mean 57.78 -> 59.20; frames 95-135 min 51.91 -> 56.43, mean 54.30 -> 57.94 (gain +1.5..+6.4 dB per frame, largest at 116).

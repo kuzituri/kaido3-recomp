@@ -125,7 +125,7 @@ Event offset `ofy = base + 8` on even vsyncs (half-pixel field shift), vertices 
 | text | message 334 at vsync 92-122, message 347 at 123-138; nothing afterwards |
 | progress bubbles (group 15, 6 sprites + 6 octagon shapes) | vsync 124-138: alpha S((v-123)/10); the right bubble's shape colour goes from (11,121,146) to (27,47,133) in 14 steps (table `BUBBLE_MIX`) |
 | fade | black overlay A = 128 -> 12 over vsync 62-80, 0 until 140, min(128, floor(3.2*(v-140))) until 180 (load_system_data.md section 11) |
-| bokeh (part 9, 4 sprites 48x48, alpha 0.2) | **not generated** (alpha 26/128, ~0.3 dB); path = smoothstep legs, see load_system_data.md section 11 |
+| bokeh (part 9, 4 sprites 48x48, alpha 0.2) | **generated** from TOC 19654 group 0 (vertex alpha 26 from vsync 93); leg timings fitted, see load_system_data.md section 18 |
 
 The state machine behind "checking -> LOAD": `FUN_001EC420(scene)` switches on the state word `scene+0x1574`
 (1 = menu items set up through FUN_001EBDD0/1EBBA0, 2 = running, 3 = result), message/slot selection through
