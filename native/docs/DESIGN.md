@@ -586,10 +586,10 @@ Optional: `--stats` prints fps and tick rate once per second; `--driver direct3d
 
 - Live run, boot scene (2026-12-03, dev PC: Ryzen 7 9800X3D 8C/16T, Radeon RX 9070 XT, D3D12):
   native 60.06 / 59.80 fps, CPU about 7% of one core (0.4-0.5% of the machine), GPU about 0.5%.
-  Same window in the recomp (`haswell_run.ps1 -Scene copyright -Local`, PS2X_GS_BACKEND=gl):
+  Same window in the recomp (`remote_run.ps1 -Scene copyright -Local`, PS2X_GS_BACKEND=gl):
   57.7 fps, CPU about 40% of one core (2.5% of the machine), GPU about 4.8%.
   CPU = process user+kernel time / wall time from start to exit (includes startup).
-  Haswell PC (i7-4790K, GTX 1050 Ti): not measured yet; run `haswell_run.ps1 -Scene copyright -Native`
+  Haswell PC (i7-4790K, GTX 1050 Ti): not measured yet; run `remote_run.ps1 -Scene copyright -Native`
   once `run_watch.bat` (watcher version 2) is running there.
 - Copyright milestone result: see FORMATS.md 7a (B-F all frames >= 37.2 dB; native output is
   pixel-identical to `compose_boot.py`).

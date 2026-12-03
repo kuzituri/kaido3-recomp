@@ -1,7 +1,7 @@
-﻿# haswell_run.ps1 - dev side of the remote test harness. Runs one scene on the test PC through the
-# share (watcher: haswell_watch.ps1 started there with run_watch.bat), or on this PC with -Local.
-# Prints one summary line over the scene's measure window and appends a row to haswell_results.tsv
-# (recomp) or haswell_results_v2.tsv (adds CPU columns, all runs).
+﻿# remote_run.ps1 - dev side of the remote test harness. Runs one scene on the test PC through the
+# share (watcher: remote_watch.ps1 started there with run_watch.bat), or on this PC with -Local.
+# Prints one summary line over the scene's measure window and appends a row to remote_results.tsv
+# (recomp) or remote_results_v2.tsv (adds CPU columns, all runs).
 #
 # CPU: process CPU time (user+kernel, all threads of the game process) over its wall time
 # (process start to exit, including startup). Shown as % of one core and % of the whole machine.
@@ -9,11 +9,11 @@
 # -Native runs native\kaido_native.exe (the 992-frame boot sequence, --stats) on the test PC instead of
 # ps2EntryRunner. It copies the exe to the share when newer, and first sends a probe request to check that
 # the watcher is new enough (WATCHER_VERSION >= 2 in done.txt). Restart run_watch.bat there after updating
-# haswell_watch.ps1.
+# remote_watch.ps1.
 #
 # Examples (Windows PowerShell 5.1):
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\haswell_run.ps1 -Scene movie -Label gl-a
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\haswell_run.ps1 -Scene menu -Local -AffinityMask 15
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\remote_run.ps1 -Scene movie -Label gl-a
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\remote_run.ps1 -Scene menu -Local -AffinityMask 15
 #   ... -Scene custom -Seconds 30 -Env @{ PS2X_GS_BACKEND = 'cpu' } -Label cpu-30s
 #   ... -Scene copyright -Native -Label native-boot
 param(
@@ -32,7 +32,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $scratch = 'C:\Users\kuzit\AppData\Local\Temp\claude\2d13204daf56b3cd\75eab9e9-8e64-4cf9-83e8-11581c6a4266\scratchpad'
-$tsv     = Join-Path $scratch 'haswell_results_v2.tsv'
+$tsv     = Join-Path $scratch 'remote_results_v2.tsv'
 if ($Native -and $Local) { throw '-Native runs on the test PC only; drop -Local' }
 if ($Native -and $Scene -notin @('copyright', 'custom')) { throw '-Native runs the boot sequence: use -Scene copyright (or custom with -Env PS2X_EXIT_AFTER_FRAMES)' }
 
@@ -86,7 +86,7 @@ function Get-Field([string]$text, [string]$key) {
 # Write a request on the share and wait for its done.txt. Returns id, folder and done text.
 function Submit-Remote([System.Collections.IDictionary]$r, [string]$tag, [int]$waitSec) {
     $remote = Join-Path $Share 'remote'
-    if (-not (Test-Path -LiteralPath $remote)) { throw "remote folder not found: $remote (is the share mounted and haswell_watch deployed?)" }
+    if (-not (Test-Path -LiteralPath $remote)) { throw "remote folder not found: $remote (is the share mounted and remote_watch deployed?)" }
     $rid = '{0}-{1}-{2}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $tag, ('{0:x4}' -f (Get-Random -Maximum 65535))
     $lines = @(); foreach ($k in $r.Keys) { $lines += "$k=$($r[$k])" }
     $part = Join-Path $remote "tmp-$rid.part"
@@ -171,7 +171,7 @@ if ($Local) {
     if ($cpuSec -eq 'n/a') { $cpuSec = $null }
     $cpuSec = if ($cpuSec) { [double]$cpuSec } else { $null }
     $wallSec = if ($wallSec) { [double]$wallSec } else { $null }
-    $machine = 'haswell'
+    $machine = 'remote'
     $runLog = Join-Path $dir 'run.log'; $errLog = Join-Path $dir 'run_err.log'
 }
 

@@ -23,7 +23,7 @@ if (Test-Path $pdb) { Copy-Item $pdb $Out } # symbol names for the PS2X_PROFILE_
 Copy-Item (Join-Path $repo 'run.bat') $Out
 # Remote test harness: the watcher runs on the test PC (run_watch.bat) and takes requests from remote\.
 Copy-Item (Join-Path $repo 'run_watch.bat') $Out
-Copy-Item (Join-Path $repo 'scripts\haswell_watch.ps1') $Out
+Copy-Item (Join-Path $repo 'scripts\remote_watch.ps1') $Out
 New-Item -ItemType Directory -Force -Path (Join-Path $Out 'remote') | Out-Null
 Copy-Item (Join-Path $repo 'scripts\remote_README.txt') (Join-Path $Out 'remote\README.txt')
 

@@ -1,4 +1,4 @@
-﻿# haswell_watch.ps1 - remote test watcher. Runs on the test PC from the share folder (kaido3-test\).
+﻿# remote_watch.ps1 - remote test watcher. Runs on the test PC from the share folder (kaido3-test\).
 # The parent writes a request file remote\req-<id>.txt (KEY=VALUE lines, written under a temp name and
 # renamed into place). This script takes the oldest request, runs one game process, and writes
 # remote\<id>\done.txt. Start it with run_watch.bat and leave the window open.
@@ -13,7 +13,7 @@
 #       kaido_native.exe --game <root>\game --frames N --stats
 #       N = PS2X_EXIT_AFTER_FRAMES (default 992). Stdout goes to run.log. Hard timeout:
 #       PS2X_EXIT_AFTER_SECONDS + 60 s if given, else 120 s. Other PS2X_ keys are not passed to it.
-#   - PS2X_PROBE=1 writes done.txt at once without running anything (used by haswell_run.ps1 -Native
+#   - PS2X_PROBE=1 writes done.txt at once without running anything (used by remote_run.ps1 -Native
 #     to check the watcher version; old watchers ignore it and run the game, so send EXIT_AFTER_SECONDS=1).
 #   - done.txt contains WATCHER_VERSION (this file's version), exit, killed, note, timing and CPU:
 #     cpu_sec = user+kernel CPU time of the game process (all its threads, not children),
