@@ -11,9 +11,143 @@
 #include <cstring>
 #include <iostream>
 #include <sstream>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <string>
 
+// PS2X_TRACE_GS=1 (off by default): log each drawn primitive ("GSTRACE"), each image transfer
+// ("GSTRANS") and each CLUT change ("GSCLUT"). PS2X_TRACE_GS_FROM / PS2X_TRACE_GS_TO bound the
+// vsync range. PS2X_TRACE_GS_DUMPTEX=<dir> also writes the raw VRAM around the first draw of each
+// distinct texture key (tbp0, psm, cbp, cpsm, csm, csa): <dir>/vram_<key>_tex.bin (1 MiB from
+// tbp0*256) and <dir>/vram_<key>_clut.bin (8 KiB from cbp*256). See native/docs/FORMATS.md.
 namespace
 {
+    struct GsTraceConfig
+    {
+        bool enabled = false;
+        uint64_t from = 0;
+        uint64_t to = UINT64_MAX;
+        std::string dumpDir;
+    };
+
+    const GsTraceConfig &gsTraceConfig()
+    {
+        static const GsTraceConfig cfg = []()
+        {
+            GsTraceConfig c;
+            const char *on = std::getenv("PS2X_TRACE_GS");
+            c.enabled = on != nullptr && on[0] != '\0' && on[0] != '0';
+            if (const char *v = std::getenv("PS2X_TRACE_GS_FROM"))
+                c.from = std::strtoull(v, nullptr, 10);
+            if (const char *v = std::getenv("PS2X_TRACE_GS_TO"))
+                c.to = std::strtoull(v, nullptr, 10);
+            if (const char *v = std::getenv("PS2X_TRACE_GS_DUMPTEX"))
+                c.dumpDir = v;
+            return c;
+        }();
+        return cfg;
+    }
+
+    // Vsync counter for the trace; advanced by GS::onVblank.
+    std::atomic<uint64_t> g_gsTraceVsync{0};
+    std::atomic<uint64_t> g_gsTraceDraw{0};
+
+    bool gsTraceInRange(uint64_t vsync)
+    {
+        const GsTraceConfig &c = gsTraceConfig();
+        return c.enabled && vsync >= c.from && vsync <= c.to;
+    }
+
+    uint64_t gsClutHash(const uint8_t *p, uint32_t n)
+    {
+        uint64_t h = 1469598103934665603ull;
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            h ^= p[i];
+            h *= 1099511628211ull;
+        }
+        return h;
+    }
+
+    void traceGsDraw(const GSPrimitiveBatch &batch, const uint8_t *vram, uint32_t vramSize)
+    {
+        const uint64_t vsync = g_gsTraceVsync.load();
+        if (!gsTraceInRange(vsync))
+            return;
+        const GsTraceConfig &cfg = gsTraceConfig();
+        const GSContext &ctx = batch.state.context;
+        const GSTex0Reg &tex = ctx.tex0;
+        const GSPrimReg &prim = batch.state.prim;
+        const uint64_t draw = g_gsTraceDraw.fetch_add(1);
+        std::ostringstream os;
+        os << "GSTRACE vsync=" << vsync << " draw=" << draw << " prim=" << static_cast<int>(prim.type)
+           << " tme=" << prim.tme << " abe=" << prim.abe << " fst=" << prim.fst << " ctxt=" << prim.ctxt
+           << " iip=" << prim.iip << " fge=" << prim.fge << " aa1=" << prim.aa1 << " fix=" << prim.fix
+           << " | tex0 tbp0=" << tex.tbp0 << " tbw=" << int(tex.tbw) << " psm=" << int(tex.psm)
+           << " tw=" << int(tex.tw) << " th=" << int(tex.th) << " tcc=" << int(tex.tcc) << " tfx=" << int(tex.tfx)
+           << " cbp=" << tex.cbp << " cpsm=" << int(tex.cpsm) << " csm=" << int(tex.csm)
+           << " csa=" << int(tex.csa) << " cld=" << int(tex.cld)
+           << " | clamp=0x" << std::hex << ctx.clamp << " alpha=0x" << ctx.alpha << " test=0x" << ctx.test
+           << " texa=" << std::dec << int(batch.state.texa.ta0) << "/" << batch.state.texa.aem
+           << " | frame fbp=" << ctx.frame.fbp << " fbw=" << ctx.frame.fbw << " psm=" << int(ctx.frame.psm)
+           << " fbmsk=0x" << std::hex << ctx.frame.fbmsk << std::dec
+           << " | xyoffset ofx=" << ctx.xyoffset.ofx << " ofy=" << ctx.xyoffset.ofy
+           << " | scissor " << ctx.scissor.x0 << " " << ctx.scissor.x1 << " " << ctx.scissor.y0 << " "
+           << ctx.scissor.y1 << " | n=" << int(batch.vertexCount);
+        for (int i = 0; i < batch.vertexCount; ++i)
+        {
+            const GSVertex &v = batch.vertices[static_cast<size_t>(i)];
+            os << "\n  v" << i << " xy=(" << v.x << "," << v.y << ") screen=("
+               << (v.x - ctx.xyoffset.ofx / 16.0f) << "," << (v.y - ctx.xyoffset.ofy / 16.0f) << ") z=" << v.z
+               << " st=(" << v.s << "," << v.t << ") q=" << v.q << " uv=(" << v.u << "," << v.v << ")"
+               << " rgbaq=(" << int(v.r) << "," << int(v.g) << "," << int(v.b) << "," << int(v.a) << ")"
+               << " fog=" << int(v.fog);
+        }
+        os << "\n";
+        std::cerr << os.str();
+
+        if (!prim.tme || cfg.dumpDir.empty() || vram == nullptr)
+            return;
+        const bool indexed = tex.psm == 0x13 || tex.psm == 0x14 || tex.psm == 0x1B || tex.psm == 0x24 || tex.psm == 0x2C;
+        // CLUT change detection: one line when the 8 KiB CLUT area at cbp changes.
+        if (indexed && tex.cbp * 256u + 8192u <= vramSize)
+        {
+            static std::set<uint64_t> s_clutSeen;
+            const uint64_t h = gsClutHash(vram + tex.cbp * 256u, 8192u);
+            if (s_clutSeen.insert(h ^ (uint64_t(tex.cbp) << 48)).second)
+            {
+                std::cerr << "GSCLUT vsync=" << vsync << " draw=" << draw << " cbp=" << tex.cbp
+                          << " cpsm=" << int(tex.cpsm) << " csm=" << int(tex.csm) << " csa=" << int(tex.csa)
+                          << " cld=" << int(tex.cld) << " hash=0x" << std::hex << h << std::dec
+                          << " tbp0=" << tex.tbp0 << "\n";
+            }
+        }
+        // Texture dump: first draw of each distinct key in range.
+        std::ostringstream key;
+        key << "tbp" << tex.tbp0 << "_psm" << int(tex.psm) << "_cbp" << tex.cbp << "_cpsm" << int(tex.cpsm)
+            << "_csm" << int(tex.csm) << "_csa" << int(tex.csa);
+        static std::set<std::string> s_dumped;
+        if (!s_dumped.insert(key.str()).second)
+            return;
+        std::error_code ec;
+        std::filesystem::create_directories(cfg.dumpDir, ec);
+        const uint32_t texBytes = std::min<uint32_t>(1u << 20, vramSize - std::min<uint32_t>(vramSize, tex.tbp0 * 256u));
+        {
+            std::ofstream f(cfg.dumpDir + "/vram_" + key.str() + "_tex.bin", std::ios::binary);
+            f.write(reinterpret_cast<const char *>(vram + tex.tbp0 * 256u), texBytes);
+        }
+        if (tex.cbp * 256u + 8192u <= vramSize)
+        {
+            std::ofstream f(cfg.dumpDir + "/vram_" + key.str() + "_clut.bin", std::ios::binary);
+            f.write(reinterpret_cast<const char *>(vram + tex.cbp * 256u), 8192);
+        }
+        std::cerr << "GSDUMP vsync=" << vsync << " key=" << key.str() << " tbp0=" << tex.tbp0 << " tbw="
+                  << int(tex.tbw) << " psm=" << int(tex.psm) << " tw=" << int(tex.tw) << " th=" << int(tex.th)
+                  << " cbp=" << tex.cbp << " cpsm=" << int(tex.cpsm) << " csm=" << int(tex.csm)
+                  << " csa=" << int(tex.csa) << " cld=" << int(tex.cld) << " file=" << key.str() << "\n";
+    }
+
     static constexpr uint32_t kHostFrameWidth = 640u;
 
     GSPrimReg decodePrimRegister(uint64_t value)
@@ -589,6 +723,7 @@ void GS::captureDisplayedField(const GSDisplayRegs &regs, uint32_t parity)
 
 void GS::onVblank()
 {
+    g_gsTraceVsync.fetch_add(1);
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
     std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
     if (m_backend)
@@ -1609,6 +1744,15 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
     case GS_REG_TRXDIR:
     {
         m_trxdir = static_cast<uint32_t>(value & 0x3);
+        if (gsTraceInRange(g_gsTraceVsync.load()))
+        {
+            std::cerr << "GSTRANS vsync=" << g_gsTraceVsync.load() << " sbp=" << m_bitbltbuf.sbp
+                      << " sbw=" << int(m_bitbltbuf.sbw) << " spsm=" << int(m_bitbltbuf.spsm)
+                      << " dbp=" << m_bitbltbuf.dbp << " dbw=" << int(m_bitbltbuf.dbw)
+                      << " dpsm=" << int(m_bitbltbuf.dpsm) << " dsax=" << m_trxpos.dsax
+                      << " dsay=" << m_trxpos.dsay << " ssax=" << m_trxpos.ssax << " ssay=" << m_trxpos.ssay
+                      << " rrw=" << m_trxreg.rrw << " rrh=" << m_trxreg.rrh << " dir=" << m_trxdir << "\n";
+        }
 
         if (m_backend)
         {
@@ -1802,6 +1946,8 @@ void GS::vertexKick(bool drawing)
     {
         GSPrimitiveBatch batch = buildDrawBatch(needed);
         updatePreferredDisplaySourceForDraw(batch);
+        if (gsTraceConfig().enabled)
+            traceGsDraw(batch, m_localMemoryStorage, m_localMemorySize);
         m_backend->Submit(batch);
         recordDrawDebugEventUnlocked(needed);
     }

@@ -869,6 +869,9 @@ bool PS2Runtime::isIopMemoryRange(uint32_t address, size_t size) const
     return m_iopSubsystem && m_iopSubsystem->isMemoryRange(address, size);
 }
 
+// Window title suffix naming the GS raster backend chosen by SelectGsRasterBackend.
+static const char *s_gsBackendTitle = "PS2 emulation | GS: software (CPU)";
+
 // PS2X_GS_BACKEND selects the GS raster backend: "cpu" (default) or "gl".
 static void SelectGsRasterBackend(GS &gs)
 {
@@ -876,9 +879,11 @@ static void SelectGsRasterBackend(GS &gs)
     if (requested && std::strcmp(requested, "gl") == 0)
     {
         gs.setRasterBackend(std::make_unique<GSGlBackend>());
+        s_gsBackendTitle = "PS2 emulation | GS: hardware (OpenGL)";
         std::cout << "[GS] raster backend: gl" << std::endl;
         return;
     }
+    s_gsBackendTitle = "PS2 emulation | GS: software (CPU)";
     if (requested && std::strcmp(requested, "cpu") != 0)
     {
         std::cout << "[GS] unknown PS2X_GS_BACKEND=" << requested << ", using cpu" << std::endl;
@@ -976,7 +981,9 @@ bool PS2Runtime::initialize(const char *title)
         if (vsyncEnv != nullptr && vsyncEnv[0] == '1')
             windowFlags |= FLAG_VSYNC_HINT;
         SetConfigFlags(windowFlags);
-        InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
+        // The title says this is the emulated runner and which GS raster backend draws it.
+        const std::string windowTitle = std::string(title ? title : "PS2") + " [" + s_gsBackendTitle + "]";
+        InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, windowTitle.c_str());
         // Share the raylib GL context with the GS backend before it is created lazily.
         GSGlCaptureHostContext();
         // Verifies the GL context version requested by ps2xRuntime/CMakeLists.txt.

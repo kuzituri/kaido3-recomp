@@ -313,6 +313,31 @@ namespace ps2_stubs
             }
         }
 
+        // PS2X_TRACE_FILES=1: log every sceCdRead (LBN, sectors, dst, caller, vsync tick, backing file).
+        static const bool traceFiles = []()
+        {
+            const char *env = std::getenv("PS2X_TRACE_FILES");
+            return env != nullptr && env[0] != '\0' && env[0] != '0';
+        }();
+        if (traceFiles)
+        {
+            std::string backing = "none";
+            for (const auto &[key, entry] : g_cdFilesByKey)
+            {
+                if (selected.lbn >= entry.baseLbn && selected.lbn < entry.baseLbn + entry.sectors)
+                {
+                    backing = key;
+                    break;
+                }
+            }
+            std::cerr << "FILETRACE sceCdRead lbn=" << selected.lbn << " sectors=" << selected.sectors
+                      << " bytes=" << static_cast<uint64_t>(selected.sectors) * kCdSectorSize
+                      << " dst=0x" << std::hex << selected.buf << " ra=0x" << getRegU32(ctx, 31)
+                      << " pc=0x" << ctx->pc << std::dec << " vsync=" << currentCdStreamTick(runtime)
+                      << " ok=" << (ok ? 1 : 0) << " backing=" << sanitizeForLog(backing)
+                      << " args=" << selected.tag << std::endl;
+        }
+
         if (ok)
         {
             g_cdStreamingLbn = selected.lbn + selected.sectors;
