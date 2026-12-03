@@ -14,6 +14,7 @@ constexpr const char* kTitlePath = "MOV/MV0/01_TITLE.PSS";
 constexpr int kPictureW = 640;
 constexpr int kPictureH = 448;
 constexpr int kFirstFrame = 960;         // 00_OP picture 0; frames before it belong to the boot scene
+static_assert(kFirstFrame == MovieScene::kStartFrame, "MovieScene::kStartFrame must match kFirstFrame");
 constexpr int kCyclePeriod = 8592;       // 00_OP start to the next 00_OP start
 constexpr int kOpeningLast = 6397;       // last 00_OP local frame: frame 7357, picture 3198 even rows, black odd
 constexpr int kTitleOffset = 6614;       // 01_TITLE picture 0 (frame 7574) relative to the cycle start
@@ -89,6 +90,14 @@ MovieScene::Slot MovieScene::slot_at(int f) {
         s.local = o - kTitleOffset;
     }
     return s;
+}
+
+bool MovieScene::is_title_frame(int f) {
+    const Slot s = slot_at(f);
+    if (s.visible) return s.kind == Kind::kTitle;
+    const int d = f - kFirstFrame;
+    if (d < 0) return false;
+    return d % kCyclePeriod > kTitleOffset;  // black after the title: the title is the last clip
 }
 
 int MovieScene::clip_start(size_t n) {

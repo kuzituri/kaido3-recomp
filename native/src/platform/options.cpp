@@ -69,6 +69,12 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.input_vsync_offset = std::atoi(v.c_str());
         } else if (a == "--input-log") {
             out.input_log = true;
+        } else if (a == "--enable-mode-select") {
+            out.enable_mode_select = true;
+        } else if (a == "--log-scene") {
+            out.log_scene = true;
+        } else if (a == "--selftest-mode-select") {
+            out.selftest_mode_select = true;
         } else if (a == "--help" || a == "-h") {
             out.help = true;
         } else {
@@ -83,5 +89,6 @@ const char* usage_text() {
     return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
            "                    [--fixed-step] [--stats] [--driver NAME] [--scene boot|test]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
-           "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n";
+           "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
+           "                    [--enable-mode-select] [--log-scene] [--selftest-mode-select]\n";
 }

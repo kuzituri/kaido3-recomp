@@ -23,6 +23,7 @@
 #include "input/live_input.h"
 #include "input/pad_state.h"
 #include "scenes/main_scene.h"
+#include "scenes/mode_select_scene.h"
 #include "scenes/test_scene.h"
 #include "ui/ui_resource.h"
 #include "vfs/game_source.h"
@@ -189,6 +190,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         log_info("%s", usage_text());
         return SDL_APP_SUCCESS;
     }
+    if (app->opt.selftest_mode_select) {
+        return modesel::run_mode_select_selftest() ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+    }
     if (app->opt.ui_check) {
         std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
         auto game = game_path.empty() ? nullptr : open_game_source(game_path, err);
@@ -269,7 +273,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         MovieOptions mo;
         mo.audio_device = !app->opt.no_audio && (!app->opt.fixed_step || app->opt.audio);
         mo.audio_dump = app->opt.audio_dump;
-        app->scene = std::make_unique<MainScene>(*app->game, mo);
+        FlowOptions flow;
+        flow.enabled = app->opt.enable_mode_select;
+        flow.log_events = app->opt.log_scene;
+        app->scene = std::make_unique<MainScene>(*app->game, mo, flow);
     }
     if (!app->scene->load(app->renderer, err)) {
         log_error("scene: %s", err.c_str());

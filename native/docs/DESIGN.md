@@ -842,3 +842,48 @@ Notes on the table:
 - `--input-script "1:start:150,2:down:100:1:3" --input-log --fixed-step --frames 400`: the log matches the table above.
 - Live mode: connected Xbox pad detected (`input: gamepad "Xbox One Controller" connected`); no spurious input
   without key or pad presses.
+
+## 17. Implemented (scaffold): attract skip and game-mode select (`--enable-mode-select`)
+
+Spec: `docs/scenes/mode_select.md`. Off by default: without `--enable-mode-select` no scene reads a press and the
+output is byte-identical to the movie-only path (checked with SHA-256 of every frame).
+
+### 17.1 Flow
+
+`MainScene` (`scenes/main_scene.*`) runs one state machine on top of the boot and movie scenes:
+
+- `kMovie`: the movies play. Start, Cross or Circle (`pressed`, level) starts the skip once (the game's skip flag);
+  presses before frame `MovieScene::kStartFrame` (960) are ignored. The clip (00_OP or 01_TITLE) is taken from
+  `MovieScene::is_title_frame()`.
+- `kSkipFade`: a black quad with GS-style alpha `modesel::skip_fade_alpha(k)` = round(128*k/30) is drawn over the
+  still running movie (sprite pass, after the movie pass).
+- `kBlack`: from k = 30 the screen is black (alpha 128) and the movie is not drawn.
+- `kSelect`: `ModeSelectScene` ticks from its constructor tick C (c = 0). Constructor at P+91 (title) / P+109
+  (opening); the screen request 0xF is logged at P+67 / P+85 (no effect yet).
+
+All offsets are named constants in `scenes/mode_select_scene.h` (namespace `modesel`).
+
+### 17.2 ModeSelectScene
+
+- `modesel::ModeSelectState::step(const PadFrame&)` is pure logic and is what the self-test drives: input lock for
+  c in [0, 61], edge Left/Right with auto-repeat (20 then every 9 ticks, GUESS), Up/Down ignored, Cross/Circle on an
+  enabled entry reports the target id of the doc table (entries 0 and 2 open a sub menu: not modelled), enable mask
+  0x37 (VS = bit 3 only with a second pad), wrap-around, blink (restarts on every cursor move), select fade-in
+  overlay A = int(128*(20-c)/20).
+- Drawing is a PLACEHOLDER (`TODO(render)`): dark background, a highlight box with the blink alpha, and debug-font
+  text with the cursor, label message id and state. Replace once the Python reference fixes the draw list.
+- The scene never changes scene: a cross on an entry is logged only.
+
+### 17.3 Options and checks
+
+- `--enable-mode-select`: the flow above.
+- `--log-scene`: prints `flow:` and `mode-select:` lines with the tick (needs `--enable-mode-select`).
+- `--selftest-mode-select`: runs `modesel::run_mode_select_selftest()` (lock, cursor sequence 0,1,2,4,5,0,1,0,5,
+  Up/Down, repeat, cross targets, second pad, blink, fade curves) and exits 0 on pass.
+
+### 17.4 Open
+
+- The movie scene stops ticking at the end of the skip fade (`kBlack`), which is not the oracle teardown: the oracle
+  stops the movie over 14 (title) / 32 (opening) ticks after P+30, and the audio cut is not modelled.
+- The movie's own initial fade-in (oracle state 0) and a button held from before the movie starts are not modelled.
+- Select-screen draw list, the car artwork swap, the sub menu and the target scenes are not implemented.

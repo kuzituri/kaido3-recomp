@@ -47,6 +47,12 @@ public:
     // Global frame of the last tick (tick N is frame N-1, as in BootScene).
     int current_frame() const { return static_cast<int>(ticks_) - 1; }
 
+    static constexpr int kStartFrame = 960;  // global frame of 00_OP picture 0 (the first movie frame)
+
+    // True when the movie of global frame f is the title (01_TITLE), false for 00_OP. In the black gaps the
+    // clip that ended last is reported (00_OP before the title, the title before the next 00_OP).
+    static bool is_title_frame(int f);
+
 private:
     enum class Kind { kOpening, kTitle };
 

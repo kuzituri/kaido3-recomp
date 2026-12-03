@@ -1,16 +1,116 @@
 #include "scenes/main_scene.h"
 
+#include "input/pad_state.h"
+#include "platform/log.h"
+
+namespace {
+
+// Buttons that start the skip (doc section 2, native PadFrame bit layout): Start, Cross, Circle.
+constexpr uint16_t kSkipButtons = pad::kStart | pad::kCross | pad::kCircle;
+
+}  // namespace
+
 bool MainScene::load(Renderer& r, std::string& err) {
-    return boot_.load(r, err) && movie_.load(r, err);
+    if (!(boot_.load(r, err) && movie_.load(r, err))) return false;
+    if (!flow_.enabled) return true;
+    const uint8_t white[4] = {255, 255, 255, 255};
+    if (!r.create_texture(1, 1, white, white_, err)) return false;
+    select_ = std::make_unique<ModeSelectScene>(flow_.log_events);
+    return select_->load(r, err);
 }
 
 void MainScene::unload(Renderer& r) {
     boot_.unload(r);
     movie_.unload(r);
+    if (select_) select_->unload(r);
+    if (flow_.enabled) r.release_texture(white_);
 }
 
 void MainScene::tick() {
     // Both scenes tick every frame; each one draws only its own frames.
     boot_.tick();
-    movie_.tick();
+    // The movie stops once the skip fade is over (its teardown): nothing reads it from kBlack on, and its audio
+    // must not run under the black and the select screen.
+    if (!flow_.enabled || phase_ == Phase::kMovie || phase_ == Phase::kSkipFade) movie_.tick();
+    const uint64_t t = ticks_++;
+    if (flow_.enabled) flow_tick(t);
+}
+
+void MainScene::flow_tick(uint64_t t) {
+    const PadFrame& p = pad();
+    switch (phase_) {
+    case Phase::kMovie: {
+        // Level input with the game's skip flag: the first press starts the skip, later ones do nothing.
+        // The movie frame of tick t is frame t (MovieScene ticks in step with this scene).
+        if (skip_seen_ || t < static_cast<uint64_t>(MovieScene::kStartFrame) || (p.pressed & kSkipButtons) == 0) break;
+        skip_seen_ = true;
+        skip_tick_ = t;
+        skip_title_ = MovieScene::is_title_frame(static_cast<int>(t));
+        phase_ = Phase::kSkipFade;
+        if (flow_.log_events) {
+            log_info("flow: skip tick=%llu clip=%s buttons=%s", static_cast<unsigned long long>(t),
+                     skip_title_ ? "01_TITLE" : "00_OP", pad_mask_names(p.pressed & kSkipButtons).c_str());
+        }
+        break;
+    }
+    case Phase::kSkipFade:
+    case Phase::kBlack:
+    case Phase::kSelect:
+        break;
+    }
+
+    if (phase_ != Phase::kSkipFade && phase_ != Phase::kBlack) {
+        if (phase_ == Phase::kSelect) {
+            select_->set_pad(p);
+            select_->tick();
+        }
+        return;
+    }
+
+    // k = ticks since the skip tick P: the fade runs k = 0..30, the screen request and the constructor follow.
+    const int64_t k = static_cast<int64_t>(t - skip_tick_);
+    const int request = skip_title_ ? modesel::kRequestDelayTitle : modesel::kRequestDelayOpening;
+    const int ctor = skip_title_ ? modesel::kCtorDelayTitle : modesel::kCtorDelayOpening;
+    if (phase_ == Phase::kSkipFade && k >= modesel::kSkipFadeSteps) {
+        phase_ = Phase::kBlack;
+        if (flow_.log_events) log_info("flow: fade end (black) tick=%llu k=%lld", static_cast<unsigned long long>(t), static_cast<long long>(k));
+    }
+    if (k == request && flow_.log_events) {
+        log_info("flow: screen request 0xF tick=%llu (P+%d)", static_cast<unsigned long long>(t), request);
+    }
+    if (k == ctor) {
+        phase_ = Phase::kSelect;
+        if (flow_.log_events) {
+            log_info("flow: mode-select constructor tick=%llu (C = P+%d)", static_cast<unsigned long long>(t), ctor);
+        }
+        select_->set_pad(p);
+        select_->tick();
+    }
+}
+
+bool MainScene::movie(MoviePass& out) const {
+    // The movie is drawn until the black fade is complete; under the black and on the select screen it is off.
+    if (flow_.enabled && phase_ != Phase::kMovie && phase_ != Phase::kSkipFade) return false;
+    return movie_.movie(out);
+}
+
+void MainScene::draw(SpriteBatch& batch) {
+    boot_.draw(batch);
+    if (!flow_.enabled) return;
+    const int64_t k = static_cast<int64_t>(ticks_) - 1 - static_cast<int64_t>(skip_tick_);
+    switch (phase_) {
+    case Phase::kMovie:
+        break;
+    case Phase::kSkipFade:
+        // Black over the running movie, GS-style alpha of the oracle's fade (see modesel::skip_fade_alpha).
+        modesel::draw_black_overlay(batch, white_, modesel::skip_fade_alpha(static_cast<int>(k)), Renderer::kTargetW,
+                                    Renderer::kTargetH);
+        break;
+    case Phase::kBlack:
+        modesel::draw_black_overlay(batch, white_, 128, Renderer::kTargetW, Renderer::kTargetH);
+        break;
+    case Phase::kSelect:
+        select_->draw(batch);
+        break;
+    }
 }

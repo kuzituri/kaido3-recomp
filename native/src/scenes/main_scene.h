@@ -1,23 +1,54 @@
 #pragma once
 // Main flow of the run: boot screens (frames 0-991 in BootScene; the boot scene draws nothing from
 // frame 824 on) and the opening movie from frame 960 (MovieScene). Frame numbers are global.
+//
+// With --enable-mode-select (FlowOptions::enabled) the attract movies can be skipped: Start, Cross or Circle
+// starts the skip (native/docs/scenes/mode_select.md section 2), a black fade-out over the movie, and then the
+// ModeSelectScene. The flow is one state machine, all offsets are the constants in mode_select_scene.h.
+#include <cstdint>
+#include <memory>
+
+#include "render/sprite_batch.h"
 #include "scenes/boot_scene.h"
+#include "scenes/mode_select_scene.h"
 #include "scenes/movie_scene.h"
 #include "scenes/scene.h"
 
+using modesel::ModeSelectScene;
+
+struct FlowOptions {
+    bool enabled = false;     // --enable-mode-select: the skip path and the ModeSelectScene are live
+    bool log_events = false;  // --log-scene: print the flow and select-screen events with their ticks
+};
+
 class MainScene : public Scene {
 public:
-    MainScene(const IFileSource& game, MovieOptions movie_options) : boot_(game), movie_(game, std::move(movie_options)) {}
+    MainScene(const IFileSource& game, MovieOptions movie_options, FlowOptions flow)
+        : boot_(game), movie_(game, std::move(movie_options)), flow_(flow) {}
 
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
     void tick() override;
-    void draw(SpriteBatch& batch) override { boot_.draw(batch); }
+    void draw(SpriteBatch& batch) override;
     void draw_gs(GsBatch& gs) override { boot_.draw_gs(gs); }
-    bool movie(MoviePass& out) const override { return movie_.movie(out); }
+    bool movie(MoviePass& out) const override;
     void report() const override { movie_.report(); }
 
 private:
+    // kMovie: the attract movies play. kSkipFade: black fades in over the still running movie.
+    // kBlack: screen black, waiting for the constructor. kSelect: the ModeSelectScene runs.
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect };
+
+    void flow_tick(uint64_t t);  // t = global tick index
+
     BootScene boot_;
     MovieScene movie_;
+    FlowOptions flow_;
+    uint64_t ticks_ = 0;     // logic ticks run so far (tick index of the current one = ticks_ - 1)
+    Phase phase_ = Phase::kMovie;
+    bool skip_seen_ = false;  // the game's skip flag: once set, further presses do nothing
+    uint64_t skip_tick_ = 0;  // P, the skip tick
+    bool skip_title_ = false; // the skip was pressed on the title (01_TITLE), not on 00_OP
+    std::unique_ptr<ModeSelectScene> select_;
+    GpuTexture white_;        // 1x1 white texture for the black fade quad (flow enabled only)
 };
