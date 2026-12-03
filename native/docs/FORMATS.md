@@ -245,10 +245,26 @@ Fade (**fact**, verified on every fade frame of B-F with `build/native_ref/fade/
 the cause of the 37-41 dB minima on D/E/F transitions (365, 517, 518, 670, 671, 822); not a dither
 matrix (checked: no spatial phase). Mechanism **[open]**.
 
-Screen A (frames 52-168) is **not** reconstructed. Its draws use a PSMT4 atlas at tbp 10688-10752
-with CLUTs at cbp 10656-10684 (one CLUT upload per draw group, many small sprites and tri-strips
-with ALPHA 0x44 or other alpha, 238 draws at vsync 100). The trace covers vsync 62-168 only
-(vsync 52-61 is not in the logged range). No TIM2 picture matched the static frame **[open]**.
+Screen A is **not** a copyright screen and is not part of this recipe. See section 4b.
+
+## 4b. Screen A (frames 52-168): memory-card / system-data screen **[fact unless marked]**
+
+Screen A is the memory-card "LOAD SYSTEM DATA" screen, checked by eye on the frame dumps: the text
+"KAIDOのシステムデータをチェックしています。" followed by "LOAD中です。" with animated dots, over a gray
+wave and dot-grid background. It belongs with a future memory-card / system-data scene, not with the
+copyright screens B-F. It is out of scope for the boot milestone.
+
+Draw data (from the GS trace, vsync 62-168; vsync 52-61 is not in the logged range):
+
+- Glyph and background atlas: PSMT4 (4-bit indexed), tbp 10688-10752, with CLUTs at cbp 10656-10684
+  (one CLUT upload per draw group).
+- About 238 draws per frame at vsync 100: many small sprites and tri-strips, ALPHA 0x44 or other alpha.
+- No TIM2 picture in the boot set matched the static frame **[open]**. The source of its atlas
+  (which TOC entry, or a memory-card file) is **[open]**. The earlier reads at vsync 4-17 and 30-32
+  (section 5 notes) are candidates, not confirmed.
+
+Not reconstructed: no fade model, no draw recipe. The native boot scene draws screen A as black;
+`compose_boot.py` does not model it (section 7 reports it as "not modelled").
 
 ## 5. Boot-screen timeline
 
@@ -265,7 +281,7 @@ Classification: black = mean < 2; static = frame diff < 0.05; moving = otherwise
 | Screen | Frames | Length | Content / brightness (mean RGB) | Fade-in | Static | Fade-out | Black after |
 |---|---|---|---|---|---|---|---|
 | (power-on) | 0-51 | 52 | black | - | - | - | - |
-| A | 52-168 | 117 | first screen; mean 121.7 static at 83-111; flicker 112-127 | 52-82 (31) | 83-111 (29) | 128-168 (41) | 169-182 (14 black) |
+| A (memory card, 4b) | 52-168 | 117 | "LOAD SYSTEM DATA" screen, not a copyright screen; mean 121.7 static at 83-111; flicker 112-127 | 52-82 (31) | 83-111 (29) | 128-168 (41) | 169-182 (14 black) |
 | B | 183-267 | 85 | dim screen, flat mean 22.4 | 183-210 (28) | 211-240 (30) | 241-267 (27) | 268-275 (8) |
 | C | 276-358 | 83 | dim screen, flat mean 16.2 | 276-302 (27) | 303-332 (30) | 333-358 (26) | 359-365 (7) |
 | D | 366-515 | 150 | mean 98.0 | 366-395 (30) | 396-485 (90) | 486-515 (30) | 516-518 (3) |
@@ -275,15 +291,15 @@ Classification: black = mean < 2; static = frame diff < 0.05; moving = otherwise
 
 Notes:
 
-- Fades are brightness ramps, measured as mean RGB. The mechanism (GS alpha, texture colour or
-  a sprite alpha) **[open]**.
+- The mean-RGB brightness ramps in the table are a summary only. The fade is a per-field GS MODULATE
+  with a 31-level step sequence, not a single linear brightness ramp (section 4a) **[fact]**.
 - Screens D, E and F each last 150 frames (2.5 s). Screen F is followed by a 171-frame black gap
   (2.85 s) before the movie.
 - Each of B-F loads a pair of TIM2 pictures at the vsync given below, consistent with a
   320-pixel left and right half of a 640x448 screen. Placement is **not** verified (see section 7).
-- The "first screen" (A) is not explained by a TIM2 read. Its data comes from the reads at vsync
-  4-17 and 30-32 (table below): raw TOC 2872 and 2943 (both start with `IECS`), compressed 2869
-  and 2870, and the 3101-3139 block. Which of these feeds screen A is **[open]**.
+- Screen A (52-168) is the memory-card screen of section 4b, not a copyright screen. Its atlas
+  source is **[open]**. The reads at vsync 4-17 and 30-32 (table below), raw TOC 2872 and 2943
+  (both start with `IECS`), compressed 2869 and 2870, and the 3101-3139 block, are candidates only.
 
 ---
 
@@ -445,14 +461,45 @@ Measured on **every frame 0-991** (not sampled). PSNR over 640x448x3 samples; 99
 | Screen | Frames | min PSNR | mean PSNR | Worst frames |
 |---|---|---|---|---|
 | black (0-51, 169-182, 824-991 gaps) | 0-991 | 37.25 | 94.10 | 991 (37.2), 990, 989, 988 (39.7) |
-| A (not modelled) | 52-168 | 5.97 | 10.13 | all frames fail |
+| A (memory card, 4b; not modelled) | 52-168 | 5.97 | 10.13 | all frames fail (expected: not a copyright screen) |
 | B | 180-271 | 62.97 | 77.57 | 183 (63.0) |
 | C | 272-364 | 47.16 | 77.83 | 362, 363 (47.2) |
 | D | 365-517 | 37.23 | 83.29 | 365, 517 (37.2) |
 | E | 518-670 | 38.83 | 82.72 | 518, 670 (38.8) |
 | F | 671-823 | 37.83 | 83.31 | 671, 822 (37.8) |
 
-Result: frames 0-51, 169-991 and B-F pass 35 dB (all >= 37.2). **Screen A fails on all 117 frames.**
+Result: frames 0-51, 169-991 and B-F pass 35 dB (all >= 37.2). Screen A (memory-card screen, 4b)
+fails on all 117 frames because it is not modelled; that is out of this milestone.
+
+### 7a. Copyright milestone result (native boot scene, 2026-12-03) **[fact]**
+
+Native output of `kaido_native` (the `BootScene`) is pixel-identical to `compose_boot.py` on every
+frame; the PSNR below is therefore the model's PSNR against the oracle. Static frames are bit-exact
+(99 dB). Live run at 60 fps: see DESIGN.md section 11 (measured numbers there).
+
+| Screen | Frames (window) | Frames scored | Min PSNR (dB) | Mean PSNR (dB) |
+|---|---|---|---|---|
+| B (Genki logo) | 180-271 | 92 | 62.97 | 77.57 |
+| C (Genki Racing Project logo) | 272-364 | 93 | 47.16 | 77.83 |
+| D (Japanese legal notice) | 365-517 | 153 | 37.23 | 83.29 |
+| E (English trademark notice 1) | 518-670 | 153 | 38.83 | 82.72 |
+| F (English trademark notice 2) | 671-823 | 153 | 37.83 | 83.31 |
+
+Acceptance: every frame of B-F is at or above 37.2 dB, the 35 dB bar of DESIGN.md section 7. The
+lowest frames are fade transitions (183 for B; 362-363 for C; 365, 517 for D; 518, 670 for E; 671,
+822 for F), where the near-black +-1..2 residue of section 4a sits.
+
+Commands (run from the repository root; the oracle dumps are in `build/native_ref/frames_boot`:
+`frame_00000.ppm` to `frame_05999.ppm`, plus 114 `ring_*.ppm` files that are not used here):
+
+```
+build/native/Release/kaido_native.exe --game game --fixed-step --frames 992 --capture-dir <out_dir>
+python -I native/tools/compare_native.py --native <out_dir> --oracle build/native_ref/frames_boot --from 0 --to 991 --csv <out_dir>/compare.csv
+python -I native/tools/compose_boot.py --game game --frames build/native_ref/frames_boot --table --all
+```
+
+`--fixed-step` renders one logic tick per frame with no vsync wait, so frame N of the capture is
+tick N and is compared with oracle frame N (offset 0).
 Frames 988-991 are not zero in the oracle (mean 1.3-1.9, not any TIM2 pair: the opening movie or a
 fade not yet identified **[open]**); the zero prediction scores 37-40 dB there.
 
@@ -475,8 +522,111 @@ prediction they score low, which is the wrong comparison. The residue on frames 
 - How the game picks among `00_OP` / `01_TITLE` / `02_CNQOP` and the `03_CRS*` / `05..08` movies
   is **[open]**. The `MOV/MV2/*_D.PSS` and `*_N.PSS` pairs are probably per-character day and
   night clips (guess).
-- PSS container: MPEG-2 program stream (pack header `00 00 01 BA`). Video and audio stream
-  parsing, the decoder used by the game, and any per-packet headers are **[open]**.
+- PSS container, audio and video format: measured below (8.2-8.4). Which PSS file is played and
+  when is **[open]** (8.7).
+
+### 8.1 Movie files, `game\MOV\` **[fact]** (sizes in bytes; 71 files)
+
+| Group | Files | Total | Files and sizes |
+|---|---|---|---|
+| `MV0` | 22 | 970,096,728 | `00_OP` 129,712,132 (opening); `01_TITLE` 37,584,900; `02_CNQOP` 154,664,964; `03_CRS01`-`03_CRS11` 46,481,412 each; `04_CLA01`-`04_CLA08` 17,104,900 each |
+| `MV1` | 19 | 1,412,972,620 | `05_IM01` 66,977,796; `05_IM02` 67,026,948; `05_IM03` 99,024,900; `06_BOS01`-`06_BOS11` 44.2-76.6 MB (BOS01 76,644,356; BOS02 52,461,572; BOS03 57,278,468; BOS04 60,227,588; BOS05 44,204,036; BOS06 58,048,516; BOS07 75,235,332; BOS08 72,597,508; BOS09 53,837,828; BOS10 61,554,692; BOS11 75,579,396); `07_BED01` 39,272,452; `07_BED02` 62,128,132; `07_BED03` 39,272,452; `08_STF01` 213,237,764; `08_STF02` 138,362,884 |
+| `MV2` | 30 | 422,707,320 | all 14,090,244 each: `AKAG`, `ASOO`, `HAKO`, `HAPP`, `HARU`, `HIRO`, `HOKK`, `IROH`, `KIRI`, `KUSA`, `MYOU`, `OHNI`, `OHRU`, `ROKK`, `TOUK`, `URAR`, `USUI`, `YOKO`, `ZAOO` with `_D` or `_N` suffix (288x400, 30 fps, mux 500,000 B/s; no BD audio in the first 128 KiB) |
+
+### 8.2 PSS container (`00_OP.PSS`, measured on the whole file) **[fact]**
+
+- MPEG-2 program stream. Packs are 16,384 bytes, starting at multiples of 0x4000. 7,917 packs; file
+  size = 7,917 x 16,384 + 4 = 129,712,132. The last 8 bytes are `FF FF FF FF 00 00 01 B9` (program end).
+- Pack header: `00 00 01 BA`, program_mux_rate 23,840 (x 50 = 1,192,000 B/s, 9.5 Mbit/s), no stuffing.
+- System header (`00 00 01 BB`, header_length 9): once, in pack 0. rate_bound 23,840. Its only stream
+  entry is video `E0` (P-STD buffer bound 1,798 x 1024). **The system header lists no audio stream.**
+- Video: stream `E0`, 26,524 PES packets (max payload 4,090 bytes), 108,041,143 bytes of
+  elementary stream. PTS is present on 3,238 packets, one per picture (the picture start); the
+  others carry no PTS.
+- Audio: private stream 1 (`BD`), 5,143 PES packets, PTS on every packet, PES header_data_length 10
+  (PTS, then 5 bytes of `FF` stuffing). Each payload starts with a 4-byte sub-header `FF A0 00 00`
+  (byte 0 `FF` = sub-stream id; GT3 saw `FF A1 00 00` on its own disc). Without the sub-header the
+  payloads concatenate into one `.ads` file (8.3).
+- Padding: 3 `BE` packets. No other stream ids.
+- FFmpeg (the `ffprobe` on PATH) reports only the `mpeg2video` stream for this file. The BD audio is
+  not exposed, so **audio needs our own PES demux** (DESIGN.md section 12).
+
+### 8.3 Audio: the `.ads` inside the BD payloads **[fact unless marked]**
+
+Concatenating the BD payloads (sub-header removed) gives `SShd` at offset 0, then `SSbd`:
+
+| Offset | Value | Meaning |
+|---|---|---|
+| 0x00 | `SShd` | magic |
+| 0x04 | 0x18 | header size field (not read by `ads.cpp`) |
+| 0x08 | 1 | codec. GT3's `src/formats/ads.cpp` accepts 0x10 (PS-ADPCM) and 0x01 (2 bytes per sample, i.e. 16-bit PCM). KAIDO uses 0x01 |
+| 0x0C | 48,000 | sample rate (Hz) |
+| 0x10 | 2 | channels |
+| 0x14 | 0x200 | interleave: 512 bytes per channel per block |
+| 0x20 | `SSbd` | body header |
+| 0x24 | 20,928,512 | body size. Total stream = 0x20 + 8 + body = 20,928,552, the sum of the BD payloads |
+
+Body: blocks of 1,024 bytes, `[512 bytes L][512 bytes R]`, 20,438 blocks. Samples per channel
+5,232,128 = **109.0 s at 48 kHz**, matching the last audio PTS (109.03 s).
+
+- Check (measured, not listened): de-interleaved as above and read as int16 little-endian, the first
+  second has RMS 3,762 (L) and 3,627 (R), mean |sample difference| 304 and 302, peak 24,779 and 24,321.
+  The waveform is smooth, which fits PCM; PS-ADPCM bytes would look like noise. **[guess: codec 1 is
+  16-bit PCM as the game plays it; the game's SPU setup is not traced.]**
+- Not the GT3 format: GT3's opening is PS-ADPCM at 44.1 kHz with interleave 0x400. Do not reuse
+  GT3's audio numbers for KAIDO.
+- First audio PTS = 0.042 s = first video PTS (the two start together).
+
+### 8.4 Video: sequence header and extension, `00_OP` **[fact unless marked]**
+
+- Sequence header at ES offset 0: 640 x 448; aspect_ratio_information 1 (square); frame_rate_code 4
+  (30000/1001 = 29.97 fps); bit_rate 20,000 (x 400 bit/s = 8 Mbit/s). ffprobe agrees (640x448,
+  `r_frame_rate` 30000/1001, bit_rate 8,000,000).
+- Sequence extension: profile_and_level 0x48 (Main@Main), progressive_sequence 1, chroma_format 1
+  (4:2:0), frame_rate_extension 0/0.
+- Coded pictures: 3,238 (picture start codes at ES level; 3,238 PTS-bearing PES). Types: 194 I,
+  911 P, 2,128 B, counted inside single PES payloads (3,233 of the 3,238; the other 5 were not
+  classified, probably split across PES packets **[guess]**).
+- Duration: 3,238 / 29.97 = 108.04 s (ffprobe 108.041 s). First video PTS 0.042 s (ffprobe start_time 0.042044).
+- Field layout: frames 300-303 decoded with ffmpeg show a seam between rows 223 and 224. Mean
+  |row r - row r+1| at the seam is 6.1-7.0 against 3.4 elsewhere. That is the two-field stack of
+  640 x 224 halves that GT3 describes for its discs. ffprobe reports `field_order=progressive`, so the
+  split is not signalled. **[guess: the two halves are 1/60 s apart, as GT3 says; not verified.]**
+- The first pictures are uniform (row differences 0.00 on frames 0-5): the movie opens black. Mean
+  luma of pictures 300-303 is 64-66.
+
+### 8.5 Timing against the oracle **[fact unless marked]**
+
+- The oracle's first moving frame is 992 (section 5). Frames 988-991 are dark (mean 1.3-1.9) and match
+  no TIM2 pair.
+- The recomp maps frame_rate_code 4 to 30000/1001 pictures per second (`mpegPictureIntervalQ32`,
+  `PS2Recomp/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp`, around lines 600-620). Its default interval
+  is 2 x 60 Hz fields.
+- **[guess]** Picture k is presented at vsync 992 + k x 2.002 (about 2 vsyncs per picture); 3,238
+  pictures take about 6,484 vsyncs, about 108 s. Check on oracle frames 992-1010 (which frames change).
+- Audio: first PTS 0.042 s, last 109.03 s. The movie is about 1 s longer on audio than video.
+
+### 8.6 What the recomp does with the movie **[fact]**
+
+- `MPEG.cpp` decodes the video with FFmpeg (`mpeg2video`) and hands the audio PES payloads, sub-header
+  included, to the game through two stream callbacks (`kMpegStrPCM` and `kMpegStrADPCM`, around lines
+  1368-1395). The game's own IOP/SPU code plays the audio. The native port has to decode it itself.
+- The movie bytes come from `sceCdStRead` (`PS2Recomp/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp`, line ~878).
+  `PS2X_TRACE_FILES` (FILETRACE) does not log `sceCdStRead`.
+- FFmpeg in the recomp: `PS2Recomp/ps2xRuntime/CMakeLists.txt` (around lines 258-300) fetches the
+  LGPL shared prebuilt `ffmpeg-n7.1-241205-lgpl-amd64-shared` (`System233/ffmpeg-msvc-prebuilt`). The
+  libraries are avcodec, avformat, avutil, swresample and swscale.
+
+### 8.7 Still open: what to trace next **[open]**
+
+1. Which movie plays after the boot, and when: 00_OP or another file. Trace `sceCdSearchFile`
+   results with `sceCdStRead` (lbn, sectors, caller ra, vsync). `sceCdStRead` is not in FILETRACE yet
+   (CD.cpp line ~878). Do this in the next task, not now.
+2. Whether the game waits for the movie to end or skips it on input, and the state after 00_OP.
+3. Picture cadence: the vsync of each picture (8.5), checked on oracle frames 992-1010.
+4. Field timing: whether the two stacked 224-row halves are shown on consecutive vsyncs.
+5. The game's audio setup for the BD stream (codec 1 as PCM16, 48 kHz, stereo, 512-byte interleave).
+6. The 5 picture start codes not inside single PES payloads (3,238 at ES level, 3,233 in PES).
 
 ---
 
@@ -485,9 +635,11 @@ prediction they score low, which is the wrong comparison. The residue on frames 
 1. Meaning of TOC header words 0x04, 0x08 and of record field `flag`.
 2. Multi-chunk compressed entries (the chunk header is assumed to repeat).
 3. NRV2E end-of-stream marker (5 unread bytes in TOC 1).
-4. Screen A: source pictures and draw recipe (PSMT4 atlas at tbp 10688-10752).
+4. Screen A (memory-card screen, 4b): atlas source and draw recipe (PSMT4 atlas at tbp 10688-10752).
 5. Field interleave: how DISPFB/PMODE combine fbp 140/210 (result verified, mechanism not traced).
-6. Fade mechanism: per-frame CLUT rewrite is likely; not proven. The fade minimum PSNR below 35 dB.
-7. Movie selection logic and PSS stream details.
-8. Frame timing: frame index = vsync is supported by the trace (draw contents match at the same index) but the presentation rate was not measured directly.
-9. `sceCdStRead` (movie streaming) is not covered by FILETRACE.
+6. Fade residue: the per-field MODULATE is verified (4a). The +-1..2 residue near black remains
+   unexplained; it limits D/E/F transitions to 37-41 dB, above the 35 dB bar.
+7. Movie selection (which PSS file, when) and the end of 00_OP (8.7).
+8. Frame timing: frame index = vsync is supported by the trace (draw contents match at the same index).
+   The movie's picture cadence is a guess (8.5).
+9. `sceCdStRead` (movie streaming, CD.cpp line ~878) is not covered by FILETRACE.

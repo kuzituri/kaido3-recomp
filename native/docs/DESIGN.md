@@ -482,15 +482,16 @@ Not reusable as they are: `src/render/gpu_gles.*` (OpenGL ES backend, no need), 
 3. **Shader language.** Is the HLSL + shadercross path worth it for two milestone-1 shaders
    (a textured quad and a fade)? The fallback in 4.2 (GLSL + glslang) would be faster to start.
    Recommend starting with A and re-evaluating after milestone 1.
-4. **FFmpeg.** Which FFmpeg build do we already link (shared or static, LGPL or GPL)? GT3 avoided it
-   for licence and build reasons (`docs/dev/MOVIES.md`). Our licence position must be checked
-   before we ship. Also confirm that FFmpeg's MPEG-PS demuxer and `mpeg2video` decoder handle
+4. **FFmpeg.** Answered in part: the recomp fetches the LGPL shared prebuilt `n7.1-241205`
+   (`PS2Recomp/ps2xRuntime/CMakeLists.txt`), not GPL. The native build does not link it yet. GT3
+   avoided FFmpeg for licence and build reasons (`docs/dev/MOVIES.md`). Our licence position
+   (LGPL dynamic link, shipped DLLs, notices) must be written down before we ship. Also confirm that FFmpeg's MPEG-PS demuxer and `mpeg2video` decoder handle
    KAIDO's PSS files, including the field-split frames that GT3 documents for its own discs
    (`docs/formats/pss.md` lines ~60-72). GT3 notes FFmpeg decodes these files with identical frame
    counts (39,307 frames across 51 files), which is a useful sign for our case.
-5. **Boot sequence.** Which disc assets are the copyright and logo screens, and in which order do
-   they run? Which `MOV\MV*` file is the opening movie? Needs the FORMATS.md work and the oracle's
-   frame dumps.
+5. **Boot sequence.** Answered for screens B-F (FORMATS.md 5, 4a) and for the opening movie file
+   (`MOV\MV0\00_OP.PSS`, FORMATS.md 8). Open: how the game chooses the movie, and whether the
+   opening can be skipped (FORMATS.md 8.7).
 6. **Oracle frame index.** How do we obtain the oracle frame for a given scene frame index: does
    PS2X's dump carry a frame counter, or do we need a timing reference? Also the dump's resolution
    and whether it is the GS output before any scaling.
@@ -511,9 +512,169 @@ Not reusable as they are: `src/render/gpu_gles.*` (OpenGL ES backend, no need), 
 - `src/formats/nrv2e.*`: NRV2E decoder, a port of `tools/kaido_extract.py`.
 - `src/formats/tim2.*`: TIM2 to RGBA8 (PSMT8, PSMT4, PSMCT32 image; CT32/CT16 CLUT, CSM1 for 256 colours).
 - `src/scenes/boot_timeline.*`: the single screen table (frame ranges, TOC pictures, fade windows) and
-  `fade_level()`. Screen A is a placeholder that draws black.
+  `boot_modulate()` (per-field GS MODULATE factors, FORMATS.md 4a). Screen B-F only. Screen A (the
+  memory-card screen, FORMATS.md 4b) is not a copyright screen; it has no entry and draws black.
 - `src/scenes/boot_scene.*`: decodes the pictures once; each tick draws the active screen as two
-  320x448 sprites at x=0 and x=320, tinted by the fade level (1:1, nearest sampling). The default
-  scene; `--scene test` selects the checkerboard.
+  320x448 sprites at x=0 and x=320. The MODULATE is applied per row parity in `shaders/sprite_ps.hlsl`
+  (even and odd rows get different factors). The default scene; `--scene test` selects the checkerboard.
 - Checks: `--dump-entry N --out F` and `--dump-tim2 N --out F` (hidden) match `kaido_extract.py` byte for
   byte on 27 entries. `tools/compare_native.py` compares a `--fixed-step` capture with the oracle frames.
+
+---
+
+## 11. Implemented status (2026-12-03)
+
+Legend as in FORMATS.md: **[fact]** measured or read from code; **[proposal]** not built yet;
+**[guess]** inferred. Section 3 above is the original layout proposal. This section gives the tree as built.
+
+### 11.1 What exists in `native\`
+
+| Path | Role |
+|---|---|
+| `src/main.cpp` | SDL3 callbacks (`SDL_MAIN_USE_CALLBACKS`), window, frame loop, scene owner, hidden `--dump-entry` / `--dump-tim2` |
+| `src/platform/options.*` | command line: `--game`, `--frames`, `--capture-dir`, `--fixed-step`, `--stats`, `--driver`, `--scene boot\|test` |
+| `src/platform/frame_clock.h`, `log.h` | fixed-step clock; logging |
+| `src/vfs/file_source.h` | `IFileSource`: `exists`, `size`, `read(path, offset, dst, len)`, case-insensitive paths |
+| `src/vfs/folder_source.*`, `iso_source.*`, `game_source.*` | folder and ISO9660 image back ends; `open_game_source()` picks one; `find_default_game_folder()` looks for `game\BUILD.TOC` |
+| `src/formats/toc.*` | BUILD.TOC index and entry reader (FORMATS.md 2) |
+| `src/formats/nrv2e.*` | NRV2E decoder (FORMATS.md 3) |
+| `src/formats/tim2.*` | TIM2 to RGBA8: PSMT8, PSMT4, PSMCT32; CT32 CLUT; CSM1 (FORMATS.md 4) |
+| `src/render/renderer.*`, `sprite_batch.h` | SDL_GPU device, 640x448 RGBA8 offscreen target, sprite pipeline; `shaders_gen/sprite_{vs,ps}_dxil.h` (DXIL only) |
+| `src/scenes/scene.h` | `Scene`: `load`, `tick` (60 Hz), `draw(SpriteBatch&)`, `finished` flag |
+| `src/scenes/boot_timeline.*`, `boot_scene.*` | screens B-F with the per-field fade (FORMATS.md 4a, 5); the default scene |
+| `src/scenes/test_scene.*` | checkerboard (`--scene test`) |
+| `shaders/sprite_{vs,ps}.hlsl` | HLSL source; compiled by `tools/compile_shaders.ps1` with the Windows SDK `dxc` (DESIGN 4.2) |
+| `tools/kaido_extract.py` | reference decoder (TOC, NRV2E, TIM2) that the C++ decoders match byte for byte |
+| `tools/compose_boot.py` | model of the boot screens; PSNR against the oracle, per screen and per frame |
+| `tools/compare_native.py` | per-frame PSNR of a native `--fixed-step` capture against the oracle dumps |
+
+Not built: the movie, the memory-card screen (A), title and menus, input, audio, SPIR-V shaders,
+SDL_shadercross. The `--scene boot` path needs the game data (`--game <folder>` or `game\` near the
+working directory).
+
+### 11.2 Build, run, compare **[fact]**
+
+```
+cmake -S native -B build/native -G "Visual Studio 18 2026" -A x64     (configure; generator from DESIGN 4.3, exact flags [guess])
+cmake --build build/native --config Release
+build/native/Release/kaido_native.exe --game game                    (live; 60 fps cap, window title names the path)
+build/native/Release/kaido_native.exe --game game --fixed-step --frames 992 --capture-dir <out_dir>
+python -I native/tools/compare_native.py --native <out_dir> --oracle build/native_ref/frames_boot --from 0 --to 991
+python -I native/tools/compose_boot.py --game game --frames build/native_ref/frames_boot --table --all
+```
+
+Optional: `--stats` prints fps and tick rate once per second; `--driver direct3d12` pins the GPU driver.
+
+### 11.3 Measured **[fill in: parent measurement]**
+
+- Live run, boot scene (2026-12-03, dev PC: Ryzen 7 9800X3D 8C/16T, Radeon RX 9070 XT, D3D12):
+  native 60.06 / 59.80 fps, CPU about 7% of one core (0.4-0.5% of the machine), GPU about 0.5%.
+  Same window in the recomp (`haswell_run.ps1 -Scene copyright -Local`, PS2X_GS_BACKEND=gl):
+  57.7 fps, CPU about 40% of one core (2.5% of the machine), GPU about 4.8%.
+  CPU = process user+kernel time / wall time from start to exit (includes startup).
+  Haswell PC (i7-4790K, GTX 1050 Ti): not measured yet; run `haswell_run.ps1 -Scene copyright -Native`
+  once `run_watch.bat` (watcher version 2) is running there.
+- Copyright milestone result: see FORMATS.md 7a (B-F all frames >= 37.2 dB; native output is
+  pixel-identical to `compose_boot.py`).
+
+---
+
+## 12. Next: opening movie (plan)
+
+Input facts: FORMATS.md section 8 (container, audio, video, timing). Everything below is a
+**[proposal]** unless marked otherwise. The movie is `game\MOV\MV0\00_OP.PSS`, 129,712,132 bytes,
+about 108 s of 640x448 video at 29.97 fps and 109 s of 48 kHz stereo audio.
+
+### 12.1 Decoder choice: FFmpeg `mpeg2video` or our own decoder **[proposal: FFmpeg]**
+
+| | A. FFmpeg libavcodec (`mpeg2video`), our own PSS demux | B. Own MPEG-2 decoder (GT3-style, about 2,500 lines in `src/video/`) |
+|---|---|---|
+| Same decoder as the oracle | Yes. The recomp decodes the movie with FFmpeg too, so a mismatch points at our pipeline, not at the decoder | No. GT3 checked its own decoder against FFmpeg (PSNR above 77 dB, `docs/dev/MOVIES.md`); we would need the same check |
+| Licence | LGPL shared build (same build the recomp fetches). Ship the DLLs and the LGPL notice, dynamic link only | None beyond our own code |
+| Build | Prebuilt zip (the recomp's ExternalProject pattern); no source build | No dependency |
+| Work | Glue only: send raw ES packets, receive `AVFrame` (yuv420p) | Full decoder plus its tests; bit accuracy is the risk |
+| Demux | Ours in both cases. `ffprobe` does not expose the BD audio of `00_OP`, so libavformat's PS demuxer is not used | Ours (GT3 has `pss.*` as a reference) |
+
+**Recommendation: A.** Link `avcodec` and `avutil` only. Do not use `libavformat` (it misses the BD
+audio) or `swscale` (YUV to RGB is done on the GPU, section 12.3). Keep B as the fallback if the LGPL
+packaging is refused. [fact: the recomp's FFmpeg build is LGPL shared, `PS2Recomp/ps2xRuntime/CMakeLists.txt`.]
+
+### 12.2 PSS demux: `src/formats/pss.*` **[proposal, with facts from FORMATS.md 8.2-8.3]**
+
+- Read through `IFileSource::read` in chunks of about 64 KiB. Never load the 130 MB file whole.
+- Walk the packs (14-byte header; stuffing in the last byte); skip the system header.
+- `E0`: video PES payload goes to the decoder. `BD`: audio PES; strip the 4-byte sub-header `FF A0 00 00`
+  from every packet (checked: the 4 bytes per packet give exactly 20,928,552 bytes of `.ads`).
+- PTS: 33 bits, 90 kHz, from the PES header when the PTS flag is set. Every audio packet carries one;
+  video has one per picture start only (3,238 of 26,524 packets).
+- Output two queues: video packets (PTS, bytes) and audio bytes (the `.ads` stream, PTS per packet).
+- Parse the `SShd` header and reject anything but codec 1, 2 channels, 512-byte interleave, 48 kHz for
+  now (other codecs would need the PS-ADPCM decoder; not needed for `00_OP`).
+
+### 12.3 Video: decode, upload, YUV to RGB on the GPU **[proposal]**
+
+- `avcodec_send_packet` with the raw ES; `avcodec_receive_frame` gives yuv420p 640x448. Keep the
+  frame as is: it already holds both 224-row fields (FORMATS.md 8.4).
+- Upload per picture: Y as 640x448 R8, Cb and Cr as 320x224 R8, through an SDL_GPU transfer buffer and a
+  copy pass. Use a ring of 2-3 transfer buffers so the upload does not stall. About 430 KB per picture, at 29.97 pictures a second.
+- New shader `shaders/yuv_ps.hlsl` (three `Texture2D<float>`), BT.601 limited range **[guess: the
+  sequence header carries no colour description; verify against FFmpeg's RGB output]**. Compile with
+  `tools/compile_shaders.ps1` (DXIL only, as the sprite shader).
+- The renderer target is already 640x448, so the picture is a full-target quad at 1:1, no scaling.
+- The `Scene` interface draws only `SpriteBatch` sprites. A movie needs its own draw call with
+  three textures: extend the render interface (`render/renderer.*`), do not force YUV through `SpriteBatch`.
+
+### 12.4 Audio: SDL3 audio stream **[proposal]**
+
+- `SDL_OpenAudioDeviceStream` with `{ SDL_AUDIO_S16, 2 channels, 48000 Hz }` on the default playback
+  device. The worker thread pushes converted frames with `SDL_PutAudioStreamData`, keeping about 0.5 s queued.
+- Conversion: each 1,024-byte block is `[512 bytes L][512 bytes R]`. Read 128 frames per channel per
+  block as int16 little-endian; interleave L/R for the device.
+- Master clock (live): played samples = samples written minus `SDL_GetAudioStreamQueued`, in 48 kHz units.
+  In `--fixed-step` captures there is no audio device; use the tick clock.
+
+### 12.5 A/V sync and presentation **[proposal; cadence guess from FORMATS.md 8.5]**
+
+- Both streams start at PTS 0.042 s. Movie time `t = (tick - 992) / 60` s when the master is the
+  tick clock, or the played-audio time when live. Show the newest picture with PTS <= first PTS + t.
+- Pictures are 3,003 ticks of 90 kHz apart (29.97 fps), which is 2.002 vsyncs at 60 Hz. The picture
+  changes every 2 vsyncs, with one 3-vsync gap about every 500 pictures. **[guess: confirm on oracle frames 992-1010.]**
+- If the decoder falls behind, skip forward to the picture for time `t` (no catch-up at speed).
+- The movie does not own the 60 Hz clock: it reads the tick. Logic and draw stay on the main thread.
+
+### 12.6 Threads and buffers **[proposal, after GT3 `docs/ARCHITECTURE.md` "Threading"]**
+
+- Worker thread: read chunk, demux, decode, and queue. Bounded picture queue of about 8 decoded
+  pictures (the recomp allows 32 ahead; a smaller queue is enough at 30 fps). Audio pushed from the same worker.
+- Main thread: at each tick pick the picture for the current time, upload it once (only when it changes),
+  and draw it.
+
+### 12.7 Comparing with the oracle **[proposal, with facts from FORMATS.md 7a and 8.5]**
+
+- The oracle dumps already cover the movie: `build/native_ref/frames_boot/frame_00000.ppm` to
+  `frame_05999.ppm` (640x448 PPM, one per vsync). Frames 992-5999 are movie frames (about 83 s of 108 s).
+- Frame index = vsync tick. The native `--fixed-step --frames N` run gives frame N = tick N, so compare
+  native frame N with oracle frame N, as for the boot scenes (offset 0).
+- Add a movie phase to `compare_native.py` (the TIMELINE table is for screens A-F only): label
+  frames 992 on as `movie`, and report PSNR per frame against the 35 dB bar (DESIGN section 7).
+- First checks: frame 992 should be black, and the picture changes must fall where the cadence of
+  12.5 says. Then decode the first movie pictures with ffmpeg (the same decoder) and compare
+  with the native YUV-to-RGB output. The expected PSNR is near 99 dB, and any gap is the colour matrix or range.
+
+### 12.8 Scene transition: BootScene to MovieScene **[proposal, facts from `boot_scene.cpp:59`]**
+
+- Current code: `BootScene::tick()` sets `finished = true` when `current_frame() >= 992`. `main.cpp` does not
+  read `finished` yet, so the boot scene keeps running.
+- Proposal: a scene owner in `main.cpp` that replaces the scene when `finished` is set. Boot
+  `finished` -> `MovieScene("MOV/MV0/00_OP.PSS")`. The movie's tick 0 is boot frame 992.
+- The movie file is fixed to `00_OP` for now. How the game chooses it is **[open]** (FORMATS.md 8.7).
+- `MovieScene` ends when its picture list ends (about 108 s) or when the game would move on. The state
+  after the movie is **[open]**: hold the last frame until it is known.
+- Skipping: do not add input skip until the game's own behaviour is traced (FORMATS.md 8.7 item 2).
+
+### 12.9 Done criteria for the movie milestone **[proposal]**
+
+1. `kaido_native --game game --fixed-step --frames 1100 --capture-dir <dir>` writes frames 992-1099.
+2. `compare_native.py` reports PSNR >= 35 dB on every movie frame, with the per-frame list in a CSV.
+3. Live: audio in sync with the picture (checked by eye at the start: picture 0 at the first audio sample).
+4. Write the sync result in FORMATS.md section 8 and the decoder choice in section 4 above.
