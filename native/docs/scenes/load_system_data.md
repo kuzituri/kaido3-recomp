@@ -115,7 +115,7 @@ Post-decompression patches (WRITE16/32/64 into the same buffers, vsync 56-70):
 
 ## 8. Session 2: draw-list structure and status of the derivation (partial)
 
-Status: **not derived yet.** `native/tools/compose_load2.py` renders nothing from `--game` alone; it exits 2 and lists the
+Status (session 2, superseded by sections 9-14): `native/tools/compose_load2.py` now derives 57% of the draws by rules; the rest is trace-fed (section 13). Original note: `compose_load2.py` rendered nothing from `--game` alone; it exits 2 and lists the
 blocking layers. Sections 8.1-8.2 are measurements on `build/native_ref/load/table.json` (the trace stream), made to decide
 what the derivation must explain. Nothing was built or run (a Release build was active).
 
@@ -156,3 +156,122 @@ The proper baseline is still `compose_load.py` (56 dB).
    WATCH run on 0x3F3028 and the state byte 0x3B1B60 (the Release oracle must be idle first).
 2. Locate the scene update function (who writes the triangle vertices and alpha 68) and record its formulas per vsync.
 3. Then move the 238-record list and the uploads into derived code and compare with `compose_load2 --lag2` style runs.
+
+## 9. Session 3: the packet pipeline, decompiled (Ghidra, headless)
+
+Tooling: Ghidra 12.1.4 headless (install under `C:\Users\kuzit\tools\craft-anything\0.6.1\...\engines\ghidra`), project
+`C:\Users\kuzit\tools\ghidra-ee\projects\kaido3`, scripts `tools/ghidra/KaidoDecomp.java` (decompile at entry) and
+`KaidoDecompAt.java`. Command: `analyzeHeadless <projdir> kaido3 -process kaido3.elf -noanalysis -scriptPath <dir with the .java>
+-postScript KaidoDecomp.java 0x1a8890 ...` (about 10 s for 4 functions; do not put `;` in the script path, the .bat splits on it;
+add `< /dev/null` to avoid the "press any key"). Output is pseudo-C with `FUN_001xxxxx` names.
+
+### 9.1 Function map (addresses are EE virtual)
+
+| Address | Role (verified by reading the pseudo-C and by the RAM dumps) |
+|---|---|
+| `sub_1A8890` | **Per-vsync frame packer.** Called once per frame. See 9.2. |
+| `sub_1A4FF0(chain, layer, parity, field, hdrPtr, hdrTag, flag)` | Builds one layer's DMA chain: calls 1A5550 (always) and 1A51C0 (only if kinds 0x8000/0x10000 or a head tag exists), then ends the chain with a `RET`-like tag (`0x70000000`, VIF code 0x13000000/0x06000000 for layers 0-1, 0 for layers 2-4). |
+| `sub_1A5550(chain, buf, layer, noGif)` | For each **kind** block of the layer buffer whose enable bit (word `buf+0x9FE0 \| buf+0x9FE4`) is set, appends a REF tag (`0x30000000 \| qwc`, address `buf+off`, VIF code `0x50000000 \| qwc` = DIRECT on the VIF1 chain, 0 on the GIF chain). A `FLUSHA/DIRECT` 1-qw CNT head (`0x6008000`, `0x50000001`) is emitted before the first REF. Kind table in 9.3. |
+| `sub_1A51C0` | Same for the two extra kinds (bit 0x8000 -> block at `buf+0x97A0`, 0x42 qw; bit 0x10000 -> `buf+0x9BC0`) and the caller-supplied tail packet. |
+| `sub_1A6160(buf, kind, enable, slotRecord)` | **Slot -> kind block.** Sets/clears the kind's enable bit in `buf+0x9FE4` and, when enabled, rebuilds the block from a 0x48-byte slot record (colour, mode, flags). Kinds 1,7,8,9,10 -> flat-strip blocks (`FUN_0019b480`-style, 0x42 qw); kinds 2-6 -> textured-strip blocks built by `FUN_0019b790` (0xD4 qw) or `FUN_0019bc90` (0x6D qw). |
+| `sub_1A6500(buf, layer, field, scale)` | Initialises all kind blocks of one (layer, field, parity) buffer from the layer parameter table at `0x3F87E0 + layer*0x70`: GS setup packet (`FUN_0019C0B0`), 20-strip flat blocks (`FUN_0019B480`), 20-strip textured blocks with the fb0 -> field geometry (`FUN_0019B990` 0xD4 qw / `FUN_0019BE10` 0x6D qw, chosen by `height < table value`). |
+| `sub_1A71B0`, `sub_1A7590`, `sub_1A7050` | Fill the layer parameter table (`0x3F87E0`, `0x3F8850`, `0x3F88C0`, `0x3F8930`, `0x3F89A0`: five 0x70-byte records) from the display mode (width/height/field flags): strip width, strip count, half-pixel V offset, sizes `(w/h)` as floats. |
+| `FUN_001989A0(pkt, spriteDesc, x, y, idx)` | **Quad emitter** (dynamic packets). Transforms the sprite's corner offsets with the packet-object transform (+0x1C/+0x20 translate, +0x2C/+0x30 scale, +0x34/+0x38 offsets), converts float -> 12.4 fixed with the int/uint trick, and appends the 17-qw A+D block `{TEX0, PRIM(0x154), TEST, ALPHA, TEX1, TEX0(clut), RGBAQ, TEX2, CLAMP, UV/XYZF2 x4}` after the descriptor template `FUN_001A0BA0(...)`. Every sprite is **one CNT packet of 18 qw (`0x5000000C`-style DIRECT)**; `FUN_00197EE0` closes the chain page. |
+| `sub_197F70(pkt, nqw, vif0, vif1)`, `sub_197E60` | Packet allocator on a **chain page ring**: appends a CNT (type 1, GIF) or NEXT (type 2) DMA tag in the current page and bumps the page's qw counter (`page[2]`). Page ring state at `0x3F86A0 + 0x10*layer` = {frame counter, page count, ?, page array}; each page record is 0x28 bytes (`+0x18` = tag cursor). The pages are what the doc's "dynamic chain blocks" (0x7B7140, 0x837480, 0x9B9140, 0xA39840...) are. |
+| `sub_1980B0`, `sub_1981A0` | Packet-writer object init (`type, parent page, tag, template`) and "begin sprite" (loads the page from the ring: `page = ring[frame % count]`). |
+| `sub_1EDC40/1EDE20/1EDF90/1EBB30` | Property setters of the UI object engine (`prop id < 0x12`: per-type table at `0x3C3914`, 8-byte entries select int vs float store; ids >= 0x3C pack bytes into one word). These are the "post-decompression patch" writers of section 5: they write animated values into the object instances inside the 19669/19654 images. |
+
+### 9.2 `sub_1A8890` (pseudo-C, condensed)
+
+```
+par   = (iRam3f2698 + 1) & 1;           // chain parity (double buffer)  -> head = 0x4C0A40 + par*0x780 + layer*0x180
+fld   = (iRam3f2690 + 1) & 1;           // field parity
+if (flags3f87c4 & 1) { FUN_1A8FA0(0x4C2FF0, 1); flags |= 2; }
+for (layer = 0..4) for (kind = 0..10)    // slot table 0x4C1940 + layer*800 + kind*0x48, enable mask at +0
+    sub_1A6160(buf(layer,fld,par), kind, mask(layer) >> kind & 1, &slot[kind]);   // buf = 0x3F8A40 + layer*0xA000 + fld*0x32000 + par*0x64000
+for (layer = 0..4) {                      // scratchpad table 0x70000000, 12 bytes/layer
+    sp[layer] = FUN_196AE0(layer, ...);   // head tag of the "dynamic" chain pages for this layer
+    sp[layer].tail = sub_1A4FF0(head=0x4C0A40+par*0x780+layer*0x180, layer, par, fld, sp.head, sp.tag, flag);
+    // layers 1 and 4 get an extra CNT patch to link 0x4C0BC0 / 0x4C1040 behind the head
+}
+FUN_152A60(...); ++frame counters at 0x3F86A0 + 0x10*layer; FUN_196C60() x5; ++iRam3f8a10;
+```
+
+DMA: ch1 (VIF1) is started at the layer-0 head of the **opposite** parity, ch2 (GIF) at the layer-2 head of the current one
+(DMASRC: v100 ch2 `0x4C0D40`, ch1 `0x4C11C0`). **Only layers 0 and 2 are non-empty on this screen**; layers 1, 3, 4 are one end tag.
+
+### 9.3 Layer buffer (0xA000 bytes per layer, x2 fields, x2 parity)
+
+Base `B = 0x3F8A40 + layer*0xA000 + fld*0x32000 + par*0x64000`. Enable word `B+0x9FE0 | B+0x9FE4` (bit set = block sent).
+
+| Kind (1A6160 case) | Enable bit | Block (qwc word, data) | Content |
+|---|---|---|---|
+| hdr | always | `B+0x0` (16 qw) | GS context setup (`FUN_0019C0B0`) |
+| 1 | 0x2 / 0x4 (two variants) | `B+0x100` / `B+0x520` (0x42 qw) | 20 flat strips (clear) |
+| 2..6 | 0x8,0x10,0x20,0x40,0x80 | `B+0x940, 0x1690, 0x23E0, 0x3130, 0x3E80` (qwc word at -0x10: 0xD4 or 0x6D) | 20 textured strips (the fb0 -> field copy and similar) |
+| 2..6 secondary | 0x100..0x1000 | `B+0x4BE0, 0x5930, 0x6680, 0x73D0, 0x8120` | same, alternate |
+| 7, 8 | 0x2000, 0x4000 | `B+0x8E60, 0x9280` (0x42 qw) | flat strips |
+| hdr2 | 0x8000/0x10000 path | `B+0x96A0` (16 qw) | GS setup |
+| 9, 10 | 0x8000, 0x10000 | `B+0x97A0, 0x9BC0` (0x42 qw) | flat alpha strips (the **fade**, slot k9 of layer 2 = colour word `0x4C000000` at vsync 70, `0` at 100, `0x40000000` at 160: the byte is the fade A) |
+
+Slot table at v70/100/130/160 (RAM dumps): only layer 2 has mask 0x200 (kind 9) and slot `{colour = A<<24, ... , 1, 0, 0x44}`; the slot is the **only per-vsync input** of the buffer system on this screen. All other draws (picture layers, panel, dots, text) are dynamic packets from the page ring (9.1, `FUN_001989A0`).
+
+## 10. Frame anatomy (what the 126-284 draws per vsync are)
+
+Measured on `table.json`, vsync 62-187. Three stages, in order, every vsync:
+
+**Stage A, fb0 (fbp 0, 640x448, ofy 29184 (+8 on even vsyncs = half pixel)):**
+1. `CLEAR0`: 20 flat black strips, 32 px wide (prim 6, scissor `[32i, 32i+31, 0, 448]`, xy `(27648+512i, 29184)-(+512, +7168)`).
+2. `BG`: vertical gradient, 2 Gouraud triangles (strip order BR, TR, BL, TL; bottom `(163,163,163,128)`, top `(105,105,105,128)`, ALPHA 0x44, TEST 0x30000, full 640x448 minus the half pixel).
+3. Picture layers (textured quads, two triangles each, strip order TL, BL, TR, BR; ALPHA 0x44 with per-quad vertex alpha; CLAMP region per quad; CLUT csa per quad). Each textured quad of 10912/11424/11936 is **followed by a flat "vignette" quad** (RGBA `(0,0,0,0)` bottom / `(0,0,0,38)` top, y -1..135) in some phases.
+
+**Stage B, field buffer (fbp 140 on even vsync, 210 on odd; ofy 30976 + 8 for the 640x224 field):**
+4. `FCLEAR`: 20 flat black strips (scissor height 224).
+5. `GLOW40`: 40 textured strips sampling **fb0 as a 1024x512 CT32 texture** (tbp0 0, tbw 10, TW 10, TH 9, FST, linear): first 20 with ALPHA `FIX=0x40, 0xA8` = `Cs*0.5`, next 20 with `0x68` = `Cs*0.5 + Cd`. V of the strip top = `9` (even) / `1` (odd) in 1/16 px, second tap `+16`: the field is the **box average of two fb0 rows** (rows `2y+0.56` / `2y+1.56` even, `2y+0.06` / `2y+1.06` odd). This is the interlace field downsample; it is not a glow.
+6. Panel / text / dots / ring sprites (varies by phase, section 11).
+7. `FADE`: 20 black strips, ALPHA 0x44, vertex colour `(0,0,0,A)`.
+
+Phase table (draws per vsync, structure changes): 62: 142; 63-91: 148; 92: 228; 93-122: 238; 123: 236; 124-138: 284 (panel text line, 78 glyph-dot sprites); 139-140: 159; 141-180: 126; 181: 102; 182-184: 82-80; >=188: 0. (At vsync 65 the oracle trace lacks the first CLEAR0 strip, 147 draws; a trace quirk, not a rule.)
+
+## 11. Animation rules (all verified, exact match unless noted)
+
+* Scene timeline starts at vsync 62 (`t = v - 62`).
+* **Slide-in**: `x(v) = round(a + (b-a) * S(clamp((v-62)/40)))`, `S(t) = t*t*(3-2t)` (smoothstep), duration 40 vsyncs, error 0-1 unit over 119 vsyncs. Applies to the 4 dot-grid quads (10912, csa 7: x 32760->37880, 27640->32760... per quad, +5120 each) and the 11424 csa 6 quad (22520 -> 27640): i.e. three 320-px tiles slide 320 px to the right.
+* **Alpha-in**: vertex alpha `= a*S((v-62)/30)` toward 77 (10912 csa 3), 38 (11424 csa 5, 10912 csa 4; these two also move y 34805 -> 33784 and 37365 -> 36344 with the same curve), 51 (11936 ring, starts 92), 26 (10752 bokeh sprites, start 92). Fit error 3-5 units over 118 samples (the game's float path differs slightly in rounding; not exact).
+* **Bokeh sprites** (4 x 48x48 quads, tex 10752 csa 0, alpha 26): travel `x` from `26872` (-48.5 px, parked) to ~37864 (~640 px) with smoothstep legs of ~10-25 vsyncs, 4 different phases, restarting (x series 26872 -> ... -> 26872) with period not yet derived **[open]**.
+* **Fade-in** `A = 128,121,115,108,102,96,89,83,76,70,64,57,51,44,38,32,25,19,12` for v 62..80, 0 for 81..140; **fade-out** `A = min(128, floor(3.2*(v-140)))` for 141..180, 0 for 181+. The in-curve is linear-ish but the integer steps are not floor/round of a linear ramp (kept as table).
+* **Field parity**: field buffer `fbp = 140` if `v` even else `210`; GLOW V offset `9/25` even, `1/17` odd; fb0-stage `ofy = 29192` even / `29184` odd for BG.
+* **CLUT ring step**: the progress ring (PSMT8 tbp 11936) CLUT block base `cbp` advances 10660 -> 10728 in steps of 4 every 4 vsyncs at v 93-138 (FORMATS 4b), one `tex0` CLUT-load event per step (trace-fed here).
+* **Dots / text**: `22x22`-pixel sprites at an 11-px pitch (3 rows of ~12, `y = 75.75 + 11 r`, then a second block) use a **1x1 texture at block 0** whose single texel is rewritten by a tiny upload (`dbp 0`, 16-64 B, 85 per vsync) before each sprite: each dot's colour is set by an upload, so the dots/text are *pre-rendered into the block-0 texture row by row* from 19068 (offsets 13,456-16,976; section 3). The row picking logic (which glyph rows, string table) is **not derived**; the string switch "checking" -> "loading" is the state read by the dot-selection code (not located).
+
+## 12. Layout data
+
+* UI object engine data: TOC 19669 (decompressed 55,760 B at EE `0x10A2A40`). Header words `{0x0C, 0x24C4, 0xB500, 0x1C, 0x27, 0x13, 7, 4}`; from `+0x20`, **28 UV-frame records of 5 dwords** `{index, u0, v0, u1, v1}` (floats 0/1: flips and slices of a unit square, so the quads are 9-slice/flip templates), ending at `+0x250`; then 3-dword index triples (`{0,3,1}, {1,1,2}, ...`) which look like sprite -> frame -> clut bindings **[hypothesis]**; **object instances of 0x48 bytes at file `+0x1710`** (EE `0x10A4150`): `{type 8, id, 0,0, x(f), y(f), ..., w 0xA0, h 0x20/0x40, 0x80000000, ..., scale 1.0}`; these are what the property setters of 9.1 overwrite every frame (positions such as 32.0, 8.0, 240.0, 296.0 as floats).
+* The picture-layer rectangles and animation endpoints of section 11 (x `32760/37880/43000`, y `33784/34805`, alpha `77/38/51/26`) are **not yet located** in these tables. They are constants of this port (`compose_load2.py` carries only the derived classes), until the instance-record fields are mapped. Proposed next step: dump `0x10A4150 + k*0x48` at vsyncs 62/80/100 and match to the section 11 numbers.
+
+## 13. Status per layer
+
+| Layer / content | Draws (62-187) | Status | Code / data |
+|---|---|---|---|
+| CLEAR0, FCLEAR, GLOW40, FADE, BG | 12,677 of 22,201 (57.1%) | **derived, exact** (12,658 identical; 19 = oracle quirk at v65) | `sub_1A6500` strip geometry, parity rules (9.2, 10), fade curve (11) |
+| Picture layers (10912, 11424, 11936) quads, vignette quads | ~20 per vsync | **rules found, not coded**: smoothstep slide (40) and alpha (30), endpoints are layout constants | 19669 instance records (12), emitter `FUN_001989A0` |
+| Bokeh sprites 10752 | 4 | **partly** (path shape known, period open) | same |
+| Panel (9-slice, 10688/10720), progress dots (1x1 texture), text | 100-190 | **trace-dependent** | `FUN_001989A0`; sprite descriptors from `FUN_001A0BA0`; 19669 instances |
+| Uploads (`tran`: dbp, rect, chunk list) | 11,951 events | **trace-dependent** | static chains `0x10B1EC0` (CNT/REF into 19669), dynamic page ring at `0x3F86A0`; upload content is a verbatim crop (section 3) |
+| CLUT loads (`tex0` with CLD) | 5,350 | **trace-dependent** | TEX0 with CLD in the 17-qw sprite packets (CLUT cbp per sprite) |
+
+`compose_load2.py --trace build/native_ref/load/table.json --match`: CLEAR0 99.2% (the 19 misses are v65), BG 100%, FCLEAR 100%, GLOW40 100%, FADE 100%.
+`--table` (hybrid: derived classes generated, everything else, including uploads, from the trace): **min 56.44 dB, mean 59.58 dB** over frames 52-168 (compose_load.py full replay: >= 56 dB). The 35 dB bar is met only in this hybrid sense. Without `--trace` the script exits 2: the screen is **not** trace-free yet.
+
+## 14. C++ recipe (SDL_GPU)
+
+1. Per frame `v` (screen timeline `t = v - 62`): render **fb0** (640x448 RGBA8 render target, sampled later): clear to black; draw the BG gradient quad with alpha-blend `Cs*As + Cd*(1-As)` (As = 128/128 so it is opaque); draw picture layers as textured quads in listed order with vertex colour `(128,128,128,A)` modulate (TFX 0) and the same blend, texture = PSMT4/PSMT8 picture decoded through its 16/256-entry CLUT (palette bank = csa) with **region clamp** (CLAMP `MINU/MAXU/MINV/MAXV`, mode REGION_CLAMP=3) and bilinear (`lin`) filtering.
+2. **Field target** (640x224): clear black; copy fb0 with the two-tap box filter: sample fb0 at `y = 2*row + off` and `+1` where `off = 0.5625 + 0.0625*...`: even field taps at `v = 9/16` and `25/16` px, odd at `1/16` and `17/16` (plus the 0.5 px sprite bias), output `0.5*s0 + 0.5*s1`; or equivalently average rows `2y`, `2y+1` (the oracle's interlace downsample). Present even rows from field 210 and odd rows from 140 (FORMATS 4b: frame f = state after vsync f+11), or simply draw the 448-line progressive image if the host display is progressive.
+3. Draw the panel (9-slice from the 10688/10720 atlas), the 1x1-texture dot sprites (a flat colour per dot: skip the texture trick, use the CLUT entry colour directly) and the text, in the order of the stage-B list.
+4. Fade: draw a full-screen black quad with alpha `A/128`: `A` from section 11.
+5. Parity/field and the half-pixel offsets (`ofy +8` on even vsyncs) only matter if the exact oracle frames must be reproduced; a native renderer can use pixel centres directly.
+
+## 15. Facts vs guesses
+
+Facts (this session): chain heads and parity, kind buffer layout and enable bits, slot table content at 4 vsyncs, the REF/CNT structure of both chains, the 17-qw sprite packet format, smoothstep/alpha parameters, fade tables, GLOW40 geometry, exact-match results above.
+Guesses: the meaning of 9.1's page-ring fields beyond what the code shows, the 19669 triple tables, that the dots are pre-rendered text, the exact owner of slot k9 (the fade controller was not located: it writes `A << 24` into `0x4C1940 + 2*800 + 8 + 9*0x48 = 0x4C2210`; find the store with the `PS2X_WATCH_RANGES` hook on `0x4C2210..0x4C2217` for the next session).

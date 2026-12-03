@@ -1,127 +1,249 @@
 #!/usr/bin/env python3
-"""KAIDO3 "LOAD SYSTEM DATA" screen, frames 52-168: second composer (status: partial).
+"""KAIDO3 "LOAD SYSTEM DATA" screen, frames 52-168: rule-based draw-list generator (status: PARTIAL).
 
-Goal (see native/docs/scenes/load_system_data.md): build the per-vsync draw list from
-disc data (BUILD.TOC/BUILD.DAT, SLPM_660.22) plus derived game logic only.
+See native/docs/scenes/load_system_data.md (sections 9-14) for the reverse-engineered pipeline.
 
-What this script does today:
-  * Renders with the GS model of compose_load.py (imported, not modified).
-  * Without a seed, it cannot render: the upload descriptors (dbp, dsax, dsay, rrw, rrh, chunk sources)
-    and the per-vsync draw records are still trace-dependent (see the doc, section 8). Running without
-    --table prints the blocking layers and exits 2.
-  * --table PATH (build/native_ref/load/table.json) enables the two measurements that support the
-    derivation work:
-      1. --match: per-vsync draw-record match rate of vsync v against v-1, v-2 and v-4 (the even/odd
-         double buffer means v-2 repeats most of the list).
-      2. --lag2: frames 52-168 rendered with every draw list of vsync v replaced by that of v-2
-         (uploads kept from the trace), PSNR against build/native_ref/frames_boot.
+What is derived from game logic here (no trace input):
+  * the three-stage frame structure and the field parity rules
+      stage A  -> fb0 (fbp 0, 640x448 progressive): clear strips, background gradient, picture layers
+      stage B  -> field buffer (fbp 140 on even vsyncs, 210 on odd): clear strips, fb0 field-downsample copy
+                  (2 x 20 strips, FIX alpha 0x40 + add), panel / dots / text, fade overlay
+  * CLEAR0     20 flat strips on fb0
+  * BG         gradient (2 triangles, 163/105 grey) on fb0
+  * FCLEAR     20 flat strips on the field buffer
+  * GLOW40     the fb0 -> field copy (40 sprites, v-offset 9/25 even, 1/17 odd, 1/16 px units)
+  * FADE       20 black strips, A = table 128..12 (v 62..80), 0 (81..140), min(128, floor(3.2*(v-140))) (141..180)
+Everything else (picture layers with their smoothstep slide/alpha-in, panel, dots, text sprites, uploads, CLUT
+loads) is still taken from the trace table (--trace PATH): see the doc, section 13 for the per-layer status.
 
 Usage:
-  python -I native/tools/compose_load2.py --game game
-  python -I native/tools/compose_load2.py --game game --table build/native_ref/load/table.json --match
-  python -I native/tools/compose_load2.py --game game --table build/native_ref/load/table.json --lag2
+  python -I native/tools/compose_load2.py --game game --trace build/native_ref/load/table.json --match
+  python -I native/tools/compose_load2.py --game game --trace build/native_ref/load/table.json --table
+Without --trace nothing can be rendered (exit 2): the upload descriptors and the remaining layers are not derived.
 """
 import argparse
 import collections
 import json
 import os
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compose_load as C  # noqa: E402
 
 REPO = C.REPO
 FRAMES = os.path.join(REPO, 'build', 'native_ref', 'frames_boot')
+V_FIRST, V_LAST = 62, 187          # vsyncs that carry this screen's draw lists
 
-BLOCKERS = [
-    'upload descriptors: dbp/dbw/dpsm/dsax/dsay/rrw/rrh and chunk sources (table.json "tran" events)',
-    'draw records per vsync: GS register state and vertices (table.json "draw" events)',
-    'CLUT load events (table.json "tex0" events, cbp/csa/cld)',
-]
+# ---------------------------------------------------------------- GS constants (from the packet dumps)
+OFX = 27648                         # XYOFFSET x = 1728 px (x16)
+OFY_FB0 = 29184 + 8                 # fb0 stage: y offset 1824 px + half pixel
+OFY_FIELD = 30976                   # field stage strips: 1936 px
+STRIP = 512                         # 32 px in 1/16 units
+TEST_FLAT = 0x31001
+TEST_TEX = 0x30000
+CLAMP_COPY = 7679412011018          # CLAMP_1 of the fb0 copy / gradient packets
+ALPHA_BLEND = 0x44                  # (Cs-Cd)*As + Cd
+ALPHA_HALF = (0x40 << 32) | 0xA8    # Cs * FIX/128
+ALPHA_ADD = (0x40 << 32) | 0x68     # Cs * FIX/128 + Cd
 
 
-def fingerprint(e):
-    return json.dumps({k: v for k, v in e.items() if k not in ('vs', 't')}, sort_keys=True)
+def base(**kw):
+    d = dict(prim=6, tme=0, abe=0, fst=0, iip=0, alpha=0, test=TEST_FLAT, clamp=CLAMP_COPY,
+             scissor=[0, 31, 0, 224], ofx=OFX, ofy=OFY_FIELD, fbp=140, fbw=10, tbp0=0, tbw=10, tpsm=0, tw=10,
+             th=9, tcc=1, tfx=0, cbp=0, cpsm=0, csm=0, csa=0, cld=0, lin=1, n=1, verts=[])
+    d.update(kw)
+    return d
 
 
-def load_table(path):
+def field_fbp(v):
+    return 140 if (v & 1) == 0 else 210
+
+
+# fade-in: ~linear 128 -> 12 over 18 vsyncs; the exact integer steps (7,6,7,6,6,7,...) are not a floor/round of
+# a linear ramp, so the 19 values are kept as a table (the game computes them in float, see the doc)
+FADE_IN = [128, 121, 115, 108, 102, 96, 89, 83, 76, 70, 64, 57, 51, 44, 38, 32, 25, 19, 12]
+
+
+def fade_alpha(v):
+    if v <= 80:
+        return FADE_IN[v - 62]
+    if v <= 140:
+        return 0
+    if v >= 181:
+        return 0                                             # screen switched off
+    return min(128, int(3.2 * (v - 140)))
+
+
+def gen_clear0():
+    return [base(fbp=0, ofy=29184, scissor=[32 * i, 32 * i + 31, 0, 448], verts=[
+        [OFX + STRIP * i, 29184, 0, 0, 0, 0, 0, 0], [OFX + STRIP * (i + 1), 29184 + 7168, 0, 0, 0, 0, 0, 0]])
+        for i in range(20)]
+
+
+def gen_bg(v):
+    x0, x1 = OFX - 8, OFX + 10232
+    y0, y1 = 29184 - 8, 29184 + 7160
+    c_top, c_bot = (105, 105, 105, 128), (163, 163, 163, 128)
+    strip = [(x1, y1, c_bot), (x1, y0, c_top), (x0, y1, c_bot), (x0, y0, c_top)]
+    out = []
+    for t in range(2):
+        vs = [[x, y, 0, 0] + list(c) for x, y, c in strip[t:t + 3]]
+        out.append(base(prim=4, abe=1, iip=1, alpha=ALPHA_BLEND, test=TEST_TEX, fbp=0, ofy=OFY_FB0 if (v & 1) == 0 else 29184,
+                        scissor=[0, 639, 0, 447], verts=vs))
+    return out
+
+
+def gen_fclear(v):
+    F = field_fbp(v)
+    return [base(fbp=F, scissor=[32 * i, 32 * i + 31, 0, 224], verts=[
+        [OFX + STRIP * i, OFY_FIELD, 0, 0, 0, 0, 0, 0], [OFX + STRIP * (i + 1), OFY_FIELD + 3584, 0, 0, 0, 0, 0, 0]])
+        for i in range(20)]
+
+
+def gen_glow(v):
+    F = field_fbp(v)
+    par = v & 1
+    out = []
+    for tap, alpha in ((0, ALPHA_HALF), (1, ALPHA_ADD)):
+        v0 = (9 if par == 0 else 1) + 16 * tap
+        for i in range(20):
+            out.append(base(tme=1, abe=1, fst=1, alpha=alpha, test=TEST_TEX, fbp=F,
+                            scissor=[32 * i, 32 * i + 31, 0, 224],
+                            verts=[[OFX - 8 + STRIP * i, OFY_FIELD, STRIP * i, v0, 128, 128, 128, 128],
+                                   [OFX - 8 + STRIP * (i + 1), OFY_FIELD + 3584, STRIP * (i + 1), v0 + 7168,
+                                    128, 128, 128, 128]]))
+    return out
+
+
+def gen_fade(v):
+    F = field_fbp(v)
+    a = fade_alpha(v)
+    return [base(abe=1, alpha=ALPHA_BLEND, fbp=F, scissor=[32 * i, 32 * i + 31, 0, 224], verts=[
+        [OFX + STRIP * i, OFY_FIELD, 0, 0, 0, 0, 0, a], [OFX + STRIP * (i + 1), OFY_FIELD + 3584, 0, 0, 0, 0, 0, a]])
+        for i in range(20)]
+
+
+def derived(v):
+    """class name -> list of generated draw dicts for vsync v."""
+    return collections.OrderedDict([
+        ('CLEAR0', gen_clear0()), ('BG', gen_bg(v)), ('FCLEAR', gen_fclear(v)), ('GLOW40', gen_glow(v)),
+        ('FADE', gen_fade(v))])
+
+
+# ---------------------------------------------------------------- trace classification (evaluation only)
+def classify(d):
+    sc = d['scissor']
+    strip = d['prim'] == 6 and sc[1] - sc[0] == 31
+    if strip and not d['tme'] and not d['abe']:
+        return 'CLEAR0' if d['fbp'] == 0 else 'FCLEAR'
+    if strip and d['tme'] and d['abe'] and d['tbp0'] == 0 and d['tpsm'] == 0 and (d['alpha'] & 0xFF) in (0xA8, 0x68):
+        return 'GLOW40'
+    if strip and not d['tme'] and d['abe'] and (d['alpha'] & 0xFFFF) == ALPHA_BLEND and d['fbp'] != 0:
+        return 'FADE'
+    if (d['prim'] == 4 and not d['tme'] and d['abe'] and d['iip'] and d['fbp'] == 0 and sc == [0, 639, 0, 447]
+            and d['verts'][0][4] in (163, 105)):
+        return 'BG'
+    return None
+
+
+def fingerprint(d):
+    """Fields that influence rasterisation (leftover registers of untextured draws are ignored)."""
+    f = [d['prim'], d['tme'], d['abe'], d['iip'], d['alpha'] & 0xFFFFFFFFFF if d['abe'] else 0, d['test'],
+         tuple(d['scissor']), d['ofx'], d['ofy'], d['fbp']]
+    for x, y, u, w, r, g, b, a in d['verts']:
+        f.append((x, y, u if d['tme'] else 0, w if d['tme'] else 0, r, g, b, a))
+    if d['tme']:
+        f.append((d['tbp0'], d['tbw'], d['tpsm'], d['tw'], d['th'], d['tcc'], d['tfx'], d['clamp'], d['lin'], d['fst']))
+        if d['tpsm'] in (19, 20):
+            f.append((d['cbp'], d['csa'], d['csm']))
+    return tuple(f)
+
+
+def load_events(path):
     return json.load(open(path, encoding='utf-8'))['events']
 
 
-def match_report(events):
-    draws = collections.defaultdict(list)
-    for e in events:
-        if e['t'] == 'draw':
-            draws[e['vs']].append(fingerprint(e))
-    for lag in (1, 2, 4):
-        same = tot = 0
-        for v in range(60, 170):
-            if v in draws and v - lag in draws:
-                a, b = collections.Counter(draws[v]), collections.Counter(draws[v - lag])
-                tot += sum(a.values())
-                same += sum((a & b).values())
-        print('lag %d: %.1f%% of draw records of vsyncs 60-169 also occur in vsync v-%d' %
-              (lag, 100.0 * same / max(tot, 1), lag))
-
-
-def lag2_render(events, game):
-    draws = collections.defaultdict(list)
-    for e in events:
-        if e['t'] == 'draw':
-            draws[e['vs']].append(e)
-    seen = set()
-    stream = []
-    for e in events:
-        if e['t'] == 'draw' and e['vs'] >= 60:
-            if e['vs'] not in seen:
-                seen.add(e['vs'])
-                for d in draws.get(e['vs'] - 2, []):
-                    dd = dict(d)
-                    dd['vs'] = e['vs']
-                    stream.append(dd)
+def hybrid_events(events, stats=None):
+    """Replace the draws of derived classes by generated ones, keep every other event as in the trace."""
+    out = []
+    pend = {}
+    cur = None
+    for ev in events:
+        if ev['t'] != 'draw' or not (V_FIRST <= ev['vs'] <= V_LAST):
+            out.append(ev)
             continue
-        stream.append(e)
-    # The blob is only needed for chunks without a disc source; the table has none in practice.
-    blob = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'build',
-                             'native_ref', 'load', 'blob.bin'), 'rb').read()
-    comp = C.Composer({'events': stream}, blob, C.Disc(game))
+        if ev['vs'] != cur:
+            cur = ev['vs']
+            pend = {k: collections.deque(l) for k, l in derived(cur).items()}
+        cls = classify(ev)
+        if cls and pend[cls]:
+            g = dict(pend[cls].popleft(), t='draw', vs=cur)
+            out.append(g)
+            if stats is not None:
+                stats[cls][0] += 1
+                stats[cls][1] += fingerprint(g) == fingerprint(ev)
+        else:
+            out.append(ev)
+            if stats is not None and cls:
+                stats[cls][2] += 1
+    return out
+
+
+def match_report(events):
+    stats = collections.defaultdict(lambda: [0, 0, 0])
+    hybrid_events(events, stats)
+    total = collections.defaultdict(int)
+    for ev in events:
+        if ev['t'] == 'draw' and V_FIRST <= ev['vs'] <= V_LAST:
+            total['all'] += 1
+            if classify(ev):
+                total['cls'] += 1
+    print('class    generated  exact  extra-in-trace')
+    for k in ('CLEAR0', 'BG', 'FCLEAR', 'GLOW40', 'FADE'):
+        g, e, x = stats[k]
+        print('%-8s %8d %6d %6d  (%.2f%% exact)' % (k, g, e, x, 100.0 * e / max(g, 1)))
+    ge = sum(s[1] for s in stats.values())
+    print('draws in vsync %d-%d: %d; in derived classes: %d (%.1f%%); generated exactly: %d' % (
+        V_FIRST, V_LAST, total['all'], total['cls'], 100.0 * total['cls'] / total['all'], ge))
+
+
+def render_table(events, game):
+    table = {'events': hybrid_events(events)}
+    blob = open(os.path.join(C.LOAD_DIR, 'blob.bin'), 'rb').read()
+    comp = C.Composer(table, blob, C.Disc(game))
     res = {}
 
     def on_end(vs, c):
         f = vs - C.FIELD_OFFSET
         if C.FRAME_FIRST <= f <= C.FRAME_LAST:
-            ref = C.load_ppm(os.path.join(FRAMES, 'frame_%05d.ppm' % f))
-            res[f] = C.psnr(C.compose_frame(c.vram), ref)
+            res[f] = C.psnr(C.compose_frame(c.vram), C.load_ppm(os.path.join(FRAMES, 'frame_%05d.ppm' % f)))
 
     comp.run(C.FRAME_LAST + C.FIELD_OFFSET, on_end)
+    print('frame  psnr_db')
+    for f in sorted(res):
+        print('%5d  %6.2f' % (f, res[f]))
     vals = [res[f] for f in sorted(res)]
-    print('lag-2 draw substitution, frames %d-%d: min %.2f mean %.2f dB' %
-          (min(res), max(res), min(vals), sum(vals) / len(vals)))
-    print(' '.join('%d:%.1f' % (f, res[f]) for f in sorted(res)[::8]))
+    worst = sorted(res, key=lambda f: res[f])[:5]
+    print('frames %d-%d: min %.2f mean %.2f; worst %s' % (min(res), max(res), min(vals), sum(vals) / len(vals),
+                                                       ' '.join('%d(%.1f)' % (f, res[f]) for f in worst)))
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--game', default=os.path.join(REPO, 'game'))
-    ap.add_argument('--table', help='trace event stream (build/native_ref/load/table.json); seed only')
-    ap.add_argument('--match', action='store_true', help='draw-record match rate across vsync lags')
-    ap.add_argument('--lag2', action='store_true', help='render with draws of v-2 and report PSNR')
+    ap.add_argument('--trace', help='table.json of the oracle (only for the layers that are not derived yet)')
+    ap.add_argument('--match', action='store_true', help='exact-match rate of the generated classes vs the trace')
+    ap.add_argument('--table', action='store_true', help='render frames 52-168 (hybrid) and print PSNR per frame')
     args = ap.parse_args(argv)
-
-    if not args.table:
-        print('compose_load2: cannot render from --game alone. Blocking layers:')
-        for b in BLOCKERS:
-            print('  - ' + b)
-        print('Derivation targets and addresses: native/docs/scenes/load_system_data.md, section 8.')
+    if not args.trace:
+        print('Not derived yet: upload descriptors (dbp/rect/chunk sources), CLUT loads, picture layers, panel, dots,\n'
+              'text sprites. Pass --trace build/native_ref/load/table.json for the hybrid evaluation.', file=sys.stderr)
         return 2
-    events = load_table(args.table)
-    t0 = time.time()
+    events = load_events(args.trace)
     if args.match:
         match_report(events)
-    if args.lag2:
-        lag2_render(events, args.game)
-    print('done in %.0f s' % (time.time() - t0))
+    if args.table:
+        render_table(events, args.game)
     return 0
 
 
