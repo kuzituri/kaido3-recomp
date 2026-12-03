@@ -15,6 +15,9 @@
 #include "platform/log.h"
 #include "platform/options.h"
 #include "render/renderer.h"
+#include "formats/tim2.h"
+#include "formats/toc.h"
+#include "scenes/boot_scene.h"
 #include "scenes/test_scene.h"
 #include "vfs/game_source.h"
 
@@ -55,6 +58,45 @@ bool write_ppm(const std::string& path, const std::vector<uint8_t>& rgba, int w,
     return static_cast<bool>(out);
 }
 
+// Hidden developer dumps used to check the decoders against native/tools/kaido_extract.py.
+// --dump-entry N writes the unpacked bytes of TOC entry N; --dump-tim2 N writes the RGBA8 of its
+// first TIM2 picture. Both go to --out.
+bool run_dump(const IFileSource& game, const Options& opt, std::string& err) {
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    const bool tim = opt.dump_tim2 >= 0;
+    const size_t index = static_cast<size_t>(tim ? opt.dump_tim2 : opt.dump_entry);
+    if (opt.dump_out.empty()) {
+        err = "--out is required with --dump-entry / --dump-tim2";
+        return false;
+    }
+    std::vector<uint8_t> data;
+    if (!toc.read_entry(game, index, data, err)) return false;
+    std::vector<uint8_t> out;
+    if (tim) {
+        std::vector<Tim2Picture> pics;
+        if (!tim2_parse(data, pics, err) || pics.empty()) {
+            if (err.empty()) err = "no TIM2 pictures";
+            return false;
+        }
+        if (!tim2_decode_rgba(data, pics[0], out, err)) return false;
+        size_t opaque = 0;
+        for (size_t i = 3; i < out.size(); i += 4) opaque += out[i] == 255;
+        log_info("tim2 entry %zu: %ux%u psm=0x%02x clut=%u colours, %zu texels, %zu with alpha 255",
+                 index, pics[0].width, pics[0].height, pics[0].psm, pics[0].clut_colors, out.size() / 4, opaque);
+    } else {
+        out = std::move(data);
+        log_info("entry %zu: %zu bytes", index, out.size());
+    }
+    std::ofstream f(opt.dump_out, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    if (!f) {
+        err = "cannot write " + opt.dump_out;
+        return false;
+    }
+    return true;
+}
+
 // Startup self-test for the VFS: BUILD.TOC size and its first 16 bytes.
 void log_vfs_selftest(const IFileSource& src) {
     uint64_t size = 0;
@@ -88,6 +130,15 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     }
     if (app->opt.help) {
         log_info("%s", usage_text());
+        return SDL_APP_SUCCESS;
+    }
+    if (app->opt.dump_entry >= 0 || app->opt.dump_tim2 >= 0) {
+        std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
+        auto game = game_path.empty() ? nullptr : open_game_source(game_path, err);
+        if (!game || !run_dump(*game, app->opt, err)) {
+            log_error("dump: %s", err.empty() ? "no game folder found" : err.c_str());
+            return SDL_APP_FAILURE;
+        }
         return SDL_APP_SUCCESS;
     }
 
@@ -135,7 +186,15 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         log_vfs_selftest(*app->game);
     }
 
-    app->scene = std::make_unique<TestScene>();
+    if (app->opt.scene == "test") {
+        app->scene = std::make_unique<TestScene>();
+    } else {
+        if (!app->game) {
+            log_error("scene boot: needs the game data (--game <folder>, or a game folder near the working directory)");
+            return SDL_APP_FAILURE;
+        }
+        app->scene = std::make_unique<BootScene>(*app->game);
+    }
     if (!app->scene->load(app->renderer, err)) {
         log_error("scene: %s", err.c_str());
         return SDL_APP_FAILURE;

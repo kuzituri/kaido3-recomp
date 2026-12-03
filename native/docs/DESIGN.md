@@ -502,3 +502,18 @@ Not reusable as they are: `src/render/gpu_gles.*` (OpenGL ES backend, no need), 
 9. **Licence of KAIDO assets.** The `game\` folder and the disc are the user's; confirm our repo
    never includes any of them, including test fixtures (the tests should use generated data only,
    as GT3's test policy does, `docs/dev/DIFF_HARNESS.md` "Running").
+
+---
+
+## 10. Implemented: boot scene (milestone 1)
+
+- `src/formats/toc.*`: BUILD.TOC index and entry reader (64-bit offsets, through the VFS).
+- `src/formats/nrv2e.*`: NRV2E decoder, a port of `tools/kaido_extract.py`.
+- `src/formats/tim2.*`: TIM2 to RGBA8 (PSMT8, PSMT4, PSMCT32 image; CT32/CT16 CLUT, CSM1 for 256 colours).
+- `src/scenes/boot_timeline.*`: the single screen table (frame ranges, TOC pictures, fade windows) and
+  `fade_level()`. Screen A is a placeholder that draws black.
+- `src/scenes/boot_scene.*`: decodes the pictures once; each tick draws the active screen as two
+  320x448 sprites at x=0 and x=320, tinted by the fade level (1:1, nearest sampling). The default
+  scene; `--scene test` selects the checkerboard.
+- Checks: `--dump-entry N --out F` and `--dump-tim2 N --out F` (hidden) match `kaido_extract.py` byte for
+  byte on 27 entries. `tools/compare_native.py` compares a `--fixed-step` capture with the oracle frames.

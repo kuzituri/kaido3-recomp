@@ -32,6 +32,24 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.stats = true;
         } else if (a == "--driver") {
             if (!next(out.driver)) return false;
+        } else if (a == "--scene") {
+            if (!next(out.scene)) return false;
+            if (out.scene != "boot" && out.scene != "test") {
+                err = "bad --scene value: " + out.scene;
+                return false;
+            }
+        } else if (a == "--dump-entry" || a == "--dump-tim2") {
+            std::string v;
+            if (!next(v)) return false;
+            char* end = nullptr;
+            const long long n = std::strtoll(v.c_str(), &end, 10);
+            if (v.empty() || *end != '\0' || n < 0) {
+                err = "bad " + a + " value: " + v;
+                return false;
+            }
+            (a == "--dump-entry" ? out.dump_entry : out.dump_tim2) = n;
+        } else if (a == "--out") {
+            if (!next(out.dump_out)) return false;
         } else if (a == "--help" || a == "-h") {
             out.help = true;
         } else {
@@ -44,5 +62,5 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
 
 const char* usage_text() {
     return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
-           "                    [--fixed-step] [--stats] [--driver NAME]\n";
+           "                    [--fixed-step] [--stats] [--driver NAME] [--scene boot|test]\n";
 }

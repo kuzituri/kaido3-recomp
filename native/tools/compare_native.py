@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Compare native boot-scene frame captures with the oracle frame dumps (PSNR per frame).
+
+Usage:
+  python -I native/tools/compare_native.py --native <dir with frame_NNNNNN.ppm> \
+      --oracle build/native_ref/frames_boot [--from 0 --to 991] [--offset 0] [--csv <file>]
+
+Frame N of the native capture is compared with oracle frame N + offset (offset 0 by default; the
+native capture of --fixed-step runs is aligned so that frame N shows oracle frame N). PSNR is over
+all 640x448x3 samples. Identical frames report 99 dB (cap), as in compose_boot.py.
+
+Timeline: the screen frame ranges of native/docs/FORMATS.md section 5. Each frame is labelled
+black, screen A/B/C/D/E/F and phase static / fade-in / fade-out (or gap).
+"""
+import argparse
+import csv
+import math
+import os
+import sys
+
+import numpy as np
+
+# (first, last, static_lo, static_hi) per screen, from FORMATS.md section 5. Fade-in is
+# [first, static_lo - 1], fade-out is [static_hi + 1, last].
+TIMELINE = {
+    'A': (52, 168, 83, 111),
+    'B': (183, 267, 211, 240),
+    'C': (276, 358, 303, 332),
+    'D': (366, 515, 396, 485),
+    'E': (519, 668, 549, 638),
+    'F': (672, 820, 702, 791),
+}
+SCREEN_ORDER = ['A', 'B', 'C', 'D', 'E', 'F']
+PSNR_CAP = 99.0
+
+
+def label(frame):
+    """(screen, phase) of a frame: screen 'black' or 'A'..'F'; phase static/fade-in/fade-out/black/gap."""
+    for s in SCREEN_ORDER:
+        first, last, lo, hi = TIMELINE[s]
+        if first <= frame <= last:
+            if lo <= frame <= hi:
+                return s, 'static'
+            return s, 'fade-in' if frame < lo else 'fade-out'
+    return 'black', 'black'
+
+
+def load_ppm(path):
+    """Reads a binary P6 PPM. Returns an (h, w, 3) float32 array."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    # Header: magic, width, height, maxval, separated by whitespace; then one whitespace byte.
+    fields = []
+    pos = 0
+    while len(fields) < 4:
+        while data[pos:pos + 1].isspace():
+            pos += 1
+        start = pos
+        while not data[pos:pos + 1].isspace():
+            pos += 1
+        fields.append(data[start:pos])
+    pos += 1
+    if fields[0] != b'P6' or fields[3] != b'255':
+        raise ValueError('%s: not a binary 8-bit P6 PPM' % path)
+    w, h = int(fields[1]), int(fields[2])
+    pixels = np.frombuffer(data, dtype=np.uint8, count=w * h * 3, offset=pos)
+    if pixels.size != w * h * 3:
+        raise ValueError('%s: truncated pixel data' % path)
+    return pixels.reshape(h, w, 3).astype(np.float32)
+
+
+def psnr(a, b):
+    mse = float(((a - b) ** 2).mean())
+    if mse == 0.0:
+        return PSNR_CAP
+    return min(PSNR_CAP, round(10.0 * math.log10(255.0 * 255.0 / mse), 2))
+
+
+def find_frame(directory, index):
+    """Finds frame_NNNNNN.ppm (native) or frame_NNNNN.ppm (oracle) for index."""
+    for pattern in ('frame_%06d.ppm', 'frame_%05d.ppm'):
+        path = os.path.join(directory, pattern % index)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--native', required=True, help='directory with the native capture (frame_NNNNNN.ppm)')
+    ap.add_argument('--oracle', required=True, help='directory with the oracle frames (frame_NNNNN.ppm)')
+    ap.add_argument('--from', dest='first', type=int, default=0, help='first frame (default 0)')
+    ap.add_argument('--to', dest='last', type=int, default=991, help='last frame, inclusive (default 991)')
+    ap.add_argument('--offset', type=int, default=0, help='native frame N is compared with oracle N+offset')
+    ap.add_argument('--csv', help='per-frame CSV (default: <native>/psnr_vs_oracle.csv)')
+    ap.add_argument('--worst', type=int, default=10, help='how many worst frames to list (default 10)')
+    args = ap.parse_args(argv)
+
+    csv_path = args.csv or os.path.join(args.native, 'psnr_vs_oracle.csv')
+    rows = []
+    for n in range(args.first, args.last + 1):
+        nat = find_frame(args.native, n)
+        ora = find_frame(args.oracle, n + args.offset)
+        if nat is None or ora is None:
+            print('missing frame %d: native=%s oracle=%s' % (n, nat, ora), file=sys.stderr)
+            return 1
+        a = load_ppm(nat)
+        b = load_ppm(ora)
+        if a.shape != b.shape:
+            print('frame %d: size mismatch %s vs %s' % (n, a.shape, b.shape), file=sys.stderr)
+            return 1
+        screen, phase = label(n)
+        rows.append((n, screen, phase, psnr(a, b)))
+
+    with open(csv_path, 'w', newline='') as f:
+        wr = csv.writer(f)
+        wr.writerow(['frame', 'screen', 'phase', 'psnr_db'])
+        wr.writerows(rows)
+
+    def stats(vals):
+        return (min(vals), round(sum(vals) / len(vals), 2)) if vals else (None, None)
+
+    print('frames %d-%d, native=%s, oracle=%s, offset=%d' % (args.first, args.last, args.native, args.oracle, args.offset))
+    print('%-7s %-14s %8s %8s   %8s %8s   %8s %8s' % ('screen', 'frames', 'stat_min', 'stat_avg',
+                                                     'fade_min', 'fade_avg', 'all_min', 'all_avg'))
+    for s in ['black'] + SCREEN_ORDER:
+        sel = [r for r in rows if r[1] == s]
+        if not sel:
+            continue
+        st = stats([r[3] for r in sel if r[2] == 'static'])
+        fd = stats([r[3] for r in sel if r[2] in ('fade-in', 'fade-out')])
+        al = stats([r[3] for r in sel])
+        rng = '%d-%d' % (sel[0][0], sel[-1][0])
+        fmt = lambda v: '%8s' % ('-' if v is None else ('%.2f' % v))
+        print('%-7s %-14s %s %s   %s %s   %s %s' % (s, rng, fmt(st[0]), fmt(st[1]), fmt(fd[0]), fmt(fd[1]),
+                                                   fmt(al[0]), fmt(al[1])))
+    gap = [r for r in rows if r[2] == 'gap' or (r[1] == 'black' and r[0] > 0)]
+    if gap:
+        print('black/gap frames: %d, min %.2f' % (len(gap), min(r[3] for r in gap)))
+
+    worst = sorted(rows, key=lambda r: r[3])[:args.worst]
+    print('worst %d frames:' % len(worst))
+    for n, s, phase, p in worst:
+        print('  frame %4d  %-5s %-8s %6.2f dB' % (n, s, phase, p))
+    print('per-frame CSV: %s' % csv_path)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
