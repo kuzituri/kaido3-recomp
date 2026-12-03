@@ -111,6 +111,16 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     }
     log_info("renderer: GPU driver %s, offscreen %dx%d RGBA8, fixed-step=%d",
              app->renderer.driver_name(), Renderer::kTargetW, Renderer::kTargetH, app->opt.fixed_step ? 1 : 0);
+    {
+        // Window title names the rendering path so it is never confused with the emulated runner.
+        const std::string driver = app->renderer.driver_name();
+        const char* api = driver == "direct3d12" ? "Direct3D 12"
+                        : driver == "vulkan"     ? "Vulkan"
+                        : driver == "metal"      ? "Metal"
+                                                 : driver.c_str();
+        const std::string title = std::string("KAIDO native [native port, no emulation | SDL_GPU / ") + api + "]";
+        SDL_SetWindowTitle(app->window, title.c_str());
+    }
 
     std::string game_path = app->opt.game_path;
     if (game_path.empty()) game_path = find_default_game_folder();
