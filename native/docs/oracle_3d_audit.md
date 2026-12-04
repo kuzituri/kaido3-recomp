@@ -109,6 +109,8 @@ Status: implemented / partial / missing. Trust: HIGH / MED / LOW for use as grou
 
 ### (e) GS rasterisation - mixed; CPU raster is the reference; trust LOW-MED for pixel-exact 3D, MED for interiors
 
+Note (section 7): for GARAGE the oracle shows no car because the EE-supplied object matrix (VU1 qw 41..44) is garbage, not because of GS rasterisation.
+
 Which backend: FACT `PS2X_GS_BACKEND` default is cpu; `gl` selects the OpenGL backend (`ps2_runtime.cpp:875-893`). The GL backend owns a
 GSCpuBackend whose VRAM is the source of truth and sends only a subset of draws to the GPU; everything else is rasterised by the
 CPU code (`gs_gl_backend.cpp:4240-4320, 5233-5260`). FACT, reject reasons (draws that go to CPU): STQ textures (`:4212`), Z32 buffers (`:4177`), non-integer / out-of-range Z (`:4186`),
@@ -380,3 +382,60 @@ RUNMEM=1`, `PS2X_TRACE_GS=1 GS_FROM=9120 GS_TO=9121 DUMPTEX`. SAVE_OK before and
 
 **Open:** the room is still not located. Next step: find TOC 2858 vertex data in `unpack.bin`/`runmem.bin` (or confirm its
 absence in a later window) before choosing a room window. The 9120..9121 trace is a static-scene reference only.
+
+## 7. Why the GARAGE car is invisible in the oracle (2026-12-05)
+
+Static analysis only (no oracle run, no source edit). Scratch scripts: `build/native_ref/re/carvis/` (`an*.py` GS trace stats, `replay.py` CPU-rule coverage/Z replay of
+V 9120, `pk.py`/`dec.py` XGKICK payload decode, `d9120.pkl`). Data: `hr/vu2.err` (GSTRACE V 9120..9121), `vu_garage2/{vu_trace.txt,xgkick.bin,unpack.bin,runmem.bin}`,
+`vu_garage/` (V 9078..9083).
+
+**Verdict: the GS / GL backend is NOT the cause. The car has no on-screen geometry when it reaches the GS, because the object matrix the EE uploads to VU1 data qw 41..44 is
+garbage, so the VU1 combined matrix (qw 84..87) is garbage and every vertex projects far off screen (or to one clamped point).**
+
+FACT (GS stage, V 9120, draws 70..17484 = 17415 triangle draws, all n=3 batches):
+- All 3D draws: `frame fbp=0 fbw=10 psm=0(CT32) fbmsk=0`, scissor 0..639 x 0..447, `ofx=27648 ofy=29192` (1728.0 / 1824.5), `zbuf zbp=140 zpsm=58 (Z16S) zmsk=0`,
+  `test=0x50000` (ZTE=1, ZTST=GEQUAL, ATE=0), FST=0 (STQ). So frame, Z and test state are sane and the Z buffer sits right after the 640x448 frame (140 pages).
+- Geometry: of 17415 draws, 10665 have all three vertices equal to raw XY=(0,0), Z=0 (ADC-only / zeroed slots); 6100 more have 3 identical vertices (zero area); 594 have
+  2 distinct points; only 32 have 3 distinct points, and after replay only 21 triangles have area. XGKICK payloads agree (the GS vertices are what the VU sent): 2540 packets
+  with nreg=3, 121890 vertices, 61648 non-zero, 37034 kicking; **0 of 61648 non-zero vertices fall inside the 640x448 screen**. Screen quantiles (x): median -632, p95 1960;
+  (y): median -408, p95 1335; Z: median 16777152 (24-bit saturated), 99.9 % >= 16777055. Many vertices sit on XY clamp values (-1728 / +2367.9 = 16-bit limits) and one
+  point (-632.19,-407.81,z 16777152) occurs 13772 times.
+- Replay of the CPU backend rules (scissor, GEQUAL against a Z16S buffer initialised to 0, 24-bit Z masked to 16 bits on write; `replay.py`): the Z test rejects almost nothing
+  (1881924 of 1882331 covered pixels pass). Z test, alpha test, FBMSK, FRAME psm are therefore not what hides the car. Side note: Z values are 24-bit range (up to 16777215)
+  while the buffer is Z16S; CPU compares the raw value against the 16-bit stored value (`gs_cpu_backend.cpp:1216-1228`, write `:1311`), so the depth test is effectively
+  "always pass" for Z > 65535. Hardware behaviour for this combination is unverified (GUESS irrelevant here, because the VU Z is garbage anyway).
+- The only triangles that cover pixels are 4 huge ones (e.g. draw 11303: vertices (647,2219.5), (-740,887.5), (2128,-1824.5), z 7.99e6..16777215, prim 4, TME=0, ABE=1,
+  alpha=0x44, rgbaq=(0,0,0,63)): they are the reflection-pass (ctxt 2 / 0x27C) triangles with a black, alpha 63 colour, and they cover about 268k of the 286k pixels.
+  GUESS: this blends black at about 50 % over the whole 3D target, i.e. the dark grey gradient seen in the oracle frames.
+
+FACT (EE -> VU1 input, the actual root, V 9120 and V 9078..9083):
+- The UNPACK of 12 qw to VU1 data qw 41 (object matrix + clip matrices, `unpack.bin`, 193 times in V 9120) carries
+  `(0, 0.195, 0, 8599538.0) (0,0,0,NaN) (0,0,0,10939556.0) (0,-0.318,0,14417242.0)` then rows with 1e7..1e38 and NaN. A model matrix must be (R|0) with w column (0,0,0,1);
+  here the w column is 7-digit integers and NaN. In V 9078..9083 the same qw 41..44 are `(0,-0.009,0,10846082) (0,0,0,NaN) (0,0,0,10939556) (0,0.318,0,14417242)`, and one
+  vsync (9081) has `(0,1052.5,0,4.77e10)`. View (qw 17..20) is only plausible in the translation row (-0.527, 0.059, 10.122, 1); rows 0..2 are not orthonormal
+  ((1.111,0,0), (0.994,-0.111,-0.111), (-0.111,0.012,-0.994)). Projection (qw 21..24: 1080.3, 985.8, 2048, 2048, z row ~-160.9 / 32580) is sane.
+- The VU1 product (qw 84..87, `vf01..vf04`) is accordingly `1.7e11, 1.8e11, 2.7e11, 8.7e7 / -FLT_MAX x4 / 2.2e11.. / 2.9e11..`, which clamps XY to 0 / 0xFFFF and Z to 0xFFFFFF.
+- Why the earlier "VU1 verified correct" (7.6, 7.7) still holds: `replay`/`proto` prove the VU1 microcode semantics reproduce the oracle's vertices from the oracle's
+  own data memory. They say nothing about whether the matrices are right. GARBAGE IN, faithful garbage out. (The proto "disc vertices + constant offset" checks of vertex
+  data are still valid; the model-space vertices are fine, only the transform is not.)
+
+GUESS (cause of the garbage object matrix, not located): the EE code that builds the model matrix (turntable rotation, FUN_003658D0 region, garage.md section 6) uses COP2 /
+VU0 macro mode or FPU ops that the recompiler/oracle executes wrongly, or reads a field that the oracle left uninitialised. The 4th-column integers (10846082,
+10939556, 14417242: all ~1e7 and constant across vsyncs) look like stale non-float data, the NaN at row 1 col 3 and the sane-looking 0.195 / -0.318 entries suggest a partially
+filled 4x4. Needs the EE side (trace of the writer of the 12 qw source buffer, see "targeted run").
+
+Not excluded (lower rank): composite order (7.4 says the 3D target is composited after the car) and GL/CPU coherency of the fallback path. I did not need them: the target
+never contained a car. The 2D backdrop in `tex_tbp0_psm0_1024x512.png` having no car is consistent with this (FACT: no on-screen car pixels are produced).
+
+**Consequences for using oracle pixels as reference**
+- For GARAGE 3D the oracle pixels are NOT a reference for the car at all (no car). It is not a GS fidelity problem; the oracle's EE-side matrix input is broken
+  in this scene. Anything the oracle's VU1 produced in the GARAGE (XY/Z of car vertices) is garbage-derived, even though ST, RGBA, model vertices, material/lighting setup (qw 0..12, 54..) are
+  still valid data. Native work must take matrices from the game math (camera presets in garage.md 6), not from the oracle.
+- The 2D parts of the GARAGE (menu, backdrop draws 40..47, bloom chain) are unaffected; the dark-grey darkening is an artefact of the garbage reflection triangles.
+- Trust table (e) is still valid as stated for GS rasterisation. Add: for the GARAGE, oracle 3D pixels are unusable until the EE matrix problem is fixed; (a)/(c) "HIGH"
+  trust applies to transport and VU execution of what it is given, not to the EE-produced matrix contents (see item (a)).
+
+**Targeted run (one, if the cause must be pinned)**: PS2X_TRACE_CALLS on the writer of the 12-qw object matrix source (the buffer whose content is UNPACKed at VU1 qw 41) and
+a RDRAM dump (`PS2X_DUMP_RDRAM_VSYNC=9120`, existing) plus the same garage script (`132:start:150,140:cross:150,145:cross:150,150:cross:150`, exit V 9128). Locate the
+UNPACK source address via the VIF packet in `unpack.bin` (srcvec 12, vifcode 0x6c0c0029), then find which EE function stores it (watch that address) and compare
+its COP2/FPU instruction sequence with the oracle implementation. Alternatively, run the same scene with PS2X_TRACE_VU on V 9078..9079 and diff qw 41..52 with a PCSX2 reference only if the user permits.
