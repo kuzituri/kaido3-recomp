@@ -67,7 +67,7 @@ def picture_tex(pk, pic, bank=0):
     swz = bool(d[pic.pos + 16] & 0x10)
     raw = np.frombuffer(d, dtype=np.uint8, count=pic.img_size, offset=pic.img_off)
     need = w // 2 if pic.psm == 0x14 else w
-    stride = pic.img_size // h if (pic.img_size % h == 0 and pic.img_size // h >= need) else need   # padded rows
+    stride = need            # rows are tightly packed; the image block is padded at its END to the upload granule (19241 pic 3: 704 -> 768 B)
     if pic.psm == 0x14:
         if swz:
             tbw = _pow2_units(w, 2)                       # PSMT4 texture buffer width in 64 px units
@@ -77,7 +77,7 @@ def picture_tex(pk, pic, bank=0):
             idx = vr.read_t4(0, tbw, xs, ys).astype(np.uint8).reshape(h, w)
         else:
             idx = np.empty((h, w), np.uint8)
-            rows = raw.reshape(h, stride)[:, :w // 2]      # rows may be padded (stride = img_size / h)
+            rows = raw[:h * stride].reshape(h, stride)[:, :w // 2]
             idx[:, 0::2] = rows & 15
             idx[:, 1::2] = rows >> 4
         pal = np.frombuffer(d, dtype='<u4', count=16, offset=pic.clut_off + 64 * bank).astype(np.int64)
@@ -89,7 +89,7 @@ def picture_tex(pk, pic, bank=0):
             ys, xs = np.divmod(np.arange(w * h), w)
             idx = vr.read_t8(0, tbw, xs, ys).astype(np.uint8).reshape(h, w)
         else:
-            idx = raw.reshape(h, stride)[:, :w].copy()
+            idx = raw[:h * stride].reshape(h, stride)[:, :w].copy()
         c = np.frombuffer(d, dtype='<u4', count=256, offset=pic.clut_off + 1024 * bank).astype(np.int64)
         pal = np.array([c[swizzle_csm1(e)] for e in range(256)], dtype=np.int64)
     return Tex(w, h, idx, pal)
