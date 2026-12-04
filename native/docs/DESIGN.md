@@ -973,3 +973,200 @@ Spec: `scenes/home.md` section 10; port and scores: `scenes/home_cpp_port.md` se
   Python: `python -I native/tools/compose_home.py --oracle build/native_ref/frames_garage --range 8990 11922
   --first 8756 --script "<script>" --text-mask [--write-rects FILE]`.
 - Checks: `--log-scene` prints the press labels and the placeholder label (see home_cpp_port.md 7.2). Shaders unchanged.
+
+### Regression 2026-12-04 (39c343e)
+
+Build: `scripts/build_native.ps1` RC=0. Native runs: `--fixed-step`, default options, no input unless stated; oracle dirs one per window. Now = min dB (mean where given); status against the recorded value (tolerance 0.02 dB). Scratch and tables under `build/native_ref/regress/`.
+
+| window | oracle | baseline (recorded) | now | status |
+|---|---|---|---|---|
+| LOAD 52-168 (default compare; `--drop-last-col` identical) | frames_boot | 48.21 | 48.21 (mean 50.50) | OK |
+| copyright 180-823 | frames_boot | 37.2 min, static bit-exact | 37.23; 335 static frames all 99 dB | OK |
+| 00_OP 960-7356 | frames_movie | 99 (bit-exact) | 99.00 | OK |
+| 00_OP F 7357 | frames_movie | 65.85 (documented, DESIGN 17.3) | 65.85 | same |
+| title 7574-9327 (`--drop-last-col`) | frames_title | 50.5 (50.54) | 50.53 | OK |
+| restart 9552-10099 | frames_title | 99 | 99.00 | OK |
+| fade-out 7904-8000 (field-aware) | frames_modesel | 50.75 | 50.75 | OK |
+| fade-in 7995-8100 (deinterlace) | frames_modesel | 37.07 (mode_select.md C++ table) | 37.85 | higher |
+| select static 8100-8500 | frames_modesel | 37.83 | 37.83 | OK |
+| cursor 1 8504-8549 | frames_modesel | 36.59 | 37.29 | higher |
+| cursor 2 8684-8729 | frames_modesel | 37.37 | 38.21 | higher |
+| cursor 3 8864-8909 | frames_modesel | 37.97 | 38.96 | higher |
+| cursor 4 9044-9089 | frames_modesel | 38.15 | 39.18 | higher |
+| cursor 5 9224-9269 | frames_modesel | 36.95 | 37.71 | higher |
+| cursor 6 9404-9449 | frames_modesel | 36.59 | 37.29 | higher |
+| cursor 7 9584-9629 | frames_modesel | 36.99 | 37.76 | higher |
+| cursor 8 9764-9809 | frames_modesel | 37.07 (section 18) | 37.83 | higher |
+| up press 9944-10000 | frames_modesel | 38.75 (section 18) | 39.92 | higher |
+| CONQUEST open 8380-8440, unmasked | frames_home | 35.04 | 35.04 | OK |
+| CONQUEST open 8380-8440, masked | frames_home | 40.3 (Python 40.31) | 40.20 | new native value, -0.10 vs Python |
+| CONQUEST static 8440-8690, unmasked | frames_home | 34.98 | 34.98 | OK |
+| CONQUEST static 8440-8690, masked | frames_home | 40.3 (Python 40.36) | 40.30 | OK |
+| CONQUEST fade-out 8690-8744, unmasked | frames_home | 35.01 | 35.01 | OK |
+| CONQUEST fade-out 8690-8744, masked | frames_home | 40.4 (Python 40.39) | 40.05 | new native value, -0.34 vs Python |
+| HOME build 8744-8810, unmasked | frames_home | 27.54 | 27.54 (mean 33.14) | OK |
+| HOME build 8744-8810, masked | frames_home | 29.4 (Python 29.41) | 29.37 | new native value |
+| HOME static 8808-9084, unmasked | frames_home | 29.10 | 29.10 (mean 29.90) | OK |
+| HOME static 8808-9084, masked | frames_home | 34.86 min / 40.8 mean | 34.86 / 40.79 | OK |
+| HOME cursor run 8380-9400, unmasked | frames_home2 | 34.98..35.11 | 34.98 | OK |
+| HOME build 9400-9470, unmasked / masked | frames_home2 | 27.54 / 29.4 | 27.54 / 29.37 | OK |
+| HOME static 9470-9704, unmasked / masked | frames_home2 | 29.11 / 34.88 | 29.11 / 34.88 | OK |
+| GARAGE static + first move 8990-9349, masked | frames_garage | 34.86 | 34.86 | OK |
+| GARAGE moves 9350-11869, masked | frames_garage | 40.53 | 40.53 | OK |
+| GARAGE fade-out 11870-11922, masked | frames_garage | 40.44 | 40.44 | OK |
+
+Notes:
+- Masked CONQUEST and HOME values are the native comparison with the text rectangles of `compose_submenu.py --text-mask --write-rects` and `compose_home.py --text-mask --write-rects` (merged); native masked numbers were not recorded before. Two are below the Python reference: open -0.10 and fade-out -0.34 (native and Python differ by the fade's blend rounding, which the native unmasked mean already shows, 56.18 vs 57.12).
+- Mode select: every window is at or above the recorded value; the recorded cursor values in mode_select.md (C++ table) predate the stride fix and are not reproduced exactly. Nothing lower.
+- D3D12 vs Vulkan (`--driver direct3d12` / `--driver vulkan`): 20 frames of title (8290-8309) and 20 frames of HOME RIGHT 1 (9350-9369): SHA-256 of all 40 frames identical per window (byte-identical).
+
+Regression result: no window dropped below its recorded value (beyond the 0.02 dB tolerance). Below the brief's Python-derived masked figures: CONQUEST open masked 40.20 (vs 40.3), fade-out masked 40.05 (vs 40.4).
+
+## 19. 3D renderer design (GARAGE first; merged from the 2026-12-05 draft)
+
+Status: design only, nothing implemented. Tags: **FACT** = verified in this repository (file or trace), **PROPOSAL** = design
+choice, **GUESS** = unverified. Sources: `docs/scenes/garage.md` (sections 5-10), `docs/FORMATS.md` section 10,
+`docs/oracle_3d_audit.md` (trust table, sections 6-7). Section numbers "DESIGN 2.x" refer to this file.
+
+**Reference policy for 3D (from oracle_3d_audit.md 7/7.1):**
+- object space: disc model == traced VIF UNPACK data (`match_vu.py objects`) - trusted;
+- transform math: our transform == oracle VU1 output on the oracle's inputs (`match_vu.py replay/proto`) - trusted as a math check only;
+- placement (model/view matrices): from the game's presets and EE logic (garage.md 6), NOT from the oracle, whose EE-built car matrix is garbage;
+- pixels: PCSX2_ref screenshots (`build/native_ref/pcsx2_ref_garage_手順.md`); oracle pixels are usable only for the 2D menu, backdrop and bloom.
+
+### 19.1 What the original does per frame (FACT, see garage.md)
+
+1. The EE (game code) builds a DMA chain per drawn object: constants (matrices, lights, material, GS state packet), then
+   per vertex batch (at most 50 vertices) one `UNPACK` group (bbox header, positions, UV, normals or colours, flags),
+   then `MSCAL` / `MSCNT`.
+2. One VU1 microprogram (1802 instructions, one image for the whole GARAGE) transforms the batch: object to screen with a
+   pre-multiplied 4x4 (vf01-vf04), a second pre-multiplied clip matrix (vf16-vf19), perspective divide (`DIV`), STQ
+   output (`s,t * Q`), vertex colour times material, fog factor, CLIP plus backface test, ADC bit for strip restarts, and
+   it kicks a GIF packet (`XGKICK`) of `ST, RGBAQ, XYZF2` per vertex.
+3. Lit passes add a Lambert term from three directional lights; a second pass (prim 0x27c, alpha blend) adds an
+   environment (reflection) texture from the normal. The GS draws triangle strips with Z test and bilinear textures.
+
+The oracle runs this microcode faithfully on whatever it is given, but **the EE-built object matrix it is given for the
+GARAGE car is garbage** (oracle_3d_audit.md sections 7 and 7.1: the bad bytes are already in EE RAM at 0x8bac80; 0 of
+61,648 car vertices land on screen). So the oracle's GS vertices only check that our transform reproduces the VU1 math
+on the same inputs (`match_vu.py replay/proto`); they do NOT check placement. Placement comes from the game's own
+camera presets (garage.md section 6, `tools/garage_preview.py`) and the pixel reference is PCSX2_ref screenshots.
+
+### 19.2 Layering (follows DESIGN 2.1: GT3-revisited `formats/`, `render/`, `scene/`)
+
+| Layer | New files (PROPOSAL) | Role |
+|---|---|---|
+| `formats/` | `model_pkg.{h,cpp}` | Parse the model package (FORMATS 10): meshes, sub-parts, VIF batches. Pure data, no GPU. Mirrors `tools/kaido_model.py`. |
+| `formats/` | `car_db.{h,cpp}` | Car DB id -> model id -> TOC ids (garage.md section 4). |
+| `render/` | `model_gpu.{h,cpp}` | Upload a decoded model once into GPU vertex and index buffers (section 3). |
+| `render/` | `lights_camera.h` | Camera, projection, light constants (section 5). |
+| `render/` | `shaders/model_vs.hlsl`, `model_ps.hlsl` | Section 4. Built like `gs_vs.hlsl` (DESIGN 2.4, SDL_shadercross). |
+| `scenes/` | `garage_scene.{h,cpp}` | Scene state machine for screen 0x0A: 2D menu (reuse UI engine) plus the 3D layer (room, car, turntable). |
+
+The 3D layer is a service owned by the scene manager, like in the original (manager-level 3D object persisting between
+HOME and GARAGE, garage.md section 1), not by the individual menu screen.
+
+### 19.3 Asset path: VIF/VU1 replaced by buffers built once (PROPOSAL)
+
+Do not emulate VIF or VU1 at run time. Decode at load, draw with the GPU.
+
+1. **Decode**: for each sub-part, walk the DMA chain as `kaido_model.py` does. For every batch keep `n` vertices:
+   `pos (3 x float)`, `uv (2 x s16 / 4096)`, `normal (3 x s8 / 127)` or `colour (4 x u8)`, plus the batch flag byte(s) and the
+   bbox header (w of the min qword is the winding sign, FORMATS 10.3).
+2. **Strip to list**: the oracle replay shows how the microcode decides strips (garage.md 7.4, FACT from the replay):
+   per vertex the ADC bit is set when (a) the vertex is one of the first two of the strip (counter), (b) the CLIP history of
+   the last three vertices is non-zero, (c) the strip flag is set (LSB of position Y in the V3-32 layout, or the S-8 / V4-8
+   byte), or (d) the triangle is back facing (cross product sign times the batch winding). Convert each strip of a batch
+   to an index list with the same rule: triangle `(i-2, i-1, i)` for every `i >= 2` whose flag says kicked; alternate the
+   winding with `i & 1`. Do the clip rule on the GPU (hardware clipping) and the backface rule with the GPU cull state.
+   Keep both winding variants if the batch winding sign is -1.
+3. **Vertex buffer**: one static buffer per package: `float3 pos, float2 uv, uint rgba or snorm normal`. One draw call
+   per sub-part (a sub-part is one material). Interleaved 32 bytes per vertex is enough.
+4. **Y offset**: the EE adds a constant offset to some vertices before upload (car lowered by `-0.1756`, one wheel
+   part `-0.0635` in Z; match_vu.py `objects`). Treat it as a per-object translation in the model matrix, not as a data
+   patch. The origin of those numbers (car record field) is open (garage.md section 10).
+5. **Wheels** are re-oriented by the EE every frame (match_vu.py classifies them as `transformed`); keep one model matrix
+   per wheel, upload as a uniform.
+6. **Textures**: decode the bank once (kaido_extract / kaido_model: raw TIM2 blocks and TIM2, CSM1 CLUT swizzle) into RGBA8
+   GPU textures with mip level 0 only (the GS trace has `TEX1.MXL = 0`, audit section 5). Sampler: bilinear, repeat or
+   clamp from the GS `CLAMP` register stored in the sub-part header (not decoded yet, garage.md section 10).
+
+### 19.4 Shaders (PROPOSAL; HLSL, built through SDL_shadercross like `gs_vs.hlsl`, DESIGN section 4.2)
+
+Vertex shader inputs: position, uv, rgba or normal. Uniforms (per object): `float4x4 mvp` (the microcode's vf01-vf04 transposed
+for column vectors), `float4x4 model_view_clip` (for the same clip test the microcode uses: not needed when the GPU clips),
+`float4 material`, `float3 light_dir[3]`, `float3 light_col[3]`, `float3 ambient`, `float2 fog`, `float winding`.
+
+Per-vertex work, exactly what the microcode does (garage.md 7.3):
+
+```
+clip   = mvp * float4(pos,1)            // x,y,z,w with the screen scale folded in: x_scr = 2048 + fx*X/W (garage.md 7.5)
+q      = 1.0 / clip.w
+stq    = float3(uv * q, q)              // PS: sample at stq.xy / stq.z (perspective correct)
+colour = vertex_rgba * material * (1/255)
+lit    = ambient + sum_i light_col[i] * max(0, dot(normal_obj, light_dir_obj[i]))   // lit program only
+fog    = clamp(255 * (clip.w - fog_z0), 0, 255)                                      // 255 = no fog in GARAGE (garage.md 7.5)
+```
+
+Pixel shader: texture * colour (the GS "modulate" TFX = 0, double the result for the 0x80 = 1.0 convention: a texel times
+a vertex colour of 0x80 is the texel), alpha test and blend as in the GS registers of the draw (`ALPHA`, `TEST`, from the
+sub-part header / the A+D packet at VU address 64, garage.md 7.2). The second car pass (prim 0x27c) is a separate draw with
+sphere-map UVs derived from the view-space normal and alpha blend; implement it second.
+
+Do not copy the microcode literally: the double-precision and fixed-point details (`FTOI4`, 12.4 coordinates, Z as an
+integer) only matter when comparing vertices (section 6). On the GPU use float clip space and a normal depth buffer.
+
+### 19.5 Per-frame data flow (PROPOSAL)
+
+```
+GarageScene::update(dt)        turntable angle, camera (constants in garage.md section 8), selected car
+GarageScene::render(frame)
+   room  : model matrix = identity; draw sub-parts (day/night package 2857/2858)
+   car   : model matrix = rotY(angle) * translate(0,-0.1756,0); draw body LOD by distance (LOD0 / LOD1 as in the trace)
+   wheels: four model matrices (per-wheel position and spin), draw
+   2D UI overlay: existing sprite path (menu kit)
+```
+
+Camera for the garage (FACT, tables 0x3CAB00 / 0x3CAB30): eye `(0, 1.65, 10)`, target `(0, 0.53, 0)` (or `0.45` for the second
+preset), horizontal FOV 33 degrees (40 for the second preset), viewport 640 x 448 with the GS 2048 offset. Lights:
+three directional lights and an ambient `0.53` (garage.md section 8).
+
+### 19.6 Comparing with the oracle (PROPOSAL, after audit sections 3 and 6)
+
+Stage the comparison; do not start with pixels.
+
+1. **Object space** (`match_vu.py objects`): FACT already, 337 of 399 distinct batches of the trace are the disc vertices
+   up to a constant offset (334 same+offset, 3 identical; 59 wheel batches rewritten by the EE; 3 without a disc match). Native check: our decoded buffers equal those, vertex for vertex.
+2. **Transform stage** (`match_vu.py proto`, native C++ unit test with the same numbers): for the batches in the trace, our
+   `mvp * pos` divided by w, times 16, must equal the oracle XYZ2 within 1 unit in X/Y and a few units in Z; ST within
+   1e-6 relative. Stored as a golden file under `build/`, never in tracked paths (game data).
+   This feeds the oracle's own (garbage, for the car) matrices into our transform: it checks the math, not the placement.
+2b. **Placement** (`garage_preview.py`): model/view/projection built from the game's presets (garage.md 6, 6.1) give an
+   upright, centred car of plausible size; confirm position and size against the PCSX2_ref screenshots.
+3. **GS state** (`GSTRACE` with ZBUF, TEX0, ALPHA, TEST): our per-draw state matches (audit section 6).
+4. **Pixels**: the oracle cannot be the pixel reference for the 3D car (audit section 7). Use PCSX2_ref screenshots
+   (visual check, then a masked PSNR if alignment allows); the oracle stays the reference for the 2D menu, backdrop and bloom
+   (PSNR >= 35 dB, masked as in audit section 3, x = 639 dropped, field-aware time matching).
+
+Tools: `native/tools/match_vu.py` (stages 1-2), `native/tools/vu1_disasm.py` (reading the microcode), the existing PSNR tool
+for stage 4.
+
+### 19.7 Milestones (PROPOSAL)
+
+1. `model_pkg` + unit test: decode TOC 2474 and TOC 2858 and compare against `kaido_model.py` JSON output (counts, bbox).
+2. `model_gpu` + one draw: the car body LOD0, flat colour, camera from section 5, turntable angle fixed. Look at it.
+3. Textures and vertex colour: body atlas (512x512 PSMT8), wheels, mirrors. Stage 2 comparison (match_vu proto numbers).
+4. Backdrop and bloom: the traced GARAGE state has no 3D room. The backdrop is 2D art drawn into the 3D target before the car (garage.md 7.4, draws 40..47), then the 3D target is composited as a texture with an additive fixed-alpha pass and a bloom chain. The sky dome TOC 2857/2858 (V3-32/V3-16 layout) is not drawn in V 9120..9121; implement it only if a later trace shows it. Reproduce the 2D backdrop with the existing sprite path.
+5. Lighting and the reflection pass; fog off.
+6. Camera spin: turntable angle as a function of time (the spin tables 0x3CA970/0x3CA9C0 and the angles `+-1.5708` at 0x3CAB80),
+   compared per frame with the oracle (stage 4).
+7. Integrate with the 2D menu of screen 0x0A (garage.md section 9).
+
+### 19.8 Open questions
+
+- Z handling: the oracle Z is the VU product `Z/W * 16` as an integer with a huge matrix scale; confirm the depth range
+  and `ZBUF` format of the GARAGE frame before choosing the GPU depth format.
+- Origin of the `-0.1756` car Y offset (suspension / ride height field?).
+- Room/dome: absent from V 9078..9083 and V 9120..9121 (garage.md 7.4, 10). The shadow is a flat quad of the shared package (2479 mesh 0, program vi09 2075, prim 0x6C), GUESS.
+- Wheels: per-car tyre vertex rewrite by the EE (`transformed` batches, not affine) is not decoded; with the per-XGKICK matrix the plain projection of the oracle batch data matches the GS exactly (dXY 0, dZ 0) except 112 hub-axis vertices.
+- Matrices: use the vf01..04 at the vertex loop, not the run-start values (garage.md 7.7).

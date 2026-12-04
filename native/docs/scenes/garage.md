@@ -217,11 +217,11 @@ car-only draw range is the entire 3D content of the window.
 1. Implement the 2D menu first (reuse HOME code); 3D can be a placeholder.
 2. 3D: do not emulate VIF/VU1. Decode packages once (FORMATS 10), build vertex/index buffers, transform in an HLSL vertex shader with the matrices of
    section 6/7.2 (object x view x projection, row-vector convention in the original), STQ perspective texturing, colour = vertex colour x material,
-   Lambert with 3 lights + ambient on lit programs, reflection pass 0x27C second. Details: `native/docs/design_3d_draft.md`.
+   Lambert with 3 lights + ambient on lit programs, reflection pass 0x27C second. Details: `native/docs/DESIGN.md section 19`.
 3. Strip to list with the ADC rule of 7.3 (strip-start flag, clip history, backface) or simply draw triangle strips with the GPU culling.
 4. Car id -> TOC ids via section 4 (kaido_model.car_toc_ids / car_model_id). Apply the EE offsets (car Y -0.1756) as part of the model matrix.
 5. Acceptance in stages: `match_vu.py objects` (object space), `proto` (screen XY/Z/ST per mesh), then masked PSNR (audit section 3).
-6. Milestone order: car body flat -> textures -> wheels -> lighting/reflection -> turntable spin -> 2D backdrop/bloom composite (the room is 2D art here, see 7.4) (design_3d_draft.md section 7).
+6. Milestone order: car body flat -> textures -> wheels -> lighting/reflection -> turntable spin -> 2D backdrop/bloom composite (the room is 2D art here, see 7.4) (DESIGN.md section 19 section 7).
 
 ## 10. Open questions and trace requests
 - Room/dome: absent from V 9078..9083 and V 9120..9121; the visible backdrop is 2D art (7.4). If a 3D dome or room exists it must be in another GARAGE state (after choosing the
