@@ -18,7 +18,8 @@
 extern bool g_ps2VuTraceOn;
 void ps2VuTraceXgkick(uint32_t srcByte, uint64_t issueCycle, const uint8_t *packet, uint32_t bytes);
 void ps2VuTraceRunEnd(uint32_t startPc, uint64_t cycles, uint64_t budget, uint64_t eatan, const char *endWhy,
-                      bool stoppedByD, bool stoppedByT);
+                      bool stoppedByD, bool stoppedByT, int32_t vi09End);
+void ps2VuTraceRunStart(uint32_t startPc, int32_t vi09, const float *vf16, const uint8_t *data, uint32_t dataSize);
 
 namespace
 {
@@ -1646,6 +1647,8 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     const uint64_t traceStartCycle = m_cycle;
     const uint32_t traceStartPc = m_state.pc;
     uint64_t traceEatan = 0;
+    if (traceVu)
+        ps2VuTraceRunStart(traceStartPc, m_state.vi[9], &m_state.vf[1][0], vuData, dataSize);
     while (m_cycle < budgetEnd && !m_stopRequested)
     {
         commitReadyPipelines();
@@ -1863,7 +1866,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                              : (m_state.pc + 8u > codeSize) ? "pcend"
                                                             : "reserved";
         ps2VuTraceRunEnd(traceStartPc, m_cycle - traceStartCycle, maxCycles, traceEatan, endWhy,
-                         m_state.stoppedByD, m_state.stoppedByT);
+                         m_state.stoppedByD, m_state.stoppedByT, m_state.vi[9]);
     }
     if (useVuRounding && previousRoundingMode != -1)
         std::fesetround(previousRoundingMode);

@@ -15,6 +15,9 @@
 // text record gives off=/len=), and micro_<fnv1a64>.bin once per distinct MPG microprogram.
 // PS2X_TRACE_VU_MEMSNAP=N copies the 16 KB VU1 data memory of the first N MSCAL/MSCNT of each vsync into
 // memsnap.bin. XGKICK and the VU1 run-end record are emitted from vu/ps2_vu1_core.cpp.
+// PS2X_TRACE_VU_RUNMEM=1 (6.x extension): VUTRACE RUNSTART is emitted at each VU1 run start (startpc, vi09, vf01..vf04
+// as 4 floats each, %.9g), and the first 2048 bytes (qw 0..127) of VU1 data memory are appended to runmem.bin
+// (off/len in the record). The VU1 run-end record gains vi09end=.
 // Spec: native/docs/oracle_3d_audit.md section 6.
 
 // Vsync counter shared with the GS trace (defined in gs/gs_frontend.cpp).
@@ -37,7 +40,10 @@ namespace
     constexpr int kBlobUnpack = 0;
     constexpr int kBlobXgkick = 1;
     constexpr int kBlobMemsnap = 2;
-    constexpr const char *kBlobNames[3] = {"unpack.bin", "xgkick.bin", "memsnap.bin"};
+    constexpr int kBlobRunmem = 3;
+    constexpr uint32_t kRunmemBytes = 2048u; // VU1 data qw 0..127
+    constexpr int kBlobCount = 4;
+    constexpr const char *kBlobNames[kBlobCount] = {"unpack.bin", "xgkick.bin", "memsnap.bin", "runmem.bin"};
 
     struct VuTraceState
     {
@@ -45,11 +51,12 @@ namespace
         uint64_t from = 0;
         uint64_t to = UINT64_MAX;
         uint32_t memsnap = 0;
+        bool runmem = false;
         std::FILE *text = nullptr;
         bool ownsText = false;
         std::string dir = ".";
-        std::FILE *blob[3] = {nullptr, nullptr, nullptr};
-        uint64_t blobOff[3] = {0, 0, 0};
+        std::FILE *blob[kBlobCount] = {nullptr, nullptr, nullptr, nullptr};
+        uint64_t blobOff[kBlobCount] = {0, 0, 0, 0};
         std::set<uint64_t> micro;
         uint64_t lastVsync = UINT64_MAX;
         uint64_t snapVsync = UINT64_MAX;
@@ -60,6 +67,7 @@ namespace
             from = vuTraceEnvU64("PS2X_TRACE_VU_FROM", 0);
             to = vuTraceEnvU64("PS2X_TRACE_VU_TO", UINT64_MAX);
             memsnap = static_cast<uint32_t>(vuTraceEnvU64("PS2X_TRACE_VU_MEMSNAP", 0));
+            runmem = vuTraceEnvU64("PS2X_TRACE_VU_RUNMEM", 0) != 0;
             if (const char *d = std::getenv("PS2X_TRACE_VU_DIR"))
                 dir = d;
             if (const char *f = std::getenv("PS2X_TRACE_VU_FILE"))
@@ -302,9 +310,34 @@ void ps2VuTraceXgkick(uint32_t srcByte, uint64_t issueCycle, const uint8_t *pack
     std::fprintf(st.text, "\n");
 }
 
+// VU1 run start (VU1Interpreter::run, only when tracing). vf16 = vf01..vf04 (16 floats, row-major), vi09 = VU1 integer
+// register 9 (program flag word). data = VU1 data memory (dataSize bytes); qw 0..127 go to runmem.bin when enabled.
+void ps2VuTraceRunStart(uint32_t startPc, int32_t vi09, const float *vf16, const uint8_t *data, uint32_t dataSize)
+{
+    VuTraceState &st = vuTraceState();
+    std::lock_guard<std::mutex> lock(st.mu);
+    const uint64_t vs = ps2DmaSrcVsync();
+    if (!vuTraceBegin(st, vs))
+        return;
+    std::fprintf(st.text, "VUTRACE RUNSTART vsync=%llu startpc=0x%05x vi09=%d", static_cast<unsigned long long>(vs),
+                 startPc, vi09);
+    for (uint32_t r = 0; r < 4u; ++r)
+    {
+        std::fprintf(st.text, " vf%02u=%.9g,%.9g,%.9g,%.9g", r + 1u, vf16[r * 4u + 0u], vf16[r * 4u + 1u],
+                     vf16[r * 4u + 2u], vf16[r * 4u + 3u]);
+    }
+    if (!st.runmem || !data || dataSize < kRunmemBytes)
+    {
+        std::fprintf(st.text, " runmem=none\n");
+        return;
+    }
+    const uint64_t off = vuTraceAppend(st, kBlobRunmem, data, kRunmemBytes);
+    std::fprintf(st.text, " runmem=off:%llu:len=%u\n", static_cast<unsigned long long>(off), kRunmemBytes);
+}
+
 // VU1 run end (VU1Interpreter::run). endWhy: end | stopreq | budget | pcend | reserved.
 void ps2VuTraceRunEnd(uint32_t startPc, uint64_t cycles, uint64_t budget, uint64_t eatan, const char *endWhy,
-                      bool stoppedByD, bool stoppedByT)
+                      bool stoppedByD, bool stoppedByT, int32_t vi09End)
 {
     VuTraceState &st = vuTraceState();
     std::lock_guard<std::mutex> lock(st.mu);
@@ -313,10 +346,10 @@ void ps2VuTraceRunEnd(uint32_t startPc, uint64_t cycles, uint64_t budget, uint64
         return;
     std::fprintf(st.text,
                  "VUTRACE RUN vsync=%llu startpc=0x%05x cycles=%llu budget=%llu exhausted=%d eatan=%llu end=%s "
-                 "stopD=%d stopT=%d\n",
+                 "stopD=%d stopT=%d vi09end=%d\n",
                  static_cast<unsigned long long>(vs), startPc, static_cast<unsigned long long>(cycles),
                  static_cast<unsigned long long>(budget), std::strcmp(endWhy, "budget") == 0 ? 1 : 0,
-                 static_cast<unsigned long long>(eatan), endWhy, stoppedByD ? 1 : 0, stoppedByT ? 1 : 0);
+                 static_cast<unsigned long long>(eatan), endWhy, stoppedByD ? 1 : 0, stoppedByT ? 1 : 0, vi09End);
 }
 
 enum VIFCmd : uint8_t

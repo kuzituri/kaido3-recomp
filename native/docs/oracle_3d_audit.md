@@ -319,3 +319,64 @@ Summary (per vsync; MSCALF = MSCAL opcode 0x15, MSCNT = 0x17; no 0x14 MSCAL occu
 - DROPPED: 0 (the split-UNPACK and MPG drop paths were not hit in this window; they are untested).
 - VU1 runs: 6195, all `end=end`; budget-exhausted: 0. EATAN ops executed: 266.
 - XGKICK packets: 14762, 32..2416 bytes each.
+
+## 6.x Extension (runmem, vi09) (2026-12-05)
+
+**Env (new):** `PS2X_TRACE_VU_RUNMEM=1` (needs `PS2X_TRACE_VU=1`; same vsync window and `PS2X_TRACE_VU_DIR`).
+- `VUTRACE RUNSTART vsync startpc vi09 vf01=x,y,z,w vf02=.. vf03=.. vf04=.. runmem=off:N:len|none` is emitted at each
+  VU1 run start (`VU1Interpreter::run`, guarded by the same `traceVu` local). vf values use `%.9g`.
+- The existing `VUTRACE RUN` record gains `vi09end=N` (VU1 integer register 9 at run end).
+- `runmem.bin` (appended): VU1 data qw 0..127 (2048 bytes) at each run start, `off`/`len` in the RUNSTART record.
+
+**Code:** `lib/ps2_vif1_interpreter.cpp` (RUNSTART writer, runmem blob, RUN signature), `lib/vu/ps2_vu1_core.cpp`
+(two calls in `run()`). `register_functions.cpp` untouched.
+
+**Checks:**
+- Release build RC=0.
+- Zero-cost (trace env unset, GL, no input script, `PS2X_FRAME_DUMP_EVERY=1`, `LIMIT=2001`, exit V 2100): frames
+  F 0..2000 byte-identical to `build/native_ref/frames_boot` (0 mismatches of 2001); SAVE_OK before and after.
+- Hook/offset self-check: all 3842 RUNSTART records have vf01..vf04 equal to runmem qw 84..87 (1344..1407 bytes)
+  within relative 1e-8 (the %.9g rounding). So the hook reads the right state and the runmem offsets line up. The
+  first runs of V 9120 show ±FLT_MAX in vf values; these are the stored values (they equal runmem), not a read error.
+
+**Window choice (GS counts, `hr/vu_disc2_counts.txt`; same script; GS trace V 9080..9205, trace off, exit 9212):**
+- Draws per vsync: 9080 9900 (first 3D), 9081..9083 17753..17771, 9090 17785, 9102 17777, 9112..9205 17769 constant
+  with 16 texture bases from 9112 onward. No later jump in draw count or texture set up to 9205.
+- Chosen: V 9120..9121 (first full static pair after 9112). Exit 9128 (TO+7). An earlier run with exit 9123 had V 9121
+  truncated (17432 draws vs 17769 full); it is discarded.
+- **Room NOT confirmed.** In V 9120..9121 there is no UNPACK with vn=2 vl=1 (V3-16), only S-8, V2-16, V3-32, V3-8, V4-32
+  and V4-8 forms. The garage.md assumption (room = V3-16) therefore has no support in these windows or in V 9078..9083.
+  The frames_garage PPMs (frames 09063, 09064, 09080, 09104; mapping frame = vsync - 16 from `garage_a1.err`, not
+  verified for this set) show only the 2D HOME UI, with no visible 3D change, so the mapping or the 3D visibility is
+  unresolved.
+
+**Trace run** (`build/native_ref/vu_garage2/`, `hr/vu2.*`; not committed): script
+`132:start:150,140:cross:150,145:cross:150,150:cross:150`, exit V 9128, `PS2X_TRACE_VU=1 FROM=9120 TO=9121 MEMSNAP=4
+RUNMEM=1`, `PS2X_TRACE_GS=1 GS_FROM=9120 GS_TO=9121 DUMPTEX`. SAVE_OK before and after.
+- Sizes: `vu_trace.txt` 8.5 MB (33576 lines), `xgkick.bin` 11.3 MB, `runmem.bin` 7.9 MB (3841 x 2048), `unpack.bin`
+  1.8 MB, `memsnap.bin` 128 KB, 8 `micro_*.bin`, `gs_tex` 36 MB. The zero-cost frames `frames_zc` are 1.7 GB. Total
+  about 1.8 GB.
+- Trace-on vs off: GSTRACE draws per vsync 17769 (9120) and 17769 (9121) with trace on, equal to the trace-off
+  discovery run.
+- Per vsync: 9120 UNPACK 6501, MPG 160, MSCALF 314, MSCNT 1665, XGKICK 4825; 9121 UNPACK 6048, MPG 128, MSCALF 309,
+  MSCNT 1554, XGKICK 4381. The earlier truncated run (exit 9123) differed by a few UNPACK records (6498 at 9120), not
+  explained.
+- Runs 3841, all `end=end`, budget-exhausted 0, EATAN 160, DROPPED 0; XGKICK packets 9206 (32..2416 bytes).
+- Runs where vi09 changes between RUNSTART and RUN end: 365 of 3841.
+
+**RUN start PC x vi09 (start value; count of runs)**:
+
+| startpc | runs | vi09 (count) |
+|---|---|---|
+| 0x00000 | 193 | 17:4 18:8 80:8 2064:33 2065:8 2067:8 2075:4 2128:96 3088:16 3152:8 |
+| 0x00110 | 192 | 2049:4 2064:32 2065:72 2067:16 2075:4 2128:64 |
+| 0x001C0 | 430 | 17:12 18:16 80:8 2049:4 2064:38 2065:72 2067:16 2075:8 2128:128 3088:64 3152:64 |
+| 0x00240 | 413 | 17:12 18:8 80:8 2049:4 2064:32 2065:72 2067:16 2075:4 2128:128 3088:64 3152:65 |
+| 0x006D0 | 32 | 18:16 80:16 |
+| 0x00D88 | 20 | 17:20 |
+| 0x00FD0 | 748 | 2064:320 2065:172 2128:256 |
+| 0x01188 | 4 | 2049:4 |
+| 0x01CB8 | 1810 | 3088:740 3152:1070 |
+
+**Open:** the room is still not located. Next step: find TOC 2858 vertex data in `unpack.bin`/`runmem.bin` (or confirm its
+absence in a later window) before choosing a room window. The 9120..9121 trace is a static-scene reference only.
