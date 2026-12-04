@@ -240,3 +240,82 @@ Existing traces to reuse (FACT): `PS2X_TRACE_GS` (+ `_FROM/_TO/_DUMPTEX/_HOSTDUM
 - Is the garage display FRAME-mode full-height (no field offset) or field-height (woven)? Does DISPFB use DBX = 1 (x = 639 black)?
 - Which half-pixel / coverage convention is right for 3D triangles (GUESS: affects item 8/9 only at triangle edges).
 - Whether any UNPACK/MPG is split across DMA kicks or FIFO writes in the garage (4.1 `DROPPED` records answer this).
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 6. Implemented trace PS2X_TRACE_VU (2026-12-04)
+
+Note: section 5 above is the open-questions list, so the implemented trace is numbered 6.
+
+**Env vars** (all read once at static init; off by default; hot paths test one bool `g_ps2VuTraceOn`):
+- `PS2X_TRACE_VU=1` enables the trace.
+- `PS2X_TRACE_VU_FILE=<path>` text records (default stderr).
+- `PS2X_TRACE_VU_DIR=<dir>` binary data (default `.`).
+- `PS2X_TRACE_VU_FROM` / `PS2X_TRACE_VU_TO` guest vsync window, inclusive (default 0..all).
+- `PS2X_TRACE_VU_MEMSNAP=N` copies the 16 KB VU1 data memory of the first N MSCAL/MSCNT per vsync (default 0 = off).
+- The GS side uses the existing `PS2X_TRACE_GS*` variables (see below).
+
+**Code**: `lib/ps2_vif1_interpreter.cpp` (trace module, UNPACK / MPG / MSCAL / MSCNT / DROPPED hooks, XGKICK and VU1-run
+writers), `lib/vu/ps2_vu1_core.cpp` (EATAN count and the RUN record in `VU1Interpreter::run`, XGKICK hook in `finishXgkick`),
+`lib/gs/gs_frontend.cpp` (GSTRACE header extension and `setprecision(9)` on the trace stream only). No change to
+`ps2_runtime.cpp` or `ps2_memory.cpp`: the MSCAL snapshot is taken in the VIF branch right before the same callback.
+
+**Text records** (one per line, prefix `VUTRACE`):
+- `UNPACK vsync vifcode op num addr flg usn m vn vl bpv cl wl mode tops dest_qw srcvec total payload`. The payload is
+  inline `hex:` when under 256 bytes, else `blob:unpack.bin:off=N:len=N`.
+- `MPG vsync vifcode dest count bytes codegen hash`, then `MICRO ... file=micro_<fnv1a64>.bin` once per distinct hash.
+- `MSCAL vsync kind(MSCAL|MSCALF|MSCNT) startpc top itop tops_after dbf_before codegen codehash memsnap=off:N:len`.
+- `XGKICK vsync src srcqw bytes issue_cycle tag0=(nloop,eop,pre,prim,flg,nreg) payload` (blob `xgkick.bin`).
+- `RUN vsync startpc cycles budget exhausted eatan end stopD stopT`; `end` is end|stopreq|budget|pcend|reserved.
+- `DROPPED kind=UNPACK|MPG reason=split|novudata|range`: the UNPACK drop is the `pos + totalBytes > sizeBytes` path, the MPG drop the same test on the microcode.
+
+**Binary**: `unpack.bin`, `xgkick.bin`, `memsnap.bin` are appended (not one file per record; off/len in the text). `micro_<hash>.bin`
+is written once per distinct microprogram. Deviation from "one blob per record": a single appended file per kind keeps the
+file count low at 17k draws per vsync.
+
+**GSTRACE** (only with `PS2X_TRACE_GS=1`): appended after `n=`: `zbuf zbp zpsm zmsk`, `fba`, `pabe dthe colclamp scanmsk
+dimx fogcol(R,G,B)`, `miptbp1 miptbp2`. TEST, TEX1 (full 64-bit) and CLAMP were already printed. Floats use
+`setprecision(9)`. The existing `gsparse.py` HDR regex uses `match`, so the appended segments do not break it.
+Not implemented (not in the requested set): 4.6 GIF submit path, 4.8 DMA source map, 4.9 RDRAM dump (reuse
+`PS2X_DUMP_RDRAM_VSYNC`), full GIFtag list per XGKICK (only the first tag is decoded).
+
+**Zero-cost check** (trace env unset, GL backend, no input script, `PS2X_FRAME_DUMP_EVERY=1`, `LIMIT=2001`, exit V 2100):
+2001 of 2001 frames F 0..2000 byte-identical to `build/native_ref/frames_boot`; SAVE_OK before and after. Release build RC=0.
+F 0..2000 is the 2D boot range, so this proves no change there; the 3D path is guarded by the same bool and was
+checked only by the matching draw counts above (no separate frame-identity run with the trace off in the 3D window).
+
+**GARAGE trace run** (`build/native_ref/vu_garage/`, `hr/vu_garage1.*`; not committed):
+- Script `132:start:150,140:cross:150,145:cross:150,150:cross:150`, exit V 9090, `PS2X_TRACE_CALLS=273FF0,20B7D0`.
+- Discovery (`hr/vu_disc1.*`, same script, exit V 9130, GS trace V 9040..9130): 20B7D0 with a1=0x0A at V 9000,
+  0x0A ctor 273FF0 at V 9053 (+53, same as the long run). First 3D vsync (9900 draws, depth triangles with valid q) at V 9080
+  (+27, same as the long run). Window = 9078..9083.
+- Trace run: `PS2X_TRACE_VU=1 FROM=9078 TO=9083 MEMSNAP=4`, plus `PS2X_TRACE_GS=1` on the same window with `DUMPTEX`
+  (`vu_garage/gs_tex/`, 92 files). SAVE_OK before and after.
+- Sizes: `vu_trace.txt` 12 MB (47771 records), `xgkick.bin` 18 MB, `unpack.bin` 2.9 MB, `memsnap.bin` 384 KB, `gs_tex` 43 MB.
+  The full GS stderr (GSTRACE + CALLTRACE, 0x0A ctor proof at V 9053) is copied to `vu_garage/gs_trace.txt` (54 MB).
+- Trace on vs off: the discovery run (VU trace off, same binary) and the trace run give the same GSTRACE draw counts per
+  vsync for V 9078..9083 (296, 296, 9900, 17753, 17753, 17771), so enabling the trace did not perturb the 3D path.
+  The oracle-trace data is about 76 MB (the 1.7 GB in `vu_garage/` is the zero-cost frame set `frames_zc/`).
+
+Summary (per vsync; MSCALF = MSCAL opcode 0x15, MSCNT = 0x17; no 0x14 MSCAL occurred):
+
+| vsync | UNPACK | MPG | MSCALF | MSCNT | XGKICK | GSTRACE draws |
+|---|---|---|---|---|---|---|
+| 9078 | 355 | 48 | 5 | 83 | 324 | 296 |
+| 9079 | 393 | 0 | 19 | 102 | 348 | 296 |
+| 9080 | 3748 | 64 | 198 | 967 | 2657 | 9900 |
+| 9081 | 6562 | 160 | 326 | 1684 | 4786 | 17753 |
+| 9082 | 6031 | 96 | 307 | 1555 | 4388 | 17753 |
+| 9083 | 3090 | 64 | 155 | 794 | 2259 | 17771 |
+
+- One code image, not eight microprograms: all 6195 MSCAL/MSCALF/MSCNT records carry the same `codehash`
+  (FNV-1a of the 16 KB VU1 code memory at the call) = 0x97de35690434486e, so the code did not change in the window.
+  The 8 MICRO records are the 8 MPG chunks of that image: dest 0x0000..0x3850 is contiguous (seven 2048-byte chunks of
+  256 instructions, then an 80-byte tail; 0x3850 bytes = 1802 instructions). The image is reloaded 54 times in the
+  6 vsyncs (MPG counts per vsync 48, 0, 64, 160, 96, 64).
+- Entry points: MSCALF startpc 0x001C0 (697 calls) and 0x00000 (313); MSCNT resume 5185 (`startpc=resume`).
+- RUN start PCs (all 6195 runs): 0x00000 313, 0x00110 313, 0x001C0 697, 0x00240 671, 0x006D0 52, 0x00D88 35,
+  0x00FD0 1216, 0x01188 7, 0x01CB8 2891.
+- DROPPED: 0 (the split-UNPACK and MPG drop paths were not hit in this window; they are untested).
+- VU1 runs: 6195, all `end=end`; budget-exhausted: 0. EATAN ops executed: 266.
+- XGKICK packets: 14762, 32..2416 bytes each.

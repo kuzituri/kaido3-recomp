@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <filesystem>
@@ -84,6 +85,7 @@ namespace
         const GSPrimReg &prim = batch.state.prim;
         const uint64_t draw = g_gsTraceDraw.fetch_add(1);
         std::ostringstream os;
+        os << std::setprecision(9); // trace stream only (std::cerr is not changed)
         os << "GSTRACE vsync=" << vsync << " draw=" << draw << " prim=" << static_cast<int>(prim.type)
            << " tme=" << prim.tme << " abe=" << prim.abe << " fst=" << prim.fst << " ctxt=" << prim.ctxt
            << " iip=" << prim.iip << " fge=" << prim.fge << " aa1=" << prim.aa1 << " fix=" << prim.fix
@@ -99,6 +101,13 @@ namespace
            << " | xyoffset ofx=" << ctx.xyoffset.ofx << " ofy=" << ctx.xyoffset.ofy
            << " | scissor " << ctx.scissor.x0 << " " << ctx.scissor.x1 << " " << ctx.scissor.y0 << " "
            << ctx.scissor.y1 << " | n=" << int(batch.vertexCount);
+        // Appended segments (PS2X_TRACE_VU work): depth/alpha/fog/dither state that the GSTRACE line did not carry.
+        os << " | zbuf zbp=" << ctx.zbuf.zbp << " zpsm=" << int(ctx.zbuf.psm) << " zmsk=" << int(ctx.zbuf.zmask)
+           << " | fba=" << ctx.fba << " pabe=" << int(batch.state.pabe) << " dthe=" << batch.state.dthe
+           << " colclamp=" << batch.state.colclamp << " scanmsk=" << batch.state.scanmsk
+           << " dimx=" << batch.state.dimx << " fogcol=" << int(batch.state.fogR) << "," << int(batch.state.fogG)
+           << "," << int(batch.state.fogB) << " | miptbp1=0x" << std::hex << ctx.miptbp1 << " miptbp2=0x"
+           << ctx.miptbp2 << std::dec;
         for (int i = 0; i < batch.vertexCount; ++i)
         {
             const GSVertex &v = batch.vertices[static_cast<size_t>(i)];

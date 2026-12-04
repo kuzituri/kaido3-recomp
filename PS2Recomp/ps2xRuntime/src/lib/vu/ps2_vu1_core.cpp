@@ -14,6 +14,12 @@
 #include <limits>
 #include <ps2_log.h>
 
+// PS2X_TRACE_VU hooks, defined in lib/ps2_vif1_interpreter.cpp (g_ps2VuTraceOn is false unless PS2X_TRACE_VU=1).
+extern bool g_ps2VuTraceOn;
+void ps2VuTraceXgkick(uint32_t srcByte, uint64_t issueCycle, const uint8_t *packet, uint32_t bytes);
+void ps2VuTraceRunEnd(uint32_t startPc, uint64_t cycles, uint64_t budget, uint64_t eatan, const char *endWhy,
+                      bool stoppedByD, bool stoppedByT);
+
 namespace
 {
     constexpr uint8_t laneForComponent(uint32_t component)
@@ -919,6 +925,8 @@ void VU1Interpreter::finishXgkick()
     if (!m_xgkick.active)
         return;
 
+    if (g_ps2VuTraceOn)
+        ps2VuTraceXgkick(m_xgkick.sourceAddress, m_xgkick.issueCycle, m_xgkick.packet.data(), m_xgkick.totalBytes);
     if (m_activeMemory)
         m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
     else if (m_activeGs)
@@ -1633,6 +1641,11 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     const bool useVuRounding = std::fesetround(FE_TOWARDZERO) == 0;
     const uint64_t budgetEnd = m_cycle + maxCycles;
     bool programEnded = false;
+    // PS2X_TRACE_VU: only these locals are touched when tracing is off (one bool test per pair below).
+    const bool traceVu = g_ps2VuTraceOn;
+    const uint64_t traceStartCycle = m_cycle;
+    const uint32_t traceStartPc = m_state.pc;
+    uint64_t traceEatan = 0;
     while (m_cycle < budgetEnd && !m_stopRequested)
     {
         commitReadyPipelines();
@@ -1659,6 +1672,14 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
         }
         if (m_cycle >= budgetEnd)
             break;
+        if (traceVu)
+        {
+            // EATAN/EATANxy/EATANxz are lower-slot EFU ops (lower & 0x3F >= 0x3C, funct 0x74/0x75/0x7C).
+            const uint8_t lowerDirect = static_cast<uint8_t>(decoded.lower & 0x3Fu);
+            const uint8_t lowerFunct = static_cast<uint8_t>((decoded.lower & 0x3u) | ((decoded.lower >> 4) & 0x7Cu));
+            if (lowerDirect >= 0x3Cu && (lowerFunct == 0x74u || lowerFunct == 0x75u || lowerFunct == 0x7Cu))
+                ++traceEatan;
+        }
 
         uint8_t writtenVi = 0u;
         int32_t oldVi = 0;
@@ -1833,6 +1854,17 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
         m_pendingHaltT = false;
     }
     m_state.cycles = m_cycle;
+    if (traceVu)
+    {
+        const bool exhausted = !programEnded && m_cycle >= budgetEnd;
+        const char *endWhy = programEnded ? "end"
+                             : m_stopRequested ? "stopreq"
+                             : exhausted       ? "budget"
+                             : (m_state.pc + 8u > codeSize) ? "pcend"
+                                                            : "reserved";
+        ps2VuTraceRunEnd(traceStartPc, m_cycle - traceStartCycle, maxCycles, traceEatan, endWhy,
+                         m_state.stoppedByD, m_state.stoppedByT);
+    }
     if (useVuRounding && previousRoundingMode != -1)
         std::fesetround(previousRoundingMode);
 }

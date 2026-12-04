@@ -1,6 +1,323 @@
 // Based on Blackline Interactive implementation
 #include "runtime/ps2_memory.h"
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <mutex>
+#include <set>
+#include <string>
+
+// PS2X_TRACE_VU=1 (off by default). Zero cost when off: every hot-path hook is guarded by g_ps2VuTraceOn,
+// which is read once at static init. Text records "VUTRACE <KIND> ..." go to PS2X_TRACE_VU_FILE (stderr if
+// unset). Only guest vsyncs in [PS2X_TRACE_VU_FROM, PS2X_TRACE_VU_TO] (inclusive; default 0..all) are logged.
+// Binary data goes to PS2X_TRACE_VU_DIR (default "."): unpack.bin, xgkick.bin and memsnap.bin (appended; the
+// text record gives off=/len=), and micro_<fnv1a64>.bin once per distinct MPG microprogram.
+// PS2X_TRACE_VU_MEMSNAP=N copies the 16 KB VU1 data memory of the first N MSCAL/MSCNT of each vsync into
+// memsnap.bin. XGKICK and the VU1 run-end record are emitted from vu/ps2_vu1_core.cpp.
+// Spec: native/docs/oracle_3d_audit.md section 6.
+
+// Vsync counter shared with the GS trace (defined in gs/gs_frontend.cpp).
+uint64_t ps2DmaSrcVsync();
+
+namespace
+{
+    bool vuTraceEnvOn()
+    {
+        const char *v = std::getenv("PS2X_TRACE_VU");
+        return v != nullptr && v[0] != '\0' && v[0] != '0';
+    }
+
+    uint64_t vuTraceEnvU64(const char *name, uint64_t def)
+    {
+        const char *v = std::getenv(name);
+        return (v != nullptr && v[0] != '\0') ? std::strtoull(v, nullptr, 10) : def;
+    }
+
+    constexpr int kBlobUnpack = 0;
+    constexpr int kBlobXgkick = 1;
+    constexpr int kBlobMemsnap = 2;
+    constexpr const char *kBlobNames[3] = {"unpack.bin", "xgkick.bin", "memsnap.bin"};
+
+    struct VuTraceState
+    {
+        std::mutex mu;
+        uint64_t from = 0;
+        uint64_t to = UINT64_MAX;
+        uint32_t memsnap = 0;
+        std::FILE *text = nullptr;
+        bool ownsText = false;
+        std::string dir = ".";
+        std::FILE *blob[3] = {nullptr, nullptr, nullptr};
+        uint64_t blobOff[3] = {0, 0, 0};
+        std::set<uint64_t> micro;
+        uint64_t lastVsync = UINT64_MAX;
+        uint64_t snapVsync = UINT64_MAX;
+        uint32_t snapCount = 0;
+
+        VuTraceState()
+        {
+            from = vuTraceEnvU64("PS2X_TRACE_VU_FROM", 0);
+            to = vuTraceEnvU64("PS2X_TRACE_VU_TO", UINT64_MAX);
+            memsnap = static_cast<uint32_t>(vuTraceEnvU64("PS2X_TRACE_VU_MEMSNAP", 0));
+            if (const char *d = std::getenv("PS2X_TRACE_VU_DIR"))
+                dir = d;
+            if (const char *f = std::getenv("PS2X_TRACE_VU_FILE"))
+            {
+                text = std::fopen(f, "w");
+                ownsText = text != nullptr;
+            }
+            if (!text)
+                text = stderr;
+        }
+
+        ~VuTraceState()
+        {
+            for (std::FILE *f : blob)
+                if (f)
+                    std::fclose(f);
+            if (ownsText && text)
+                std::fclose(text);
+        }
+    };
+
+    VuTraceState &vuTraceState()
+    {
+        static VuTraceState st;
+        return st;
+    }
+
+    // Called with st.mu held. Returns false when the record is outside the window.
+    bool vuTraceBegin(VuTraceState &st, uint64_t vs)
+    {
+        if (vs < st.from || vs > st.to)
+            return false;
+        if (vs != st.lastVsync)
+        {
+            // Flush once per vsync so the text log survives an abrupt exit.
+            std::fflush(st.text);
+            for (std::FILE *f : st.blob)
+                if (f)
+                    std::fflush(f);
+            st.lastVsync = vs;
+        }
+        return true;
+    }
+
+    // Appends bytes to blob file idx; returns the byte offset of the data in that file.
+    uint64_t vuTraceAppend(VuTraceState &st, int idx, const uint8_t *p, size_t n)
+    {
+        if (!st.blob[idx])
+        {
+            std::error_code ec;
+            std::filesystem::create_directories(st.dir, ec);
+            const std::string path = (std::filesystem::path(st.dir) / kBlobNames[idx]).string();
+            st.blob[idx] = std::fopen(path.c_str(), "wb");
+            if (!st.blob[idx])
+                return UINT64_MAX;
+        }
+        const uint64_t off = st.blobOff[idx];
+        std::fwrite(p, 1, n, st.blob[idx]);
+        st.blobOff[idx] += n;
+        return off;
+    }
+
+    void vuTracePayload(VuTraceState &st, int idx, const char *name, const uint8_t *p, size_t n)
+    {
+        if (n == 0)
+        {
+            std::fprintf(st.text, " payload=none");
+            return;
+        }
+        if (n < 256)
+        {
+            std::fprintf(st.text, " payload=hex:");
+            for (size_t i = 0; i < n; ++i)
+                std::fprintf(st.text, "%02x", static_cast<unsigned>(p[i]));
+            return;
+        }
+        const uint64_t off = vuTraceAppend(st, idx, p, n);
+        std::fprintf(st.text, " payload=blob:%s:off=%llu:len=%zu", name, static_cast<unsigned long long>(off), n);
+    }
+
+    uint64_t vuTraceFnv1a(const uint8_t *p, size_t n)
+    {
+        uint64_t h = 1469598103934665603ull;
+        for (size_t i = 0; i < n; ++i)
+        {
+            h ^= p[i];
+            h *= 1099511628211ull;
+        }
+        return h;
+    }
+
+    void vuTraceUnpack(uint32_t cmd, uint32_t num, uint32_t imm, uint32_t vuAddr, uint32_t cl, uint32_t wl,
+                       uint32_t mode, uint32_t tops, uint32_t bpv, uint32_t totalBytes, uint32_t srcVectors,
+                       uint32_t avail, const uint8_t *payload, bool hasVuData)
+    {
+        VuTraceState &st = vuTraceState();
+        std::lock_guard<std::mutex> lock(st.mu);
+        const uint64_t vs = ps2DmaSrcVsync();
+        if (!vuTraceBegin(st, vs))
+            return;
+        const uint32_t opcode = (cmd >> 24) & 0x7Fu;
+        const uint32_t vn = (opcode >> 2) & 3u;
+        const uint32_t vl = opcode & 3u;
+        const uint32_t m = (opcode >> 4) & 1u;
+        const bool complete = totalBytes == 0u || avail >= totalBytes;
+        std::fprintf(st.text,
+                     "VUTRACE UNPACK vsync=%llu vifcode=0x%08x op=0x%02x num=%u addr=%u flg=%u usn=%u m=%u vn=%u vl=%u "
+                     "bpv=%u cl=%u wl=%u mode=%u tops=%u dest_qw=%u srcvec=%u total=%u",
+                     static_cast<unsigned long long>(vs), cmd, opcode, num, imm & 0x3FFu, (imm >> 15) & 1u,
+                     (imm >> 14) & 1u, m, vn, vl, bpv, cl, wl, mode, tops, vuAddr, srcVectors, totalBytes);
+        if (complete)
+            vuTracePayload(st, kBlobUnpack, "unpack.bin", payload, totalBytes);
+        else
+            std::fprintf(st.text, " payload=none");
+        std::fprintf(st.text, "\n");
+        if (!hasVuData || (totalBytes > 0u && !complete))
+        {
+            std::fprintf(st.text,
+                         "VUTRACE DROPPED kind=UNPACK vsync=%llu vifcode=0x%08x total=%u avail=%u reason=%s\n",
+                         static_cast<unsigned long long>(vs), cmd, totalBytes, avail,
+                         hasVuData ? "split" : "novudata");
+        }
+    }
+
+    void vuTraceMpg(uint32_t cmd, uint32_t destByte, uint32_t count, uint64_t codeGen, const uint8_t *payload,
+                    uint32_t avail, uint32_t codeSize, bool hasCode)
+    {
+        VuTraceState &st = vuTraceState();
+        std::lock_guard<std::mutex> lock(st.mu);
+        const uint64_t vs = ps2DmaSrcVsync();
+        if (!vuTraceBegin(st, vs))
+            return;
+        const uint32_t bytes = count * 8u;
+        const char *drop = nullptr;
+        if (!hasCode || destByte >= codeSize)
+            drop = "range";
+        else if (avail < bytes)
+            drop = "split";
+        std::fprintf(st.text,
+                     "VUTRACE MPG vsync=%llu vifcode=0x%08x dest=0x%05x count=%u bytes=%u codegen=%llu",
+                     static_cast<unsigned long long>(vs), cmd, destByte, count, bytes,
+                     static_cast<unsigned long long>(codeGen));
+        if (drop)
+        {
+            std::fprintf(st.text, " hash=none\n");
+            std::fprintf(st.text, "VUTRACE DROPPED kind=MPG vsync=%llu vifcode=0x%08x bytes=%u avail=%u reason=%s\n",
+                         static_cast<unsigned long long>(vs), cmd, bytes, avail, drop);
+            return;
+        }
+        const uint64_t h = vuTraceFnv1a(payload, bytes);
+        std::fprintf(st.text, " hash=0x%016llx\n", static_cast<unsigned long long>(h));
+        if (st.micro.insert(h).second)
+        {
+            std::error_code ec;
+            std::filesystem::create_directories(st.dir, ec);
+            char name[64];
+            std::snprintf(name, sizeof(name), "micro_%016llx.bin", static_cast<unsigned long long>(h));
+            const std::string path = (std::filesystem::path(st.dir) / name).string();
+            if (std::FILE *f = std::fopen(path.c_str(), "wb"))
+            {
+                std::fwrite(payload, 1, bytes, f);
+                std::fclose(f);
+            }
+            std::fprintf(st.text, "VUTRACE MICRO vsync=%llu hash=0x%016llx dest=0x%05x bytes=%u file=%s\n",
+                         static_cast<unsigned long long>(vs), static_cast<unsigned long long>(h), destByte, bytes,
+                         name);
+        }
+    }
+
+    // startPC == UINT32_MAX marks MSCNT (resume at the current PC).
+    void vuTraceStart(uint32_t opcode, uint32_t startPC, uint32_t top, uint32_t itop, uint32_t tops, bool dbfBefore,
+                      uint64_t codeGen, const uint8_t *code, uint32_t codeSize, const uint8_t *data, uint32_t dataSize)
+    {
+        VuTraceState &st = vuTraceState();
+        std::lock_guard<std::mutex> lock(st.mu);
+        const uint64_t vs = ps2DmaSrcVsync();
+        if (!vuTraceBegin(st, vs))
+            return;
+        const char *kind = opcode == 0x14u ? "MSCAL" : (opcode == 0x15u ? "MSCALF" : "MSCNT");
+        std::fprintf(st.text, "VUTRACE MSCAL vsync=%llu kind=%s", static_cast<unsigned long long>(vs), kind);
+        if (startPC == UINT32_MAX)
+            std::fprintf(st.text, " startpc=resume");
+        else
+            std::fprintf(st.text, " startpc=0x%05x", startPC);
+        std::fprintf(st.text, " top=%u itop=%u tops_after=%u dbf_before=%u codegen=%llu", top, itop, tops,
+                     dbfBefore ? 1u : 0u, static_cast<unsigned long long>(codeGen));
+        if (code && codeSize > 0)
+            std::fprintf(st.text, " codehash=0x%016llx",
+                         static_cast<unsigned long long>(vuTraceFnv1a(code, codeSize)));
+        else
+            std::fprintf(st.text, " codehash=none");
+        if (st.memsnap == 0u || !data)
+        {
+            std::fprintf(st.text, " memsnap=none\n");
+            return;
+        }
+        if (vs != st.snapVsync)
+        {
+            st.snapVsync = vs;
+            st.snapCount = 0;
+        }
+        if (st.snapCount >= st.memsnap)
+        {
+            std::fprintf(st.text, " memsnap=none\n");
+            return;
+        }
+        ++st.snapCount;
+        const uint64_t off = vuTraceAppend(st, kBlobMemsnap, data, dataSize);
+        std::fprintf(st.text, " memsnap=off:%llu:len=%u\n", static_cast<unsigned long long>(off), dataSize);
+    }
+}
+
+bool g_ps2VuTraceOn = vuTraceEnvOn();
+
+// XGKICK source (VU1 data byte address), issue cycle and the GIF packet, from VU1Interpreter::finishXgkick.
+void ps2VuTraceXgkick(uint32_t srcByte, uint64_t issueCycle, const uint8_t *packet, uint32_t bytes)
+{
+    VuTraceState &st = vuTraceState();
+    std::lock_guard<std::mutex> lock(st.mu);
+    const uint64_t vs = ps2DmaSrcVsync();
+    if (!vuTraceBegin(st, vs))
+        return;
+    std::fprintf(st.text, "VUTRACE XGKICK vsync=%llu src=0x%05x srcqw=%u bytes=%u issue_cycle=%llu",
+                 static_cast<unsigned long long>(vs), srcByte, srcByte / 16u, bytes,
+                 static_cast<unsigned long long>(issueCycle));
+    if (bytes >= 16u)
+    {
+        uint64_t lo = 0;
+        std::memcpy(&lo, packet, sizeof(lo));
+        const uint32_t nloop = static_cast<uint32_t>(lo & 0x7FFFu);
+        const uint32_t eop = static_cast<uint32_t>((lo >> 15) & 1u);
+        const uint32_t pre = static_cast<uint32_t>((lo >> 46) & 1u);
+        const uint32_t prim = static_cast<uint32_t>((lo >> 47) & 0x7FFu);
+        const uint32_t flg = static_cast<uint32_t>((lo >> 58) & 3u);
+        const uint32_t nreg = static_cast<uint32_t>((lo >> 60) & 0xFu);
+        std::fprintf(st.text, " tag0=nloop:%u,eop:%u,pre:%u,prim:0x%03x,flg:%u,nreg:%u", nloop, eop, pre, prim,
+                     flg, nreg == 0u ? 16u : nreg);
+    }
+    vuTracePayload(st, kBlobXgkick, "xgkick.bin", packet, bytes);
+    std::fprintf(st.text, "\n");
+}
+
+// VU1 run end (VU1Interpreter::run). endWhy: end | stopreq | budget | pcend | reserved.
+void ps2VuTraceRunEnd(uint32_t startPc, uint64_t cycles, uint64_t budget, uint64_t eatan, const char *endWhy,
+                      bool stoppedByD, bool stoppedByT)
+{
+    VuTraceState &st = vuTraceState();
+    std::lock_guard<std::mutex> lock(st.mu);
+    const uint64_t vs = ps2DmaSrcVsync();
+    if (!vuTraceBegin(st, vs))
+        return;
+    std::fprintf(st.text,
+                 "VUTRACE RUN vsync=%llu startpc=0x%05x cycles=%llu budget=%llu exhausted=%d eatan=%llu end=%s "
+                 "stopD=%d stopT=%d\n",
+                 static_cast<unsigned long long>(vs), startPc, static_cast<unsigned long long>(cycles),
+                 static_cast<unsigned long long>(budget), std::strcmp(endWhy, "budget") == 0 ? 1 : 0,
+                 static_cast<unsigned long long>(eatan), endWhy, stoppedByD ? 1 : 0, stoppedByT ? 1 : 0);
+}
 
 enum VIFCmd : uint8_t
 {
@@ -514,6 +831,10 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                 vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
             vif1_regs.stat ^= (1u << 7); // toggle DBF
 
+            if (g_ps2VuTraceOn)
+                vuTraceStart(opcode, startPC, runTop, runItop, vif1_regs.tops & 0x3FFu, dbf,
+                             m_vu1CodeGeneration.load(std::memory_order_relaxed), m_vu1Code, PS2_VU1_CODE_SIZE,
+                             m_vu1Data, PS2_VU1_DATA_SIZE);
             if (m_vu1MscalCallback)
                 m_vu1MscalCallback(startPC, runTop, runItop);
             continue;
@@ -532,6 +853,10 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                 vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
             vif1_regs.stat ^= (1u << 7); // toggle DBF
 
+            if (g_ps2VuTraceOn)
+                vuTraceStart(opcode, UINT32_MAX, runTop, runItop, vif1_regs.tops & 0x3FFu, dbf,
+                             m_vu1CodeGeneration.load(std::memory_order_relaxed), m_vu1Code, PS2_VU1_CODE_SIZE,
+                             m_vu1Data, PS2_VU1_DATA_SIZE);
             if (m_vu1MscntCallback)
                 m_vu1MscntCallback(runTop, runItop);
             continue;
@@ -567,6 +892,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
             uint32_t destAddr = (uint32_t)imm * 8u;
             const uint32_t instructionCount = (num == 0u) ? 256u : static_cast<uint32_t>(num);
             const uint32_t mpgBytes = instructionCount * 8u;
+            if (g_ps2VuTraceOn)
+                vuTraceMpg(cmd, destAddr, instructionCount, m_vu1CodeGeneration.load(std::memory_order_relaxed),
+                           data + pos, sizeBytes - pos, PS2_VU1_CODE_SIZE, m_vu1Code != nullptr);
             if (m_vu1Code && destAddr < PS2_VU1_CODE_SIZE && mpgBytes > 0)
             {
                 uint32_t copyBytes = mpgBytes;
@@ -668,6 +996,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
 
             const bool zeroExtend = (imm & 0x4000u) != 0u;
 
+            if (g_ps2VuTraceOn)
+                vuTraceUnpack(cmd, num, imm, vuAddr, cl, wl, vif1_regs.mode, vif1_regs.tops & 0x3FFu, bytesPerVector,
+                              totalBytes, sourceVectorCount, sizeBytes - pos, data + pos, m_vu1Data != nullptr);
             if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes)
             {
                 const uint8_t *srcBase = data + pos;
