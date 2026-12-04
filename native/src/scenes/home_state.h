@@ -1,0 +1,59 @@
+#pragma once
+// HOME cursor, art cross-fade, blink phase and OK-fade as a function of the reference label L (home.md section 10).
+// Same rules as native/tools/home_scene.py (HomeTimeline); the Python reference scores this timeline.
+//
+// A pad press at vsync V has label Lp = V + 1 (the press label). Its effect starts at L = Lp: every effect is a
+// function of c = L - Lp. Presses before first + 62 (input open) are ignored, and after an accepted OK on
+// GARAGE (cursor 0) nothing is accepted.
+#include <cstdint>
+#include <vector>
+
+namespace home {
+
+struct HomeState {
+    int cursor = 0;             // item index (0..7, 8-icon variant; 0..6 for 7 icons); TIE-UP SPONSOR (3) is skipped
+    int art_from = -1;          // cursor before the last move: the old art layer (cmd 48); -1 = no move yet
+    int64_t art_c = -1;         // c = L - Lp of the last move (cross-fade sequence 903, alpha 0 from c = 10); -1 = none
+    int64_t blink_origin = -1;  // label of the last blink phase reset (k = 0, alpha 1.0); -1 = no blink yet
+    int64_t blink_L = 0;        // label at which the blink is evaluated (frozen at Lp - 1 during the OK-fade)
+    bool hl_visible = true;     // gold highlight shown (hidden from Lp + 1 of the OK)
+    int64_t fade_k = -1;        // OK-fade k = L - Lp (>= 0); -1 = no fade
+    bool garage = false;        // GARAGE placeholder (black) from Lp + 53
+};
+
+class HomeTimeline {
+public:
+    static constexpr int64_t kUnlock = 62;     // input open from label first + 62
+    static constexpr int64_t kFadeLen = 40;    // overlay A = floor(128 k / 40), black from k = 40
+    static constexpr int64_t kGarageAt = 53;   // first GARAGE draw = Lp + 53
+
+    enum class Cmd { kLeft, kRight, kCancel, kOk };
+
+    // blink_origin < 0: default origin first + 62 (the unlock label).
+    void reset(int64_t first, bool n8, int cursor0 = 0, int64_t blink_origin = -1);
+    // Applies a press with label Lp (edge press, one per tick). Returns true when the press changed the state.
+    bool press(int64_t Lp, Cmd cmd);
+    HomeState state(int64_t L) const;
+
+    bool fading() const { return fade_ >= 0; }
+    int64_t fade_label() const { return fade_; }                                     // -1 = no fade
+    int64_t garage_label() const { return fade_ >= 0 ? fade_ + kGarageAt : -1; }     // -1 = no fade
+    int cursor() const { return moves_.empty() ? cur0_ : moves_.back().to; }
+
+private:
+    struct Move {
+        int64_t Lp;
+        int from;
+        int to;
+    };
+    int step(int cur, int d) const;  // FUN_001ED560: next set bit of the item mask in direction d, with wrap
+
+    int64_t first_ = 0;
+    bool n8_ = true;
+    int cur0_ = 0;
+    std::vector<Move> moves_;
+    std::vector<int64_t> origins_;
+    int64_t fade_ = -1;
+};
+
+}  // namespace home

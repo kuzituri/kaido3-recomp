@@ -92,12 +92,98 @@ class SmallFont:
 
 
 class HomeScript:
-    """Timing of the HOME build.  first = label of the first HOME draw (frames_home: 8756; frames_home2: 9416)."""
+    """Timing of the HOME build.  first = label of the first HOME draw (frames_home: 8756; frames_home2: 9416).
+    presses = [(V, cmd)] HOME button presses (parse_script); empty = static cursor (the no-input reference)."""
 
-    def __init__(self, first=8756, cursor=0, blink0=None):
+    def __init__(self, first=8756, cursor=0, blink0=None, presses=()):
         self.first = first
         self.cursor = cursor
         self.blink0 = blink0                          # label at which the highlight blink starts (None = default rule)
+        self.presses = list(presses)
+
+
+BUTTON_CMD = {'left': 'left', 'right': 'right', 'up': 'up', 'down': 'down', 'cross': 'ok', 'triangle': 'cancel'}
+
+
+def parse_script(text):
+    """Native / oracle input script 'T:button,...' (T in seconds, vsync V = 60 T) -> [(V, cmd)] for the HOME buttons.
+    Other buttons (start) are ignored here; holds are not needed (edge presses)."""
+    out = []
+    for item in text.split(','):
+        item = item.strip()
+        if not item:
+            continue
+        t, name = item.split(':')
+        if name in BUTTON_CMD:
+            out.append((int(round(float(t) * 60)), BUTTON_CMD[name]))
+    return out
+
+
+class HomeTimeline:
+    """Cursor, art cross-fade, blink phase and OK-fade of HOME as a function of the label L (home.md section 10).
+    A press at vsync V has label Lp = V + 1 and changes the state from L = Lp on (c = L - Lp).  The rules are the ones of
+    the C++ port (home_state.cpp), so both read the same timeline.  Only presses with Lp >= first + 62 (input open) count;
+    after an accepted OK on GARAGE (cursor 0) the input is dead."""
+    UNLOCK = 62            # input open from label first + 62 (home.md 3.1: unlock at c = 61)
+    FADE_LEN = 40          # fade-out overlay A = floor(128 k / 40), k = L - Lp (k = 0..40)
+    GARAGE_AT = 53         # GARAGE placeholder draws from label Lp + 53 (home.md 10.7: first 0x0A draw at V0 + 54)
+
+    def __init__(self, first, n8, cursor0=0, presses=(), blink_origin=None):
+        self.first = first
+        self.size = 8 if n8 else 7
+        self.cancel_to = 7 if n8 else 6
+        self.cur0 = cursor0
+        self.moves = []                                       # (Lp, from, to)
+        self.origins = [blink_origin if blink_origin is not None else first + self.UNLOCK]
+        self.fade = None                                      # Lp of the accepted OK on GARAGE
+        for V, cmd in sorted(presses):
+            self.press(V, cmd)
+
+    def step(self, cur, d):
+        """FUN_001ED560: next index in direction d (+1 / -1) whose bit is set in the item mask (0xF7 / 0x77), with wrap."""
+        mask = 0xF7 if self.size == 8 else 0x77
+        n = cur
+        for _ in range(32):
+            n = (n + d) % 32
+            if (mask >> n) & 1:
+                return n
+        return cur
+
+    def press(self, V, cmd):
+        Lp = V + 1
+        if Lp < self.first + self.UNLOCK or self.fade is not None:
+            return
+        cur = self.moves[-1][2] if self.moves else self.cur0
+        if cmd in ('left', 'right'):
+            new = self.step(cur, -1 if cmd == 'left' else 1)
+        elif cmd == 'cancel':
+            new = self.cancel_to
+        elif cmd == 'ok':
+            if cur == 0:
+                self.fade = Lp                                # GARAGE: 40-frame fade, then the placeholder
+            return
+        else:
+            return                                            # UP / DOWN: no-op (no cue, no change)
+        if new != cur:
+            self.moves.append((Lp, cur, new))
+            self.origins.append(Lp)                           # blink restarts at c = 0 (home.md 10.4)
+
+    def state(self, L):
+        cur, art_from, art_Lp = self.cur0, None, None
+        for Lp, a, b in self.moves:
+            if Lp <= L:
+                cur, art_from, art_Lp = b, a, Lp
+        fade = self.fade
+        Lb = min(L, fade - 1) if fade is not None else L      # blink not stepped from the OK label on (home.md 10.7)
+        origins = [o for o in self.origins if o <= Lb]
+        return dict(cur=cur,
+                    art_from=art_from,                        # cursor before the last move (cross-fade old layer)
+                    art_c=(L - art_Lp) if art_Lp is not None else None,
+                    blink_origin=max(origins) if origins else None,
+                    blink_L=Lb,
+                    hl_visible=(fade is None or L < fade + 1),  # highlight hidden from Lp + 1 (home.md 10.7)
+                    fade_k=(L - fade) if (fade is not None and L >= fade) else None,
+                    garage=(fade is not None and L >= fade + self.GARAGE_AT))
 
 
 class HomeScene:
@@ -127,6 +213,9 @@ class HomeScene:
         self.small = SmallFont(disc.entry(SMALL_FONT))
         self.tex = {}
         self.cursor_art = ART_FRAME8 if self.n8 else ART_FRAME7
+        self.tl = HomeTimeline(self.script.first, self.n8, self.script.cursor, self.script.presses,
+                               blink_origin=self.script.blink0)
+        self._st_cache = {}
 
     # ------------------------------------------------------------------ text-exclusion rule
     def is_text_item(self, it):
@@ -192,8 +281,13 @@ class HomeScene:
     def _node(self, pkg, obj):
         return self.pk[pkg].part(obj)[1]
 
+    def state(self, L):
+        if L not in self._st_cache:
+            self._st_cache[L] = self.tl.state(L)
+        return self._st_cache[L]
+
     def cursor_at(self, L):
-        return self.script.cursor
+        return self.state(L)['cur']
 
     def overrides(self, L):
         c = max(self.c_seq(L), 0)
@@ -204,25 +298,32 @@ class HomeScene:
         self.play(ov, ip, SEQ_ICONS8 if self.n8 else SEQ_ICONS7, c)
         for obj in (43, 44):                            # FUN_002461C0: CLUT bank 1 of the two curtain sprites (cmd 0x2B / 0x2C)
             ov.setdefault((19329, obj), {})[M.PROP_BANK] = 1
-        # art cross-fade: cmd 48 (old art) alpha 1 -> 0 over 10 frames from the state-enter (sequence 903), cmd 49 (new art)
-        cur = self.cursor_at(L)
+        st = self.state(L)
+        # art cross-fade (home.md 10.4): cmd 48 (old art) alpha from sequence 903 for c = L - Lp = 0..10 after a move
+        if st['art_c'] is not None:
+            self.play(ov, 19329, SEQ_ART, st['art_c'])
         # highlight blink: only the cursor icon highlight is shown (others alpha 0, as the select screen)
+        cur = st['cur']
         n = 8 if self.n8 else 7
         base_obj = 10                                  # gold highlight sprites (group 2, picture 10); group 3 (picture 11) = frames
         for i in range(n):
             ov.setdefault((ip, base_obj + i), {})[M.PROP_ALPHA] = 0.0
-        b0 = self.script.blink0
-        start = b0 if b0 is not None else self.script.first + self.SEQ_DELAY + self.BLINK_START
-        if L >= start:
-            k = (L - start) % self.BLINK_PERIOD
+        if st['blink_origin'] is not None and st['hl_visible']:
+            k = (st['blink_L'] - st['blink_origin']) % self.BLINK_PERIOD   # phase reset at each move (period 31)
             v = self.bank.seq(M.SEQ_BLINK).value(0, M.PROP_ALPHA, k, 1.0)
             ov[(ip, base_obj + cur)][M.PROP_ALPHA] = 1.0 - (1.0 - v) * (1.0 - self.BLINK_LOW) / 0.7   # FIT: low point 0.25 instead of the sequence's 0.3
+        elif not st['hl_visible']:
+            for i in range(n):
+                ov[(ip, base_obj + i)][M.PROP_ALPHA] = 0.0
         # greyed icon: TIE-UP SPONSOR (icon picture part 2 + index)
         ov.setdefault((ip, 2 + DISABLED_ICON), {})[M.PROP_ALPHA] = DISABLED_ALPHA * ov.get((ip, 2 + DISABLED_ICON), {}).get(M.PROP_ALPHA, 1.0)
         return ov
 
     # ------------------------------------------------------------------ items
     def items(self, L):
+        st = self.state(L)
+        if st['fade_k'] is not None and st['fade_k'] > HomeTimeline.FADE_LEN:
+            return []                                  # after the OK-fade: black (GARAGE placeholder, home.md 10.7)
         ov = self.overrides(L)
         self._cur_L = L
         out = []
@@ -265,7 +366,10 @@ class HomeScene:
 
     def _frame_of(self, pkid, p, o, L):
         if pkid == 19329 and p in (48, 49):
-            return self.cursor_art[self.cursor_at(L)]
+            st = self.state(L)
+            if p == 48 and st['art_from'] is not None:
+                return self.cursor_art[st['art_from']]   # old layer keeps the previous picture (cross-fade)
+            return self.cursor_art[st['cur']]
         if pkid == 19301:
             if p == 12:
                 return 18 + (1 if self.save.night else 0)    # NIGHT / DAY panel: frame 0x12 + n
@@ -440,6 +544,10 @@ class HomeScene:
 
     # ------------------------------------------------------------------ fade-in overlay
     def overlay_alpha(self, L):
+        st = self.state(L)
+        if st['fade_k'] is not None:
+            k = st['fade_k']
+            return 0 if k <= 0 else min(128, 128 * k // HomeTimeline.FADE_LEN)   # OK-fade A = floor(128 k / 40)
         c = self.c_fade(L)
         if c < 1 or c >= FADE_LEN - 1:
             return 0

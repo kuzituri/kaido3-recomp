@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "formats/toc.h"
+#include "scenes/mode_select_submenu.h"
 #include "platform/log.h"
 #include "render/renderer.h"
 
@@ -36,6 +37,7 @@ constexpr int kLayerFb0Min = 0xC;
 constexpr int kMaxMsgId = 709;
 constexpr int kCarTurboModel = 247;                                // TRACED turbo badge (database lookup not implemented)
 constexpr int kBlinkPeriod = 31;
+constexpr int kSeqArt = 903;                                       // art cross-fade (cmd 48 alpha, c = 0..10 after a move)
 
 const uint32_t kArtFrame8[8] = {2, 10, 4, 5, 6, 7, 9, 8};
 const uint32_t kArtFrame7[7] = {2, 10, 4, 5, 6, 7, 8};
@@ -102,6 +104,7 @@ uint8_t rgba_of(const uint8_t* pal_bytes, uint32_t e, uint8_t* out) {
 struct HomeArt::Ctx {
     int64_t L = 0;
     int64_t first = 0;
+    HomeState st;
     int cursor = 0;
     uint32_t ip = 0;                       // icon package (TOC id of the row)
     bool n8 = true;
@@ -182,9 +185,11 @@ void HomeArt::overrides(Ctx& cx) const {
     const uint32_t n = cx.n8 ? 8 : 7;
     for (uint32_t i = 0; i < n; ++i) cx.ov[{ip, kIconHighlight0 + i}][kPropAlpha] = 0.0;
     // highlight blink of the cursor icon: sequence 0 from label first + 1 + 61 (the reference's low point 0.3 gives v)
-    const int64_t start = cx.first + 1 + kBlinkStartC;
-    if (cx.L >= start) {
-        const int64_t k = (cx.L - start) % kBlinkPeriod;
+    // Art cross-fade after a move (home.md 10.4): cmd 48 alpha from sequence 903 at c = L - Lp.
+    if (cx.st.art_c >= 0) play_seq(cx, bd, kSeqArt, cx.st.art_c, false);
+    // Highlight blink of the cursor icon: sequence 0, phase reset at each move (origin = the last reset label).
+    if (cx.st.blink_origin >= 0 && cx.st.hl_visible) {
+        const int64_t k = (cx.st.blink_L - cx.st.blink_origin) % kBlinkPeriod;
         const double v = seqs_.at(kSeqBlink).value(0, kPropAlpha, k, 1.0);
         cx.ov[{ip, kIconHighlight0 + static_cast<uint32_t>(cx.cursor)}][kPropAlpha] = 1.0 - (1.0 - v) * (1.0 - 0.30) / 0.7;
     }
@@ -195,12 +200,13 @@ void HomeArt::overrides(Ctx& cx) const {
 }
 
 // ------------------------------------------------------------------ object walk (home_scene._walk)
-bool HomeArt::frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, int64_t L, uint32_t& fidx) const {
-    (void)L;
+bool HomeArt::frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeState& st, uint32_t& fidx) const {
     fidx = sp_id;
     const bool night = save_.night();
     if (pkid == kTocBackdrop && (p == kBackdropCursorA || p == kBackdropCursorB)) {
-        fidx = (n8_ ? kArtFrame8 : kArtFrame7)[0];      // cursor 0 (HOME cursor state: script cursor)
+        // cmd 49 = picture of the cursor item; cmd 48 = the picture before the last move (cross-fade old layer)
+        const int item = (p == kBackdropCursorA && st.art_from >= 0) ? st.art_from : st.cursor;
+        fidx = (n8_ ? kArtFrame8 : kArtFrame7)[item];
         return true;
     }
     if (pkid == kTocHeader) {
@@ -439,7 +445,7 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     if (a128(alpha) <= 0) return;
     const UiPackage& pk = pkg(pkid);
     uint32_t fidx = sp.id;
-    frame_of(pkid, p, sp.id, cx.L, fidx);
+    frame_of(pkid, p, sp.id, cx.st, fidx);
     if (fidx >= pk.frames.size()) return;
     const UiFrame& fr = pk.frames[fidx];
     auto bank_it = P.find(kPropBank);
@@ -701,12 +707,14 @@ void HomeArt::cp_text(Ctx& cx) const {
 }
 
 // ------------------------------------------------------------------ one label
-void HomeArt::label_draws(int64_t L, int64_t first, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+void HomeArt::label_draws(int64_t L, int64_t first, const HomeState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const {
     if (L < first) return;  // before the first HOME draw the frame is black (the caller)
+    if (st.fade_k > HomeTimeline::kFadeLen) return;  // after the OK-fade: black, GARAGE placeholder (home.md 10.7)
     Ctx cx;
     cx.L = L;
     cx.first = first;
-    cx.cursor = 0;
+    cx.st = st;
+    cx.cursor = st.cursor;
     cx.ip = icons_pkg_;
     cx.n8 = n8_;
     cx.show = (L - first - 1) >= kTextShowC;
@@ -727,6 +735,8 @@ void HomeArt::label_draws(int64_t L, int64_t first, const GpuTexture& fb, std::v
     // fade-in overlay: A = int(128 (20 - c) / 20) for c = 1..18, c = L - first + 1
     const int64_t c = L - first + 1;
     if (c >= 1 && c < kFadeLen - 1) emit_black(cx, static_cast<int>(128.0 * (kFadeLen - c) / static_cast<double>(kFadeLen)));
+    // OK-fade (select -> HOME rule, home.md 10.7): A = floor(128 k / 40), k = L - Lp, black from k = 40.
+    if (st.fade_k >= 1) emit_black(cx, modesel::sub_fade_alpha(st.fade_k));
 }
 
 }  // namespace home

@@ -956,3 +956,20 @@ All offsets are named constants in `scenes/mode_select_scene.h` (namespace `mode
   select screen. It is needed for the fade and the select screen alike, and the input clock (lock window, move times)
   stays on the pad ticks. The opening-skip constants (`kRequestDelayOpening`, `kCtorDelayOpening`) are unchanged and the
   opening path is not scored (`build/native_ref/frames_opskip` exists for a check).
+
+## 18. Implemented: HOME cursor, OK-fade and GARAGE placeholder (2026-12-04)
+
+Spec: `scenes/home.md` section 10; port and scores: `scenes/home_cpp_port.md` section 7.
+
+- One timeline in both languages: `native/src/scenes/home_state.*` (`home::HomeTimeline`) and `HomeTimeline` in
+  `native/tools/home_scene.py`. A press at vsync V has label V + 1; LEFT / RIGHT move over the item mask 0xF7 (item 3
+  skipped, wrap), CANCEL jumps to END GAME, OK on GARAGE starts a 40-frame fade-out (overlay floor(128 k / 40)), UP / DOWN do nothing.
+  Presses before first + 62 are ignored, and nothing is accepted after the OK.
+- Art cross-fade (sequence 903) and blink phase restart are per move; the highlight is hidden from the OK label + 1.
+- GARAGE (`native/src/scenes/garage_scene.*`): black placeholder entered at OK label + 53; no input; TODO for the 3D milestone.
+  Other HOME items do nothing on OK.
+- Options: none new. Native run: `kaido_native.exe --fixed-step --frames 11935 --capture-from 8980 --capture-dir DIR
+  --input-script "<script with :150 on each entry>" --memcard build/native_ref/save_snapshot/mc0 --log-scene`.
+  Python: `python -I native/tools/compose_home.py --oracle build/native_ref/frames_garage --range 8990 11922
+  --first 8756 --script "<script>" --text-mask [--write-rects FILE]`.
+- Checks: `--log-scene` prints the press labels and the placeholder label (see home_cpp_port.md 7.2). Shaders unchanged.

@@ -10,12 +10,14 @@ wired, the measured scores, and what is still open. Reference: `native/tools/hom
 |---|---|
 | `native/src/formats/save_data.{h,cpp}` | read-only reader of `BISLPM-66022-SYS.00` (FORMATS 8b), HOME fields, zeroed fallback |
 | `native/src/scenes/home_art.{h,cpp}` | HOME assets, sequence overrides, object walk, text helpers, GS emission of one label |
-| `native/src/scenes/home_scene.{h,cpp}` | `HomeScene : Scene`: first draw label, input lock, frame presentation |
+| `native/src/scenes/home_scene.{h,cpp}` | `HomeScene : Scene`: first draw label, input lock, presses, frame presentation |
+| `native/src/scenes/home_state.{h,cpp}` | `home::HomeTimeline`: cursor, art cross-fade, blink phase, OK-fade, GARAGE switch (section 7) |
+| `native/src/scenes/garage_scene.{h,cpp}` | `garage::GarageScene`: black placeholder for screen 0x0A (TODO 3D, section 7.7) |
 | `native/src/scenes/main_scene.{h,cpp}` | `Phase::kHome`: CONTINUE select label -> HOME, save load, draw routing |
 | `native/src/scenes/mode_select_art.{h,cpp}` | shared: `parse_motion_bank()` (moved out of `load()`), `decode_picture_rgba()` (wrapper) |
 | `native/src/platform/options.{h,cpp}` | `--memcard DIR`, `--dump-save` |
 | `native/src/main.cpp` | `--dump-save` handler, save self-test in `--selftest-mode-select`, flow options |
-| `native/CMakeLists.txt` | 3 new sources |
+| `native/CMakeLists.txt` | 3 new sources (HOME), +2 for section 7 (`home_state.cpp`, `garage_scene.cpp`) |
 
 No shader change, so no Vulkan / D3D12 identity run was needed.
 
@@ -64,8 +66,8 @@ No shader change, so no Vulkan / D3D12 identity run was needed.
 
 ### 3.2 Input
 
-* Locked until the traced unlock. After that Left / Right / Up / Down / Cross / Circle are logged as `TODO input (not
-  implemented)` only. The HOME cursor is fixed at 0 (CONTINUE row), as in the reference's static HOME.
+* Locked until the traced unlock (label first + 62). After it, the cursor, OK and CANCEL are live (section 7).
+  Circle is not a HOME button (the oracle's OK is Cross, 0x10; CANCEL is Triangle, 0x20).
 
 ## 4. Scores
 
@@ -130,9 +132,127 @@ no reference run), the popup path (not decoded, as in the reference).
 
 ## 6. Open issues
 
-* HOME cursor and menu actions (Left / Right / Up / Down / OK): logged only. Art cross-fade (sequence 903) and the move blink restart
-  are not implemented.
+* HOME menu actions other than GARAGE (SHOP, GO PASS, GO DAY TIME, OPTION, THEATER, END GAME) do nothing on OK (decision of
+  2026-12-04, section 7). The GARAGE screen is a black placeholder (`garage_scene.*`), 3D and GARAGE input are TODO.
 * Interlace limit: 27-30 dB against the oracle (same as the reference). Closing it would need the oracle's two-field structure, which
   the progressive rule forbids by design (`home.md` 9.3).
 * Car database (`FUN_00185C10`) not implemented: non-247 cars would show TURBO / dash values that the reference does not know either.
 * 7-icon HOME has no reference run (only the zeroed fallback).
+
+## 7. HOME cursor, OK on GARAGE and the GARAGE placeholder (2026-12-04)
+
+Spec: `home.md` section 10 (cursor rules 10.3, move effects 10.4, OK 10.6, fade 10.7). Oracle: `build/native_ref/frames_garage`
+(script `132:start,140:cross,145:cross,150:up,153:down,156:right x7 (3 s),177:triangle,180:left x6 (3 s),198:cross`, hold 150 ms;
+`hr/garage_runs.md`). Python reference: `home_scene.py` (`HomeTimeline`, `parse_script`), `compose_home.py --script`.
+C++: `home_state.{h,cpp}` (`home::HomeTimeline`, the same rules), `home_art.cpp` (`label_draws(L, first, state, ...)`),
+`home_scene.cpp` (edge presses), `garage_scene.{h,cpp}` (placeholder), `main_scene.cpp` (`Phase::kGarage`).
+
+### 7.1 Rules (both languages, one timeline)
+
+* A press at vsync V has label Lp = V + 1 (native: tick T is V = T + 16, label T + 17). Its effect starts at L = Lp.
+  The drawn frame F shows label F + 11 (`candidate(V)` = label V + 1 with V = F + 10), so a press shows at F = V - 10.
+* Accepted only if Lp >= first + 62 (input open). `145:cross` (the select OK, V 8700) is not a HOME press. After an accepted
+  OK on GARAGE nothing is accepted.
+* LEFT / RIGHT: next item with its bit set in the mask 0xF7 (8 icons; 0x77 for 7), so item 3 (TIE-UP SPONSOR) is skipped and
+  the index wraps 7 -> 0 (RIGHT) and 0 -> 7 (LEFT). CANCEL -> item 7 (END GAME). UP / DOWN: no change.
+* Each move at Lp: label and help bar show the new item from L = Lp; the art cross-fade (sequence 903, alpha of cmd 48 for
+  c = L - Lp = 0..10: 1.0 -> 0.0, old picture = the cursor before the move, new picture = cmd 49); the highlight blink phase
+  restarts at c = 0 (alpha 1.0), period 31.
+* OK on GARAGE (cursor 0) at Lp: fade-out overlay A = floor(128 k / 40), k = L - Lp (k = 1..40), the highlight is hidden from
+  L = Lp + 1 and its blink is frozen at Lp - 1. From k = 41 the frame is black. The GARAGE placeholder takes the screen at
+  L = Lp + 53 (the oracle's first 0x0A draw is at V 11933, label 11934 = Lp + 53; the screen is black either way).
+* OK on the other items: nothing (no fade). 
+
+### 7.2 Checks
+
+* Native log (`--log-scene`, `home:` and `flow:` lines) gives the same press labels as the oracle trace: moves at Lp 9361,
+  9541, 9721, 9901, 10081, 10261, 10441 (wrap), 10621 (CANCEL), 10801, 10981, 11161, 11341, 11521, 11701; OK at 11881;
+  placeholder at 11934 (`flow: GARAGE placeholder tick=11917 (first draw label 11934)`).
+* LEFT on GARAGE (not in the oracle script): native log `cursor 0 -> 7` (wrap), Python `step(0, -1) = 7`.
+* Icon row (crops F 9348..9356, native vs oracle): the highlight jumps between items within 2 frames (oracle F 9350 shows
+  both icons half-lit in the two fields, F 9352 is final). The "slides over ~10 frames" wording of `garage_runs.md` is not
+  what the frames show; the ~10-frame tail belongs to the art cross-fade (home.md 10.4). Recorded here, frames win.
+* Labels checked for GARAGE, GO PASS, END GAME, KAIDO THEATER, GO DAY TIME (Python = native = oracle, same position).
+  Help bar: the MYSTERIOUS SHOP help text (0x9F5) is "???" in the oracle too (message data); the CONQUEST / daytime help
+  texts match the oracle.
+
+### 7.3 Scores (oracle `frames_garage`, text rectangles of the scene's own draws left out, `--text-mask` / `--exclude-rects`)
+
+Acceptance metric as HOME (9.3a): deinterlace-aware, x = 639 dropped. Windows: static + first move F 8990..9349, moves
+F 9350..11869, fade-out F 11870..11922 (F 11923 on is GARAGE's own 2D fade-in, not modelled).
+
+Python reference (`compose_home.py --script ... --text-mask`, per frame in the scratch `py_score.txt`):
+
+| window | frames | min dB (frame) | mean dB | frames < 35 dB |
+|---|---|---|---|---|
+| static + first move | F 8990..9349 (360) | 34.85 (9055) | 40.76 | 24 (blink low phases, see 7.6) |
+| moves | F 9350..11869 (2520) | 40.55 (10440) | 43.78 | 0 |
+| fade-out | F 11870..11922 (53) | 41.12 | 59.74 | 0 (F 11911..11922 black, 99 dB) |
+
+Per move (press F = V - 10 .. V + 30, the 41 frames of one press):
+
+| move | V | min | mean | < 35 |
+|---|---|---|---|---|
+| RIGHT 1 (1) | 9360 | 41.07 | 43.97 | 0 |
+| RIGHT 2 (2) | 9540 | 43.78 | 44.24 | 0 |
+| RIGHT 3 (4, item 3 skipped) | 9720 | 43.82 | 45.33 | 0 |
+| RIGHT 4 (5) | 9900 | 42.62 | 43.85 | 0 |
+| RIGHT 5 (6) | 10080 | 42.90 | 43.52 | 0 |
+| RIGHT 6 (7) | 10260 | 43.38 | 44.54 | 0 |
+| RIGHT wrap (0) | 10440 | 40.56 | 41.72 | 0 |
+| CANCEL (7) | 10620 | 40.62 | 44.22 | 0 |
+| LEFT 1 (6) | 10800 | 42.91 | 43.66 | 0 |
+| LEFT 2 (5) | 10980 | 43.34 | 43.82 | 0 |
+| LEFT 3 (4) | 11160 | 43.74 | 44.93 | 0 |
+| LEFT 4 (2) | 11340 | 43.63 | 44.40 | 0 |
+| LEFT 5 (1) | 11520 | 43.71 | 44.35 | 0 |
+| LEFT 6 (0) | 11700 | 40.91 | 41.75 | 0 |
+| OK on GARAGE (fade) | 11880 | 41.12 | 48.25 | 0 |
+
+Full-range Python: min 34.85 (F 9055), mean 43.70 over 2933 frames, text excluded 11.99 % on average (max 14.29 %).
+
+Native (`compare_native.py --drop-last-col --deinterlace-aware --exclude-rects`, same rects, native capture of `--frames 11935 --capture-from 8980`):
+
+| window | frames | min dB (frame) | mean dB | frames < 35 dB |
+|---|---|---|---|---|
+| static + first move | F 8990..9349 | 34.86 (9054, 9055) | 40.73 | 24 |
+| moves | F 9350..11869 | 40.53 (10440) | 43.69 | 0 |
+| fade-out | F 11870..11922 | 40.44 (11872) | 57.83 | 0 |
+
+Per move: min / mean over F V-10..V+30 (identical to the Python table within 0.05 dB):
+RIGHT 1 41.04 / 43.88; RIGHT 2 43.70 / 44.14; RIGHT 3 43.73 / 45.20; RIGHT 4 42.56 / 43.76; RIGHT 5 42.82 / 43.43;
+RIGHT 6 43.30 / 44.43; RIGHT wrap 40.54 / 41.67; CANCEL 40.59 / 44.12; LEFT 1 42.83 / 43.57; LEFT 2 43.27 / 43.73;
+LEFT 3 43.65 / 44.81; LEFT 4 43.55 / 44.30; LEFT 5 43.63 / 44.26; LEFT 6 40.88 / 41.71; OK on GARAGE 40.44 / 45.78.
+
+### 7.4 Native vs Python
+
+Plain full-frame PSNR of the native frame against the Python candidate (drop-last-col, every 10th frame F 8990..11922, 294 frames):
+min 50.02 (F 11880, fade), mean 51.76; static 51.37 / 51.38, moves 51.33 / 51.44, fade-out min 50.02 / mean 67.37.
+Both render the same progressive frame. The residual (about 51 dB, not 60) is not analysed (GUESS: the GS blend rounding of the fade and art layers).
+
+### 7.5 Regression (no input unless stated; this change)
+
+| window | oracle | result now | recorded (4.1 / 4.3) |
+|---|---|---|---|
+| HOME static 8808-9084 (script start, cross, cross) | frames_home | 29.10 / 29.90 (deinterlace-aware) | 29.10 / 29.90 |
+| HOME static, Python with text mask | frames_home | 34.85 (F 9055) / 40.83 | 34.85 / 40.83 (9.3a) |
+| select 8100-8500 (modesel script) | frames_modesel | 37.83 / 37.85 | 37.83 / 37.85 |
+| title 7574-9327 (no input, plain) | frames_title | min 50.53 (F 7574) | 50.54 (2-decimal rounding; title path not touched) |
+| LOAD 52-168 (no input, plain) | frames_boot | min 48.21 (F 132) | 48.21 |
+
+### 7.6 Exceptions to the >= 35 dB rule (native and Python, masked)
+
+The only frames below 35 dB are 24 frames of the static window with the cursor still: F 8992, 8993, 9023, 9024, 9054,
+9055, 9085, 9086, 9116, 9117, 9147, 9148, 9178, 9179, 9209, 9210, 9240, 9241, 9271, 9272, 9302, 9303, 9333, 9334
+(Python 34.85..34.99, native 34.86..34.99). Cause: the period-31 blink low phase of the cursor highlight (the same frames
+as the static HOME, `home.md` 9.3a: 16 frames at 34.85..34.99 in 8808..9084). Measured earlier on F 9055: the remaining
+error is in the icon row (79 %, the highlighted icon edges point-sampled per field: the interlace limit), not in text or
+geometry. No frame in the moves or fade-out windows is below 35 dB. Not fitted (fitting the blink low point would be a
+fit to these frames).
+
+### 7.7 Not done / open
+
+* GARAGE: 2D build and fade-in (F 11923..11942), 3D view (F 11950 on), GARAGE input. Placeholder is black (TODO in `garage_scene.h`).
+* Other HOME items on OK (SHOP, GO PASS, GO DAY TIME, OPTION, THEATER, END GAME): no fade, no screen change (decision).
+* Not exercised by any trace: held presses (auto-repeat), presses during the OK-fade (ignored by rule), 7-icon variant, popups.
+  The rules are implemented from the decompile (home.md 10.3); the native and Python code paths are identical.

@@ -10,6 +10,7 @@
 #include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "scenes/home_art.h"
+#include "scenes/home_state.h"
 #include "scenes/scene.h"
 
 namespace home {
@@ -33,6 +34,8 @@ public:
 
     bool input_open(int64_t L) const { return started_ && L >= first_ + kInputUnlockC + 1; }
     int64_t first() const { return first_; }
+    // Label of the GARAGE placeholder's first draw (OK label + 53), or -1 while no OK-fade is running.
+    int64_t garage_label() const { return tl_.garage_label(); }
 
 private:
     bool log_;
@@ -41,6 +44,7 @@ private:
     HomeArt art_;
     bool started_ = false;
     bool unlock_logged_ = false;
+    HomeTimeline tl_;  // cursor / art / blink / OK-fade timeline (home_state.h)
     int64_t first_ = 0;
     uint64_t clock_ = 0;
     GpuTexture fb_;   // 640x448 frame target of the label draws

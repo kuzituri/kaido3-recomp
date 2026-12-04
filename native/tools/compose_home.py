@@ -83,6 +83,8 @@ def main(argv=None):
     ap.add_argument('--range', type=int, nargs=2, metavar=('A', 'B'), required=True)
     ap.add_argument('--first', type=int, default=8756)
     ap.add_argument('--cursor', type=int, default=0)
+    ap.add_argument('--script', help="input script 'T:button,...' (native / oracle syntax): HOME cursor, OK-fade and GARAGE "
+                                     "placeholder follow its presses (home.md section 10); default = static cursor")
     ap.add_argument('--blink0', type=int)
     ap.add_argument('--mc')
     ap.add_argument('--mode', choices=('prog', 'field'), default='prog', help='field = the oracle frame structure (diagnosis)')
@@ -95,7 +97,9 @@ def main(argv=None):
     ap.add_argument('--step', type=int, default=1)
     ap.add_argument('--quiet', action='store_true')
     a = ap.parse_args(argv)
-    r = HomeRenderer(a.game, HS.HomeScript(first=a.first, cursor=a.cursor, blink0=a.blink0), oracle=a.oracle, mc=a.mc)
+    presses = HS.parse_script(a.script) if a.script else ()
+    r = HomeRenderer(a.game, HS.HomeScript(first=a.first, cursor=a.cursor, blink0=a.blink0, presses=presses),
+                     oracle=a.oracle, mc=a.mc)
     if a.out_dir:
         os.makedirs(a.out_dir, exist_ok=True)
     vals = []

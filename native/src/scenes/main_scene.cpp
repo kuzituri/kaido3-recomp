@@ -27,7 +27,9 @@ bool MainScene::load(Renderer& r, std::string& err) {
         save = saveio::SaveData::zeroed();
     }
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, std::move(save));
-    return home_->load(r, err);
+    if (!home_->load(r, err)) return false;
+    garage_ = std::make_unique<garage::GarageScene>();
+    return garage_->load(r, err);
 }
 
 void MainScene::unload(Renderer& r) {
@@ -35,6 +37,7 @@ void MainScene::unload(Renderer& r) {
     movie_.unload(r);
     if (select_) select_->unload(r);
     if (home_) home_->unload(r);
+    if (garage_) garage_->unload(r);
     if (flow_.enabled) r.release_texture(white_);
 }
 
@@ -69,6 +72,7 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kBlack:
     case Phase::kSelect:
     case Phase::kHome:
+    case Phase::kGarage:
         break;
     }
 
@@ -90,6 +94,15 @@ void MainScene::flow_tick(uint64_t t) {
             home_->set_pad(p);
             home_->set_clock(t);
             home_->tick();
+            // HOME -> GARAGE placeholder: the 0x0A screen takes over at OK label + 53 (home.md 10.7; the first 0x0A draw
+            // of the oracle is at V 11933 = OK V + 53). Before that the HOME frame is black (k > 40), so the switch is not visible.
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t gl = home_->garage_label();
+            if (gl >= 0 && L >= gl) {
+                phase_ = Phase::kGarage;
+                garage_->start(gl);
+                if (flow_.log_events) log_info("flow: GARAGE placeholder tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
+            }
         }
         return;
     }
@@ -127,6 +140,7 @@ void MainScene::draw_gs(GsBatch& gs) {
     boot_.draw_gs(gs);
     if (flow_.enabled && phase_ == Phase::kSelect) select_->draw_gs(gs, ticks_ - 1);
     if (flow_.enabled && phase_ == Phase::kHome) home_->draw_gs(gs, ticks_ - 1);
+    if (flow_.enabled && phase_ == Phase::kGarage) garage_->draw_gs(gs, ticks_ - 1);
 }
 
 void MainScene::draw(SpriteBatch& batch) {
@@ -149,5 +163,7 @@ void MainScene::draw(SpriteBatch& batch) {
         break;  // the select screen is drawn by draw_gs()
     case Phase::kHome:
         break;  // HOME is drawn by draw_gs()
+    case Phase::kGarage:
+        break;  // GARAGE placeholder: black, drawn by draw_gs()
     }
 }

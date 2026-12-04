@@ -10,6 +10,7 @@
 
 #include "render/sprite_batch.h"
 #include "scenes/boot_scene.h"
+#include "scenes/garage_scene.h"
 #include "scenes/home_scene.h"
 #include "scenes/mode_select_scene.h"
 #include "scenes/movie_scene.h"
@@ -41,7 +42,8 @@ private:
     // kMovie: the attract movies play. kSkipFade: black fades in over the still running movie.
     // kBlack: screen black, waiting for the constructor. kSelect: the ModeSelectScene runs.
     // kHome: the HOME screen (entered from the CONQUEST sub menu after CONTINUE, native/docs/scenes/home.md).
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome };
+    // kGarage: GARAGE placeholder (black, home.md 10.7): entered from HOME at OK label + 53, after the OK-fade.
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage };
 
     void flow_tick(uint64_t t);  // t = global tick index
 
@@ -56,5 +58,6 @@ private:
     bool skip_title_ = false; // the skip was pressed on the title (01_TITLE), not on 00_OP
     std::unique_ptr<ModeSelectScene> select_;
     std::unique_ptr<home::HomeScene> home_;
+    std::unique_ptr<garage::GarageScene> garage_;
     GpuTexture white_;        // 1x1 white texture for the black fade quad (flow enabled only)
 };

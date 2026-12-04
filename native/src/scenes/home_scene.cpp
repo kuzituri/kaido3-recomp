@@ -24,6 +24,7 @@ void HomeScene::unload(Renderer& r) {
 void HomeScene::start(int64_t first_label) {
     started_ = true;
     first_ = first_label;
+    tl_.reset(first_label, art_.eight_icons(), 0);  // CONTINUE: the cursor starts on GARAGE (item 0)
     if (log_) log_info("home: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
@@ -35,12 +36,35 @@ void HomeScene::tick() {
         if (log_) log_info("home: input unlocked tick=%llu (label %lld)", static_cast<unsigned long long>(clock_),
                            static_cast<long long>(L));
     }
-    // Cursor and menu actions are out of scope (home.md section 4.6): logged only.
+    // Edge presses (home.md 10.3 / 10.6): LEFT / RIGHT move the cursor, CANCEL jumps to END GAME, OK on GARAGE starts
+    // the fade. UP / DOWN are no-ops in HOME. The press label is L (= V + 1 of the press vsync V).
     const PadFrame in = pad();
-    const uint16_t act = pad::kLeft | pad::kRight | pad::kUp | pad::kDown | pad::kCross | pad::kCircle;
-    if (log_ && input_open(L) && (in.triggered & act) != 0) {
-        log_info("home: TODO input (not implemented) tick=%llu buttons=0x%X", static_cast<unsigned long long>(clock_),
-                 static_cast<unsigned>(in.triggered & act));
+    struct Button {
+        uint16_t bit;
+        HomeTimeline::Cmd cmd;
+        const char* name;
+    };
+    static const Button kButtons[] = {{pad::kLeft, HomeTimeline::Cmd::kLeft, "left"},
+                                      {pad::kRight, HomeTimeline::Cmd::kRight, "right"},
+                                      {pad::kTriangle, HomeTimeline::Cmd::kCancel, "cancel"},
+                                      {pad::kCross, HomeTimeline::Cmd::kOk, "ok"}};
+    for (const Button& b : kButtons) {
+        if ((in.triggered & b.bit) == 0) continue;
+        const int before = tl_.cursor();
+        const bool changed = tl_.press(L, b.cmd);
+        if (log_ && L >= first_ + kInputUnlockC + 1) {
+            if (changed && tl_.fading()) {
+                log_info("home: OK on GARAGE tick=%llu (label %lld): fade-out k = 0 at label %lld, placeholder at %lld",
+                         static_cast<unsigned long long>(clock_), static_cast<long long>(L), static_cast<long long>(L),
+                         static_cast<long long>(tl_.garage_label()));
+            } else if (changed) {
+                log_info("home: %s tick=%llu (label %lld): cursor %d -> %d", b.name, static_cast<unsigned long long>(clock_),
+                         static_cast<long long>(L), before, tl_.cursor());
+            } else {
+                log_info("home: %s tick=%llu (label %lld): no change (cursor %d)", b.name,
+                         static_cast<unsigned long long>(clock_), static_cast<long long>(L), before);
+            }
+        }
     }
 }
 
@@ -53,7 +77,7 @@ void HomeScene::draw_gs(GsBatch& gs, uint64_t frame) {
     list.push_back(clear);
     if (started_) {
         const int64_t L = static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
-        art_.label_draws(L, first_, fb_, list);
+        art_.label_draws(L, first_, tl_.state(L), fb_, list);
     }
     for (const GsDraw& d : list) emit_draw(d, gs);
 

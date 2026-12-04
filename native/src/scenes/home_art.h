@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "formats/save_data.h"
+#include "scenes/home_state.h"
 #include "scenes/mode_select_art.h"
 #include "ui/gs_draw.h"
 #include "ui/ui_resource.h"
@@ -37,9 +38,10 @@ public:
     bool load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err);
     void unload(Renderer& r);
 
-    // GS draws of reference label L for the progressive candidate, fade-in overlay included. Labels below `first`
-    // draw nothing (the caller shows black).
-    void label_draws(int64_t L, int64_t first, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    // GS draws of reference label L for the progressive candidate, `st` = HomeTimeline state of L (cursor, art,
+    // blink, OK-fade). Fade-in and OK-fade overlays included. Labels below `first` and labels after the OK-fade
+    // (k > 40) draw nothing (the caller shows black).
+    void label_draws(int64_t L, int64_t first, const HomeState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
     bool eight_icons() const { return n8_; }
 
@@ -50,7 +52,7 @@ private:
     void play_seq(Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop) const;
     void overrides(Ctx& cx) const;
     void walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double gsx, double gsy, double galpha, bool shapes) const;
-    bool frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, int64_t L, uint32_t& fidx) const;
+    bool frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeState& st, uint32_t& fidx) const;
     void emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp, const std::map<int, double>& P, double x,
                      double y, double sx, double sy, double alpha, double gx, double gy, double gsx, double gsy) const;
     void emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double gx, double gy, double gsx, double gsy) const;
