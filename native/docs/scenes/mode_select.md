@@ -426,3 +426,125 @@ Measured (frame 1393, ON; full frame without x=639):
   handling of cld 4/5 with per-draw TEX0, field pairing). Not resolved; the static prototype (21.7 dB) is still better.
 * Status: 35 dB NOT reached for the static, fade-in, blink or cursor windows. Fade-out window (7904..8000) reaches
   min 50.7 dB with the field model in compose_modesel.py `--range`.
+
+
+## 15. GS draw list (traced) - milestone (a) (2026-12-04)
+
+Source: `build/native_ref/trace_gs_modesel/run2` (GSTRACE draw headers + vertex lines, GSTEX0 writes, GSTRANS host
+uploads matched to `host_index` by key, not by order). One static vsync pair, V = 8300 and 8301 (cursor 0, blink
+period running). Each vsync is ONE field: 195 draws, 34 runs of identical state. FACT unless marked.
+
+Notation: registers in hex as traced; prim 6 = sprite (2 vertices), prim 4 = triangle strip (4 vertices); psm 0 CT32,
+19 PSMT8, 20 PSMT4; "alpha 44" = ALPHA register 0x44 (Cs-Cd)*As+Cd, `test 30000` = ZTE off / always, `test 196608` = 0x30000.
+TEX1 low bits 261 = bilinear (MMAG=MMIN=1), 61 = nearest-free 1:1 copy. All draws have FBA = 0, PABE = 0.
+
+Per vsync, in order (n = draws; screen/field coordinates are the traced XY minus offset):
+
+| # | n | target | prim | TEX0 (tbp / psm / log2 size / csa) | ALPHA, TEST | vertex colour (RGBA) | identity (TOC / object) |
+|---|---|--------|------|--------------------------------|-------------|----------------------|--------------------------|
+| 1 | 20 | fbp 0 (fb0) | 6 | tme 0 | reg 0, test 0x200705 | 0,0,0,0 | 32-px CLEAR strips, uv 2816,512 |
+| 2 | 2 | fb0 | 4, abe | tme 0 (Gouraud) | 0x44 | 27,53,120,128 .. | 19298 backdrop gradient shape (layer >= 0xC) |
+| 3 | 4 | fb0 | 4 | 12576 / 19 / 9x9 / cbp 10736 cld 1 | 0x44 | 128,128,128,128 | 19298 car art (pictures 12/13, front/back), bilinear |
+| 4 | 20 | fbp 210 (even-label field) or 140 (odd-label field) | 6 | clear strips | reg 0 | 0,0,0,0 | field-buffer CLEAR |
+| 5 | 20 | field buffer | 6 | tme 1, tbp 0 psm 0 (fb0 read back, width 640), TEX1 61 | 0x44 | 128,128,128,128 | field copy of fb0 ("GLOW40", 2 taps, y offset +/-0.5 of a field row each; 10 strips x 2 taps) |
+| 6 | 4 | field | 4 | tme 0 | 0x44 | 0,20,75,128 | 19298 bar background shape (field layer) |
+| 7 | 2 | field | 4 | 11680 / 20 / 9x8 / csa 3 | 0x44 | 128,128,128,64 | 19299 logo/shine picture (alpha 0.5) |
+| 8-10 | 2 each | field | 4 | 10752 / 7x4 / csa 5; 10912 / 8x9 / csa 4; 12320, 12192 (PSMT8, cld 1) | 0x44 | 128,128,128,128 (26 for 12320) | 19299 bar pieces, car-name plate, label bar |
+| 11-21 | 2-8 each | field | 4 | tbp 11168 / 10784 / 11680 / 10752 / 10720 / 10688 / csa 0..15, sizes 6..9 | 0x44 | 128,128,128 with A = 26 (VS pair, 0.3), 38, 102, 105, 128 | 19299 icon row: 6 icon pictures, rings, VS, highlight box (A 105/102 = blink) |
+| 22 | 13 | field | 6 | 10688 / 20 / 9x7 / csa 0, TEX1 340 | 0x44, test 196621 | 128,128,128,128 | label text glyphs (font atlas 19072, 13 glyphs "CONQUEST MODE") |
+| 23 | 6 | field | 4 | tme 0 | 0x44 | 0,0,0,38 | label shadow / drop strips |
+| 24-27 | 2 each | field | 4 | 10720 / 8x4 csa 0; 10688 / 7x4 csa 6; 6x5 csa 3; 10720 / 8x5 csa 2 | 0x44 | 128,128,128,128 | 19241 help bar bitmaps (footer, "SELECT SHORT CUT MENU", OK, CANCEL) |
+| 28 | 20 | field | 6 | tme 0, tbp 10720 8x5 csa 2 | 0x44, test 0x200705 | 0,0,0,0 | trailing field CLEAR strips (resets the 32-px strips for the next field) |
+
+The 34 runs are 195 draws; the exact per-draw dump of V = 8300 / 8301 is kept at
+`build/native_ref/trace_gs_modesel/` (scratch tables, not in the repo). The row-to-object mapping above is the draw
+ORDER of `modesel_scene.ModeSelScene.items()`; the replay of this draw list (traced draws + GSTEX0 + GSTRANS data,
+the GS model of compose_load.py) reproduces `frames_modesel` at 51.5 dB per field (static region).
+
+Difference between V = 8300 and V = 8301 (draw by draw, same 195 draws):
+* FBP and OFY: 210 / 140 field buffer and the +-8 (half field row) interlace offset of the field stage.
+* 92 vertices differ in `v` only (the field parity row phase in the copy strips, 1 field row = 2 fb0 rows).
+* 6 vertices differ in X / RGBA: the highlight box vertex alpha (blink, sequence 0) of the cursor icon.
+* 2 draws differ in CBP only (the two CLUT upload slots of the car art are ping-ponged, same content).
+* Nothing else: TEX0 (tbp, psm, size, csa), PRIM flags, ALPHA, TEST, TEX1, FBA, PABE are identical.
+
+Stage rule (FACT, mapped from layers of the UI objects): objects with layer >= 0xC are drawn at full resolution into
+fb0 (backdrop gradient, car art); everything else is drawn into the half-height field buffer with
+x - 0.5, y/2 - 0.25 (+ the parity offset). fb0 is then copied into the field buffer first (row 5), so the field
+objects land on top of the half-height copy of the backdrop.
+
+## 16. CLUT / tween mechanism - milestone (b)
+
+* The select screen rewrites CLUT-area memory every vsync from V = 8086 (section 14: ~150 transfers per vsync), but the
+  CLUT bank CONTENT used by the static draws does not change between two static vsyncs: the CSA values of rows 7-27
+  are identical at V = 8300 and V = 8301, and the traced palette bytes of those banks are identical (no palette
+  animation). The traffic is a re-upload of unchanged data. The two CBP values that differ are the ping-pong slots.
+* Blink (sequence 0, smoothstep) is NOT a palette change: it drives the highlight sprite alpha (property 15), i.e. the
+  vertex alpha A of the highlight-box draws (A = 102 / 105 in rows 11-21 and the 6 X/RGBA diffs above).
+* Icon frame "pressed" colour (orange vs the dark bank 7) is property 23 = CLUT bank select (sprite word +0x5C),
+  tweened by sequences 2/4/7 (type 1). The engine applies tweens as: positions / scale -> vertex XY, alpha (prop 15) ->
+  vertex alpha, prop 23 -> selects the bank (CSA of the next draw, `round(value)`); tweens never write CLUT bytes.
+* Cursor move (sequence 3, started at the press, obj 18 = back art): prop 15 alpha 1 -> 0 over c = 5..20 AND prop 7
+  448 -> 0 over c = 0..20 (type 1). Prop 7 is a vertical WIPE: the old art stays visible only above screen y = prop 7
+  (the new art, drawn underneath, is revealed from the bottom upward). It was found from the oracle frames (wipe
+  line visible at F 8522) and is applied as a clip of the back-art sprite (modesel_scene.PROP_WIPE); the semantic of
+  prop 7 as screen-space y is a GUESS that reproduces the oracle at >= 36.8 dB (section 18).
+
+## 17. Pipeline and field metric - milestones (c) and the evaluation rule
+
+* Reference pipeline: `native/tools/modesel_scene.py` (scene model on packages 19298 / 19299 / 19241 with motion bank
+  19297; no CLUT-bank fit, no best-fit help bar: the help bar bank per picture is the traced CSA, `HELP_BANKS`) and
+  `compose_modesel.py` (draw events into the same UiComposer as compose_load2.py). The scene model is stateful only
+  through `Script(start=7904, presses=...)`: press V = script frame + 16, C = P + 91, L0 = C + 1, cursor moves at
+  press + 1 (`moves`). Fade-in overlay alpha int(128 (20 - c) / 20).
+* The native port stays PROGRESSIVE. The reference renders one full-height 640x448 frame per label (one animation
+  state per frame). The oracle is interlaced, so scoring is field aware.
+* Field timing rule (FIT of the fade model + draw trace): oracle frame F shows rows of parity (F & 1) at game vsync
+  V = F + 10 and the rows of the other parity at V = F + 9. The label that a vsync draws is L = V + 1 and the field it
+  fills has parity (L - 1) % 2 (even rows from fbp 140 for odd labels, odd rows from fbp 210 for even labels).
+* Field-aware metric (`compare_native.py --field-aware`, function `field_aware_psnr`, also used by
+  `compose_modesel.py`): rows of parity F & 1 of the oracle frame F are compared with candidate F, rows of the other
+  parity with candidate F - 1 (a rule, not a per-frame best score). Reported: combined PSNR = 10 log10(255^2 / MSE)
+  over all rows with x = 639 dropped, per-field PSNR, and the plain full-frame PSNR for reference. Default compare
+  modes (load, copyright, movie, title) are unchanged.
+* Progressive vertical sampling convention (DERIVED, not fitted per frame): the oracle's two fields sample a 448-row
+  frame at half-field-row offsets (y/2 - 0.25 with the +-8/16 interlace offset), so field A's sharp (field-stage)
+  items sit at y - 1 + p and field B's at y - 1 + (1 - p) in full-height rows, where p = F & 1 selects the parity; the
+  fb0-stage items (field copy = 2-row box filter) are drawn at y - 0.5. `Geom(prog_p)` implements this; the renderer
+  draws candidate (V = F + 10, p = F & 1) and (V = F + 9, p = 1 - (F & 1)). The 0.5-row choices were tried as global
+  offsets first (-1.5 .. +0.5): none exceeded 26.5 dB, because the two parities want opposite offsets; the per-parity
+  convention reaches 37.5 dB.
+
+## 18. PSNR windows vs `frames_modesel` (field-aware, x = 639 dropped) - milestone (d)
+
+Command: `compose_modesel.py --oracle build/native_ref/frames_modesel --range A B --mode prog` (default mode). Min / mean
+over all frames of the window, combined field-aware PSNR:
+
+| window | frames | min | mean | note |
+|--------|--------|-----|------|------|
+| fade-out (progressive black quad, alpha round(128 k / 30)) | 7904-8000 | 50.72 | 79.79 | 99 dB on the black frames |
+| fade-in / fill | 7995-8100 | 37.49 | 45.87 | |
+| static incl. blink | 8100-8500 | 37.46 | 37.49 | |
+| cursor move 1 (R, press V 8520) | 8504-8549 | 36.84 | 37.47 | |
+| cursor move 2 | 8684-8729 | 37.61 | 38.55 | |
+| cursor move 3 | 8864-8909 | 38.28 | 38.46 | |
+| cursor move 4 | 9044-9089 | 38.46 | 38.99 | |
+| cursor move 5 | 9224-9269 | 37.26 | 37.84 | |
+| cursor move 6 | 9404-9449 | 36.84 | 37.47 | |
+| cursor move 7 (L) | 9584-9629 | 37.40 | 37.62 | |
+| cursor move 8 (L) | 9764-9809 | 37.46 | 38.63 | |
+| up press | 9944-10000 | 39.04 | 39.07 | |
+
+All windows >= 35 dB. Plain full-frame PSNR of the same candidates is 23-30 dB (the oracle is interlaced; a progressive
+frame cannot match both fields), so the 35 dB acceptance is only meaningful with the field-aware metric.
+
+Facts and guesses:
+* FACT: draw list, stage rule, layer split, text/icon/help-bar parameters, sequences and their targets (sections 15-16).
+* FIT (documented, not per-frame): the field timing rule and the per-parity vertical offset of section 17.
+* GUESS: the exact meaning of prop 7 (a wipe at screen y); cursor wrap beyond the 6 enabled icons is modelled from
+  the script (moves 5 -> 0, 0 -> 5 occur and match); the row-to-object identity column of section 15 rows 8-21 is by
+  draw order and texture area, not by an independent per-draw check.
+* Static 37.5 dB is the limit of the progressive-sample convention (the remainder is the two-field vs one-frame
+  structure of fine detail: icon / text edges and the fb0 field-copy filter), not of the scene logic.
+* compose_load2.py regression: frames 52-168 give min 54.52 / mean 59.20 with and without the changed tool files
+  (git stash A/B of kaido_ui.py + compare_native.py: identical).

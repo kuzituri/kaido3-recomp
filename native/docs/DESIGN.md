@@ -582,6 +582,12 @@ python -I native/tools/compose_boot.py --game game --frames build/native_ref/fra
 
 Optional: `--stats` prints fps and tick rate once per second; `--driver direct3d12` pins the GPU driver.
 
+Interlaced oracle scenes (game-mode select): `compare_native.py --field-aware` (opt-in; defaults unchanged) compares
+oracle frame F rows of parity F & 1 with native frame F and the other parity with native frame F - 1 (a fixed rule,
+not a per-frame best score), x = 639 dropped. It prints combined PSNR (squared error over both fields / pixel count),
+per-field PSNR and the plain full-frame PSNR. The native port stays progressive; only the evaluation is field aware.
+Timing rule and window results: `docs/scenes/mode_select.md` sections 17-18.
+
 ### 11.3 Measured **[fill in: parent measurement]**
 
 - Live run, boot scene (2026-12-03, dev PC: Ryzen 7 9800X3D 8C/16T, Radeon RX 9070 XT, D3D12):

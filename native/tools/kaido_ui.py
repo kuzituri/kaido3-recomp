@@ -254,6 +254,61 @@ class Messages:
         return out
 
 
+# ------------------------------------------------------------------ motion bank (TOC 19297) and sequence tracks
+class Sequence:
+    """One motion-bank sequence: header {0, length_frames, key_count} + 32-byte keys
+    {obj, prop, type, time, value f, tan_in f, tan_out f, flag}.  Keys of one (obj, prop) form a track."""
+
+    def __init__(self, d, o):
+        _, self.length, n = struct.unpack_from('<3I', d, o)
+        self.tracks = {}
+        for i in range(n):
+            obj, prop, typ, t, val, tin, tout, flag = struct.unpack_from('<4I3fI', d, o + 12 + 32 * i)
+            self.tracks.setdefault((obj, prop), []).append((t, val, typ))
+        for k in self.tracks:
+            self.tracks[k].sort(key=lambda x: x[0])
+
+    @staticmethod
+    def _smooth(u):
+        return u * u * (3.0 - 2.0 * u)
+
+    def value(self, obj, prop, c, current=None):
+        """Track value at frame counter c (0 = the start step).  Before the first key the CURRENT value is kept
+        (a first key with time > 0 starts from the current value); after the last key the value is held.
+        Segment curves: type 1 = smoothstep (zero tangents), 0 = linear, 2 = hold (mode_select.md 4.2)."""
+        keys = self.tracks.get((obj, prop))
+        if not keys:
+            return current
+        if c < keys[0][0]:
+            return current
+        for i in range(len(keys) - 1):
+            t0, v0, ty = keys[i]
+            t1, v1, _ = keys[i + 1]
+            if c < t1:
+                if ty == 2 or t1 == t0:
+                    return v0
+                u = (c - t0) / float(t1 - t0)
+                if ty == 0:
+                    return v0 + (v1 - v0) * u
+                return v0 + (v1 - v0) * self._smooth(u)
+        return keys[-1][1]
+
+
+class MotionBank:
+    """TOC 19297: u32 count, u32 offset[count + 1], sequences at (count + 1) * 4 + offset[i]."""
+
+    def __init__(self, data):
+        self.data = data
+        self.count = struct.unpack_from('<I', data, 0)[0]
+        self.offs = struct.unpack_from('<%dI' % (self.count + 1), data, 4)
+        self._cache = {}
+
+    def seq(self, i):
+        if i not in self._cache:
+            self._cache[i] = Sequence(self.data, (self.count + 1) * 4 + self.offs[i])
+        return self._cache[i]
+
+
 def dump(argv=None):
     import argparse
     import os

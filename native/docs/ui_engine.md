@@ -172,3 +172,13 @@ Not done / open: (1) bokeh path; (2) the script code that issues the tweens (pro
 (3) owner of the fade slot `0x4C2210` (not found; the fade is generated from the measured table); (4) the 0xFFFD/0xFFFC
 colour and alpha codes (not exercised); (5) other layouts (type-2 shapes with more than one strip, rotation, nested
 scale) are implemented by the model but untested.
+
+## Engine extensions found with the mode-select screen (marked, see scenes/mode_select.md 15-17)
+
+* Motion-bank sequences: `kaido_ui.Sequence` / `MotionBank` parse the TOC 19297 key tables (types 0 linear, 1 smoothstep,
+  2 hold; value kept before the first key, last value held after; looped sequences use c % (length + 1)).
+* Property 23 on a sprite (word +0x5C) is the CLUT bank select; tweens never rewrite CLUT bytes.
+* Property 7 on a sprite (obj 18, sequence 3, 448 -> 0) acts as a vertical wipe of the old picture (visible only above
+  screen y = value). [GUESS for the exact semantic; reproduces the oracle.]
+* Two-stage frame: layer >= 0xC objects are drawn full resolution into fb0, copied (2 taps) into the half-height field
+  buffer, other objects are drawn into the field buffer at x - 0.5, y / 2 - 0.25.
