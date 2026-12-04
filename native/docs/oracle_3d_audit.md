@@ -487,11 +487,16 @@ PS2X_TRACE_MAT showed cos(2 deg)=0.99939 landing in element 0 and denormal-looki
 0x141660..0x1416CC (reads the coefficient table from guest memory, updates vf4..vf8 and Q).
 
 **Cause 2 (VU1 JR):** `vu/ps2_vu1_lower.cpp` JR/JALR (~line 287/297) used `readBranchVi()`, which returns the pre-write value of a vi
-register written by the previous instruction (that backup models the 1-slot delay for conditional branches only). On the real VU,
-JR/JALR read the current vi. At the 0x240 dispatcher (ILW then JR) this jumped to a stale address, so a run that should have loaded
-vf01..04 from qw 84..87 started at 0x110 with vf01..04 ~ 0, giving ~21 huge black blend triangles (area up to 5.4M px) that darkened
-the 3D target. Evidence: PS2X_TRACE_VU_PC trace of the 0x240 run (vi04 changed 737 -> 239 one instruction before the JR). Fix: use
-`m_state.vi[is]`.
+register written by the previous instruction (the backup models the integer-branch hazard for conditional branches). The VU1 microcode
+dispatch at 0x300..0x320 is `IADDIU vi05,vi00,14; IAND vi05,vi05,vi03; IADDIU vi05,vi05,34; JR vi05`, i.e. the register is written by the
+instruction right before the JR. With the stale value the JR went to 6*8 = 0x30 (the setup program, which then fell into 0x110 with
+vf01..04 ~ 0), giving ~21 huge black blend triangles (area up to 5.4M px). Fix: use `m_state.vi[is]`.
+Justification beyond "GARAGE works": (1) the intended target is 34 + (14 & vi03) = 34..48 -> 0x110..0x180, exactly the branch table at
+0x110; the stale value (vi05 after the IAND, 0..14, here 6) points into unrelated setup code, so the author clearly relies on the fresh
+value; (2) this is the standard IADDIU/JR jump-table idiom; (3) readBranchVi was NOT changed for IBEQ/IBNE/IBLTZ/IBGTZ/IBLEZ/IBGEZ, so
+the conditional-branch hazard model is untouched (2D identity unchanged). I could not check a hardware document or PCSX2 source here
+(PCSX2_ref is binary only), so "real VU1 JR/JALR read the current vi" rests on (1)-(3), not on a primary source; a JR-specific
+old-value rule, if it exists, would make this microcode jump into setup code on real hardware.
 
 **Verification:**
 - 2D identity (GL backend): F7850..7905 vs frames_title 56/56, F8745..8830 vs frames_home 86/86. F0..2000 vs frames_boot 2001/2001
@@ -505,3 +510,19 @@ the 3D target. Evidence: PS2X_TRACE_VU_PC trace of the 0x240 run (vi04 changed 7
 still shows no obvious car body in the centre (composite draws at fbp=15744/8960 with alpha 0x48/0x8000000048 and GEQUAL Z follow the
 3D pass; their effect on the car was not analysed). Wheels: matrices sane; their on-screen result is unconfirmed for the same reason.
 Trace-only additions (off by default): PS2X_TRACE_MAT, PS2X_TRACE_VU_PC, RUNEND vf01..04 line, scratchpad TRACE_WATCH.
+
+### 8.1 Follow-up: the car IS in the presented frames; GARAGE slowness
+
+The earlier statement "no car in the centre" was wrong (it came from a coarse brightness map). Counting yellow-green car-body pixels
+(g>120, r>90, b<90, g>=r-30): F9080 248, F9090 2005, F9100 10712, F9110 10973, F9120 11194; later frames (separate run, every 100th
+dump) F9200..F10700 5400..11600. The frame dump path (`debugDumpPresentedFrame`, gs_cpu_backend.cpp:535) dumps the presented pixels and
+is fine; no dump bug exists. The F9125 frame I analysed earlier is a transition frame (800 px). Frames are build/native_ref/garage_fixed/
+fixed2_{9100,9110,9120}.png (static GARAGE, F9100..9120 of run fix10). The user's live window agrees (car, livery, wing, wheels).
+
+Verification after the final code (no code change since commit 5c22c5a): F0..2000 vs frames_boot 2001/2001, F7850..7905 vs frames_title
+56/56, F8745..8830 vs frames_home 86/86 (runs fix13/fix10), SAVE_OK before and after every run (fix10..fix15).
+
+**Known issue (performance, not fixed):** GARAGE runs at ~2.9 fps because most draws take the CPU rasteriser. PS2X_GS_GL_STATS in GARAGE
+(F9125, gl backend) prints `[GS-GL-FALLBACK] stq=160154 atezw=3352 gpu=85150 cpu=163506 total=248656` (cumulative counters): the reject
+reason is `stq` (perspective-textured STQ prims, the car) plus a few `atezw` (alpha-test with Z write); every other reject is 0.
+The 3D pass issues ~17k draws per vsync, so ~2/3 of all draws go through the CPU path (gs_gl_backend.cpp GpuReject::stq).
