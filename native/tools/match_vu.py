@@ -643,6 +643,8 @@ def replay(a, hook=None):
             pend_unpack = []
             pc = vu.pc if e['startpc'] == 'resume' else int(e['startpc'], 16)
             cur['pc0'] = pc
+            if getattr(a, 'pre_run', None):
+                a.pre_run(vu)
             vu.run(pc)
         elif t == 'XGKICK' and cur:
             cur['xg'].append(e['data'])

@@ -186,21 +186,21 @@ A Python VU1 interpreter was run on the trace from the first MSCAL 0 of the wind
 the same length as the oracle's (0 length mismatches), RGBA is identical for all 356 000 vertices, XY and Z agree within 1 unit (1/16 pixel), ST
 within 4e-7 relative (the 6.7e-2 entries are tiny values near zero). 681 of 681 state packets (0x1C0) are byte exact; 6566 of 10960 textured packets
 are byte exact; the rest differ only in the last bit of float results and in ADC bits of zero-area triangles (all adc_diff entries except 60 at 0x110 are
-cross product = 0 in the oracle's own coordinates). So the microcode semantics above reproduce the oracle's GS vertices.
+cross product = 0 in the oracle's own coordinates). So the microcode semantics above reproduce the oracle's GS vertices **given the oracle's own (garbage) matrices**: XY/Z agreement here is on clamped, degenerate values and does NOT validate placement (audit 7/7.1; meaningful subset in 7.8). RGBA and ST agreement is real (those inputs are sane).
 Details of the interpreter: in-order, FMAC results truncated toward zero, DIV rounded to nearest, 4-cycle MAC flag latency, no VF stalls modelled
 (timing of VF/LQ latency made no difference).
 
 ### 7.7 Native prototype (native/tools/match_vu.py proto and objects)
 `objects`: of 399 distinct vertex batches in the trace, 334 are disc vertices plus a constant offset, 3 identical, 59 moved by the EE (wheels, class
 `transformed`), 3 have no disc header match. Offsets: car body (TOC 2474 LOD0: 182 batches, 2475 LOD1: 130, shared 2479: 6) Y = -0.1756; wheel part 2582 Z = -0.0635.
-`proto` (plain float transform of disc vertices + offset with the replay's vf01..vf04): car body mesh 0 of TOC 2474 (690 batches, 5712 checked vertices) and
+`proto` (plain float transform of disc vertices + offset with the replay's vf01..vf04): car body mesh 0 of TOC 2474 (690 batches, 5712 checked vertices; degenerate-input agreement, see 7.8) and
 2475 (546 batches, 4380 vertices), shared mesh 2479/6 (1651 vertices): max |dXY| = 1 unit (1/16 px), max |dZ| = 1. Remaining: (a) ST is not compared by `proto` (its UV
 reader only handles V2-16; ST was verified bit-close by `replay`), (b) meshes with 0 checked vertices are drawn by the 2-pass lit programs whose first packet has
 a different vertex count or only ADC vertices in the window, (c) wheel mesh 2582/0: phase 3 result below.
 
 Phase 3 (`proto --start-snap 0 --matrix kick` on vu_garage2, vf01..vf04 captured at each XGKICK inside the replay): car body 2474/0 (460 batches, 3808 vertices) and
 2475/0 (406, 3204): max dXY 1, dZ 1; shared 2479/6 (32 batches, 1048 vertices): dXY 15 (plain run-start matrices give 1; see below); **wheel 2582/0 (448 batches, 10880 vertices):
-max dXY 0, dZ 0 for every vertex except the 112 hub-axis vertices (x = y = 0, z = -0.0867 + offset), which the VU projects to a fixed screen position
+max dXY 0, dZ 0 **on saturated/degenerate output only (7.8: 0 meaningful wheel vertices)**, for every vertex except the 112 hub-axis vertices (x = y = 0, z = -0.0867 + offset), which the VU projects to a fixed screen position
 (13240, 17117 in 1/16 px) instead of the plain projection (dXY 5550 if they are included)**. The earlier 5550 was the matrix capture, as suspected. Findings about matrices:
 - `RUNSTART vf01..vf04` of the oracle are the register file at run start and equal VU data qw 84..87, but that screen matrix is valid at run start only in about 40 % of the car runs at 0x1CB8 (244 of 604)
   and in none of the 448 wheel runs: the program rebuilds vf01..04 inside the run (bbox cull at 0x2FF8 clobbers vf01..04 and reloads them from qw 84..87; the 0x2E70/0x2F20 pair saves and
@@ -212,6 +212,43 @@ max dXY 0, dZ 0 for every vertex except the 112 hub-axis vertices (x = y = 0, z 
 
 Room proto (task 3): not possible, there is no room batch in the trace (7.4). The sky dome TOC 2857/2858 mesh 0 (1785 vertices) was never uploaded in V 9120..9121; the
 car-only draw range is the entire 3D content of the window.
+
+### 7.8 Meaningful-vertex check and preset triangulation (phase 4; tool `native/tools/garage_phase4.py`, FACT unless marked)
+Context: audit 7/7.1 shows the EE-built object matrix (VU qw 41..52) is garbage in the oracle, so the oracle's XY/Z of car vertices are clamped values.
+**Meaningful** = not ADC, screen XY inside 0..640 x 0..448 (GS x/16-1728, y/16-1824.5), not at the 0/0xFFFF XY clamp, Z < 16777000.
+
+(1) Oracle comparison of 7.7 (replay, oracle memory, vf01..04 at the XGKICK), drawn (non-ADC) vertices:
+| mesh | drawn | on screen | XY clamp | Z saturated | meaningful |
+|---|---|---|---|---|---|
+| 2474/0 | 7020 | 0 | 4360 | 360 | 0 |
+| 2475/0 | 6098 | 0 | 3812 | 344 | 0 |
+| 2479/6 | 520 | 0 | 0 | 0 | 0 |
+| 2582/0 | 6544 | 0 | 0 | 6544 | 0 |
+(other car meshes: 0 meaningful as well.) The earlier "dXY 0..1, dZ 1" agreement therefore holds on a **zero-size meaningful subset**: it shows that the microcode
+semantic equals a plain float transform for the given (garbage) matrix, including saturation/clamp, and nothing about where the car stands. For wheels the vf01..04 at the kick
+are about 0 (448 of 448 batches), so the agreement is trivially X = 0. No oracle vertex validates placement.
+
+(2) Real microcode on sane inputs: replay of the traced batches with, before every MSCAL, qw 17..24 = camera A view (eye (0,1.65,10), target (0,0.53,0), view-Y down) and the
+projection of section 6, qw 41..44 = object, qw 45..52 = clip matrix (object x view x frustum projection; the original's exact scaling is unknown, GUESS); the setup program
+0x000 then builds qw 84..87 itself. Object = identity because the traced batch positions already contain the EE offset (-0.1756 Y), which equals garage_preview's
+rotY(0) + translate(0,-0.1756,0) on disc data. Compared: XYZ/ST of the microcode's own XGKICK packets against `proto`'s plain float transform with object x view x projection
+computed independently, over meaningful vertices (all on screen):
+| mesh | drawn | meaningful | distinct XYZ | max dXY (1/16 px) | max dZ | max ST rel. err |
+|---|---|---|---|---|---|---|
+| 2474/0 | 7084 | 6716 | 1012 | 1 | 1 | 1.5e-7 |
+| 2475/0 | 5960 | 5656 | 748 | 1 | 1 | 1.5e-7 |
+| 2479/6 | 520 | 520 | 78 | 0 | 0 | 0 |
+| 2474/8, 11, 13, 14, 15 and 2475/11, 13, 14, 15 | 224..1128 each | all | 41..193 | <= 1 | <= 1 | <= 1.6e-7 |
+Result: on sane inputs the real microcode equals the plain float model within 1 unit XY, 1 unit Z, ST 1.6e-7 (the claim native may rely on). The non-meaningful vertices (368 in
+2474/0, 304 in 2475/0, and mesh 2474/12 entirely) come from batches whose vf01..04 at the kick are about 0 (28 + 24 + 4 batches): those runs do not reload the matrix (vf
+persist from a previous run, stale); the same effect exists in the oracle and native must not copy it.
+Wheels (2582/0; also mode B with translate(1.4, 0.21, 0.8) as a one-corner guess): not testable this way. In all 448 wheel batches vf01..04 stay about 0 even with sane qw 17..52
+and the setup program run, so the wheel draws take their transform from a source I did not locate (probably a separate EE upload, also broken in the oracle). 0 meaningful vertices.
+Run: `python -I native/tools/garage_phase4.py orig|A|B` (needs the traces and `build/garage_scratch/vu1.bin`; writes nothing).
+
+## 8. 2D overlay
+Menu kit via ui_engine.md (same UI engine as HOME): instances of section 2, 9 items, shared state machine FUN_0020B820.
+While the 3D layer loads, GUESS: only instances 0x123/0x124 are shown until FUN_00366D10 reports ready.
 
 ## 9. Native port notes
 1. Implement the 2D menu first (reuse HOME code); 3D can be a placeholder.
