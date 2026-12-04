@@ -37,6 +37,7 @@ import modesel_scene as M  # noqa: E402
 REPO = C.REPO
 ORACLE = os.path.join(REPO, 'build', 'native_ref', 'frames_modesel')
 TITLE_DIR = os.path.join(REPO, 'build', 'native_ref', 'frames_title')   # un-faded title under the Start fade-out quad
+TEXT_MARGIN_X, TEXT_MARGIN_Y = 2, 2                                     # text-exclusion rects: margin around a text draw (px / rows)
 FADE_OUT_LEN = 30                                                       # steps of the movie-scene fade-out
 V_OF_FRAME_A, V_OF_FRAME_B = 10, 9                                      # oracle frame F: V = F + 10 (parity F & 1), F + 9
 
@@ -206,12 +207,47 @@ class Renderer:
             out[p::2] = self.render_label(L, 'field')
         return out
 
-    def score(self, F, mode='prog', field_aware=False):
+    # ---- text-exclusion rule (DESIGN.md "Acceptance rule for text-heavy screens") ----
+    def is_text(self, it):
+        """True for a draw whose SOURCE is text: a glyph-font cell draw (kind 'glyph').  Decided by the draw's kind only."""
+        return it['kind'] == 'glyph'
+
+    def text_labels_valid(self, V):
+        """Does the scene draw (its own items) in the frame of game vsync V?  (movie / title-fade frames: no.)"""
+        return V >= self.sc.C
+
+    def text_rects(self, F):
+        """Text rectangles of oracle frame F: union of the screen-space bounding boxes of the scene's text draws
+        (is_text) of both candidates the frame is woven from (V = F + 10 and F + 9), each grown by TEXT_MARGIN_X columns
+        and TEXT_MARGIN_Y rows on every side (covers the edge sampling of the point-sampled field rows).  Prog geometry:
+        x - 0.5, y - 1 (field stage) / y - 0.5 (fb0 stage).  Half-open pixel rects [x0, y0, x1, y1]; nothing is read from an
+        oracle frame."""
+        out = set()
+        for V in (F + V_OF_FRAME_A, F + V_OF_FRAME_B):
+            if not self.text_labels_valid(V):
+                continue
+            for it in self.scene.items(V + 1):
+                if not self.is_text(it):
+                    continue
+                dy = -1.0 if it['stage'] == 'field' else -0.5
+                x0 = int(np.floor(it['x0'] - 0.5)) - TEXT_MARGIN_X
+                x1 = int(np.ceil(it['x1'] - 0.5)) + TEXT_MARGIN_X
+                y0 = int(np.floor(it['y0'] + dy)) - TEXT_MARGIN_Y
+                y1 = int(np.ceil(it['y1'] + dy)) + TEXT_MARGIN_Y
+                out.add((max(0, x0), max(0, y0), min(640, x1), min(448, y1)))
+        return sorted(out)
+
+    def score(self, F, mode='prog', field_aware=False, text_mask=False):
         ref = C.load_ppm(os.path.join(self.oracle, 'frame_%05d.ppm' % F))
         cur = self.candidate(F + V_OF_FRAME_A, mode)
         prev = self.candidate(F + V_OF_FRAME_B, mode)
         metric = CN.deinterlace_aware_psnr if (mode == 'prog' and not field_aware) else CN.field_aware_psnr
-        return metric(F, ref, cur, prev), cur
+        mask = None
+        self.last_excluded = 0.0
+        if text_mask:
+            mask = CN.rect_mask(self.text_rects(F))
+            self.last_excluded = float(mask[:, :-1].mean())
+        return metric(F, ref, cur, prev, exclude=mask), cur
 
 
 def save_png(path, img):

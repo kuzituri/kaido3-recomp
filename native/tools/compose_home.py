@@ -39,6 +39,12 @@ class HomeRenderer(CM.Renderer):
         self.oracle = oracle
         self._cache = {}
 
+    def is_text(self, it):
+        return self.scene.is_text_item(it)
+
+    def text_labels_valid(self, V):
+        return V + 1 >= self.sc.first
+
     def candidate(self, V, mode='prog'):
         key = (V, mode)
         if key in self._cache:
@@ -82,6 +88,9 @@ def main(argv=None):
     ap.add_argument('--mode', choices=('prog', 'field'), default='prog', help='field = the oracle frame structure (diagnosis)')
     ap.add_argument('--field-aware', action='store_true')
     ap.add_argument('--regions', action='store_true')
+    ap.add_argument('--text-mask', action='store_true',
+                    help='acceptance rule: leave the text rectangles (the scene\'s own glyph / digit draws + margin) out of the score')
+    ap.add_argument('--write-rects', metavar='FILE', help='write the per-frame text rectangles as JSON for compare_native.py --exclude-rects')
     ap.add_argument('--out-dir')
     ap.add_argument('--step', type=int, default=1)
     ap.add_argument('--quiet', action='store_true')
@@ -91,11 +100,18 @@ def main(argv=None):
         os.makedirs(a.out_dir, exist_ok=True)
     vals = []
     acc = {}
+    rects = {}
+    excl = []
     for F in range(a.range[0], a.range[1] + 1, a.step):
-        (comb, pa, pb, plain), img = r.score(F, a.mode, a.field_aware)
+        (comb, pa, pb, plain), img = r.score(F, a.mode, a.field_aware, a.text_mask)
         vals.append((comb, F))
+        if a.write_rects:
+            rects[F] = r.text_rects(F)
+        if a.text_mask:
+            excl.append(r.last_excluded)
         if not a.quiet:
-            print('frame %d score %.2f  fieldA %.2f  fieldB %.2f  plain %.2f' % (F, comb, pa, pb, plain), flush=True)
+            print('frame %d score %.2f  fieldA %.2f  fieldB %.2f  plain %.2f%s' % (
+                F, comb, pa, pb, plain, '  excluded %.2f %%' % (100 * r.last_excluded) if a.text_mask else ''), flush=True)
         if a.regions:
             ref = C.load_ppm(os.path.join(a.oracle, 'frame_%05d.ppm' % F))
             for k, v in region_report(ref, img, r.candidate(F + CM.V_OF_FRAME_B), F).items():
@@ -106,6 +122,12 @@ def main(argv=None):
     print('range %d-%d (%s): min %.2f (frame %d) mean %.2f over %d frames' % (
         a.range[0], a.range[1], 'field-aware' if a.field_aware else 'deinterlace-aware', lo[0], lo[1],
         sum(v for v, _ in vals) / len(vals), len(vals)))
+    if excl:
+        print('text mask: excluded %.2f %% of the pixels (mean), max %.2f %%' % (100 * sum(excl) / len(excl), 100 * max(excl)))
+    if a.write_rects:
+        import json
+        with open(a.write_rects, 'w') as f:
+            json.dump({str(k): v for k, v in rects.items()}, f)
     if acc:
         print('region          share of error   mean sq err/px (RGB mean)')
         for k, v in acc.items():

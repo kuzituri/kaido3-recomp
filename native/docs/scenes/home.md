@@ -581,6 +581,28 @@ compromise dy = 0 gives 347 / 348, a two-row mean 503 / 532 at best), so a progr
 static window, so about 5 dB of the gap is the interlace sampling that the parity-independent rule forbids to fit; the remaining 2 dB is blink phase / sub-pixel differences. All geometry (x, alpha, order, banks) of the 375-draw list was checked against the traced list:
 backdrop stage draws identical (positions, alpha 115 / 77 / 26, UV), icon row x 31.5 + 72 i, text x exact (an x shift of 1 px costs 4x the error).
 
+#### 9.3a Text-exclusion rule (DESIGN.md section 7): PSNR on everything except text rectangles
+
+`compose_home.py --text-mask` (rects from the scene's own draws: glyph cells of fonts 19067 / 19068 / 19069 / 19072 and the
+19301 digit / weekday pictures, + 2 px / 2 rows margin, `HomeScene.is_text_item`; `--write-rects` for `compare_native.py --exclude-rects`).
+Excluded pixels: 13.6 % on the static HOME (all texts shown), 6.7 % before the texts pop at c = 60 (header digits and weekday only).
+
+| window | frames | excluded | min dB | mean dB | frames < 35 dB |
+|---|---|---|---|---|---|
+| fade-in | 8745-8762 | 6.7 % | 31.73 (F 8761) | 44.77 | 3 |
+| build (before the text pop) | 8763-8805 | 6.7 % | 29.41 (F 8782) | 35.43 | 16 |
+| static HOME + blink | 8808-9084 | 13.6 % | 34.85 (F 9055) | 40.83 | 16 of 277 (34.85 .. 34.99) |
+| frames_home2 build + static | 9400-9704 | 6.7 / 13.6 % | 29.41 (F 9442) | 41.20 | same frames as frames_home (+660) |
+
+(Unmasked: 29.11 min / 29.90 mean static.) Static HOME: the 16 frames under 35 are the lowest-blink phases (period 31:
+8837, 8868, 8899-8900, 8930 ... 9054-9055), all within 0.15 dB of the bar. What is left there (F 9055, text masked): icon row 79 % of the remaining
+squared error (the cursor icon with its highlight, picture edges point-sampled per field: the same interlace limit as text), art + arcs 19 %, header 5 %,
+everything else under 1 % (rows, CP, car panel, plate, label, help are all exact outside the text). The fade-in / build frames below 35: the oracle's
+fast curtain sweep (blue arc edge moves several px per field, the two fields show different positions, fixed progressive rule cannot follow) and
+the icon / header fly-in at F 8777-8785 and 8797-8804, not text. Not fitted: no model change was made for this rule (BLINK_LOW 0.25 / curtain timing would
+be a fit to these frames).
+Per-frame text rects of a visual check: `scratchpad textcheck` PNGs (oracle above, reference below, 3x) for F 8900.
+
 ### 9.4 Facts, fits, guesses
 
 FACT: object trees, sequences used, banks (cmd 43 / 44 bank 1), alpha values, draw order, text positions and fonts, help panel shape, peak positions of the blink (period 31), the +660 shift, text-visible-from c = 60.

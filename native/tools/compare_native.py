@@ -106,7 +106,36 @@ def psnr(a, b):
     return min(PSNR_CAP, round(10.0 * math.log10(255.0 * 255.0 / mse), 2))
 
 
-def field_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True):
+def rect_mask(rects, h=448, w=640):
+    """Boolean (h, w) mask of the full-frame pixels inside any rect [x0, y0, x1, y1] (half-open pixel coordinates)."""
+    m = np.zeros((h, w), bool)
+    for x0, y0, x1, y1 in rects or ():
+        m[max(0, int(y0)):max(0, int(y1)), max(0, int(x0)):max(0, int(x1))] = True
+    return m
+
+
+def load_rects(path):
+    """--exclude-rects file: JSON {frame: [[x0, y0, x1, y1], ...]} (keys = oracle frame numbers) or a single list of
+    rects valid for every frame.  Returns a function frame -> list of rects."""
+    import json
+    with open(path, encoding='utf-8') as f:
+        d = json.load(f)
+    if isinstance(d, list):
+        return lambda frame: d
+    return lambda frame: d.get(str(frame), [])
+
+
+def _db(mse):
+    return PSNR_CAP if mse == 0.0 else min(PSNR_CAP, round(10.0 * math.log10(255.0 * 255.0 / mse), 2))
+
+
+def _masked_mean(err, keep):
+    """Mean of err (rows, w, 3) over the kept pixels (keep (rows, w) bool); an empty selection counts as 0 error."""
+    n = int(keep.sum())
+    return float(err[keep].sum()) / (3.0 * n) if n else 0.0
+
+
+def field_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True, exclude=None):
     """Interlace-aware comparison of a PROGRESSIVE candidate with an interlaced oracle frame (opt-in, --field-aware).
 
     The oracle frame f is two fields woven by row parity.  Field timing rule (native/docs/scenes/mode_select.md
@@ -114,21 +143,21 @@ def field_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True):
     candidate frame f - 1 (one vsync older).  `cand` is candidate frame f, `cand_prev` candidate frame f - 1 (all uint8 or
     float arrays, (h, w, 3)).  Returns (combined_db, field_a_db, field_b_db, plain_db): combined = sum of squared errors of
     both fields over all pixels, field_a = parity (f & 1) vs cand, field_b = the other parity vs cand_prev,
-    plain = classic full-frame PSNR of cand vs oracle.  Column x = 639 is dropped when drop_last_col."""
+    plain = classic full-frame PSNR of cand vs oracle.  Column x = 639 is dropped when drop_last_col.
+    exclude = optional (h, w) bool mask (rect_mask) of oracle pixels left out of every sum (text regions, DESIGN.md)."""
     o = oracle.astype(np.float64)
     a = cand.astype(np.float64)
     b = cand_prev.astype(np.float64)
     if drop_last_col:
         o, a, b = o[:, :-1], a[:, :-1], b[:, :-1]
+    keep = np.ones(o.shape[:2], bool) if exclude is None else ~exclude[:, :o.shape[1]]
     pa = f & 1
     ea = ((a[pa::2] - o[pa::2]) ** 2)
     eb = ((b[1 - pa::2] - o[1 - pa::2]) ** 2)
-
-    def db(mse):
-        return PSNR_CAP if mse == 0.0 else min(PSNR_CAP, round(10.0 * math.log10(255.0 * 255.0 / mse), 2))
-
-    comb = (ea.sum() + eb.sum()) / float(o.size)
-    return db(comb), db(ea.mean()), db(eb.mean()), db(((a - o) ** 2).mean())
+    ka, kb = keep[pa::2], keep[1 - pa::2]
+    n = int(keep.sum())
+    comb = (float(ea[ka].sum()) + float(eb[kb].sum())) / (3.0 * n) if n else 0.0
+    return _db(comb), _db(_masked_mean(ea, ka)), _db(_masked_mean(eb, kb)), _db(_masked_mean((a - o) ** 2, keep))
 
 
 def field_rows_of(cand):
@@ -141,28 +170,30 @@ def field_rows_of(cand):
     return cand.astype(np.float64)[0::2]
 
 
-def deinterlace_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True):
+def deinterlace_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True, exclude=None):
     """Interlace-aware comparison of a PROGRESSIVE candidate with an interlaced oracle frame (--deinterlace-aware).
 
     Same timing rule as field_aware_psnr (rows of parity f & 1 show candidate f, the other rows candidate f - 1), but the
     candidate is resampled to the field's sampling instead of being compared row by row with the same-parity rows: each
     oracle field row r (either parity) is compared with candidate row 2r (field_rows_of).  Nothing depends on the parity,
     so a candidate cannot gain by drifting vertically from frame to frame; only rows 2r of the candidate are scored.  Returns (combined_db, field_a_db, field_b_db, plain_db) like
-    field_aware_psnr (combined = both fields' squared error over the whole frame; plain = full-frame PSNR of cand)."""
+    field_aware_psnr (combined = both fields' squared error over the whole frame; plain = full-frame PSNR of cand).
+    exclude = optional (h, w) bool mask of ORACLE full-frame pixels (rows of both fields) left out of every sum: the text
+    regions of the text-exclusion acceptance rule (DESIGN.md, rect_mask); the candidate row 2r an excluded oracle row would
+    have been compared with is simply not used for it."""
     o = oracle.astype(np.float64)
     if drop_last_col:
         o, cand, cand_prev = o[:, :-1], cand[:, :-1], cand_prev[:, :-1]
+    keep = np.ones(o.shape[:2], bool) if exclude is None else ~exclude[:, :o.shape[1]]
     a = field_rows_of(cand)
     b = field_rows_of(cand_prev)
     pa = f & 1
     ea = (a - o[pa::2]) ** 2
     eb = (b - o[1 - pa::2]) ** 2
-
-    def db(mse):
-        return PSNR_CAP if mse == 0.0 else min(PSNR_CAP, round(10.0 * math.log10(255.0 * 255.0 / mse), 2))
-
-    comb = (ea.sum() + eb.sum()) / float(o.size)
-    return db(comb), db(ea.mean()), db(eb.mean()), db(((cand.astype(np.float64) - o) ** 2).mean())
+    ka, kb = keep[pa::2], keep[1 - pa::2]
+    n = int(keep.sum())
+    comb = (float(ea[ka].sum()) + float(eb[kb].sum())) / (3.0 * n) if n else 0.0
+    return _db(comb), _db(_masked_mean(ea, ka)), _db(_masked_mean(eb, kb)), _db(_masked_mean((cand.astype(np.float64) - o) ** 2, keep))
 
 
 def find_frame(directory, index):
@@ -201,26 +232,42 @@ def main(argv=None):
                     help='acceptance metric for the game-mode select screen: like --field-aware (same timing rule) but each '
                          'oracle field row r (either parity) is compared with candidate row 2r, independent of the '
                          'parity (implies --drop-last-col)')
+    ap.add_argument('--exclude-rects', metavar='FILE',
+                    help='text-exclusion acceptance rule (DESIGN.md): JSON {frame: [[x0,y0,x1,y1],...]} (oracle frame numbers; '
+                         'half-open full-frame pixel rects) or one list for all frames; pixels inside are left out of the '
+                         '--field-aware / --deinterlace-aware sums (both fields alike); prints the excluded fraction')
     ap.add_argument('--csv', help='per-frame CSV (default: <native>/psnr_vs_oracle.csv)')
     ap.add_argument('--worst', type=int, default=10, help='how many worst frames to list (default 10)')
     args = ap.parse_args(argv)
 
     csv_path = args.csv or os.path.join(args.native, 'psnr_vs_oracle.csv')
+    if args.exclude_rects and not (args.field_aware or args.deinterlace_aware):
+        print('--exclude-rects needs --field-aware or --deinterlace-aware', file=sys.stderr)
+        return 1
     if args.field_aware or args.deinterlace_aware:
         metric = deinterlace_aware_psnr if args.deinterlace_aware else field_aware_psnr
         tag = 'deinterlace-aware' if args.deinterlace_aware else 'field-aware'
         vals = []
+        rects_of = load_rects(args.exclude_rects) if args.exclude_rects else None
+        fracs = []
         for n in range(args.first, args.last + 1):
             nat, prev = find_frame(args.native, n), find_frame(args.native, n - 1)
             ora = find_oracle(args.oracle, n + args.offset)
             if nat is None or prev is None or ora is None:
                 print('missing frame %d (needs native %d and %d, oracle %d)' % (n, n, n - 1, n + args.offset), file=sys.stderr)
                 return 1
-            r = metric(n + args.offset, load_ppm(ora), load_ppm(nat), load_ppm(prev))
+            mask = rect_mask(rects_of(n + args.offset)) if rects_of else None
+            r = metric(n + args.offset, load_ppm(ora), load_ppm(nat), load_ppm(prev), exclude=mask)
             vals.append(r)
-            print('frame %d %s %.2f  fieldA %.2f  fieldB %.2f  plain %.2f' % ((n, tag) + r))
-        print('%s frames %d-%d: min %.2f mean %.2f' % (
-            tag, args.first, args.last, min(v[0] for v in vals), sum(v[0] for v in vals) / len(vals)))
+            ex = ''
+            if mask is not None:
+                fracs.append(float(mask[:, :-1].mean()))
+                ex = '  excluded %.2f %%' % (100 * fracs[-1])
+            print('frame %d %s %.2f  fieldA %.2f  fieldB %.2f  plain %.2f%s' % ((n, tag) + r + (ex,)))
+        print('%s frames %d-%d: min %.2f mean %.2f%s' % (
+            tag, args.first, args.last, min(v[0] for v in vals), sum(v[0] for v in vals) / len(vals),
+            '' if not fracs else '  (text rects excluded: mean %.2f %%, max %.2f %% of the pixels)' % (
+                100 * sum(fracs) / len(fracs), 100 * max(fracs))))
         return 0
     rows = []
     for n in range(args.first, args.last + 1):

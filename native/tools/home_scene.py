@@ -128,6 +128,18 @@ class HomeScene:
         self.tex = {}
         self.cursor_art = ART_FRAME8 if self.n8 else ART_FRAME7
 
+    # ------------------------------------------------------------------ text-exclusion rule
+    def is_text_item(self, it):
+        """Source-based text test of a draw (DESIGN.md text-exclusion rule): glyph-font cell draws (fonts 19067 / 19068 / 19069 /
+        19072: kind 'glyph') and the 19301 header digit pictures (days / month / week, digit_slot) and weekday picture (part 13).
+        Icons, panels, the NIGHT/DAY word picture, the banner and the art stay scored."""
+        if it['kind'] == 'glyph':
+            return True
+        if it['kind'] == 'spr' and it.get('pkid') == 19301:
+            p = it.get('part')
+            return p == 13 or self._digit_slot(p) is not None
+        return False
+
     # ------------------------------------------------------------------ helpers
     def c_seq(self, L):
         return L - self.script.first - self.SEQ_DELAY

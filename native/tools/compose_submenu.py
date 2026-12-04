@@ -45,6 +45,9 @@ def main(argv=None):
     ap.add_argument('--events', default='8384:X,8684:X')
     ap.add_argument('--no-advance', action='store_true')
     ap.add_argument('--field-aware', action='store_true')
+    ap.add_argument('--text-mask', action='store_true',
+                    help='acceptance rule: leave the text rectangles (the scene\'s own glyph draws + margin) out of the score')
+    ap.add_argument('--write-rects', metavar='FILE', help='write the per-frame text rectangles as JSON for compare_native.py --exclude-rects')
     ap.add_argument('--out-dir')
     ap.add_argument('--step', type=int, default=1)
     ap.add_argument('--quiet', action='store_true')
@@ -54,17 +57,30 @@ def main(argv=None):
     if a.out_dir:
         os.makedirs(a.out_dir, exist_ok=True)
     vals = []
+    rects = {}
+    excl = []
     for F in range(a.range[0], a.range[1] + 1, a.step):
-        (comb, pa, pb, plain), img = r.score(F, 'prog', a.field_aware)
+        (comb, pa, pb, plain), img = r.score(F, 'prog', a.field_aware, a.text_mask)
         vals.append((comb, F))
+        if a.write_rects:
+            rects[F] = r.text_rects(F)
+        if a.text_mask:
+            excl.append(r.last_excluded)
         if not a.quiet:
-            print('frame %d score %.2f  fieldA %.2f  fieldB %.2f  plain %.2f' % (F, comb, pa, pb, plain), flush=True)
+            print('frame %d score %.2f  fieldA %.2f  fieldB %.2f  plain %.2f%s' % (
+                F, comb, pa, pb, plain, '  excluded %.2f %%' % (100 * r.last_excluded) if a.text_mask else ''), flush=True)
         if a.out_dir:
             CM.save_png(os.path.join(a.out_dir, 'submenu_%05d.png' % F), img)
     lo = min(vals)
     print('range %d-%d (%s): min %.2f (frame %d) mean %.2f over %d frames' % (
         a.range[0], a.range[1], 'field-aware' if a.field_aware else 'deinterlace-aware', lo[0], lo[1],
         sum(v for v, _ in vals) / len(vals), len(vals)))
+    if excl:
+        print('text mask: excluded %.2f %% of the pixels (mean), max %.2f %%' % (100 * sum(excl) / len(excl), 100 * max(excl)))
+    if a.write_rects:
+        import json
+        with open(a.write_rects, 'w') as f:
+            json.dump({str(k): v for k, v in rects.items()}, f)
     return 0
 
 

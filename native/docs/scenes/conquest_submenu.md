@@ -73,6 +73,18 @@ Underlying content is the half-height UI (no full-detail movie) in every window,
 | fade-out + black | 8690-8744 | 35.04 | 57.12 | 23.30 (8690-8745) |
 | F 8745 (first HOME fade-in step, candidate stays black) | 8745 | 32.54 | | |
 
+Text-exclusion rule (DESIGN.md section 7: PSNR >= 35 dB outside the text rectangles; rects = the scene's own glyph draws + 2 px / 2 rows margin;
+`compose_submenu.py --text-mask [--write-rects FILE]`; excluded 4.84 % of the pixels with the three rows and the select label shown, 2.1 % mean over the open window):
+
+| window | frames | min dB (masked) | mean dB (masked) | unmasked min |
+|--------|--------|-----------------|------------------|--------------|
+| open | 8380-8440 | 40.31 (F 8405) | 40.54 | 35.05 |
+| static sub menu incl. blink | 8440-8690 | 40.36 (F 8487) | 40.41 | 34.99 |
+| fade-out + black | 8690-8744 | 40.39 (F 8690) | 60.80 | 35.04 |
+
+Every window clears 35 dB by more than 5 dB with the mask; the 0.01 dB shortfall of the unmasked static score is text (FACT: masking text lifts it to 40.4).
+Native comparison: `compare_native.py --deinterlace-aware --exclude-rects` with the file written by `--write-rects` (masked native numbers not measured here).
+
 Static sub menu is 34.99-35.06 (min at the blink phase of F 8488, 0.01 dB under the 35 target). The loss against the select
 screen (37.85) is entirely the three text rows: each costs about 3.9 MSE units; background bars and highlight match to < 0.1 % of the
 error. Evidence: scan of text offsets (x +-0.25 -> -0.7 dB, y +-0.25 -> -0.5 dB, per-row +-1 -> -1 .. -3.5 dB, every optimum is 0), and the
