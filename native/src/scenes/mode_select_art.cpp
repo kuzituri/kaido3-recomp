@@ -12,9 +12,16 @@ namespace modesel {
 namespace {
 
 // ------------------------------------------------------------------ constants (modesel_scene.py)
-constexpr uint32_t kPkgBackdrop = 19298, kPkgIcons = 19299, kPkgHelp = 19241;
+constexpr uint32_t kPkgBackdrop = 19298, kPkgIcons = 19299, kPkgHelp = 19241, kPkgMenu = 19300;
 constexpr uint32_t kTocMotion = 19297, kTocAtlas = 19072, kTocWidths = 19073, kTocMessages = 19075;
 constexpr int kSeqBlink = 0, kSeqBackdrop = 1, kSeqShine = 2, kSeqCarFade = 3, kSeqIcons = 4, kSeqLabel = 12;
+constexpr int kSeqOpen = 5, kSeqClose = 6, kSeqPop = 7;          // 19300 open / close, 19299 icon bar pop-out
+constexpr uint32_t kMenuGold0 = 12;                              // 19300 parts 12..14: gold highlight of rows 0..2
+constexpr uint32_t kMenuText0 = 0;                               // 19300 parts 0..2: item text boxes
+constexpr int kMenuRows = 3;
+constexpr int64_t kSubMsg0 = 1886;                               // CONTINUE message index (19075) = 2595 - 709
+constexpr double kDisabledAlpha = 0.3;                           // FUN_002217C0: rows whose enable bit is clear
+constexpr int64_t kBlinkPeriodSub = 31;
 constexpr int64_t kAppear = 61;          // c at which the highlight blink, label text and front car art start
 constexpr int64_t kBlinkPeriod = 31;     // sequence 0 length 30 + 1
 constexpr uint32_t kArtFront = 19, kArtBack = 18, kArtPic0 = 12;
@@ -66,7 +73,10 @@ bool decode_picture(const UiPackage& pk, const UiPicture& pic, int bank, std::ve
     const bool t4 = pic.psm == 0x14;
     const size_t need = t4 ? static_cast<size_t>(W) / 2 : static_cast<size_t>(W);
     const size_t img = pic.img_size;
-    const size_t stride = (H > 0 && img % H == 0 && img / H >= need) ? img / H : need;
+    // Rows are tightly packed; the image block is padded at its END to the upload granule (19241 pic 3, the CANCEL
+    // bitmap: 88x16 PSMT4 = 704 B in a 768 B block). The old "padded stride = img / H" rule sheared that bitmap.
+    // Same rule as kaido_ui_scene.picture_tex (Python).
+    const size_t stride = need;
     if (pic.img_off + img > d.size() || pic.clut_off + (t4 ? 64u : 1024u) * (bank + 1) > d.size()) return false;
     const uint8_t* raw = d.data() + pic.img_off;
     std::vector<uint8_t> idx(static_cast<size_t>(W) * H, 0);
@@ -175,6 +185,11 @@ bool ModeSelectArt::load(Renderer& r, const IFileSource& game, std::string& err)
         return false;
     }
     data.clear();
+    if (!toc.read_entry(game, kPkgMenu, data, err) || !menu_.parse(std::move(data), err)) {
+        err = "mode select sub menu (TOC 19300): " + err;
+        return false;
+    }
+    data.clear();
     if (!toc.read_entry(game, kTocMotion, motion_, err)) {
         err = "mode select motion bank (TOC 19297): " + err;
         return false;
@@ -240,6 +255,7 @@ void ModeSelectArt::unload(Renderer& r) {
 const UiPackage& ModeSelectArt::pkg(int pkid) const {
     if (pkid == static_cast<int>(kPkgBackdrop)) return backdrop_;
     if (pkid == static_cast<int>(kPkgIcons)) return icons_;
+    if (pkid == static_cast<int>(kPkgMenu)) return menu_;
     return help_;
 }
 
@@ -285,6 +301,7 @@ struct ModeSelectArt::Ctx {
     int64_t c = 0;      // select counter c = L - L0
     int cursor = 0;     // cursor_at(L)
     const Move* mv = nullptr;  // last_move(L)
+    const SubView* sub = nullptr;  // sub menu phase of L
     uint32_t front = 0, back = 0;  // car art pictures
     std::map<std::pair<int, uint32_t>, std::map<int, double>> ov;
     const GpuTexture* fb = nullptr;
@@ -338,18 +355,21 @@ double ModeSelectArt::node_default(int pkid, uint32_t obj, int prop) const {
     }
 }
 
+// modesel_scene._play: each track of the sequence sets its property to the value at counter cc.
+void ModeSelectArt::play_seq(Ctx& cx, int pkid, int seq_id, int64_t cc, bool loop) const {
+    const MotionSeq& sq = seq(seq_id);
+    if (loop) cc %= static_cast<int64_t>(sq.length) + 1;  // the counter restarts one step after the last
+    for (const MotionTrack& tr : sq.tracks) {
+        auto& node = cx.ov[{pkid, tr.obj}];
+        double cur;
+        auto it = node.find(static_cast<int>(tr.prop));
+        cur = it != node.end() ? it->second : node_default(pkid, tr.obj, static_cast<int>(tr.prop));
+        node[static_cast<int>(tr.prop)] = sq.value(tr.obj, tr.prop, cc, cur);
+    }
+}
+
 void ModeSelectArt::overrides(Ctx& cx) const {
-    auto play = [&](int pkid, int seq_id, int64_t cc, bool loop) {
-        const MotionSeq& sq = seq(seq_id);
-        if (loop) cc %= static_cast<int64_t>(sq.length) + 1;  // the counter restarts one step after the last
-        for (const MotionTrack& tr : sq.tracks) {
-            auto& node = cx.ov[{pkid, tr.obj}];
-            double cur;
-            auto it = node.find(static_cast<int>(tr.prop));
-            cur = it != node.end() ? it->second : node_default(pkid, tr.obj, static_cast<int>(tr.prop));
-            node[static_cast<int>(tr.prop)] = sq.value(tr.obj, tr.prop, cc, cur);
-        }
-    };
+    auto play = [&](int pkid, int seq_id, int64_t cc, bool loop) { play_seq(cx, pkid, seq_id, cc, loop); };
     const int bd = static_cast<int>(kPkgBackdrop), ic = static_cast<int>(kPkgIcons), hp = static_cast<int>(kPkgHelp);
     const int64_t c = cx.c;
     if (c >= 0) {
@@ -379,6 +399,44 @@ void ModeSelectArt::overrides(Ctx& cx) const {
     cx.ov[{hp, 2}][kPropBank] = 1.0;
     // VS icon greyed (alpha 0.3)
     cx.ov[{ic, kVsObj}][kPropAlpha] = kVsAlpha;
+    if (cx.sub) submenu_overrides(cx);
+}
+
+// modesel_scene / modesel_submenu.SubmenuScene.overrides: icon row replay after a cancel, pop-out of the icon row
+// (state 1), sub menu open / close sequences, gold highlight and CANCEL help bank.
+void ModeSelectArt::submenu_overrides(Ctx& cx) const {
+    const SubView& s = *cx.sub;
+    const int ic = static_cast<int>(kPkgIcons), hp = static_cast<int>(kPkgHelp), mn = static_cast<int>(kPkgMenu);
+    if (s.reenter) {
+        // state 0 after the cancel: sequence 4 replays (GUESS timing); the select highlight re-arms after it
+        const int64_t c = cx.L - s.reenter_L;
+        play_seq(cx, ic, kSeqIcons, c, false);
+        const int64_t n4 = static_cast<int64_t>(seq(kSeqIcons).length);
+        const uint32_t hl = kHighlight0 + static_cast<uint32_t>(cx.cursor);
+        if (c <= n4) {
+            cx.ov[{ic, hl}][kPropAlpha] = 0.0;
+        } else {
+            const int64_t k = (c - n4 - 1) % kBlinkPeriodSub;
+            cx.ov[{ic, hl}][kPropAlpha] = seq(kSeqBlink).value(0, kPropAlpha, k, 1.0);
+        }
+        return;
+    }
+    if (!s.state1) return;
+    // CANCEL help picture: CLUT bank 0 (coloured) from the open start on (the base set bank 1)
+    if (s.c_open >= 0) cx.ov[{hp, 2}][kPropBank] = 0.0;
+    if (s.hl_hide) {
+        for (uint32_t i = 0; i < 6; ++i) cx.ov[{ic, kHighlight0 + i}][kPropAlpha] = 0.0;
+    }
+    play_seq(cx, ic, kSeqPop, s.c_pop, false);
+    if (s.c_open >= 0) play_seq(cx, mn, kSeqOpen, s.c_open, false);
+    if (s.c_close >= 0) play_seq(cx, mn, kSeqClose, s.c_close, false);
+    // gold highlight: only the cursor row, blink = sequence 0 alpha (restarts at every cursor move)
+    for (uint32_t r = 0; r < kMenuRows; ++r) cx.ov[{mn, kMenuGold0 + r}][kPropAlpha] = 0.0;
+    if (s.blink_on && cx.L >= s.blink0) {
+        const int64_t k = (cx.L - s.blink0) % kBlinkPeriodSub;
+        cx.ov[{mn, kMenuGold0 + static_cast<uint32_t>(s.cursor)}][kPropAlpha] =
+            seq(kSeqBlink).value(0, kPropAlpha, k, 1.0);
+    }
 }
 
 // ------------------------------------------------------------------ emitters (compose_modesel item_events, prog)
@@ -489,29 +547,87 @@ void ModeSelectArt::emit_text(Ctx& cx, size_t box_off, double alpha) const {
     double pen = bx;
     for (uint16_t code : msgs_.message(mid)) {
         if (code == 0xFFFF) break;
-        const GpuTexture* tex = glyph_texture(code);
-        // prog: field-stage item, x - 0.5, y - 1; prim 6 with the ATE test of the text pass
-        const double X0 = pen - 0.5, X1 = pen + 32 - 0.5;
-        const double dy = -1.0;
-        const double Y0 = by + kTextDy + dy, Y1 = by + kTextDy + 16 + dy;
-        const int32_t vx0 = kOfx + gs_q16(X0), vx1 = kOfx + gs_q16(X1);
-        const int32_t vy0 = kOfyFb0 + gs_q16(Y0), vy1 = kOfyFb0 + gs_q16(Y1);
-        GsDraw dr;
-        dr.prim = 6;
-        dr.tme = true;
-        dr.abe = true;
-        dr.ate = (kTestGlyph & 1) != 0;
-        dr.alpha = kGsAlphaBlend;
-        dr.ofx = kOfx;
-        dr.ofy = kOfyFb0;
-        dr.target = cx.fb;
-        dr.tex = tex;
-        dr.verts = {GsVtx{vx0, vy0, 0, 0, 128, 128, 128, rgba_a},
-                    GsVtx{vx1, vy1, tex->w * 16, tex->h * 16, 128, 128, 128, rgba_a}};
-        cx.out->push_back(dr);
+        emit_glyph(cx, code, pen, by + kTextDy, rgba_a);
         const size_t wi = 1 + static_cast<size_t>(code);
         pen += wi < widths_.size() ? widths_[wi] : 22;
     }
+}
+
+// One glyph cell (32 x 16, prim 6 with the ATE test of the text pass). pen = left x, y_top = cell top before the
+// prog Geom offset (the field-stage y - 1 is applied here).
+void ModeSelectArt::emit_glyph(Ctx& cx, uint32_t code, double pen, double y_top, int rgba_a) const {
+    const GpuTexture* tex = glyph_texture(code);
+    // prog: field-stage item, x - 0.5, y - 1
+    const double X0 = pen - 0.5, X1 = pen + 32 - 0.5;
+    const double dy = -1.0;
+    const double Y0 = y_top + dy, Y1 = y_top + 16 + dy;
+    const int32_t vx0 = kOfx + gs_q16(X0), vx1 = kOfx + gs_q16(X1);
+    const int32_t vy0 = kOfyFb0 + gs_q16(Y0), vy1 = kOfyFb0 + gs_q16(Y1);
+    GsDraw dr;
+    dr.prim = 6;
+    dr.tme = true;
+    dr.abe = true;
+    dr.ate = (kTestGlyph & 1) != 0;
+    dr.alpha = kGsAlphaBlend;
+    dr.ofx = kOfx;
+    dr.ofy = kOfyFb0;
+    dr.target = cx.fb;
+    dr.tex = tex;
+    dr.verts = {GsVtx{vx0, vy0, 0, 0, 128, 128, 128, rgba_a},
+                GsVtx{vx1, vy1, tex->w * 16, tex->h * 16, 128, 128, 128, rgba_a}};
+    cx.out->push_back(dr);
+}
+
+// modesel_submenu._item_text: row text of the sub menu, grey (128) at the row's alpha; kind 0x12 boxes are centred
+// (pen = x + (box width - sum of advances) // 2); the group origin (gx, gy) is the walk's.
+void ModeSelectArt::emit_sub_text(Ctx& cx, size_t box_off, uint32_t row, double alpha, double gx, double gy) const {
+    if (row >= static_cast<uint32_t>(kMenuRows) || static_cast<int>(row) >= kSubItems) return;
+    if (!((kSubEnableMask >> row) & 1u)) alpha *= kDisabledAlpha;
+    if (a128(alpha) <= 0) return;
+    const auto& d = menu_.data;
+    const int bx = static_cast<int>(f32_at(d, box_off + 8)), by = static_cast<int>(f32_at(d, box_off + 12));
+    const uint32_t kind = u32_at(d, box_off + 4), bw = u32_at(d, box_off + 0x20);
+    std::vector<uint16_t> codes;
+    for (uint16_t code : msgs_.message(static_cast<size_t>(kSubMsg0 + row))) {
+        if (code == 0xFFFF) break;
+        codes.push_back(code);
+    }
+    std::vector<int> adv;
+    int sum = 0;
+    for (uint16_t code : codes) {
+        const size_t wi = 1 + static_cast<size_t>(code);
+        const int a = wi < widths_.size() ? widths_[wi] : 22;
+        adv.push_back(a);
+        sum += a;
+    }
+    int pen = static_cast<int>(gx) + bx;
+    if (kind == 0x12) {
+        const int room = static_cast<int>(bw) - sum;
+        pen += room >= 0 ? room / 2 : -((-room + 1) / 2);  // floor division, as Python's //
+    }
+    const int y0 = static_cast<int>(gy) + by;
+    const int rgba_a = a128(alpha);
+    double x = pen;
+    for (size_t i = 0; i < codes.size(); ++i) {
+        emit_glyph(cx, codes[i], x, y0 + kTextDy, rgba_a);
+        x += adv[i];
+    }
+}
+
+// Black overlay over the whole frame with A = a128 (0..128; 128 = black, GS alpha blend). Same quad as the fade-in.
+void ModeSelectArt::emit_black(Ctx& cx, int a128v) const {
+    if (a128v <= 0) return;
+    GsDraw d;
+    d.prim = 6;
+    d.tme = false;
+    d.abe = true;
+    d.alpha = kGsAlphaBlend;
+    d.ofx = kOfx;
+    d.ofy = kOfyFb0;
+    d.target = cx.fb;
+    d.verts = {GsVtx{kOfx - 8, kOfyFb0 - 8, 0, 0, 0, 0, 0, a128v},
+               GsVtx{kOfx + kFbW * 16 - 8, kOfyFb0 + kFbH * 16 - 8, 0, 0, 0, 0, 0, a128v}};
+    cx.out->push_back(d);
 }
 
 // ------------------------------------------------------------------ object walk (modesel_scene._walk)
@@ -539,21 +655,26 @@ void ModeSelectArt::walk(Ctx& cx, int pkid, int gid, double gx, double gy, doubl
         } else if (type == 0) {
             emit_sprite(cx, pkid, p, pk.sprites[idx], Pm, x, y, sx, sy, galpha * al, gx, gy, gsx, gsy);
         } else if (type == 2) {
-            emit_shape(cx, pkid, pk.shapes[idx], galpha * al, gx, gy, gsx, gsy);
+            // the sub menu walk (modesel_submenu._walk) has no shape nodes
+            if (pkid != static_cast<int>(kPkgMenu)) emit_shape(cx, pkid, pk.shapes[idx], galpha * al, gx, gy, gsx, gsy);
         } else if (type == 3 && pkid == static_cast<int>(kPkgIcons) && p == kTextBoxObj) {
             emit_text(cx, pk.others[idx], galpha * al);
+        } else if (type == 3 && pkid == static_cast<int>(kPkgMenu) && cx.sub && cx.sub->text) {
+            emit_sub_text(cx, pk.others[idx], p - kMenuText0, galpha * al, gx, gy);
         }
     }
 }
 
 // ------------------------------------------------------------------ label
-void ModeSelectArt::label_draws(int64_t L, const Timeline& tl, const GpuTexture& fb, std::vector<GsDraw>& out) {
+void ModeSelectArt::label_draws(int64_t L, const Timeline& tl, const SubView& sv, const GpuTexture& fb,
+                                std::vector<GsDraw>& out) {
     Ctx cx;
     cx.L = L;
     cx.c = L - tl.L0;
     cx.fb = &fb;
     cx.out = &out;
     cx.tl = &tl;
+    cx.sub = &sv;
     if (cx.c < 0) return;
     cx.cursor = 0;
     for (const Move& m : tl.moves)
@@ -568,24 +689,16 @@ void ModeSelectArt::label_draws(int64_t L, const Timeline& tl, const GpuTexture&
     walk(cx, bd, -1, 0.0, 0.0, 1.0, 1.0, 1.0);
     walk(cx, ic, -1, 0.0, 0.0, 1.0, 1.0, 1.0);
     walk(cx, hp, -1, 0.0, 0.0, 1.0, 1.0, 1.0);
+    // sub menu (state 1, modesel_submenu.items): drawn after the icon row and the help bar
+    if (sv.state1 && (sv.c_open >= 0 || sv.c_close >= 0)) walk(cx, static_cast<int>(kPkgMenu), -1, 0.0, 0.0, 1.0, 1.0, 1.0);
     (void)kTextBoxObj;
 
-    // select fade-in overlay: black over the whole frame, A = int(128 * (20 - c) / 20) for c < 19 (ALPHA_BLEND)
-    if (cx.c < kFadeInLen - 1 && cx.c >= 0) {
-        const int a = static_cast<int>(128 * (kFadeInLen - cx.c) / static_cast<double>(kFadeInLen));
-        if (a > 0) {
-            GsDraw d;
-            d.prim = 6;
-            d.tme = false;
-            d.abe = true;
-            d.alpha = kGsAlphaBlend;
-            d.ofx = kOfx;
-            d.ofy = kOfyFb0;
-            d.target = &fb;
-            d.verts = {GsVtx{kOfx - 8, kOfyFb0 - 8, 0, 0, 0, 0, 0, a},
-                       GsVtx{kOfx + kFbW * 16 - 8, kOfyFb0 + kFbH * 16 - 8, 0, 0, 0, 0, 0, a}};
-            out.push_back(d);
-        }
+    if (sv.selected) {
+        // item selected: 40-frame fade-out over everything (modesel_submenu.overlay_alpha), black from k = 40
+        emit_black(cx, sub_fade_alpha(L - sv.sel_L));
+    } else if (cx.c < kFadeInLen - 1 && cx.c >= 0) {
+        // select fade-in overlay: black over the whole frame, A = int(128 * (20 - c) / 20) for c < 19 (ALPHA_BLEND)
+        emit_black(cx, static_cast<int>(128 * (kFadeInLen - cx.c) / static_cast<double>(kFadeInLen)));
     }
 }
 

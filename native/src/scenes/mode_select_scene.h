@@ -12,6 +12,7 @@
 #include "input/pad_state.h"
 #include "render/sprite_batch.h"
 #include "scenes/mode_select_art.h"
+#include "scenes/mode_select_submenu.h"
 #include "scenes/scene.h"
 
 namespace modesel {
@@ -127,12 +128,14 @@ public:
     void draw_gs(GsBatch& gs, uint64_t frame);
 
     const ModeSelectState& state() const { return state_; }
+    const SubmenuState& submenu() const { return sub_; }
 
 private:
     ModeSelectState state_;
     bool log_;
     const IFileSource* game_;
     ModeSelectArt art_;
+    SubmenuState sub_;  // CONQUEST MODE sub menu (entry 0): open / static / cancel / select + fade-out
     Timeline timeline_;
     uint64_t clock_ = 0;
     bool ctor_seen_ = false;

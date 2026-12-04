@@ -15,6 +15,7 @@
 
 #include "formats/toc.h"
 #include "render/gs_batch.h"
+#include "scenes/mode_select_submenu.h"
 #include "ui/gs_draw.h"
 #include "ui/ui_resource.h"
 #include "vfs/file_source.h"
@@ -61,19 +62,25 @@ public:
     // GS draw records of reference label L for the progressive candidate (compose_modesel
     // label_events(mode 'prog')): the fade-in overlay is included. The records target `fb` (the 640x448 frame).
     // Labels below tl.L0 draw nothing (the caller draws black for them).
-    void label_draws(int64_t L, const Timeline& tl, const GpuTexture& fb, std::vector<GsDraw>& out);
+    // `sv` is the sub menu phase of the same label (SubmenuState::view(L)); state1 == false draws the icon row only.
+    void label_draws(int64_t L, const Timeline& tl, const SubView& sv, const GpuTexture& fb, std::vector<GsDraw>& out);
 
 private:
     struct Ctx;
     const UiPackage& pkg(int pkid) const;
     double node_default(int pkid, uint32_t obj, int prop) const;
     const MotionSeq& seq(int id) const { return seqs_.at(id); }
+    void play_seq(Ctx& cx, int pkid, int seq_id, int64_t cc, bool loop) const;
     void overrides(Ctx& cx) const;
+    void submenu_overrides(Ctx& cx) const;
     void walk(Ctx& cx, int pkid, int gid, double gx, double gy, double gsx, double gsy, double galpha) const;
     void emit_sprite(Ctx& cx, int pkid, uint32_t p, const UiSprite& sp, const std::map<int, double>& P, double x,
                      double y, double sx, double sy, double alpha, double gx, double gy, double gsx, double gsy) const;
     void emit_shape(Ctx& cx, int pkid, size_t off, double alpha, double gx, double gy, double gsx, double gsy) const;
     void emit_text(Ctx& cx, size_t box_off, double alpha) const;
+    void emit_glyph(Ctx& cx, uint32_t code, double pen, double y_top, int rgba_a) const;
+    void emit_sub_text(Ctx& cx, size_t box_off, uint32_t row, double alpha, double gx, double gy) const;
+    void emit_black(Ctx& cx, int a128) const;
     void emit_quad(Ctx& cx, bool field_stage, const GpuTexture* tex, double x0, double y0, double x1, double y1,
                    const double uv[4], const int rgba[4]) const;
     const GpuTexture* picture_texture(int pkid, uint32_t pic, int bank) const;
@@ -82,6 +89,7 @@ private:
     UiPackage backdrop_;   // TOC 19298
     UiPackage icons_;      // TOC 19299
     UiPackage help_;       // TOC 19241
+    UiPackage menu_;       // TOC 19300: CONQUEST MODE sub menu (grey bars, gold highlight, item texts)
     std::vector<uint8_t> motion_;
     std::map<int, MotionSeq> seqs_;
     std::vector<uint16_t> widths_;

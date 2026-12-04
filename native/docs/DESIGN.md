@@ -889,6 +889,13 @@ All offsets are named constants in `scenes/mode_select_scene.h` (namespace `mode
   `GsDraw` records and go through the same `emit_draw` path as the LOAD screen.
 - `ModeSelectState` (the logic) is unchanged: cursor state machine, input lock, auto-repeat, blink origin. The scene
   records each cursor move with its label (`Timeline::moves`).
+- CONQUEST MODE sub menu (entry 0): `scenes/mode_select_submenu.*` (`SubmenuState`, pure logic, port of
+  `native/tools/modesel_submenu.py`): OK opens it (sequence 7 of 19299 pops the icon row out, sequence 5 of 19300 opens
+  the bars, texts and gold highlight from L + 38), Up / Down move with wrap-around, Triangle cancels (sequence 6, icon
+  row re-enters after 15 labels, locked for 37 more), OK on an item starts the 40-frame fade-out A = floor(128 k / 40).
+  While it is open the icon row sees no pad input. `ModeSelectArt` loads TOC 19300 and draws the rows (kind 0x12 text
+  boxes centred). The help bar picture (TOC 19241) uses the tight row stride of the Python side (the padded-stride rule
+  sheared the CANCEL bitmap).
 
 ### 17.3 Options and checks
 
@@ -897,7 +904,8 @@ All offsets are named constants in `scenes/mode_select_scene.h` (namespace `mode
 - `--log-scene`: prints `flow:` and `mode-select:` lines with the tick.
 - `--capture-from N`: frames before N are rendered but not written (keeps long captures small).
 - `--selftest-mode-select`: runs `modesel::run_mode_select_selftest()` (lock, cursor sequence 0,1,2,4,5,0,1,0,5,
-  Up/Down, repeat, cross targets, second pad, blink, fade curves) and exits 0 on pass.
+  Up/Down, repeat, cross targets, second pad, blink, fade curves, sub menu open / move / wrap / cancel / lock / select /
+  fade) and exits 0 on pass.
 - Checks (2026-12-04, Release, default options, no input, oracle `frames_*` of native_ref; field-aware for the
   select screen): see mode_select.md "C++ port". Mode select 7904-10125: every window >= 36.59 dB (deinterlace-aware, min 36.59, 8504-8549; fade-out window field-aware 50.75).
   No-input regression (default compare, no `--drop-last-col`): LOAD 52-168 min 48.21; copyright 180-823 min 37.23;
@@ -910,7 +918,9 @@ All offsets are named constants in `scenes/mode_select_scene.h` (namespace `mode
 - The movie's teardown is not the oracle's: the oracle stops the movie over 14 (title) / 32 (opening) ticks after P+30,
   and the audio cut is not modelled.
 - The movie's own initial fade-in (oracle state 0) and a button held from before the movie starts are not modelled.
-- The sub menu of entries 0 and 2, the target scenes and the screen request 0xF are not implemented (a cross is logged).
+- The sub menu of entry 2 (RECORD TOUR), the target scenes (HOME = screen 0x0D is a TODO hook: the screen stays black
+  after the item fade) and the screen request 0xF are not implemented (a cross is logged). Cancel = Triangle and the
+  wrap-around are GUESSes (conquest_submenu.md section 4).
 - The fade-out (7904-8000) is the movie scene's skip overlay (SpriteBatch alpha), not the GS model; its field-aware
   min is 50.75 dB, the same as the reference.
 - Deviation: the display lag (`kDisplayLag` = 6) is applied to the whole skip (fade and black phase), not only to the

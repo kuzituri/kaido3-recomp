@@ -104,3 +104,39 @@ mode_select.md section 17/18 and the C++ port (`mode_select_art`) should check t
 
 Regression of `compose_modesel.py` after the `picture_tex` change (min dB, before -> after): fade-out 7904-8000 (field-aware) 50.72 -> 50.72;
 7995-8100 37.09 -> 37.88; static 8100-8500 37.07 -> 37.85; cursor move 1 8504-8549 36.60 -> 37.29. Other cursor windows were not re-run.
+
+## 8. C++ port (2026-12-04)
+
+Files: `native/src/scenes/mode_select_submenu.*` (`SubmenuState`: timeline and phase, pure logic, port of
+`modesel_submenu.SubmenuScene.timeline / phase / overlay_alpha`), `native/src/scenes/mode_select_art.*` (TOC 19300 package,
+`submenu_overrides`, sub menu walk, centred item text `emit_sub_text`, fade-out through `emit_black`), `mode_select_scene.*`
+(input routing), `native/CMakeLists.txt` (new source). Labels as in the Python reference (L = pad tick + 17).
+
+* Input: OK on CONQUEST (entry 0, icon row) opens the sub menu; while it is open (or in the cancel lock) the icon row sees
+  no pad input. Up / Down / OK / Triangle (cancel) go to `SubmenuState::key`. Cross or Circle = OK, as on the icon row.
+* Wrap-around, cancel path and the 40-frame fade are the Python rules; nothing new was measured for them (GUESS, sec. 4).
+
+Scores (`native/tools/compare_native.py --drop-last-col --deinterlace-aware`, native capture vs oracle; reference = the
+Python candidate of `compose_submenu.py`, numbers from section 5):
+
+| window | oracle run | native min / mean | Python reference min | note |
+|--------|-----------|-------------------|----------------------|------|
+| select static 8100-8390 | frames_home | 37.83 / 37.85 | 37.85 | (stride fix: 37.05 before it) |
+| open 8380-8440 | frames_home | 35.04 / 37.23 | 35.05 | |
+| static sub menu 8440-8690 | frames_home | 34.98 / 35.02 | 34.99 | 0.01 dB under the 35 target, as the reference |
+| fade-out 8690-8744 | frames_home | 35.01 / 56.18 | 35.04 | black from 8731 |
+| static sub menu, cursor windows | frames_home2 | 34.98 .. 35.11 per window (8380-9400) | | Down / Up / wrap run; no reference run |
+
+Native vs Python candidate (`compose_submenu.py --out-dir`, F 8440-8442, full frame, x = 639 dropped): 52.3 dB.
+
+Regression (no input, default compare with the oracle run): LOAD 52-168 min 48.21 (unchanged); title 7574-9327 min
+50.53 (recorded 50.54; the minimum is frame 7574, before the select constructor, so this code does not run there).
+Mode select (`frames_modesel`, right / left / up presses at N = 142..166): 7995-8100 37.85, 8100-8500 37.83, 8504-8549
+37.29 (cursor move), 9944-10000 39.92.
+
+The packed-stride fix (section 7) is in `mode_select_art.cpp` `decode_picture`: the rows are tightly packed, the image block
+is padded at its end (the old `img_size / H` rule sheared the CANCEL bitmap, 19241 pic 3).
+
+Open: the sub menu of entry 2, the HOME target (screen 0x0D; black after the fade for now), the cancel path and the
+wrap-around (GUESS, unverified by any capture), and whether Circle should be cancel rather than OK (the icon row treats
+Circle as OK).

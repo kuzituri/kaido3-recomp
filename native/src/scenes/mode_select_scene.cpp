@@ -108,7 +108,17 @@ void ModeSelectScene::unload(Renderer& r) {
 }
 
 void ModeSelectScene::tick() {
-    const StepResult r = state_.step(pad());
+    // Input of the sub menu: while it is open (or in the cancel lock) the icon row sees no pad input, and the
+    // Up / Down / OK / Cancel edges go to SubmenuState at this tick's label.
+    const int64_t L = static_cast<int64_t>(clock_) + kLabelOfTick;
+    const bool blocked = sub_.icon_blocked(L);
+    const PadFrame in = pad();
+    PadFrame icon_in = in;
+    if (blocked) {
+        icon_in.pressed = 0;
+        icon_in.triggered = 0;
+    }
+    const StepResult r = state_.step(icon_in);
     if (!ctor_seen_ && state_.c() == 0) {
         ctor_seen_ = true;
         timeline_.L0 = static_cast<int64_t>(clock_) + kLabelOfTick;  // label of c = 0 (= C + 1 in vsync terms)
@@ -116,8 +126,28 @@ void ModeSelectScene::tick() {
     if (r.cursor_moved) {
         timeline_.moves.push_back(Move{static_cast<int64_t>(clock_) + kLabelOfTick, r.old_cursor, r.new_cursor});
     }
+    const int sub_before = sub_.state();
+    if (blocked) {
+        if (in.triggered & pad::kUp) sub_.key(SubKey::kUp, L);
+        if (in.triggered & pad::kDown) sub_.key(SubKey::kDown, L);
+        if (in.triggered & pad::kTriangle) sub_.key(SubKey::kCancel, L);
+        if (in.triggered & (pad::kCross | pad::kCircle)) sub_.key(SubKey::kOk, L);
+    } else if (r.cross && r.target == kTargetSubmenu) {
+        sub_.key(SubKey::kOk, L);  // CONQUEST MODE: opens the sub menu (state 0 -> 1)
+    }
     if (!log_) return;
     const unsigned long long tick = clock_;
+    if (sub_before != sub_.state() && sub_.state() == 1) {
+        log_info("mode-select: sub menu open tick=%llu (open label %lld)", tick, static_cast<long long>(L));
+    } else if (sub_before != sub_.state() && sub_.state() == 0) {
+        log_info("mode-select: sub menu cancelled tick=%llu (lock until label %lld)", tick,
+                 static_cast<long long>(sub_.lock_until()));
+    } else if (sub_before != sub_.state() && sub_.state() == 2) {
+        log_info("mode-select: sub menu item selected tick=%llu cursor=%d (fade-out from label %lld)", tick,
+                 sub_.cursor(), static_cast<long long>(L));
+    } else if (sub_before == 1 && sub_.state() == 1 && blocked && (in.triggered & (pad::kUp | pad::kDown))) {
+        log_info("mode-select: sub menu cursor tick=%llu -> %d", tick, sub_.cursor());
+    }
     if (state_.c() == kInputUnlock) log_info("mode-select: input unlocked tick=%llu (c=%d)", tick, kInputUnlock);
     if (state_.c() == kBlinkStart) log_info("mode-select: blink started tick=%llu (c=%d)", tick, kBlinkStart);
     if (r.cursor_moved) {
@@ -127,8 +157,7 @@ void ModeSelectScene::tick() {
     }
     if (r.cross) {
         if (r.target == kTargetSubmenu) {
-            log_info("mode-select: cross tick=%llu cursor=%d -> sub menu (not modelled, no scene change)", tick,
-                     state_.cursor());
+            log_info("mode-select: cross tick=%llu cursor=%d -> sub menu", tick, state_.cursor());
         } else if (r.target == kTargetNone) {
             log_info("mode-select: cross tick=%llu cursor=%d not usable (no scene change)", tick, state_.cursor());
         } else {
@@ -148,7 +177,7 @@ void ModeSelectScene::draw_gs(GsBatch& gs, uint64_t frame) {
     list.push_back(clear);
     if (ctor_seen_) {
         const int64_t L = static_cast<int64_t>(frame) - kDisplayLag + kLabelOfTick;
-        art_.label_draws(L, timeline_, fb_, list);
+        art_.label_draws(L, timeline_, sub_.view(L), fb_, list);
     }
     for (const GsDraw& d : list) emit_draw(d, gs);
 
@@ -319,6 +348,48 @@ bool run_mode_select_selftest() {
         s.step(idle);                                 // c = 92: wrap
         ok = ok && std::abs(s.blink_alpha() - 1.0f) < 1e-6f;
         check(ok, "blink: 0 before c = 61, 1.0 at 61, 0.3 at phase 30 (c = 91), 1.0 at the wrap (c = 92)");
+    }
+
+    // CONQUEST MODE sub menu (SubmenuState; timeline labels: OK press at L = 100).
+    {
+        SubmenuState s;
+        const int64_t L0 = 100;
+        const int64_t ready = L0 + kSubOutDelay + kSubPopLen + kSubOpenGap + kSubOpenLen + kSubTextDelay;  // 138
+        check(!s.key(SubKey::kDown, L0) && s.state() == 0, "sub menu: Down on the icon row does nothing");
+        check(s.key(SubKey::kOk, L0) && s.state() == 1, "sub menu: OK on CONQUEST opens the sub menu");
+        check(s.view(L0 + 1).hl_hide && !s.view(L0).hl_hide, "sub menu: icon highlight hidden from L0 + 1");
+        check(s.view(L0 + 1).c_pop == 0 && s.view(L0 + 18).c_pop == 17, "sub menu: sequence 7 counter 0 at L0 + 1, 17 at its end");
+        check(s.view(L0 + 19).c_open == 0 && s.view(L0 + 18).c_open < 0,
+              "sub menu: sequence 5 counter 0 one label after sequence 7 (L0 + 19)");
+        check(!s.view(ready - 1).text && s.view(ready).text && s.view(ready).blink0 == ready,
+              "sub menu: texts and gold highlight from L0 + 38, blink from there");
+        check(!s.key(SubKey::kDown, L0 + 20) && s.cursor() == 0, "sub menu: Down inside the open lock is ignored");
+        check(s.icon_blocked(L0 + 20) && !s.key(SubKey::kCancel, L0 + 20), "sub menu: cancel inside the open lock ignored");
+        // Wrap-around over CONTINUE / NEW GAME / ADVANCE NEW GAME: Down 0->1->2->0, Up 0->2.
+        check(s.key(SubKey::kDown, ready) && s.cursor() == 1, "sub menu: Down moves to NEW GAME");
+        check(s.key(SubKey::kDown, ready + 5) && s.cursor() == 2, "sub menu: Down moves to ADVANCE NEW GAME");
+        check(s.key(SubKey::kDown, ready + 10) && s.cursor() == 0, "sub menu: Down wraps to CONTINUE");
+        check(s.key(SubKey::kUp, ready + 15) && s.cursor() == 2, "sub menu: Up wraps to ADVANCE NEW GAME");
+        check(s.view(ready + 15).blink0 == ready + 15 && s.view(ready + 15).cursor == 2,
+              "sub menu: the blink restarts at the cursor move");
+        // Cancel: close sequence 6 from the press, icon row re-enters after 14 + 1 labels, locked for 37 more.
+        const int64_t Lc = ready + 30;
+        check(s.key(SubKey::kCancel, Lc) && s.state() == 0, "sub menu: cancel returns to the icon row");
+        check(s.view(Lc + 1).c_close == 1 && !s.view(Lc + 1).text, "sub menu: closing hides the texts, close counter 1");
+        check(s.view(Lc + kSubCloseLen + kSubOpenGap).reenter, "sub menu: icon row re-entered at the close end");
+        check(s.icon_blocked(Lc + 20) && !s.key(SubKey::kOk, Lc + 20) && s.state() == 0,
+              "sub menu: input locked during the cancel lock");
+        const int64_t Lr = Lc + kSubCloseLen + kSubOpenGap + kSubCancelLock;
+        check(!s.icon_blocked(Lr) && s.key(SubKey::kOk, Lr) && s.state() == 1,
+              "sub menu: OK re-opens after the cancel lock");
+        // Select: OK on an item -> state 2 (locked), gold hidden from one label after, fade k = L - sel.
+        const int64_t Ls = Lr + 60;
+        check(s.key(SubKey::kOk, Ls) && s.state() == 2 && s.view(Ls).selected, "sub menu: OK selects the item (state 2)");
+        check(!s.key(SubKey::kUp, Ls + 1) && s.cursor() == 0, "sub menu: input locked after the select");
+        check(s.view(Ls + 1).blink_on == false && s.view(Ls).blink_on, "sub menu: gold highlight hidden after the select");
+        check(sub_fade_alpha(0) == 0 && sub_fade_alpha(1) == 3 && sub_fade_alpha(20) == 64 &&
+                  sub_fade_alpha(39) == 124 && sub_fade_alpha(40) == 128,
+              "sub menu: fade-out A = floor(128 k / 40), black from k = 40");
     }
 
     log_info("selftest: %s (%d failure%s)", fails == 0 ? "PASS" : "FAIL", fails, fails == 1 ? "" : "s");

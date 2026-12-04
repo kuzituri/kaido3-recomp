@@ -61,6 +61,7 @@ add_executable(kaido_native
     src/scenes/boot_scene.cpp
     src/scenes/mode_select_scene.cpp
     src/scenes/mode_select_art.cpp
+    src/scenes/mode_select_submenu.cpp
     src/scenes/load_scene.cpp
     src/ui/gs_memory.cpp
     src/ui/ui_resource.cpp
