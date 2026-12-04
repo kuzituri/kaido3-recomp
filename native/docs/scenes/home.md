@@ -1,0 +1,316 @@
+# CONQUEST MODE sub menu, select -> HOME transition, and the HOME screen (screen id 0x0D)
+
+Status: STATIC reverse engineering only (phase 1, 2026-12-04). No oracle run was made for this document.
+FACT = read directly from a decompiled / disassembled function (address given) or from disc data (TOC id given);
+GUESS = inferred. Everything marked FACT still needs the phase 2 dynamic confirmation listed in section 6 where
+timings are involved (this document has NO measured vsync timings except those copied from mode_select.md).
+
+Sources: Ghidra 12.1.4 decompiles in `build/native_ref/re/home/` (`x/s0d.c` .. `x/s21.c`, `h1.c`, `h2.c`; not committed),
+disc data via `native/tools/kaido_ui.py` (package trees `tree_*.txt`, contact sheets `img/toc*.png`, motion-bank dump
+`mb_out.txt`, message decode `msg.py`), recompiled MIPS in `PS2Recomp/ps2xRuntime/src/runner/sub_XXXXXXXX_*.cpp`.
+Names: `mgr` = screen manager `*(0x4FEB98)`; `scr` = current screen object `*(0x4FEBA0)` (slot 0); `menu` = `scr + 4`;
+`sys` = `FUN_00313B20(0)` = `*(0x4FFA58)` (game/save-state struct). Message ids: id < 709 -> TOC 19074, else TOC 19075[id-709]
+(codes: 1..10 digits, 37.. = A-Z, 63.. = a-z; kanji/kana codes >= 100 are not decoded here).
+
+## 0. Headline results
+
+1. FACT: screen 0x0D is HOME. Its title bitmap is "HOME" (TOC 19328/19673 picture 0). It is a 2D UI screen: the load list
+   `PTR_DAT_003C5EA0[13]` (0x3C5440) contains only UI packages. No model/3D package is loaded.
+2. FACT: HOME icon row (7 icons, or 8 when `sys+4 != 0 || sys+0xCD4 & 4`; see 4.3). Order, label message, target:
+
+   | idx | icon (TOC 19328 picture) | label (message id) | big art frame (TOC 19329) | target |
+   |---|---|---|---|---|
+   | 0 | car (pic 1) | GARAGE (974 = 0x3CE) | 2 (engine bay) | screen 0x0A |
+   | 1 | shopping cart (pic 2) | MYSTERIOUS SHOP (980 = 0x3D4) | 10 (shop interior) | screen 0x10 |
+   | 2 | mountain road (pic 3) | GO PASS (976 = 0x3D0) | 4 (road) | screen 0x0B |
+   | 3 | person with card (pic 4) | TIE-UP SPONSOR (977 = 0x3D1) | 5 (race gate) | screen 0x2B (but the icon is disabled: mask bit 3 clear, 4.2) |
+   | 4 | arrow + moon (pic 5) | GO DAY TIME (979 = 0x3D3) | 6 (moon, night) | HOME state 1 "TODAY'S RESULT", OK there -> screen 0x0C |
+   | 5 | game pad (pic 6) | OPTION (997 = 0x3E5) | 7 (speedometer) | screen 0x16 |
+   | 6 (7-icon) / 7 (8-icon) | arrow + door (pic 8) | END GAME (982 = 0x3D6) | 8 (exit) | HOME states 2/3 (confirm dialogs) -> screen 0x01 or 0x0F |
+   | 6 (8-icon only) | clapper (pic 7) | KAIDO THEATER (981 = 0x3D5) | 9 (film) | screen 0x0E |
+
+   GARAGE is the first icon, target screen 0x0A (FACT: target; the identification of 0x0A as the 3D garage is a GUESS from
+   the label and from memory "real GARAGE is the 3D screen beyond HOME": its resource list holds 12 packages, section 4.9).
+3. FACT: the CONQUEST MODE sub menu is a vertical 3-item list: CONTINUE (2595 = 0xA23), NEW GAME (2596 = 0xA24), ADVANCE NEW GAME
+   (2597 = 0xA25, only shown when `scr+0x1F8 == 1`). CONTINUE -> screen 0x0D (0x0C when `sys+0xD14 == 0`); NEW GAME and ADVANCE
+   NEW GAME -> screen 0x00 (GUESS: name registration, see 2.6).
+4. FACT: every target request arms a 40-frame fade-out (`mgr+0x4C = 0x28`); `mgr+0x1C` is written when that counter reaches 0
+   (explains the measured +40 of mode_select.md section 6).
+5. FACT/DISCREPANCY: select icon 1 (RECORD CHALLENGE, target 0x1E) is NOT HOME. mode_select.md section 6 / 11 guess "0x1E =
+   HOME" is contradicted by the label (message 2590 "RECORD CHALLENGE") and by this document: the HOME title bitmap belongs to
+   screen 0x0D. (mode_select.md was not edited, as instructed.)
+6. FACT: `sys+0xD14` is NOT a "first play" flag. `FUN_00239940` (called from HOME's leave hook when the target is 0x0C) flips it
+   (0 -> 1, or 1 -> 0 together with `sys+0xD10 += 1`: a day counter) and `FUN_0023B970` (new-game init) clears it. It also
+   selects the BGM (`FUN_0020CBD0`: ids 1 / 2, or 3 when an event is pending) for screens 0x0C/0x0D. Reading: D14 = 1 -> CONTINUE
+   goes to HOME (0x0D), D14 = 0 -> CONTINUE goes to screen 0x0C (HOME-like day/event screen, 4.8). "Day phase / night" is a GUESS.
+   The oracle trace (`t_0`) went to 0x0D, so D14 != 0 in the oracle save (FACT from mode_select.md).
+
+## 1. Screen framework facts used below (FACT: decompiled)
+
+* Screen constructors by id (`FUN_0020DCA0` switch, called from 0x20E21C): 0x0C -> FUN_00243BB0, 0x0D -> FUN_00247C90, 0x0E ->
+  FUN_0027BB60, 0x0F -> FUN_0023EE80 (select), 0x16 -> FUN_002960F0, 0x1E -> FUN_002CDD70, 0x21 -> FUN_002D3E50, 0x23 -> FUN_00310880,
+  0x2F -> FUN_0030F3D0, 0x00 -> FUN_00320B50, 0x01 -> FUN_00369180, 0x0A -> FUN_00273FF0, 0x0B -> FUN_00277800, 0x10 -> FUN_0027D1B0,
+  0x2B -> (see `x/f1.c`). Per-screen resource list = `PTR_DAT_003C5EA0[id]`, an array of u16 UI-instance ids terminated by 0xFFFE,
+  loaded by FUN_0020D400 / FUN_0020D720; instance id -> `{TOC, n_pics, vram_blocks}` at 0x3C3BE0 + 12*id (same table as mode_select.md 10).
+* Vtable layout of a screen (select 0x3E1EA0, HOME 0x3E2040): +0x08 dtor, +0x10 build instances (reads the list), +0x14 leave hook,
+  +0x18 (default), +0x1C update (called by FUN_002118F0 each frame), +0x20 redraw-state dispatcher, +0x24 state-enter hook
+  (starts the sequences of the new menu state), +0x28 default, +0x2C poll-sequences (nonzero while animations run), +0x30 draw,
+  +0x34 default.
+* `FUN_0020B820(menu)` is the shared per-frame menu/transition state machine. menu fields: `+0x0C` state, `+0x28` target screen
+  (FUN_0020B7D0 writes it), `+0x2C` requested state (FUN_0020C0C0 writes it), `+0x1C/+0x20` in/out animation busy flags. It forces the
+  pad command word `P[0] = 0` (input lock) whenever an in-animation, out-animation, `mgr+0x48` (fade-in counter) or `mgr+0x4C` (fade-out counter)
+  is nonzero; it copies the target into `mgr+0x1C` only when `mgr+0x4C == 0`.
+* Commands: `P = *(0x4FEBB8)`; `P[1]` command word: 1 UP, 2 DOWN, 4 LEFT, 8 RIGHT, 0x10 OK, 0x20 CANCEL (mode_select.md 4.6).
+  Cursor widgets map them through the 14-record table at 0x3C68A8 `{cmd, 0, vtable_offset, 8}`: cmd 1 -> vtable +0x0C, 2 -> +0x10,
+  4 -> +0x14, 8 -> +0x18, 0x10 -> +0x1C, 0x20 -> +0x20 (FACT: data dump). A widget vtable slot is either "prev" (FUN_00216270),
+  "next" (FUN_00216370) or a no-op (FUN_0023D7C0 family).
+  * Icon-row widget (select page 0, vtable 0x3E1380): +0x14 prev = FUN_00216270, +0x18 next = FUN_00216370: LEFT/RIGHT.
+  * Select sub-menu widget (page 1, vtable 0x3E1EE0): +0x0C -> thunk FUN_00216270 (prev), +0x10 -> thunk FUN_00216370 (next),
+    +0x14/+0x18 -> no-ops: so the sub menu moves with UP / DOWN only.
+  * HOME icon row (vtable 0x3E1030): +0x14 = FUN_00217AF0, +0x18 = FUN_00217BF0 (the HOME analogues of prev/next, not decompiled): LEFT/RIGHT (GUESS on direction; same slot layout).
+  Prev/next step through the enable mask (FUN_001E8E60 / FUN_001ED560; wrap-around is the earlier GUESS of mode_select.md 10).
+* Sound cue helper `FUN_0020CFD0(n)` -> `FUN_001D7510(cue, 0x60, 0x3C)`; n: 0 -> cue 5 (OK), 1 -> 4, 2 -> 6 (cancel), 3 -> 7, 4 -> 8 (error/blocked), 5 -> 0x0F, 6 -> 0x12, 7 -> 0x15. (Cue ids themselves are not identified.)
+
+## 2. CONQUEST MODE sub menu (select screen state 1)
+
+### 2.1 Opening (first cross on icon 0) - FUN_0023DD80, state 0 branch
+
+FACT (`h1.c`, MIPS 0x23DD80..): with menu state `FUN_0020C0B0(menu) = 0` and cursor byte `scr+0xCD`:
+* cursor 0 (CONQUEST) and cursor 2: no target, `lVar6 = 1` (new state 1). Cursor 1/3/4/5 -> direct targets (0x1E, 0x2F, 0x23, 0x16; section 2.5).
+* After the switch: `scr+0xCE = 0` (sub cursor reset; this code is also reached for cursor 1/3/4/5), then the mask block (below),
+  `FUN_0020C0C0(menu, 1, 0)` (menu+0x2C = 1, no fade counter), `FUN_0023D070(list = scr+0x38, 1)` (switch the cursor-widget page
+  0 -> 1: calls vtable +0x48 on the old page, sets list+0x0C = 1, calls +0x44 on the new page; the new page's +0x44 =
+  FUN_00216470 normalises the sub cursor onto an enabled item with FUN_001E8E60), then pushes the old state on the history stack
+  (`scr+0xBC` depth; entry `scr+0x3C+8*i = {old state, 0}`).
+* Item enable mask `scr+0xD4` (written at the confirm): `2` (NEW GAME always); if cursor 0 and `*sys == 1`: `|= 1` (CONTINUE enabled) and
+  `|= 4` (ADVANCE NEW GAME) if `scr+0x1F8 == 1` else `&= ~4`. (Bit 2 therefore also needs `*sys == 1`.) For cursor 2 (RECORD TOUR?, 2591
+  "RECORD TOUR" - see 2.5): `2`, plus `|= 1` and `&= ~4` when `*(short*)(sys+0x210F0) == 1`.
+* `scr+0x1F8` = `puVar6[0x7E]` set in the constructor FUN_0023EE80: `(*(u32*)(sys+0xCD4) & 4) != 0 || *(u32*)(sys+4) != 0` (GUESS: "game
+  cleared / unlocked" flag; the same expression gates the 8th HOME icon).
+* Constructor also builds page 1 once (FUN_0023F240 over `scr+0xCE`, mask `scr+0xD4` = `2 | (*sys==1 ? 1 : 0) | (flag ? 4 : 0)`).
+  `*sys == 1` is GUESS "a usable save/system record exists"; the oracle run took the CONTINUE path.
+
+### 2.2 Objects and animations (FACT: FUN_0023EA70 state-enter, FUN_0023E380 redraw, FUN_0023E770 / FUN_0023E8B0 polls)
+
+State 1 uses instance 0x2A = TOC 19300 (5 pictures, 34 VRAM blocks; package tree in `tree_*`: pictures 0..2 = 32x32 grey bar pieces (9 CLUT banks each),
+3/4 = 32x24 / 32x24 gold bar pieces, 9 groups, 3 text-box helper objects). Screen-15 instance 0x28 (19298 backdrop) and 0x29 (19299 icon bar) stay
+in the list and keep being drawn (their draws continue; the 19299 icon row plays its pop-out). On entering state 1 (`FUN_0023EA70`, case 1):
+* `FUN_00222850(inst 0x2A, slot 0, seq 5, 0)`: OPEN, motion-bank sequence 5, length 18, runs on every frame (FUN_0023E8B0 polls slot 0 while state == 1).
+* `FUN_00222850(inst 0x2A, slot 1, seq 6, 0)`: CLOSE, sequence 6, length 14, started on the same frame but only STEPPED by FUN_0023E770 when the
+  requested state is 0 (`FUN_0020C0A0(menu) == 0`, i.e. a cancel / state 0 return) - same "started but stepped elsewhere" pattern as seq 7 of the icon bar.
+* `FUN_00221590(list=inst+0x4C, group 0x1C, cursor = scr+0xCE, ...)`: cursor widget setup for the 3-row list (group 0x1C = 28).
+* Texts (FUN_0023E380, redrawn every frame while state 1): `FUN_002221F0(inst 0x2A, item 0, msg 0xA23)` "CONTINUE", item 1 msg 0xA24 "NEW GAME", item 2 msg
+  0xA25 "ADVANCE NEW GAME" only when `scr+0x1F8 == 1 && cursor(0xCD) == 0`; `FUN_002217C0(inst 0x2A, group 0x1B, scr+0xD4)` greys items whose mask bit is clear (alpha 0.3, as the VS
+  icon); `FUN_00222260/FUN_002222B0(inst, 0x1A)` shows / hides the third row (group 0x1A = 26) according to the same condition;
+  FUN_00220E50(inst+0x4C, scr+0xCE, 4) moves the highlight (blink restarts like mode_select.md 7).
+* Icon bar while in state 1 (FUN_0023E380): `FUN_00222720(inst 0x29, 1)` steps slot 1 = sequence 7 (the 17-frame pop-out of the six icons,
+  started at C and parked, mode_select.md 4.1). So the icons pop out while the sub menu opens (GUESS: because seq 7 is only polled here; confirm in phase 2).
+* Sequence keys (FACT, mode_select.md 4.3 / `mb_out.txt`): seq 5 {obj 29 alpha 0 -> 1 over 14; obj 24 scale-x 0 -> 1 over c 0..10; obj 25 over c 4..14; obj 26 over c 8..18}
+  (three rows grow horizontally, 4 frames apart, over a fading backdrop); seq 6 {obj 29 alpha 1 -> 0 over 14; obj 26 scale-x 1 -> 0 c 0..10; obj 25 c 2..12;
+  obj 24 c 4..14}. Obj 24/25/26 are the three row bars. Mapping obj -> pixel position: GUESS from 19300 tree (rows at (80,272) etc., mode_select.md 15 notes "19300 popup lists ... at (80,272)").
+* The 19298 car-art and 19299 label stay as drawn in state 0 (GUESS: the label group 0x14 keeps showing "CONQUEST MODE", it is rewritten each frame with `0xA1D + scr+0xCD`).
+
+Help bar / bottom text for state 1: FACT only that `FUN_0023E070` stores `mgr+0x7C = 6` in state 0 and `2` otherwise (bit 1 = "cancel
+available" help; value 6 = OK + CANCEL hints, 2 = CANCEL only?). Meaning of the bits is a GUESS.
+
+### 2.3 Input in state 1 (FACT: FUN_0023E070, FUN_0023DD80)
+
+* Per frame: FUN_0020B820; commands decoded with the masks `P[5]/P[6]` (pad 1/2 connected); cursor step via FUN_0023CC30 on page 1:
+  UP = prev, DOWN = next (section 1). A moved cursor plays cue `FUN_0020CFD0(n)` with n from the widget result type byte `scr+0xC8` (0 / 1 / 3 -> 0 (or 3), 2 -> 4; in the icon-row case 3 is `FUN_0020CFD0()` default).
+* OK (0x10): `FUN_0020CFD0(0)`, then `FUN_0023DD80` state-1 branch (2.4).
+* CANCEL (0x20): `FUN_0020CFD0(2)` (state 1) / `FUN_0020CFD0(4)` (state 0); pops the history stack: `{state, 0}` -> `FUN_0020C0C0(menu, state, arg)` and `FUN_0023D070(list, state)`. With state 1 the pop returns state 0:
+  the close animation (seq 6 on slot 1) runs and the icon row re-enters (seq 4, slot 0 of 0x29 replays via FUN_0023EA70 case 0; seq 1/2 of 0x28 are NOT restarted because `FUN_0020C090(menu) == 1`, the previous state, is tested). In state 0 with an empty stack: no state change, the error cue (4).
+* Input is locked (P[0] = 0) while the open animation runs (sequence slots busy: `FUN_0020B820` gating via +0x1C/+0x20 and FUN_0023E8B0's return value). Expected unlock about 18-19 frames after the cross (GUESS from seq 5 length 18; select screen's seq 1 of 60 frames matched C+61/62, mode_select.md 1).
+
+### 2.4 OK in state 1 (FACT: FUN_0023DD80, state-1 branch; a2 = 1 on every jal to FUN_0020B7D0 per MIPS 0x23DDA4)
+
+| `scr+0xCD` (icon) | `scr+0xCE` (sub item) | action |
+|---|---|---|
+| 0 CONQUEST | 0 CONTINUE | `FUN_0020B7D0(menu, 0x0C, 1)` if `*(u8*)(sys+0xD14) == 0` else `FUN_0020B7D0(menu, 0x0D, 1)` (MIPS 0x23DEB8..0x23DEE0), then `FUN_0023A3C0(sys)` = empty function |
+| 0 | 1 NEW GAME | `FUN_0020B7D0(menu, 0)` -> screen 0x00 |
+| 0 | 2 ADVANCE NEW GAME | `FUN_0020B7D0(menu, 0)` -> screen 0x00 |
+| 2 | any | `FUN_0020B7D0(menu, 0x21)`; and if `scr+0xCE == 0`: `FUN_00316BE0(sys + 0x210F0)` (initialises the record-tour data) |
+
+`FUN_0020B7D0(menu, target, 1)`: `mgr+0x60 = (mgr+0x58 == 1)`; `menu+0x28 = target`; with the third argument 1: `mgr+0x4C = 0x28` (fade-out counter). All paths of FUN_0023DD80 reach the call with `$a2 = 1` (set at 0x23DDA4 and not clobbered before the jal), so the 40-frame fade is armed for every select target, matching the measured +40 for all five targets.
+After the call: `FUN_0020C0C0(menu, state, 0)` (`state` = the current state 1 again), `FUN_0023D070(list, 1)`, push history. The screen stays in state 1 visually until the manager switches.
+
+### 2.5 What the other icons / items are (FACT labels, GUESS meaning)
+
+Select icon labels: 0 CONQUEST MODE (2589), 1 RECORD CHALLENGE (2590) -> 0x1E, 2 RECORD TOUR (2591) -> 0x21 (has a sub menu too), 3 VS BATTLE (2592) -> 0x2F, 4 REPLAY THEATER (2593)
+-> 0x23, 5 GAME OPTION (2594) -> 0x16. (mode_select.md 4.4 names the six icons by message `0xA1D + cursor`; this decode shows the full set.) GAME OPTION = 0x16 is also HOME's OPTION target (consistent). Item 2's sub menu (RECORD TOUR) reuses the same
+page 1 widget and the same messages 0xA23/0xA24 (CONTINUE / NEW GAME) - the OK handler goes to 0x21 for either, only the sub item 0 initialises data first (GUESS: "NEW" semantics inverted? untested).
+
+### 2.6 NEW GAME target 0x00 (GUESS)
+
+Screen 0's resource list (`PTR_DAT_003C5EA0[0]` = 0x3C5030) = common set + 0x2B, 0x2C, 0x2D = TOC 19376 (1 pic), 19377 (12 pics: the on-screen character keyboard with "End", "Bs", `@kaido`), 19378. So screen 0 is the name-entry (player registration) screen (FACT: package content; the flow NEW GAME -> name entry is a GUESS). Not reproduced here.
+
+## 3. Transition select -> HOME
+
+### 3.1 Timeline in game vsync (V0 = the vsync of the second OK press, the FUN_0020B7D0 call). FACT where it quotes code, `[ ]` = prediction to confirm in phase 2
+
+| V | event | evidence |
+|---|---|---|
+| V0 | OK handled: `menu+0x28 = 0x0D`, `mgr+0x4C = 40`, input locked from now (P[0] = 0 while `mgr+0x4C != 0`) | FUN_0020B7D0, FUN_0020B820 |
+| V0..V0+39 | `FUN_0020C230` (per-frame, driven by `FUN_0020C3A0` chain) draws the fade-out overlay: ONE black quad through `FUN_001A8EB0(2, 9, 1, &col)` with `col = A << 24`, `A = (40 - n) * 128 / 40` (unsigned int division, n = counter value before the decrement), then `n -= 1`. So A = 0, 3, 6, 9, 12, 16, 19 ... 124 over 40 vsync (A(k) = floor(128 k / 40), k = 0..39). Alpha register: ALPHA 0x44 as the other overlays (GUESS: same helper as the movie fade, mode_select.md 2) | FUN_0020C230 decompile |
+| V0 + 39/40 | counter reaches 0. If `mgr+0x50 == 0` and `mgr+0x8C` is 2 or 4: `mgr+0x48 = 0x14` (20), `FUN_0023DA50()` (clear some draw state). The same function that decrements writes nothing to `mgr+0x1C` | FUN_0020C230 |
+| V0 + 40 | `FUN_0020B820` (select screen update, `param_1[3] ... mgr+0x4C == 0` branch) copies `menu+0x28` into `mgr+0x1C` (request 0x0D) - measured as +40 in mode_select.md 6 | FUN_0020B820 lines "mgr+0x1C = iVar2" |
+| next vsync | manager FUN_00211270 state machine (slot state at `mgr+0x34+slot*4`): 1 (running) sees `mgr+0x1C != mgr+0x18` and `mgr+0x4C == 0` -> `mgr+0x7A = 0`; because slot 0 and `mgr+0x7A == 0`: slot state := 2 (teardown), `FUN_0023DA50` | FUN_00211270 |
+| +1 | state 2: `FUN_0020DAC0(old id)` -> select screen's vtable +0x18 (dtor) and +0x14 (leave hook; for select this is the default `FUN_0020C030` no-op), then `FUN_0020D050` (unload instances of the old list) and falls to state 4 | FUN_00211270, FUN_0020DAC0 |
+| +1..+N | state 4 (`FUN_00211270` case 4): `FUN_0020F690(0, -1)` (transition-kind chooser), BGM decision `FUN_0020CBD0` (sets `mgr+0x30`; see 3.3), state := 3, `FUN_0020D400` (start loading the resource list of screen 0x0D). State 3: `FUN_0020D720` polled each vsync until it returns 0 (all reads done), then state := 0. | FUN_00211270 |
+| +N | state 0 -> `FUN_0020DCA0(0x0D, 0)` calls the constructor FUN_00247C90; state := 1; state 1 calls the new screen update through vtable +0x1C each frame | FUN_002118F0 |
+| ctor frame C_home | `mgr+0x20` (previous screen id) = 0x0F is read by the constructor to pick the initial cursor (4.2: 0x0F is not in its table so cursor = 0). `mgr+0x48` (20) counts the fade-in (alpha int(128*(20-c)/20) as mode_select.md 4.5, GUESS: same overlay as for select, because both set `mgr+0x48 = 0x14`) | FUN_00247C90; FUN_00247340 |
+
+[N] (load time + teardown) depends on disc reads of the list 0x3C5440: instances 0x143 (19513), 0x52..0x57 (TOC 19329, 19328, 19673, 19633, 19578, 19579) plus the common set. Sizes (VRAM blocks from the table): 19329 = 78, 19328 = 37, 19673 = 37, 19633 = 26, 19578 = 12, 19579 = 87, 0x143 = 53. The select load took 24 vsync (V = 7987 -> 8011) with 19297 (298 sectors), 19298 (556), 19299/19300; HOME's load count must be measured (phase 2).
+Both icon-row packages (19328 and 19673) are loaded unconditionally: the list is static; the constructor picks one.
+
+### 3.2 What is visible during the 40 frames (FACT / GUESS)
+
+* FACT: the select screen is NOT torn down until V0 + 41; its update keeps being called, but input is dead (`P[0] = 0`) so its cursor does not move, and its sequences keep stepping (blink loop, backdrop shine loop seq 2).
+* FACT (code): the overlay is drawn by FUN_0020C230 after the screen's own draws (GUESS on order; the select fade-in overlay was measured as drawn last, mode_select.md 4.5).
+* GUESS: between the last fade-out frame (A = 124) and the HOME constructor the display is black (loading: nothing is drawn; the movie -> select hand-over showed black frames F 7941..8001, mode_select.md 1).
+* The pad lock during HOME's constructor: HOME is entered with the same FUN_0020B820 gating, so it ignores input until its fade-in counter and its in-animation have finished (2 + ~60 frames after C_home; see 4.6).
+
+### 3.3 What "0x0C vs 0x0D" means (FACT + GUESS)
+
+* FACT: select CONTINUE target = `sys+0xD14 == 0 ? 0x0C : 0x0D` (FUN_0023DD80).
+* FACT: HOME (0x0D) leaves to 0x0C only through its "TODAY'S RESULT" state (state 1, OK -> `FUN_0020B7D0(menu, 0x0C, 1)`, FUN_00244AA0 case 1); the leave hook `FUN_002452F0` (vtable +0x14) calls `FUN_00239940(sys)` when `menu+0x28 == 0x0C`, which toggles `sys+0xD14` and, on 1 -> 0, `sys+0xD10 += 1` and re-initialises per-day counters. So one HOME visit of "D14 = 1" ends with D14 = 0 and screen 0x0C (day change / event screen).
+* FACT: screen 0x0C's load list (0x3C53E0) = common set + 0x143 + HOME packages 0x52, 0x53, 0x54, 0x57 + 0x58..0x69 (TOC 19634..19650, 19729: 18 extra packages) + 0x22..0x24 (TOC 19736..19738). So 0x0C is HOME-like (same icon bar + dialog frame) plus ~18 packages of something else (GUESS: night / day-start event, battle intro, mail).
+* FACT: `FUN_0020CBD0` (BGM chooser) for 0x0C / 0x0D / 0x10 / 0x11 ...: `mgr+0x30 = 3` if an event record (type 9/10/11 at `+0x17D` of a `FUN_0032C720` entry) is currently achievable, else `1` when `sys+0xD14 == 0`, `2` when `sys+0xD14 != 0`. (BGM ids index the 3027 audio stream area; not decoded.) Case 0xB uses 0x47 / 0x48 the same way.
+* The oracle (sys data present, D14 != 0) therefore always saw HOME (0x0D) from CONTINUE. Starting a fresh game (`*sys == 0`, NEW GAME) does not go through this path.
+
+## 4. HOME screen (screen 0x0D): FUN_00247C90
+
+### 4.1 Functions (FACT: vtable 0x3E2040)
+
+| slot | function | role |
+|---|---|---|
+| ctor | FUN_00247C90 | builds the screen object, instance list pointers, cursor widgets |
+| +0x08 | FUN_00247BD0 | dtor |
+| +0x10 | FUN_00247B20 | builds the instances: iterates `DAT_003C5440` (u16 ids until 0xFFFE); each `FUN_0020C1D0(i)` + `FUN_00222920(inst, id, 1, 1)`; stores them at `scr+0x108 + 4*i` (count `scr+0x220`) |
+| +0x14 | FUN_002452F0 | leave hook: state 4/5 refreshes the pending-event record (`scr+0xF4/0xF8/0xFC`); state 1 with target 0x0C calls `FUN_00239940(sys)` |
+| +0x1C | FUN_002454B0 | update (input, state changes) |
+| +0x20 | FUN_00247A70 | redraw dispatcher: states 0..5 -> table 0x3D88B0 (state 1 -> 0x247AC0, others 0x247AB0; the jump targets are not recognised functions: GUESS the draws are FUN_00245A30 (state 1) and FUN_002461C0 (states 0, 2..5)) |
+| +0x24 | FUN_00247340 | state-enter hook (starts the sequences per state) |
+| +0x2C | FUN_002470B0 | poll sequences (busy = animation still running) |
+| +0x30 | FUN_00246E30 | draw / highlight refresh (calls `FUN_00220CE0` on the list widget) |
+
+Redraw helpers: FUN_002461C0 (dynamic texts, states 0/2/3/4/5), FUN_00245A30 (state 1 "TODAY'S RESULT" texts), FUN_00245940 / FUN_002459C0 (cursor -> art frame, 4.5).
+
+### 4.2 Constructor facts (FUN_00247C90)
+
+* `scr+0xC0 = 0` (`puVar8[0x30]`), `FUN_0023CB80`, `scr+0xBC = 0` (history depth, `puVar8[0x2F]`), `scr+0x220 = 0` (instance count, `puVar8[0x88]`), `scr+0xCC = 0` (`puVar8[0x33]` low byte, initial menu state passed to `FUN_0020C100(menu, 0)`: state 0).
+* `scr+0xD0` (variant flag, 0xD0 = `puVar8[0x34]`) = `(*(u32*)(sys+0xCD4) & 4) != 0 || *(u32*)(sys+4) != 0 ? 1 : 0`. 1 = 8-icon variant (instance 0x54 = TOC 19673), 0 = 7-icon variant (instance 0x53 = TOC 19328).
+* `scr+0xD4 = 0` (state-1 scroll index), `scr+0xD8 = 0`, `scr+0xDC` (result list length, set at the OK of GO DAY TIME), `scr+0xE0 / 0xE4` = icon masks 0x77 / 0xF7 (4.2 widgets), `scr+0xE8 / 0xEC / 0xF0` copied from `FUN_00318730 / 00318450 / 00318280` ( "news" flags: `FUN_00318730` etc. are getters; GUESS: new-mail / BBS / event-available flags used to show the three info lines).
+* Initial cursor from `mgr+0x20` (previous screen id): FACT (the table in the code):
+
+  | prev screen | 7-icon `scr+0xCD` | 8-icon `scr+0xCE` |
+  |---|---|---|
+  | 0x0A (GARAGE) | 0 | 0 |
+  | 0x10 (SHOP) | 1 | 1 |
+  | 0x0B (GO PASS) | 2 | 2 |
+  | 0x2B (SPONSOR) | 3 | 3 |
+  | 0x16 (OPTION) | 5 | 5 |
+  | 0x0E (THEATER) | 0 (not reachable in 7-icon) | 6 |
+  | 0x01 | 6 | 7 |
+  | anything else, incl. 0x0F (select) | 0 | 0 |
+
+  So from the select screen HOME starts on GARAGE (item 0). FACT. (Both bytes are written, only the one matching `scr+0xD0` is used.)
+* Widgets: `scr+0x38` list (`FUN_0023D830(0x10)`, `FUN_0023D240(list, 6)`: six pages = states 0..5): page 0 = icon row (FUN_00217D30, vtable 0x3E1030; widget `{mask by value, cursor byte pointer}`: 7-icon = cursor `scr+0xCD` with mask `scr+0xE0 = 0x77`, 8-icon = cursor `scr+0xCE` with mask `scr+0xE4 = 0xF7`, both stored by the constructor; FACT: values). Bit 3 is CLEAR in both masks, so item 3 (TIE-UP SPONSOR) is disabled: greyed by `FUN_002217C0(inst, 0x1A or 0x1D, mask)` and skipped by the cursor walk (FACT: the mask values; "skipped" follows the select-screen VS icon behaviour, mode_select.md 5; nothing else in FUN_002454B0 / FUN_00244AA0 rewrites the masks, so it stays disabled in this build: GUESS, verify by trace). Its OK arm (0x2B) is therefore unreachable; page 1 = TODAY'S RESULT scroll list (FUN_00213FC0, vtable 0x3E2080, data `scr+0xD8/0xDC/0xD4`); pages 2 and 3 = YES/NO dialog cursor (FUN_00217A70, vtable 0x3E1FD0, byte `scr+0x104`, mask 2 bits); pages 4, 5 = no-op pages (FUN_0023D540).
+
+### 4.3 The two icon-row variants (FACT: tree dumps)
+
+* TOC 19328 (instance 0x53), 14 pictures, 24 sprites, 4 groups, 1 text helper: group 1 = 7 icon sprites (pics 1, 2, 3, 4, 5, 6, 8 at x offsets 0, 104, 176, ... in the file; they are driven by the sequence), group 2 = 7 frame sprites (pic 10, 80x80, bank 0), group 3 = 7 highlight sprites (pic 11, 80x80, 8 CLUT banks), group 0 = text bar (pics 12/13 caps, a 8.5x stretched middle at (0,264)); root sprite "HOME" bitmap (pic 0 128x32) at (32,224) alpha 0.5; text helper object (cmd 24) = the item label box.
+* TOC 19673 (instance 0x54): same pictures, 27 sprites, 8 icons (extra pic 7 clapper placed 2nd from the end), text helper cmd 27 (0x1B).
+* The label box: `FUN_002221F0(inst 0x53, 0x18, msg)` (7-icon) / `FUN_002221F0(inst 0x54, 0x1B, msg)` (8-icon) with `msg = table[cursor]` (tables 0x3D8780 / 0x3D87A0, ids in the table of section 0). FACT.
+* Help bar (bottom text): `FUN_00227760(msg)` with `msg = DAT_003D87C0[cursor]` / `DAT_003D87E0[cursor]` (ids 0x9EE, 0x9F5, 0x9F0, 0x9F1, 0x9F6, 0x9F3, 0x9F8 (+0x9F4 for THEATER); Japanese text, kana codes: not decoded).
+
+### 4.4 Instances (FACT: list at 0x3C5440, TOC via the 0x3C3BE0 table)
+
+Common instances (every screen): 0..9 = TOC 19301, 19302, 19303, 19304, 19305, 19739, 19306, 19307 (the YES/NO dialog, 15 pics), 19580, 19614; 0x25, 0x26, 0x27, 0xF7, 0xF1..0xF6 = TOC 19425, 19426, 19484, 19435, 19429, 19430, 19431, 19432, 19433, 19434; 0x143 = 19513.
+HOME-specific, in load order: 0x52, 0x53, 0x54, 0x57, 0x55, 0x56:
+
+| inst | TOC | content (FACT) | used in states |
+|---|---|---|---|
+| 0x52 | 19329 (25 pics) | HOME backdrop + info panels: 288x256 art frames (pics 2..10, PSMT8), "FAN" badge (pic 0), info row groups 1-3 at (248,160), (232,192), (216,224), side marks group 0 (584,152), curtain wedges (pics 17..20, 11, 12), 5 text helpers cmd 29..33, art sprites cmd 48 / 49 at (0,48) | 0 (and others: it is polled in state 0 only) |
+| 0x53 | 19328 | 7-icon row (4.3) | 0 when `scr+0xD0 == 0` |
+| 0x54 | 19673 | 8-icon row | 0 when `scr+0xD0 == 1` |
+| 0x57 | 19633 (11 pics) | "Genki Racing Project" checkered-flag frame (pic 0 384x232 PSMT8) + corner pieces: the event popup of states 4/5 | 4, 5 |
+| 0x55 | 19578 (5 pics) | state-1 backdrop (2 landscape bands + sweeping band + corner marks) | 1 |
+| 0x56 | 19579 (23 pics) | "TODAY'S RESULT" / "TODAY'S BATTLE" / WIN / LOSE / WINNING PERCENTAGE panel with 6 result rows (group 7 -> 3 rows x 3 text helpers), arrows | 1 |
+| 7 | 19307 | YES/NO dialog | 2, 3 |
+
+### 4.5 State 0 (the menu) - FUN_00247340 case 0, FUN_002461C0
+
+On entering state 0 (and on first frame): FACT
+* inst 0x52: `FUN_00222850(slot 0, seq 0x37 (55), 0)` + `FUN_00222850(slot 1, seq 0x38 (56), loop)`: seq 55 = 60 frames (see below), seq 56 = 140-frame loop of three pale streaks (cmd 18/19/20, x -48 -> 664, staggered) = the idle animation (period 141).
+* inst 0x52: `FUN_00220410(inst+0x4C, 2, N, 0x30, 0x31, 0x387, frame-2)` N = 7 or 8: the art swap helper. It starts motion-bank sequence 0x387 (903, length 10: cmd 48 alpha 1 -> 0) on slot 0xD, sets cmd 48 and cmd 49 to picture frame `2 + (frame - 2)` = `frame`. Frame(cursor) = FUN_002459C0 (7-icon: 2, 10, 4, 5, 6, 7, 8) or FUN_00245940 (8-icon: 2, 10, 4, 5, 6, 7, 9, 8). So moving the cursor cross-fades (10 frames) cmd 48 (old art) over cmd 49 (new art); the same helper is in select (FUN_00220410 with seq 3).
+* 7-icon: inst 0x53: `FUN_00222850(slot 0, seq 0x39 (57), 0)`; `FUN_00221590(inst+0x4C, group 0x1B, 7, 0, 1, -1, -1, 0)` (cursor widget over 7 items). seq 0x39: 41 frames: icon i (cmd 16..22 = scale 0 -> 1 over 10 frames, staggered by 4 frames, start c = 0, 4, 8, 12, 16, 20/20, 24) then the rotation pop of 7 degrees-like units over 7 frames, plus alpha of cmd 23 (0 -> 0.5), 25 (0 -> 1), 26 (0 -> 1 from c 24). (Same pattern as the select icon pop-in.)
+* 8-icon: inst 0x54: seq 0x305 (773): 45 frames, icons cmd 18..25 with 4-frame stagger.
+* Redraw every frame (FUN_002461C0, FACT): `FUN_001EB7B0(inst, 6, 0, 9)` on the icon package (sets cmd 6 frame to 9 = the highlight frame), `FUN_001EB7B0(inst 0x52, 0x2B / 0x2C, 0x17, 1)` (CLUT bank 1 of the two curtain sprites), the cursor/highlight `FUN_00220E50(widget, cursor, 4)` (blink, like mode_select.md 7) when no event popup is pending, texts:
+  * inst 0x52 text cmd 0x1D: `FUN_00222080(inst, 0x1D, 0x330, FUN_00319FF0(sys+0x17), FUN_00319FE0(sys+0x18))` (message 816 = two inserted values: GUESS "month / day" date from `sys+0x17/0x18`)
+  * cmd 0x1E: `FUN_00222080(inst, 0x1E, 0x326, *(u32*)(sys+0xD6C))` (message 806 = one number: GUESS fan count shown next to the "FAN" badge)
+  * cmd 0x1F / 0x20 / 0x21: messages 0x9FD (2557), 0x9FE (2558), 0x9FF (2559) are drawn only if the flags `scr+0xE8 / 0xF0 / 0xEC` are nonzero (Japanese notice lines: GUESS "mail / news / BBS" notifications; 0x9FF starts with "BBS"); sprite cmd 0x1C (the 40x40 marker at (236,132)) is shown only if one of the two bit sets in `sys+0xC88+4*FUN_0023B8D0` is nonzero.
+  * label (cmd 0x18/0x1B) = item name table (4.3); help bar `FUN_00227760`.
+  * conditional extra message through `FUN_00222AF0(rec, 1, 0x30E)` (a ticker line) when `FUN_00353110(sys+0xD0B8, type 9)` finds no pending event.
+* Highlight / blink: same mechanism as select (FUN_00220E50 -> sequence 0 style alpha loop): GUESS (not read here).
+
+Per-frame polling (FUN_002470B0, state 0): `FUN_00222720(inst 0x52, 0)` OR `FUN_00222720(inst 0x53 or 0x54, 0)` -> the state keeps the input lock until BOTH slot-0 animations end: seq 55 (60 frames) and seq 57 (41) / 773 (45). The slower is seq 55, so GUESS: input unlocks about 60-61 frames after the state-enter hook (the same rule predicts select's measured C+61 / C+62 from its 60-frame seq 1 FACT).
+
+Sequence 55 (obj ids = cmd indices of 19329), length 60, FACT (`mb_out.txt`): cmd 34 / 38 / 39 / 41 alpha 0 -> 1 over c 50..60; cmd 35 / 36 / 37 scale-x 0 -> 1 (c 40..55, 42..57, 44..59) with alpha 0.15; cmd 42 alpha 0 -> 1 over c 40..60 and x -192 -> -320 (c 40..60); cmd 43 scale-y 0 -> 2.15 (c 0..20) -> 1 (c 20..40); cmd 44 y -240 -> 0 (c 20..40); cmd 48 alpha 0 -> 1 (c 50..60); cmd 49 alpha 0 -> 1 at c 59..60. Reading: panels and the curtain wedges sweep in during c 0..40, info rows grow at c 40..59, art appears last.
+
+### 4.6 Input in state 0 (FACT: FUN_002454B0, FUN_00244AA0, FUN_00244980)
+
+* LEFT / RIGHT: move the icon cursor (page 0 widget); the cue `FUN_0020CFD0(3)` (or 4 on a blocked move); UP/DOWN do nothing (GUESS from the widget layout: the HOME vtable 0x3E1030 uses the same slots as select's row).
+* OK (0x10) -> `FUN_0020CFD0(0)` then FUN_00244AA0: state 0 table in section 0.2 (all arms call `FUN_0020B7D0(menu, target, 1)`: the a2 = 1 constant at 0x244D60 is in force for every arm; 40-frame fade like the select screen). Index selection uses `scr+0xCE` when `scr+0xD0 == 1`, else `scr+0xCD`.
+  * GO DAY TIME (4): `scr+0xDC = (list_len < 6 ? 0 : list_len - 4)` (scroll window), state 1 (TODAY'S RESULT): not a target; seen in 4.7.
+  * END GAME (6 / 7): `scr+0x104 = 1` (dialog cursor: NO), state 2 (dialog).
+* CANCEL (0x20) (FUN_00244980): in states 4/5/1: nothing; state 3: back to the previous state (history pop; cue 2); any other state (incl. 0 and 2): the icon cursor jumps to END GAME (`scr+0xCE = 7` if `scr+0xD0 == 1` else `scr+0xCD = 6`), no state change; cue `FUN_0020CFD0(4)` unless the mask `uVar9 & 4` (cue 2). So CANCEL on HOME selects END GAME, it does not leave.
+* Event popup: every frame of state 0 FUN_002454B0 asks `FUN_00353110(sys+0xD0B8, type 10)` (a pending-event record of type 10 via the container walkers FUN_0024C070 / FUN_0024C0E0 / FUN_002301D0) and `FUN_0020B750/B730` (not in transition): if found, `scr+0xF4 / 0xF8` are loaded from `FUN_00352FE0`, `scr+0xFC = 0`, and the menu switches to state 4 (popup with the checkered flag frame 0x57). Also `FUN_00229A70(scr+0x2BC, ...)` on first frame (`sys+8 == 0`): plays cue `FUN_0020CFD0(5)` and sets `sys+8 = 1` (first-visit stinger: GUESS). THIS MEANS THE ORACLE SAVE MAY OPEN HOME WITH THE POPUP: check in phase 2.
+* Enable masks: `mgr+0x7C` (help-bar mode) = 7 in state 0 when no type-9 event, else 2 / 6 per state (FUN_002454B0 tail).
+* Selecting an item gives the FUN_0020B7D0 call with a2 = 1 -> mgr+0x4C = 40 (fade-out, 3.1), then the target screen's constructor.
+
+### 4.7 States 1 .. 5 (FACT structure, GUESS texts)
+
+| state | enter hook (FUN_00247340) | content |
+|---|---|---|
+| 1 TODAY'S RESULT | inst 0x55: seq 0x208 (520, 40 frames: bands move y 136 -> 120 / 288 -> 256, alpha 0 -> 0.2 / 1) slot 0, seq 0x2C5 (709, 140-frame loop of 3 streaks) slot 1; inst 0x56: seq 0x209 (521, 50 frames) slot 0 and, if the result list has > 5 entries, `FUN_002202A0(widget, scr+0xD4, scr+0xDC, 0x20A, 0x20B)` (scroll arrows seq 0x20A / 0x20B) + `FUN_002227C0(inst, 0x6D, 2, 0x2B, 1)` (seq 0x2B: 120-frame alpha pulse 1 -> 0.2 -> 1 of arrow cmd 2) | texts (FUN_00245A30): cmd 0x71 = message 0x330 (date), 0x48 / 0x49 = "TODAY" (0x9F9) / "TOTAL" (0x9FA), 0x4A..0x4D = win / loss counts (message 0x326), 0x4E / 0x4F = win percentage (message 0x40A with `FUN_001290C8(win*100/(win+loss))`, or message 0x312 "-----" when 0 games), up to 6 rows: rival name `FUN_00319FB0(id)` + two counts; cursor = scroll list; OK -> target 0x0C |
+| 2 | `FUN_0021D2C0(dialog 7, -1, -1, 0)` (buttons YES 711 = 0x2C7, NO 712 = 0x2C8, open/close seq 10/11) | question message 0xA00 (2560, Japanese, same wording as the END GAME help text 0x9F8). OK with cursor YES (`scr+0x104 == 0`) -> state 3 (cursor reset to 0); with NO (`!= 0`) -> back to state 0 (history pop) |
+| 3 | same dialog | question 0xA01 (2561, Japanese: GUESS "save?"). OK with YES (`scr+0x104 == 0`): `FUN_0031CE40(1)` (sets a request flag) and `FUN_0020B7D0(menu, 1, 1)` -> screen 0x01; with NO: `FUN_0020B7D0(menu, 0x0F, 1)` -> screen 0x0F (the game-mode select) - FACT: both calls have a2 = 1 (0x244F74 `daddu a2, a1, zero` with a1 = 1; 0x244F94 `addiu a2, zero, 1`). Screen 0x01 = FUN_00369180 (GUESS: save / confirmation flow). CANCEL in state 3 -> state 2 (pop). |
+| 4, 5 | inst 0x57: seq 0x2C2 (706, 15 frames: cmd 19 scale 0 -> 1) slot 0 and seq 0x2C3 (707: scale 1 -> 0, the close) slot 1 | event popup (checkered flag frame); texts via the table 0x3D8800 (message ids 0xA02, 0xA05, 0xA09, 0xA0C, 0xA0E, 0xA11, 0xA12, 0xA15, 0xA16..0xA19, 0xA1A..0xA1C; e.g. 2562 "WELCOME TO KAIDO WORLD ... NEW CAR DEALER / USED CAR DEALER") selected by event type `scr+0xF4` and page `scr+0xFC`; OK steps pages (`FUN_00244AA0` case 4/5 loops while `DAT_003D8710[type] == page + 1`) then back to state 0. This is a tutorial / news popup queue. |
+
+### 4.8 Screen 0x0C
+
+FACT: the list is a superset of HOME's (0x52, 0x53, 0x54, 0x57 + 18 packages) so 0x0C shares HOME's icon / dialog resources. Its constructor is FUN_00243BB0 (not analysed). Treat as a separate scene (phase 3, only needed for fresh saves / D14 = 0).
+
+### 4.9 Targets (not analysed here)
+
+0x0A (GARAGE, FUN_00273FF0): load list 0x3C5350 = common set + TOC 19500, 19501, 19556, 19324, 19448, 19427, 19428, 19555, 19568, 19705; 0x10 (SHOP, FUN_0027D1B0): 19582, 19583; 0x0B (GO PASS, FUN_00277800): 19386, 19387, 19388, 19389, 19436, 19537, 19653, 19445, 19526, 19670, 19671, 19672; 0x2B (SPONSOR): 19449 .. 19460, 19715; 0x16 (OPTION): 19654 .. 19663, 19669, 19735; 0x0E (THEATER): 19397, 19400 .. 19404, 19488, 19314, 19694 .. 19701, 19621, 19618. (FACT: lists; TOC 19500 = a cloud / noise texture, 19501 = streaks: the garage list shows no 3D model package by itself; the car model is GUESS loaded elsewhere.)
+
+## 5. Native-port notes (what a C++ port needs from this document)
+
+* Reuse the select-screen machinery (UiComposer, motion-bank player, `modesel_scene.py` object walk): HOME needs packages 19329 + 19328 or 19673, motion bank 19297 sequences 55, 56, 57 / 773, 903, messages 19074/19075 (labels 974, 980, 976, 977, 979, 997, 982, 981 and the table of 4.3), width table 19073 and fonts as for the select screen.
+* Oracle state reference: CONTINUE with `*sys == 1`, `sys+0xD14 != 0`, `scr+0xD0` unknown (7- or 8-icon: phase 2 WATCH), possible event popup (4.6).
+* Because the 40-frame fade (A = floor(128 k / 40)) and the 20-frame fade-in are generic manager behaviour, implement them once in the scene manager (the C++ select screen already has the fade-in).
+* Draw order of the HOME instances is NOT known statically (GUESS: instance list order 0x52, 0x53/0x54, 0x57, 0x55, 0x56, dialog 7; FUN_00246E30 / FUN_002461C0 call `FUN_002224D0` per instance); get it from the phase 2 GS draw trace.
+
+## 6. Phase 2 traces (nothing was run; script times are relative)
+
+Oracle script proposal (reuse the select-screen run: Start at P = 7920 -> select constructor C = P + 91 = 8011; input unlocked at C + 62):
+* cross #1 at `X1 = C + 330` (as `t_0`), cross #2 at `X2 = X1 + 150` (CONTINUE -> HOME), idle 700 frames on HOME, then RIGHT x6 (spacing 180 frames, GARAGE ... END GAME; do NOT confirm GO DAY TIME or END GAME), CANCEL (cursor jumps to END GAME), CANCEL again, LEFT x1 ... end. Back up `game/mc0` and `mc1` first: GO DAY TIME -> OK flips `sys+0xD14` (and `+0xD10`); END GAME -> YES -> YES goes to screen 0x01 (save?). Also do a SECOND run with: cross #1, DOWN, DOWN, UP, CANCEL (sub menu navigation without leaving), and a third with cross #1 then cross #2 on item 1 only if the name-entry screen is safe (NEW GAME does not write data by itself, FUN_0023DD80; screen 0x00 may on its own - prefer to skip).
+
+Env traces (names as in mode_select.md 12; `PS2X_TRACE_CALLS` hex without 0x, trailing `r` logs return values):
+
+1. `PS2X_TRACE_CALLS` (sub menu, window P1 - 2 .. P1 + 60): `23DD80,20B7D0,20C0C0,23D070,222850,202450,221590,220410,2221F0,222080,2217C0,222260,2222B0,222720,20CFD0,1D7510,23CC30,216270,216370,316BE0,23A3C0`
+2. `PS2X_TRACE_WATCH`: manager `*4FEB98+18,*4FEB98+1C,*4FEB98+20,*4FEB98+30,*4FEB98+34,*4FEB98+48,*4FEB98+4C,*4FEB98+50,*4FEB98+78,*4FEB98+7C,*4FEB98+8C,*4FEB98+8D`; screen object `*4FEBA0+10` (menu state), `*4FEBA0+2C` (target), `*4FEBA0+30` (requested state), `*4FEBA0+CC` (cursor bytes CD/CE), `*4FEBA0+D0` (variant flag HOME / mask select), `*4FEBA0+D4`, `*4FEBA0+E0`, `*4FEBA0+E4`, `*4FEBA0+E8`, `*4FEBA0+EC`, `*4FEBA0+F0`, `*4FEBA0+F4`, `*4FEBA0+F8`, `*4FEBA0+FC`, `*4FEBA0+104`, `*4FEBA0+1F8` (select's flag), `*4FEBA0+BC` (history depth); save `*4FFA58+0`, `*4FFA58+4`, `*4FFA58+8`, `*4FFA58+D10`, `*4FFA58+D14`, `*4FFA58+CD4`, `*4FFA58+210F0`, `*4FFA58+17` (date). Watches are per word (+CD/+CE live in word +CC); `*4FEBA0` re-points when the screen is rebuilt, expect pointer noise at that moment. Also `4FEBB8` pad words (`*4FEBB8+0,*4FEBB8+4`).
+3. `PS2X_TRACE_CALLS` (transition and HOME build): `20C230,20F690r,211270,2118F0,20D400,20D720r,20D050,20DAC0,20DCA0,247C90,247B20,244AA0,244980,2454B0,247340,2452F0,239940,353110r,24C070,20CBD0,20C3A0,1D7850,23DA50,1A8EB0,247A70,2461C0,245A30,220410,220330,222850,202450,2221F0,222080,222AF0,227760,21D2C0,21CDA0,2202A0,2227C0,1D7510` (large; use windows: X2 - 2 .. X2 + 45 for the fade-out, X2 + 38 .. C_home + 100 for load and build, then cursor-move windows). `PS2X_TRACE_ALLCALLS` only for single vsync probes (`C_home`, `C_home + 1`).
+4. `PS2X_TRACE_FILES=1` for the whole window X2 .. C_home + 100: TOC reads and times of 19329, 19328, 19673, 19633, 19578, 19579, 19513, the common instances, 19297 (motion bank; already loaded for select, check re-read) and the audio stream chunks (3027): gives the load duration `N` and which packages really load.
+5. `PS2X_TRACE_GS` windows (draw lists + texture dumps + uploads; scratch dir like `trace_gs_modesel`): (a) `P1 - 2 .. P1 + 45` sub menu open (draws of 19300 rows, icon pop-out, bar growth); (b) `X2 - 2 .. X2 + 45` fade-out (confirm A(k) = floor(128 k / 40), overlay prim type, ALPHA, whether the select screen keeps animating); (c) `X2 + 40 .. C_home + 4` (black / load frames); (d) `C_home .. C_home + 120` (fade-in, seq 55 / 57 fill-in, input unlock time); (e) 2 vsync of static HOME (cursor 0), for the draw list (V and V + 1 for the field pair), and the same for cursor 1 and for an 8-icon variant if reachable; (f) RIGHT press windows (press .. press + 40): art cross-fade (seq 0x387, frame index swap), highlight blink; (g) the CANCEL jump (END GAME highlight) and the YES/NO dialog open (only if END GAME is selected and OK pressed, then CANCEL: this goes to state 2 and back, no data change; the dialog is state 2 -> pop via NO/cancel); (h) the event popup if it appears.
+6. Questions the traces must answer (checklist): (1) frames from cross #1 to input unlock in state 1; seq 5 / 6 / 7 stepping; whether item 2 shows for the oracle; the highlighted initial item (CONTINUE or NEW GAME); (2) A(k) of the fade-out and what is drawn until C_home; N (load + teardown vsync); (3) `scr+0xD0`, initial `scr+0xCD/0xCE` (expected 0), whether a popup (state 4) occurs, date and fan numbers (`sys+0x17/18/0xD6C`), the three notice lines (flags `scr+0xE8..F0`), (4) HOME input unlock vsync (expected about C_home + 61), (5) GS draw order of the HOME instances, (6) BGM request value `mgr+0x30` (1 / 2 / 3) and the audio cue ids of `FUN_001D7510` for move / OK / cancel, (7) whether Up/Down are no-ops on HOME and sub-menu wrap-around.
+
+## 7. Open questions
+
+* Which icon's CLUT banks / highlight sprite is used for the HOME cursor frame (group 3 pic 11 has 8 banks): sequences 57 / 773 rotate (cmd 16..22 prop 23); the blink sequence id for HOME (the select screen uses seq 0 through FUN_00220E50 -> FUN_00201...): confirm by trace.
+* Meaning of `sys+0xD14` ("night"), `sys+0xD10`, `sys+0xCD4`, `*sys`, `sys+4`, `sys+8`; the type-9 / type-10 event records (`sys+0xD0B8` containers); a decode of `sys` is the next step after the traces (load_system_data.md does not name these fields).
+* Message text of the Japanese strings (help bar 0x9EE.., questions 0xA00 / 0xA01, notice lines 0x9FD.., event pages 0xA02..): need a kana/kanji font reader (TOC 19068-19070) before they can be shown in English; the labels (item names) are already ASCII.
+* HOME vtable 0x3E1030 slot functions FUN_00217AF0 / FUN_00217BF0 (direction mapping) and the +0x44/+0x48 page hooks of widget 0x3E1030 were not decompiled.
+* Screens 0x0A, 0x0B, 0x10, 0x2B, 0x16, 0x0E, 0x0C and 0x00 were only identified by their load lists.
