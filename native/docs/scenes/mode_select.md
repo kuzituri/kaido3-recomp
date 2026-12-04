@@ -92,7 +92,7 @@ frame 1300 = 1309 - 9).
   FUN_00210BB0 (initial screen chooser) and stores its return value both in the phase object and in the manager
   `*(*0x4FEB98 + 0x1C)` (requested screen) after resetting +0x18/+0x1C/+0x20 to -1 and +0x34 to 4.
   Observed writes (`WATCH`, `r1`, `r12`): manager 0xD6CA50: `+0x1C: -1 -> 0xF` at V = 7987 (title run) and V = 1285 (opening run); `+0x18` becomes 0xF the next vsync.
-* FUN_00210BB0 returns a screen id from the flow byte `DAT_003B1E94`: 0 -> 0xF (game-mode select), 2 -> 0x1E (GUESS: HOME / continue case), 1 -> 0x35 (title movie screen, boot flow, also written at V = 179/180) or the result of
+* FUN_00210BB0 returns a screen id from the flow byte `DAT_003B1E94`: 0 -> 0xF (game-mode select), 2 -> 0x1E (corrected in home.md: 0x1E is the RECORD CHALLENGE target, not HOME; the flow-byte meaning of 2 is unknown), 1 -> 0x35 (title movie screen, boot flow, also written at V = 179/180) or the result of
   FUN_00327FB0, 3 -> other (not traced). After the movie scene the byte is 0, so the target is 0xF in all traced runs
   (fresh memory card state of the run). Targets for the boot flow: first screen 0x35 at V = 179 (call from 0x36A5A0).
 * The screen-manager request field is NOT written by the movie scene or by the pad code: Start only starts the fade,
@@ -301,7 +301,7 @@ FUN_0023DD80 (confirm, OK = Cross/Circle word 0x10) with the menu state `FUN_002
 | any (state 0) | cancel | n/a (handled by the history stack, FUN_0023E070 `0x20`) | | not traced |
 
 The manager request `+0x1C` changes exactly 40 vsync after the FUN_0020B7D0 call (the select screen's own exit fade, GUESS: 40-frame transition counter); the
-select screen keeps rendering during these 40 frames (not traced). Target id meaning: 0x1E = HOME (scene-names memory: "old garage"), 0x0D/0x0C = CONQUEST sub-flow (GUESS), 0x21, 0x23, 0x16: not identified.
+select screen keeps rendering during these 40 frames (not traced). Target id meaning (corrected 2026-12-04, see home.md): 0x1E = RECORD CHALLENGE (select icon 1), 0x0D = HOME (CONQUEST -> CONTINUE; 0x0C when `sys+0xD14 == 0`), 0x21 = RECORD TOUR, 0x23 = REPLAY THEATER, 0x16 = GAME OPTION, 0x2F = VS BATTLE.
 
 ## 7. Blink (answer to trace 7; FACT)
 

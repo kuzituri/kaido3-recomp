@@ -1,6 +1,6 @@
 # CONQUEST MODE sub menu, select -> HOME transition, and the HOME screen (screen id 0x0D)
 
-Status: STATIC reverse engineering only (phase 1, 2026-12-04). No oracle run was made for this document.
+Status: phase 1 (sections 0-7) is STATIC reverse engineering (2026-12-04); phase 2 oracle traces, save map, draw lists and timelines are in section 8 (FACT, measured). Where section 8 contradicts sections 0-7, section 8 wins (corrections are listed in 8.2).
 FACT = read directly from a decompiled / disassembled function (address given) or from disc data (TOC id given);
 GUESS = inferred. Everything marked FACT still needs the phase 2 dynamic confirmation listed in section 6 where
 timings are involved (this document has NO measured vsync timings except those copied from mode_select.md).
@@ -38,7 +38,7 @@ Names: `mgr` = screen manager `*(0x4FEB98)`; `scr` = current screen object `*(0x
    (explains the measured +40 of mode_select.md section 6).
 5. FACT/DISCREPANCY: select icon 1 (RECORD CHALLENGE, target 0x1E) is NOT HOME. mode_select.md section 6 / 11 guess "0x1E =
    HOME" is contradicted by the label (message 2590 "RECORD CHALLENGE") and by this document: the HOME title bitmap belongs to
-   screen 0x0D. (mode_select.md was not edited, as instructed.)
+   screen 0x0D. (mode_select.md was corrected in phase 2: 0x1E = RECORD CHALLENGE, HOME = 0x0D via CONQUEST -> CONTINUE.)
 6. FACT: `sys+0xD14` is NOT a "first play" flag. `FUN_00239940` (called from HOME's leave hook when the target is 0x0C) flips it
    (0 -> 1, or 1 -> 0 together with `sys+0xD10 += 1`: a day counter) and `FUN_0023B970` (new-game init) clears it. It also
    selects the BGM (`FUN_0020CBD0`: ids 1 / 2, or 3 when an event is pending) for screens 0x0C/0x0D. Reading: D14 = 1 -> CONTINUE
@@ -314,3 +314,215 @@ Env traces (names as in mode_select.md 12; `PS2X_TRACE_CALLS` hex without 0x, tr
 * Message text of the Japanese strings (help bar 0x9EE.., questions 0xA00 / 0xA01, notice lines 0x9FD.., event pages 0xA02..): need a kana/kanji font reader (TOC 19068-19070) before they can be shown in English; the labels (item names) are already ASCII.
 * HOME vtable 0x3E1030 slot functions FUN_00217AF0 / FUN_00217BF0 (direction mapping) and the +0x44/+0x48 page hooks of widget 0x3E1030 were not decompiled.
 * Screens 0x0A, 0x0B, 0x10, 0x2B, 0x16, 0x0E, 0x0C and 0x00 were only identified by their load lists.
+
+## 8. Oracle runner log (phase 2, 2026-12-04, owner: oracle runner)
+
+### 8.1 Reference save protection (milestone a) - FACT
+
+* The runtime maps `mc0:` to `<elfDirectory>/mc0` (`Path.h` 92, `ps2_runtime.cpp` 430/1320/1339) = `game/mc0` for `game\SLPM_660.22`
+  (the `build\ps2xRuntime\Release\mc0` directory exists but is EMPTY and unused; `dist/.../mc0` and RelWithDebInfo/mc0 are not used by
+  this runner). Three save folders, 9 files, all dated 2026-11-29 17:26:47 (before the frames_home run of 2026-12-04 11:06..11:09):
+  `BISLPM-66022-SYS.00` (system data, 138808 B), `BISLPM-66022-RCQ.00` (71664 B, probably RECORD CHALLENGE / conquest data: GUESS from the
+  name), `BISLPM-66022-RTA.00` (71664 B, probably RECORD TOUR / time attack: GUESS), each with `icon.sys` (964 B) and `icon.00` (27806 B).
+* Neither CONTINUE nor entering HOME wrote any file in the frames_home run: all mtimes predate the run (FACT: mtime comparison; the
+  runtime writes with host `fopen`, which updates mtime).
+* Snapshot: `build/native_ref/save_snapshot/mc0/` (NOT committed) with `SHA256.txt`; checker `build/native_ref/save_check.sh`
+  (compares `game/mc0` with the snapshot, restores and logs to `save_snapshot/restore.log` when different). It is run before and after
+  every runner invocation. SHA-256 (frames_home reference state):
+
+  | file | SHA-256 |
+  |---|---|
+  | SYS.00/BISLPM-66022-SYS.00 | 84fb14a76f7d41bdaa511ebf852321c41aa81659635fca6a2bd24bf849d5cdaa |
+  | RCQ.00/BISLPM-66022-RCQ.00 | 930daf2626b6ffe85847cdb098e1324f6537ff781205f078bc4b6d7ae7c01712 |
+  | RTA.00/BISLPM-66022-RTA.00 | f844eaf5198773f6689e898e5823654727049b2e505dfa916ec3bba747dae7c8 |
+  | SYS.00/icon.sys | 375c8a45bc5f9776a133618d03271dd187257d18af1fbf78e861381a5ea604d5 |
+  | RCQ.00/icon.sys | 646e63b75dc745b9d90d0b40ff3764801e00dce79383815fd86fdbc1ba8cb3de |
+  | RTA.00/icon.sys | c13b9f2b9cee98e4f982721910f4f8c0145727164063f4c7966539806b7891bc |
+  | icon.00 (all three identical) | aa1155b9b77358d2fe0c00031e4df4c8bff3734dc8cd37def4d3968e16af301d |
+* Safety rule for scripts: never confirm NEW GAME, ADVANCE NEW GAME, GO DAY TIME, END GAME -> YES, or any saving OPTION screen.
+
+### 8.2 Save struct map (milestone b) - FACT, details in FORMATS.md section 8b
+
+* `sys` = constant `0x00759320`, a plain chunked copy (0x2000 bytes per vsync, vsync 120..136) of the SYS.00 payload (file offset 0x10..). No
+  decompression or transform; the LOAD SYSTEM DATA progress bar is this copy. RDRAM dumps at vsync 8550 and 8900 equal the file except the last u32.
+* Header corrections to 4.x / 3.3: the HOME header strip (`FUN_00227C50`, shared with screens 0x2B/2/0x1A/9/0xB) shows days from `sys+0xD10` (140), the
+  month/week derived from it (5 M, 4 W with 28-day months, 7-day weeks), NIGHT from `sys+0xD14 == 1` (so `D14` = day(0)/night(1) phase: the earlier "night" GUESS is
+  now FACT), the rank tag from `sys+0xCD8` (0 = "DOLL"), CP = `sys+0xD70` x 1000 (963498 -> "963,498,000 CP"), FAN = `sys+0xD6C` (2391).
+* Correction to 4.5: message 0x330 (cmd 0x1D) is NOT a date. Its two arguments are message ids `0x650 + sys[0x17]` and `0x688 + sys[0x18]` (here 4 and 5 ->
+  messages 0x654 and 0x68D, 4 kana each): the car nickname plate "カミカゼエボルブ" (two words). cmd 0x1E = FAN number via message 0x326.
+* Car panel: `FUN_00222AF0` gets a 216-byte car record; for the reference save `sys+0x387C == -1` so the record is `sys+0x3880`; its s16 at +8 is the car model id
+  (247). Short name = message `0x142 + id` ("RIV322"), full name = message `0x16 + id` ("RIVAL CAR 322"). "322" is part of those strings.
+* Oracle variant facts: `*sys == 1`, `sys+4 == 0`, `sys+0xCD4 == 7` (bit 2 set) -> the 8-icon HOME (`scr+0xD0 == 1`, instance 0x54 = TOC 19673) and the
+  ADVANCE NEW GAME row are shown; `FUN_00353110(sys+0xD0B8, 9 / 10)` returns 0 every frame -> no event popup and the ticker line is drawn through `FUN_00222AF0(rec, 1, 0x30E)`.
+
+### 8.3 Runs, clocks and conventions (phase 2) - FACT
+
+* Runs (all `PS2X_GS_BACKEND=gl`, script `132:start:150,140:cross:150,145:cross:150` = Start at V 7920, cross 1 at V 8400, cross 2 at V 8700; logs in
+  `build/native_ref/hr/`, not committed): `home2` (CALLTRACE list of 6.3 + WATCH list of 6.2 + FILES), `gs4` (GS trace labels 8395..8905 with DUMPTEX and HOSTDUMP, FILES),
+  `cancel1` (script `...,140:cross,148:triangle,152:circle`, GS counts), `home1`/`home3` (RDRAM dumps at vsync 2000, 8550, 8900; ALLCALLS at V 8890). Save hashes were identical
+  before/after every run (8.1); no restore was ever needed. All runs reproduced the vsync-keyed events exactly (cross 1 -> `20C0C0` at V 8400, cross 2 -> `20B7D0` at V 8700 in
+  every run), only presentation timing is nondeterministic.
+* Clocks: `V` = guest vsync (`[CALLTRACE] vsync=`), `L` = GS trace label (draw issued in V is labelled V + 1, mode_select.md 0), `F` = frame index of `frames_home`.
+  Measured here: **F = L - 11 = V - 10** at the fade-out (first fade frame F 8691 = L 8702 = first A = 3), at the HOME start (F 8745 = L 8756 = first HOME fade-in draw, A = 121)
+  and at the sub-menu press (first change F 8391 = L 8402). (`frames_home` presents are V = F + 16 as in the task note; the content offset is V - 10.)
+* Pad words: `P = *(0x4FEBB8)`; `P[0]` (`0xCDD5D0`) is the input lock (1 = input enabled; it is cleared every frame by `FUN_0020B820` while a transition is active), `P[1]` (`0xCDD5D4`)
+  the command word: cross 1 / cross 2 write `0x10` at V 8400 / 8700 for exactly one vsync; triangle writes `0x20` (CANCEL), circle also acts as OK (`20CFD0(0)` + state request at V 9120 in `cancel1`).
+
+### 8.4 Answers to the seven questions of 6 (phase 2) - FACT unless marked
+
+1. **Sub menu, cross 1 -> unlock.** Cross read at V 8400 (`FUN_0023DD80` state 0: `20CFD0(0)` OK cue, `20C0C0(menu, 1, 0)`). The state does NOT change at once: `FUN_0023DA50` / state-1 enter hook
+   (`FUN_0023EA70`) run at **V 8419** (= press + 19), where `FUN_00222850` starts seq 5 (slot 0, instance `D7CC50` = 0x2A, open) and seq 6 (slot 1, close, parked) in the same vsync. During V 8401..8418
+   the select screen runs the 17-step pop-out of the icon bar (instance 0x29, seq 7; GS draw count 195 -> 193 at L 8402, 181 at L 8412), then the 18-step open (199 draws from L 8421, objects complete at
+   **L 8439 = 237 draws**: the highlight bar and the three texts appear), input unlock `P[0] = 1` at **V 8439 = press + 39**. Seq 6 is never stepped while the menu stays open.
+   Item 2 (ADVANCE NEW GAME) IS shown (3 rows, `scr+0x1F8 = 1`, mask `scr+0xD4 = 7` read from the RDRAM dump), the highlighted initial item is CONTINUE (`scr+0xCE = 0`; frame 8550).
+   CANCEL (triangle at V 8880, cue `20CFD0(2)`, state request `20C0C0(menu, 0, 0)` at V 8880): the texts vanish at L 8882 (237 -> 199 draws), the state returns to 0 at **V 8896 (cancel + 16)**
+   where seq 4 (slot 0), seq 7 (slot 1) and seq 0xC (slot 2) of instance 0x29 restart (181 draws at L 8896), the icon row refills (193 draws at L 8918) and input unlocks at **V 8935 (cancel + 55)**.
+2. **Fade-out and load.** The overlay is ONE black quad per vsync with alpha `A(k) = floor(128 k / 40)`, k = L - 8701, k = 0..40: L 8701 A 0, L 8702 A 3, 6, 9, 12, 16, 19, 22 ... L 8740 A 124, **L 8741 A 128**
+   (verified on the GS trace for all 41 labels, one field per label). The select screen keeps drawing underneath (231 draws L 8702..8740, 237 before: 6 draws (3 quads) leave at the first overlay frame **[cause not identified]**).
+   `mgr+0x4C` counts 40 -> 1 over V 8700..8738, becomes 0 at V 8739 (`mgr+0x48` = 20 is armed then), `mgr+0x1C` (request 0x0D) is written at **V 8740** (= V0 + 40, as predicted) and the teardown
+   (`FUN_0020DAC0`, `FUN_0020D050`, `FUN_0020CBD0` BGM, `FUN_0020D400` load of the HOME list) runs at **V 8741**. Disc reads (TOC ids from the read LBNs): V 8741 TOC 19329 (247 sectors) + 19328, V 8747 TOC 19673 + 19633 + 19578,
+   V 8748 TOC 19579 (the common instances stay loaded; only the six HOME packages are read; the BGM stream chunks at V 8473, 8601, 8759, 8861 are unrelated 128-frame stream refills).
+   `FUN_0020D720` polls V 8741..8750; **ctor `FUN_00247C90` at V 8750**; `247B20` (instance build) and `247340` (state-0 enter, seq 55 / 56 / 773 start) at **V 8756**. N (load + teardown) = 10 vsync (8741..8750), ctor to enter = 6.
+   GS: L 8741 = full black quad (A 128 with 199 draws), L 8742..8750 = 102 draws (the persistent header sprites; the visible frames are black), L 8751..8755 = 0 draws, HOME draws start at L 8756.
+3. **HOME state.** `scr+0xD0 = 1` (8-icon variant; instance 0x54 = TOC 19673), initial `scr+0xCD = scr+0xCE = 0` (GARAGE), no popup (`FUN_00353110` returns 0 for type 9 and 10 every frame), notice flags
+   `scr+0xE8 / 0xEC / 0xF0 = 0` (no notice lines), `scr+0xE4 = 0xF7` (icon 3 disabled, alpha 38/128 = 0.3 in the GS trace), `mgr+0x20 = 0xF` (previous screen), `mgr+0x7C = 7`. Displayed values: see 8.2 (car nickname word
+   ids 4 and 5, FAN 2391, header 140 days / 5 M / 4 W, CP 963,498,000).
+4. **HOME input unlock:** `P[0] = 1` at **V 8817 = F 8807 = enter + 61 = ctor + 67** (the 60-frame seq 55 + 1, as predicted).
+5. **HOME draw order:** see 8.5 (traced, 375 draws per field at static).
+6. **BGM request:** `mgr+0x30 = 2` written at V 8741 (D14 != 0, no type-9 event; FACT, matches 3.3). Sound cue helper `FUN_0020CFD0`: arg 0 at both presses (OK cue); arg 2 on CANCEL; `FUN_0020CFD0(5)` (first-visit stinger) was NOT called
+   (`FUN_00229A70` runs every frame of state 0 but no cue). The cue ids inside `FUN_001D7510` were not logged (the function is not reached through the traced guest call path).
+7. **Up/Down and wrap-around:** see 8.7 (sub-menu moves, second capture). HOME Up/Down are not exercised yet.
+
+### 8.5 GS draw lists (traced) - FACT unless marked
+
+Source: `gs4` (labels 8395..8905), one static vsync pair per screen, both fields (L 8549 / 8550 sub menu, L 8899 / 8900 HOME). A field is one vsync; the structure is that of mode_select.md 15 (fb0 backdrop stage, field
+buffer 140 / 210 with the field copy, field objects, trailing CLEAR strips). Texture identity = last host upload to the draw's `tbp0` before the draw, matched byte-wise against the TOC entries (`pN` = TIM2 picture N of the
+package); `?` = not resolved by the match (flat pixel data or shared VRAM slot), a role guess follows in brackets. Sub-menu field-to-field differences (L 8549 vs 8550): FBP (140 / 210 alternate), XY (half field row offset), UV
+(parity row phase of the copy strips), 6 vertex colours (blink) and the CBP of 2 CLUT slots; the HOME pair differs the same way (275 XY, 40 UV, 2 RGBA).
+
+**Static sub menu, L 8549 (237 draws, 38 runs)**; all textured draws ABE 1, ALPHA 0x44, TEST 0x30000 unless noted; "tri-pair" = 2 triangle draws = one quad:
+
+| # | n | target | tex (tbp / psm / size / csa) | colour / alpha | identity |
+|---|---|---|---|---|---|
+| 0 | 20 | fb0 | clear strips (tme 0, uv 2816,512) | 0,0,0,0 | fb0 CLEAR |
+| 1 | 1 | fb0 | gradient quad | 0/20/75/128 .. 27/53/120/128 | 19298 backdrop shape |
+| 2 | 2 | fb0 | 12576 / 19 / 512x512 / cbp 10736 cld 1, x 335..640 | 128 | 19298 p12 (car art, right half; CLUT p12) |
+| 3 | 20 | field | field CLEAR | 0 | |
+| 4, 5 | 20 + 20 | field | tbp 0 / CT32 (fb0 read-back), alpha reg 0x40000000a8 and 0x4000000068 | 128 | glow copy of fb0 (2 taps x 20 strips) |
+| 6 | 2 | field | gradient quads | 0/20/75, 13/36/97, 27/53/120 | bar background shape |
+| 7 | 1 | field | 11680 / 20 / csa 3, x -0.5..343, y 96..224 | A 64 | 19298 p2 |
+| 8, 9 | 1 + 1 | field | 10752 csa 5 (128x16); 10912 csa 4 (256x512) | 128 | 19298 p4, p3 |
+| 10, 11 | 1 + 1 | field | 12320 (CLUT 19298 p1); 12192 / 19 cld 1 | A 26; 128 | 19298 p1 (shine), p11 |
+| 12..16 | 2 + 1 + 1 + 1 + 4 | field | 11168 csa 10 (p8) ; 10784 csa 8 (?) ; 11680 csa 7 (?) ; 11168 csa 6 (p5) ; 10752 csa 0 (p0 x 4) | A 38, 38, 26, 26, 26 | 19298 icon rings / VS pair / car silhouette strips |
+| 17 | 6 | field | 10720 / 20 / 128x128 / csa 1 | 128 | 19299 p0 (the six icon pictures, drawn here at their pop-out positions) |
+| 18, 19 | 1 + 1 | field | 10688 csa 9 (?) ; csa 11 (19299 p3) | A 102 | 19299 label bar pieces |
+| 20..28 | 3 x 3 | field | grey row bars, bottom row first: right cap 128x32 csa 2 = **19300 p2**, middle 32x32 csa 0 = 19300 p0 (stretched), left cap 64x32 csa 9 = **19300 p1** | A 90 (0.7) | rows at y 167.75 / 151.75 / 135.75 (screen 336 / 304 / 272), x 79.5 .. 319.5 |
+| 29, 30 | 1 + 2 | field | 128x32 csa 11 (?) and 32x64 csa 12 = **19300 p4** (x 2) | A 74 | gold highlight of row 0: centre x 119.5..279.5, caps at x 87.5 and 279.5 (y 135.75..147.75) |
+| 31 | 45 | field | 10688 / 20 / 512x128 csa 0, sprites, TEST 0x3000d | 128 | font atlas **19072**: "CONQUEST MODE" (13, incl. space) + "CONTINUE" (8) + "NEW GAME" (8) + "ADVANCE NEW GAME" (16), spaces drawn |
+| 32 | 3 | field | notex | 0 / 0,0,0,38 / 11,23,94 / 192 | bottom bar strips |
+| 33..36 | 1 each | field | 10720 csa 0 (256x16), 10688 csa 5 (128x16), csa 3 (64x32), 10720 csa 2 (256x32) | 128 | 19241 p0, p3, p2, p1 (help bar: footer, SELECT, OK, CANCEL) |
+| 37 | 20 | field | trailing field CLEAR | 0 | |
+
+Sub-menu row geometry (field coordinates; screen y = 2 x field y): bars at x 79.5..319.5 (240 px wide: 32 + 176 + 32), rows 16 field rows (32 px) tall, pitch 16 (32 px); texts at y ~ 133 / 149 / 165 + glyph cell; the CONQUEST MODE label stays at
+its icon-screen place ((47.5, 116.75) first glyph). Row text X: first glyph x = 47.5 for the label; item texts start x ~ 100-110 (centered). **[exact text x not extracted: the 45 glyph sprites are in `gs4.err`]**.
+
+**Static HOME, L 8899 (375 draws, 77 runs, 8-icon variant, cursor GARAGE)**:
+
+| # | n | target | content (tex tbp / csa) | alpha | identity |
+|---|---|---|---|---|---|
+| 0 | 20 | fb0 | clear strips | 0 | |
+| 1 | 1 | fb0 | full-screen quad 183/182/175 (light grey) | 128 | background fill |
+| 2 | 2 | fb0 | 11776 / 19 / 512x256 / cld 1, x -0.5..287.5, y 47.5..303.5 | 128 | **19329 p2** (art frame of the cursor item = engine bay for GARAGE; CLUT p2) |
+| 3 | 3 | fb0 | notex gradients (153/154/146, 183/182/175 with A 0 / 128) | | grey sweep panel |
+| 4, 5 | 1 + 1 | fb0 | 10880 csa 5 (**19329 p12**), 10752 csa 3 (?) 256x256 | 128 | curtain wedges |
+| 6..8 | 3 | fb0 | 11264 / 512x512 csa 10 (19329 p15, drawn twice at x -320 and -0.5), csa 11 (?) | A 115 | big arc bands |
+| 9, 10 | 1 + 1 | fb0 | 11008 csa 13 (**19329 p20**), 11264 csa 12 (**19329 p19**) | A 77 | arc shading |
+| 11 | 3 | fb0 | 10720 csa 14 64x128 (ident 19298 p0 is unreliable) | A 26 | the three idle streaks (seq 56) **[guess]** |
+| 12..14 | 20 + 20 + 20 | field | field CLEAR, glow copy of fb0 (2 taps) | | as the select screen |
+| 15..20 | 6 | field | 10720 csa 5 / 7 / 14 etc. (32x128, 128x128, 64x128), x 239.5..623.5, y 59.75..75.75 | 128 | car-nickname plate: left cap, stretched middle, right cap, plus the FAN badge **19329 p0** (64x32 at x 479.5..527.5) |
+| 21..26 | 2 + 1 | field | notex gradient bars + **19329 p16** 128x16 slanted caps at (215.5, 111.75), (231.5, 95.75), (247.5, 79.75) | A 19 | the three grey info rows (empty here) |
+| 27..29 | 1 + 1 + 1 | field | 10720 csa 8 / 7 / 6 = **19329 p15, p14, p13** at x 583.5..615.5, y 107.75 / 91.75 / 75.75 | 128 | side marks (marker, flag-like, hand marks) |
+| 30 | 12 | field | tbp 0 / PSMT4 / sprites, CLUT 19069 | 128 | **kana font 19069 (16 px cells)**: nickname 8 glyphs + FAN digits 4 at x 295.5..607.5, y 62.75..70.75 |
+| 31 | 8 | field | 10720 / 128x128 / csa 2 at x 31.5 .. 615.5 (pitch 72 px), y 151.75..191.75 | 128 | 8 icon frames (19328 pic 10 80x80) |
+| 32 | 1 | field | 10688 csa 10, x 31.5..111.5 | A 62 | cursor highlight (19328 pic 11), blink alpha |
+| 33..40 | 8 | field | 10784 csa 8, 7 ; 10816 csa 9 ; 10752 csa 4, 3, 2, 1 (icon pictures, last first) | 128, icon 3 A 38 | 8 icons = 19328 pictures 8, 7, ?, 5.., 4, 3, 2, 1 (x 535.5, 463.5, 391.5, 319.5, 247.5, 175.5, 103.5, 31.5) |
+| 41, 42 | 1 + 1 | field | 10688 csa 3 / csa 5 (-0.5..303.5, y 131.75..147.75) | A 102 | label bar ("GARAGE") |
+| 43 | 1 | field | 10688 / 128x32 csa 0 at (31.5, 111.75) | A 64 | **19328 p0** "HOME" bitmap (alpha 0.5, as 4.3) |
+| 44 | 6 | field | font atlas 19072 sprites at (31.5, 136.75) | 128 | label "GARAGE" |
+| 45..51 | 2 + 20 + 6 + 30 + 8 + 3 | field | glyph sprites of a 256x256 atlas (tbp 10688, csa 0 / 4 / 3, **unidentified**) at x 405..629, y 23.75..55.75; notex bar 0/0/0/38 .. 192 | 128 | car info panel text (4WD / TURBO / SPECIAL / "RIV322" / "RIVAL CAR 322" / kg PS rpm / cc kg-m rpm), 64 sprites **[atlas TOC not identified]** |
+| 52..63 | 12 | field | 19301 p23, p0 (CT32 clut), p3, p12 x2, p13, p9, p8, p35, p19, p1 | 128 | shared header (TOC 19301, drawn by `FUN_00227C50`): NIGHT / DAY panel, digits 1 4 0 "DAYS", 5 M, 4 W, weekday, rank tag |
+| 45, 46 | 2 | field | 19304 p7, p0 at (325.5, 23.75) | 128 | CP counter frame (TOC 19304) |
+| 64 | 4 | field | notex bottom bar strips | 0 / 38 / 11,23,94 / 48,69,126 | |
+| 65..68 | 1 each | field | 19241 p0, p3, p2, p1 (footer, SELECT, OK, CANCEL) | 128 | help bar bitmaps |
+| 69..73 | 23 | field | tbp 0 / PSMT4 sprites, CLUT 19068, y 196.75..207.75 (11 field rows = 22 px) | 128 | **kana/kanji font 19068 (22 px cells)**: the help line (23 glyphs) |
+| 74, 75 | 11 + 1 | field | 19072 atlas glyphs at (470.5, 11.75) .. (612.5) and a 32-px "CP" cell at (591.5, 11.75) | 128 | CP digits "963,498,000" (11 glyphs incl. commas) + CP |
+| 76 | 20 | field | trailing field CLEAR | 0 | |
+
+(Identification caveat: HOME has no `tbp` re-use free of ambiguity: shared slots 10688 / 10720 / 10752 / 10784 are re-uploaded before almost every draw, so the table above labels each run with the picture whose bytes were uploaded last;
+runs marked `?` or "ident unreliable" matched flat pictures. The ordering and geometry columns are exact; draw order within the field buffer = table order.)
+
+### 8.5b Japanese text: which font - FACT
+
+The select / HOME item labels, CP digits and the help-bar words use the 32x32 Latin atlas TOC 19072 (TIM2, 512x128 PSMT4; sprites with TEX1 0x340, TEST 0x3000d). All Japanese (kana and kanji) is NOT in that atlas: it comes from the glyph
+fonts TOC 19068 (22 x 22 px glyph, 32 x 22 cell, 352 B cells, 2069 cells), 19069 (16 x 16, 128 B cells, ~2083 cells) and the alternate sets 19070 / 19071 (462 / ~740 cells); the message code IS the cell index (`Font.cell_offset(code)` in `kaido_ui.py`,
+header fields 0x16 / 0x10 = glyph size, first cell 0x1B0, cell size 0x160 / 0x80). On the GS side every glyph is uploaded to block 0 (tbp 0, PSMT4, CLUT from the font's own bank) right before its sprite is drawn (HOME: 12 glyphs of 19069 for the nickname + FAN digits, 23 glyphs of 19068 for the help line).
+Verified by decoding: message 0x654 / 0x68D (codes 223 273 223 240 / 220 270 285 264) rendered from 19069 and 19068 give "カミカゼ" + "エボルブ", message 0x9EE (the HOME help line for GARAGE) renders "ガレージでレースの準備や情報の閲覧を行います。" exactly as in the oracle frame.
+So the existing font reader covers everything HOME shows; the native port needs the 19068 / 19069 glyph path (per-glyph upload is only an artefact of the PS2 VRAM budget).
+
+### 8.6 Event timeline (milestone d) - FACT; F = frame index of `frames_home` (F = L - 11 = V - 10)
+
+| event | V (guest) | L (GS label) | F |
+|---|---|---|---|
+| cross 1 read, `20C0C0` state request, OK cue | 8400 | 8401 | 8390 (first pixel change F 8391, big motion F 8393) |
+| icon-bar pop-out seq 7 (17 steps; 195 -> 193 draws at L 8402, 181 draws from L 8412) | 8401..8418 | 8402..8419 | 8391..8408 (F 8408 diff 0.000) |
+| state-1 enter hook, seq 5 (open, 18 steps) and seq 6 (parked) started | 8419 | 8420 | 8409 |
+| open growth (199 draws) | 8419..8437 | 8421..8438 | 8410..8427 (diff 0.0 -> 0.65 -> 0.14) |
+| objects complete (237 draws: highlight, texts), P[0] = 1 (input unlock) | 8438 / 8439 | 8439 | 8428 (diff spike 1.24, 8429 1.15) / unlock F 8429 |
+| static sub menu (blink only) | 8439.. | 8439.. | 8430..8690 |
+| cross 2 read (`20B7D0(menu, 0x0D, 1)`, `mgr+0x4C = 40`) | 8700 | 8701 (A 0) | 8690 |
+| fade-out A = floor(128 k / 40), k = 0..40 | 8700..8740 | 8701..8741 | 8691..8730 (F 8691 first darker, mean RGB 80.57; F 8730 mean 1.06; F 8731 0.00) |
+| black frames (L 8741 full A 128 quad, L 8742..8750 102 header draws not visible, L 8751..8755 no draws) | 8741..8755 | 8741..8755 | 8731..8744 (mean 0.00) |
+| `mgr+0x4C` = 0 / `mgr+0x1C = 0x0D` written | 8739 / 8740 | | |
+| teardown + HOME load start (TOC 19329, 19328; 19673, 19633, 19578 at V 8747; 19579 at 8748) | 8741..8750 | | |
+| HOME ctor `FUN_00247C90` | 8750 | | |
+| HOME first draws, fade-in A = int(128 (20 - c) / 20): 121, 115, 108, 102, 96, 89, 83, 76, 70, 64, 57, 51, 44, 38, 32, 25, 19, 12, then 0 | 8755..8772 | 8756..8773 (c = 1..18) | 8745..8762 |
+| overlay gone (F 8763 diff 12.3) | 8773 | 8774 | 8763 |
+| instance build `247B20`, state-0 enter `247340`: seq 55 (60 frames), seq 56 (idle loop), seq 773 (45 frames) start (c = 0) | 8756 | | |
+| curtain / panel sweep seq 55 c 0..40 | 8756..8796 | 8757..8797 | 8746..8786 (diff 8.3 per frame while fade-in, then 0.3..2.5) |
+| draw-count steps: +16 (255) the last (8th) icon starts, c = 28 | 8784 | 8785 | 8774 |
+| +6 (261): cmd 42 / 35-37 sweep start, c = 40 | 8796 | 8797 | 8786 (F 8786 diff 1.9, ramp to F 8801 2.5) |
+| +24 (285): alpha fills c 50 | 8806 | 8807 | 8796 |
+| +88 (375): art / info rows complete, c = 60 | 8816 | 8817 | 8806 (diff spike 1.5 at F 8806) |
+| HOME input unlock `P[0] = 1` (c = 61) | 8817 | | 8807 |
+| HOME static | 8818.. | 8818.. | 8808.. (diff < 0.03) |
+
+Remarks: (1) the 40 frames of the fade-out are exactly the V0..V0+39 draws plus k = 40 at L 8741; the HOME fade-in is the generic 20-frame overlay (c = 1..18 visible), identical to the select screen's.
+(2) The HOME "wipe" F 8746..8805 of the capture notes is the fade-in (F 8745..8762) overlapping the seq-55 curtain sweep (c 0..40); seq 56 (3 pale idle streaks, 140-frame loop) and the cursor blink run afterwards.
+(3) Presents are not 1:1 with logic frames (doubled / dropped presents appear as zero or double diffs in `home_framestats.csv`).
+(4) Uncertainty +-1: the first HOME draw label (8756) precedes the `247340` call logged at V 8756 by one frame (the instance list is already built at 8755 by `FUN_00247C90`'s own build or the logged vsync counters differ by one at that point); all F values above come from GS labels (exact) and the frame-stat jumps agree (F 8745 first HOME frame).
+
+### 8.7 Second capture `frames_home2` and sub-menu cursor timeline (milestone e) - FACT unless marked
+
+Capture: `build/native_ref/frames_home2`, script `132:start:150,140:cross:150,143:down:150,146:down:150,149:up:150,152:up:150,156:cross:150`, frames F 7850..9704 (1855 frames, 1.6 GB, `ring_*` files from the game are also present).
+Frames below 7850 were deleted by a side process while the run was going (the dumper has no lower bound). Pre-press identity check: F 7850..7905 byte-identical to `frames_title` (0 of 56 differ, 1st attempt, no retry needed).
+Save hashes identical before and after (8.1); the script never confirms NEW GAME / ADVANCE NEW GAME. Press vsyncs observed: Start 7920, cross 8400, down 8580, down 8760, up 8940, up 9120, cross 9360 (every `P[1]` pulse at the expected V).
+The cursor starts on CONTINUE (row 0, `scr+0xCC = 0x80000000`), so the final cross is on CONTINUE as intended and leads to HOME (the same transition as 8.6).
+
+| move | press V | `scr+0xCC` (`0x8000_0000 | row << 16`) | first changed frame F | visual |
+|---|---|---|---|---|
+| down 1 (CONTINUE -> NEW GAME) | 8580 | 0x80010000 written at V 8580 | F 8569..8571 (diffs 0.66, 0.64 then 0.02) = V - 11 .. V - 9 | highlight bar jumps to row 1 in ONE frame pair, no slide |
+| down 2 (-> ADVANCE NEW GAME) | 8760 | 0x80020000 at V 8760 | F 8749..8751 (0.46, 0.53) | jump to row 2 |
+| up 1 (-> NEW GAME) | 8940 | 0x80010000 at V 8940 | F 8929..8931 (0.68, 0.67) | jump back to row 1 |
+| up 2 (-> CONTINUE) | 9120 | 0x80000000 at V 9120 | F 9109..9111 (0.62, 0.58) | jump to row 0 |
+
+Findings: (1) the cursor index changes in the same vsync as the press (no delay) and the highlight is redrawn at its new row on the next presented frame; the two spike frames are the old highlight leaving and the text colour of the rows swapping, the following drift (0.02..0.15) is the highlight blink only.
+(2) No wrap-around was exercised (the script never presses up on CONTINUE / down on ADVANCE NEW GAME); **[guess]** wrap not present; question 7 for the sub menu is only partly answered. HOME-level Up/Down remain unexercised.
+(3) Cross on CONTINUE (V 9360): `scr+0xD4` (item mask) 7 -> 2 -> 7 is the single-vsync press marker; fade-out first visible F 9350 (V - 10), mean brightness falls linearly 82.1 -> 0 over F 9350..9392 (~40 frames), black F 9393..9404, fade-in from F 9405, HOME art visible by F 9425 (mean 159) and static at 130.6 from F 9475.
+`scr+0xD4 = 0` at V 9410 and `scr+0x10 = 0` at V 9415 mark the teardown of the select screen (**timing differs from 8.6 only by the cursor path**; the sequence is the same as the CONQUEST -> CONTINUE transition of `frames_home`, shifted by 960 frames).
+
+### 8.8 Open questions / guesses (phase 2)
+
+* Sub menu wrap-around and HOME-level Up/Down/Left/Right handling: not exercised (the cursor-wrap needs one more capture with `up` on CONTINUE; no save risk).
+* Seq 6 (close) stepping on CANCEL: the draw counts and timings in 8.4 item 1 are measured (`cancel1`), but the seq-6 frame-by-frame content was not captured as frames (no frame dump of that run).
+* 8.5: atlas of the car-info panel text and some shared-slot textures are not TOC-identified (flagged `?`); exact glyph x positions of the sub-menu texts are in `hr/gs4.err` only.
+* The 6-draw drop at L 8702 and the 1-vsync offset at HOME build (8.6 remark 4) have no identified cause.

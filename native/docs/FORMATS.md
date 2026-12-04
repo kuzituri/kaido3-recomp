@@ -846,6 +846,77 @@ the title is cut at 9328 and `00_OP` restarts at vsync 9552 (picture 0 slot), so
 
 ---
 
+## 8b. Save data (read-only) **[fact unless marked]**
+
+Scope: the host memory card the runner uses and the part of it the HOME screen displays. Nothing is written by the oracle
+in the boot -> title -> select -> CONQUEST -> CONTINUE -> HOME path (file mtimes unchanged, SHA-256 identical before/after,
+see `scenes/home.md` 8.1). No game or save bytes are stored in the repo; values below are examples in prose only.
+
+**Files** (`game/mc0/` = runtime `mc0:` root; each save is a folder with the same name as its data file):
+
+| folder / file | size | role |
+|---|---|---|
+| `BISLPM-66022-SYS.00/BISLPM-66022-SYS.00` | 138,808 | system / conquest save: the only file loaded in the oracle path (`*(0x4FFA58)` struct `sys`) |
+| `BISLPM-66022-RCQ.00/BISLPM-66022-RCQ.00`, `...-RTA.00/...-RTA.00` | 71,664 each | not read in the whole boot -> HOME run (names suggest RECORD CHALLENGE / RECORD TOUR data **[guess]**) |
+| each folder: `icon.sys` (964), `icon.00` (27,806) | | standard PS2 save icon pair, not read by the game in this path |
+
+**File layout** (SYS.00): 16-byte header, then the payload; file size = 16 + payload size.
+
+| offset | type | meaning |
+|---|---|---|
+| 0x00 | u32 | 0 (SYS); 0xFB0 in RCQ/RTA **[unknown]** |
+| 0x04 | u32 | 0xFFFF (SYS); other values in RCQ/RTA **[unknown, not a checksum of the payload by sum8/16/32, xor, crc32, adler tried]** |
+| 0x08 | u32 | payload size = 0x21E28 (138,792) for SYS (0x117E0 = 71,648 for RCQ/RTA) **[fact: equals file size - 16 in all three]** |
+| 0x0C | u32 | 0x4EB in SYS **[unknown, possibly version/serial/check]** |
+| 0x10.. | payload | copied verbatim to `sys` |
+
+**Load path** (oracle, boot "LOAD SYSTEM DATA" screen, FACT by call trace of the sceMc* wrappers `0x125488` Open, `0x125838` Read,
+`0x1255E8` Close and `0x143840` memcpy):
+* vsync 82: `sceMcOpen("/BISLPM-66022-SYS.00/BISLPM-66022-SYS.00")` + `sceMcRead(16)` + close (header probe, buffer `0x14BC080`).
+* vsync 93..98: open again, `sceMcRead(16)` (header, buffer `0x14BC0F0`), `sceMcRead(0x21E28)` into the staging buffer `0x14BC150`, close.
+* vsync 120..136: the save manager (`FUN_0033D024`, state object offsets +0x494/+0x498/+0x49C = done/dest/remaining counters) copies the
+  staging buffer to `sys = 0x00759320` with `memcpy(dst, src, 0x2000)` once per vsync (17 chunks, the last one 0x1E28 bytes). This is
+  the progress of the LOAD SYSTEM DATA screen. Plain copy: after the load the 138,792 payload bytes equal the file bytes except
+  the last 4 bytes (`sys+0x21E24`, the file holds a small value that is replaced at run time **[unknown meaning]**). No decompression,
+  no byte swapping, no table lookup was observed. No checksum validation was found in the traced path **[not proven: the header word 0x0C
+  may be checked inside code that was not decompiled]**. From then on `sys` is read in place by the game; no further memory-card reads
+  occur through HOME (the 0x125BE8 GetInfo / 0x125AC8 Sync polls at vsync 64..131 are the card presence poll).
+* `sys` address: `FUN_00313B20(n)` = `*(0x4FFA58 + 4n)`; for n = 0 the value is the constant `0x00759320` (a static buffer, not heap).
+
+**Fields HOME shows** (offsets into `sys` = payload offset = file offset - 16; all little-endian; "example" = value in the reference save):
+
+| sys offset | type | meaning | where used |
+|---|---|---|---|
+| +0x00 | u32 | 1 = a usable save exists (example 1); gates CONTINUE and bit 4 of the sub-menu mask | select screen `FUN_0023DD80` |
+| +0x04 | u32 | unlock flag A (example 0); with +0xCD4 bit 2 selects the 8-icon HOME and shows ADVANCE NEW GAME | select ctor, HOME ctor |
+| +0x08 | u32 | first-visit stinger flag (example 0, not changed by the run) **[guess on meaning]** | `FUN_002454B0` |
+| +0x0C | char[8+] | player name (example: the user's login, ASCII, 0-terminated); not drawn by HOME | **[guess]** |
+| +0x17 | u8 | car nickname word 1: message id `0x650 + n` (n = 4 -> 4 kana) | HOME cmd 0x1D text, `FUN_00319FF0` |
+| +0x18 | u8 | car nickname word 2: message id `0x688 + n` (n = 5 -> 4 kana) | HOME cmd 0x1D text, `FUN_00319FE0` |
+| +0xC88 + 4k | u32[21] | per-category flag words (k = `FUN_0023B8D0`, example 5 -> word 0) tested for the marker sprite cmd 0x1C | HOME |
+| +0xCD4 | u32 | flag word (example 7); bit 2 (value 4) with +0x04 selects the 8-icon HOME variant | HOME ctor, select ctor |
+| +0xCD8 | u8 | player rank / stage tag shown in the header (0..3; example 0 shows the "DOLL" tag picture) | `FUN_00227C50` |
+| +0xCE0 | u8 | == 4 hides header sprite cmd 10 (example 0: shown) | `FUN_00227C50` |
+| +0xD10 | s32 | day counter (example 140); header shows min(n, 999) as 3 digits, month = ((n-1)/28) % 12 + 1 (5), week = ((n-1)/7) & 3 + 1 (4), weekday = (n-1) % 7 | `FUN_00227C50` |
+| +0xD14 | u8 | 0 = day, 1 = night (example 1): panel picture NIGHT/DAY (frame 0x12 + n), icon frames, BGM; CONTINUE goes to 0x0D if non-zero else 0x0C | header, select, `FUN_00239940` |
+| +0xD18.. | s32[24] | day-counter history (starts 140, 1, 140, 140, 134 ...) **[unknown use]** | - |
+| +0xD6C | u32 | FAN count (example 2391) | HOME cmd 0x1E, message 0x326 |
+| +0xD70 | s32 | CP in units of 1,000 (example 963498 shown as "963,498,000 CP": the header formats `n % 1000`, `n / 1000 % 1000` ... through messages 0x322/0x323/0x324 and the literal ",000") | `FUN_00227C50` |
+| +0xD0B8 | container | event queue walked by `FUN_00353110(sys+0xD0B8, type)`; types 9 and 10 return 0 for the reference save (no popup, no ticker) | HOME |
+| +0xE40 | s16 | head index of the owned-car list (example 0) | HOME car panel |
+| +0xD74 + 4i, +0xD76 + 4i | s16, s16 | list node i: next node, car record index | HOME car panel |
+| +0xE48 + 0xD8 r | record[ ] | car records, 216 bytes each | HOME car panel |
+| +0x387C | s32 | -1 = use the record at +0x3880 as the displayed car (example -1); otherwise follow the list index | HOME car panel |
+| +0x3880 | record | "current" car record (216 B) | HOME car panel |
+
+Car record (216 = 0xD8 bytes, only the fields HOME uses; `FUN_00222AF0` copies it as 27 u64): `+0x08` s16 = car model id
+(example 247). The panel text comes from the model id: short name message id = `0x142 + id` ("RIV322"), full name message id = `0x16 + id`
+("RIVAL CAR 322"), performance numbers from the car database `FUN_00185C10(id)` (+0x288.. floats: weight, power, rpm, torque, displacement, drive/turbo
+flags at +0x2C5/+0x2F5/+0x2F6). So "322" on screen is part of the car's name string, not a stored value (`sys+0x64` also holds 322 but it is
+not read by HOME **[unrelated: unknown]**). Other record fields (tuning, paint, damage) are not mapped.
+
+HOME also reads the fixed table of the car database and the message tables 19074 / 19075 (TOC), not the save.
+
 ## 9. Open questions
 
 1. Meaning of TOC header words 0x04, 0x08 and of record field `flag`.
