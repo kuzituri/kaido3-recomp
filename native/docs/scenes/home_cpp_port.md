@@ -256,3 +256,5 @@ fit to these frames).
 * Other HOME items on OK (SHOP, GO PASS, GO DAY TIME, OPTION, THEATER, END GAME): no fade, no screen change (decision).
 * Not exercised by any trace: held presses (auto-repeat), presses during the OK-fade (ignored by rule), 7-icon variant, popups.
   The rules are implemented from the decompile (home.md 10.3); the native and Python code paths are identical.
+
+**Decision 2026-12-05 (user):** the 24 static blink-low frames of the frames_garage run (34.86 dB masked) are accepted as an exception, the same as the HOME static blink low point.

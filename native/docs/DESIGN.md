@@ -1034,6 +1034,10 @@ choice, **GUESS** = unverified. Sources: `docs/scenes/garage.md` (sections 5-10)
 - placement (model/view matrices): from the game's presets and EE logic (garage.md 6), NOT from the oracle, whose EE-built car matrix is garbage;
 - pixels: PCSX2_ref screenshots (`build/native_ref/pcsx2_ref_garage_手順.md`); oracle pixels are usable only for the 2D menu, backdrop and bloom.
 
+**Decision 2026-12-05 (user):** PCSX2 is NOT used as a reference. The next step is to make the oracle run correctly: find and fix the
+EE-side computation of the car object matrix (oracle_3d_audit.md 7/7.1), then use oracle frames and traces for placement and pixels
+as for the 2D scenes. Where this section says PCSX2_ref, read "the fixed oracle".
+
 ### 19.1 What the original does per frame (FACT, see garage.md)
 
 1. The EE (game code) builds a DMA chain per drawn object: constants (matrices, lights, material, GS state packet), then
