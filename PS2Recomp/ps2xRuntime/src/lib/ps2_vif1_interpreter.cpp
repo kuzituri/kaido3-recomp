@@ -352,6 +352,36 @@ void ps2VuTraceRunEnd(uint32_t startPc, uint64_t cycles, uint64_t budget, uint64
                  static_cast<unsigned long long>(eatan), endWhy, stoppedByD ? 1 : 0, stoppedByT ? 1 : 0, vi09End);
 }
 
+// VU1 run end registers (analysis only, PS2X_TRACE_VU): PC and vf01..04 when the run stops, to find who clobbers them.
+void ps2VuTraceRunEndRegs(uint32_t endPc, const float *vf16)
+{
+    VuTraceState &st = vuTraceState();
+    std::lock_guard<std::mutex> lock(st.mu);
+    const uint64_t vs = ps2DmaSrcVsync();
+    if (!vuTraceBegin(st, vs))
+        return;
+    std::fprintf(st.text, "VUTRACE RUNEND vsync=%llu endpc=0x%05x", static_cast<unsigned long long>(vs), endPc);
+    for (uint32_t r = 0; r < 4u; ++r)
+        std::fprintf(st.text, " vf%02u=%.9g,%.9g,%.9g,%.9g", r + 1u, vf16[r * 4u + 0u], vf16[r * 4u + 1u],
+                     vf16[r * 4u + 2u], vf16[r * 4u + 3u]);
+    std::fprintf(st.text, "\n");
+}
+
+// Per executed instruction pair PC (+ vi01..vi15) when PS2X_TRACE_VU_PC=1 (analysis only; very verbose).
+void ps2VuTracePc(uint32_t pc, const int32_t *vi)
+{
+    static const bool on = std::getenv("PS2X_TRACE_VU_PC") != nullptr;
+    if (!on)
+        return;
+    VuTraceState &st = vuTraceState();
+    std::lock_guard<std::mutex> lock(st.mu);
+    const uint64_t vs = ps2DmaSrcVsync();
+    if (!vuTraceBegin(st, vs))
+        return;
+    std::fprintf(st.text, "VUPC %05x vi=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", pc, vi[1], vi[2], vi[3], vi[4], vi[5],
+                 vi[6], vi[7], vi[8], vi[9], vi[10], vi[11], vi[12], vi[13], vi[14], vi[15]);
+}
+
 enum VIFCmd : uint8_t
 {
     VIF_NOP = 0x00,

@@ -20,6 +20,8 @@ void ps2VuTraceXgkick(uint32_t srcByte, uint64_t issueCycle, const uint8_t *pack
 void ps2VuTraceRunEnd(uint32_t startPc, uint64_t cycles, uint64_t budget, uint64_t eatan, const char *endWhy,
                       bool stoppedByD, bool stoppedByT, int32_t vi09End);
 void ps2VuTraceRunStart(uint32_t startPc, int32_t vi09, const float *vf16, const uint8_t *data, uint32_t dataSize);
+void ps2VuTraceRunEndRegs(uint32_t endPc, const float *vf16);
+void ps2VuTracePc(uint32_t pc, const int32_t *vi);
 
 namespace
 {
@@ -1655,6 +1657,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
         if (m_state.pc + 8u > codeSize)
             break;
 
+        if (traceVu) ps2VuTracePc(m_state.pc, m_state.vi);
         const DecodedInstructionPair decoded = getDecodedInstructionPairForPc(vuCode, codeSize, memory, m_state.pc);
         if (decoded.upperUsage.reserved || decoded.lowerUsage.reserved)
         {
@@ -1867,6 +1870,7 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                                                             : "reserved";
         ps2VuTraceRunEnd(traceStartPc, m_cycle - traceStartCycle, maxCycles, traceEatan, endWhy,
                          m_state.stoppedByD, m_state.stoppedByT, m_state.vi[9]);
+        ps2VuTraceRunEndRegs(m_state.pc, &m_state.vf[1][0]);
     }
     if (useVuRounding && previousRoundingMode != -1)
         std::fesetround(previousRoundingMode);

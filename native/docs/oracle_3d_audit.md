@@ -474,3 +474,34 @@ oracle, or reads an uninitialised input), not in DMA/VIF.
 - Trust (a) rating CONFIRMED (transport is faithful). The VU1 inputs built by the EE are NOT TRUSTED for GARAGE until the EE side is fixed.
 - Next step (not run here): find the EE store that writes the 192-byte object matrix at `0x8bac80` (watchpoint or TRACE_CALLS on the
   writer), then compare its COP2/FPU sequence with the oracle implementation.
+
+## 8. Fix: wrong sceVu0ecossin stub and VU1 JR reading a stale vi
+
+Two oracle emulation bugs were found and fixed (changes under `PS2Recomp/ps2xRuntime/src/lib/`).
+
+**Cause 1 (EE matrices, section 7):** `Kernel/Stubs/VU.cpp`, `ps2_stubs::sceVu0ecossin` (guest 0x141660). The stub treated it as
+`(a0*, f12)` and wrote {cos, sin, 0, 0} to memory. The original is an internal register-ABI routine (input vf6.x, a3 = sign flag,
+coefficients at 0x395600, output vf4 = (sin, cos, 0, 0), vf5 = 0, Q = sqrt|1 - sin^2|). Every EE-built rotation matrix
+(RotMatrixX/Y/Z -> 0x141790/141870/141950) was therefore garbage, including the object and wheel matrices. Evidence: PS2X_TRACE_CALLS +
+PS2X_TRACE_MAT showed cos(2 deg)=0.99939 landing in element 0 and denormal-looking elements. Fix: lane-exact transcription of
+0x141660..0x1416CC (reads the coefficient table from guest memory, updates vf4..vf8 and Q).
+
+**Cause 2 (VU1 JR):** `vu/ps2_vu1_lower.cpp` JR/JALR (~line 287/297) used `readBranchVi()`, which returns the pre-write value of a vi
+register written by the previous instruction (that backup models the 1-slot delay for conditional branches only). On the real VU,
+JR/JALR read the current vi. At the 0x240 dispatcher (ILW then JR) this jumped to a stale address, so a run that should have loaded
+vf01..04 from qw 84..87 started at 0x110 with vf01..04 ~ 0, giving ~21 huge black blend triangles (area up to 5.4M px) that darkened
+the 3D target. Evidence: PS2X_TRACE_VU_PC trace of the 0x240 run (vi04 changed 737 -> 239 one instruction before the JR). Fix: use
+`m_state.vi[is]`.
+
+**Verification:**
+- 2D identity (GL backend): F7850..7905 vs frames_title 56/56, F8745..8830 vs frames_home 86/86. F0..2000 vs frames_boot 2001/2001
+  (tracing off). SAVE_OK before and after every run.
+- GARAGE draws at V9115: all vertices of 6489 car-target triangles on screen (5008 with area > 0.5 px), 0 triangles above 20000 px
+  (before: ~21 up to 5.4M px). Wheel matrices uploaded to qw41 are distinct and sane.
+- PNGs: build/native_ref/garage_fixed/fixed_frame_{9090,9110,9125}.png.
+- Car region (rows 120..420, cols 60..580) of F9125 vs old F12010: mean abs diff 2.9 (outside 0.17), 273 px > 60.
+
+**Status / left:** the huge-black-triangle darkening is gone and the VU1 now receives sane matrices, but the presented GARAGE frame
+still shows no obvious car body in the centre (composite draws at fbp=15744/8960 with alpha 0x48/0x8000000048 and GEQUAL Z follow the
+3D pass; their effect on the car was not analysed). Wheels: matrices sane; their on-screen result is unconfirmed for the same reason.
+Trace-only additions (off by default): PS2X_TRACE_MAT, PS2X_TRACE_VU_PC, RUNEND vf01..04 line, scratchpad TRACE_WATCH.

@@ -1693,6 +1693,11 @@ namespace
     inline uint32_t traceRdWord(const uint8_t *rdram, uint32_t a)
     {
         uint32_t v = 0;
+        if ((a >> 28) == 7u && ps2GetScratchpadHostPtr()) // scratchpad (analysis trace only)
+        {
+            std::memcpy(&v, ps2GetScratchpadHostPtr() + (a & 0x3FFFu), 4);
+            return v;
+        }
         std::memcpy(&v, rdram + (a & 0x1FFFFFFu), 4);
         return v;
     }
@@ -1786,6 +1791,25 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                              vs, targetPc, sourcePc, GPR_U32(ctx, 4), GPR_U32(ctx, 5), GPR_U32(ctx, 6), GPR_U32(ctx, 7),
                              GPR_U32(ctx, 31), GPR_U32(ctx, 29), static_cast<double>(ctx->f[12]));
                 traceRet = f.second;
+                if (std::getenv("PS2X_TRACE_MAT")) [[unlikely]]
+                {
+                    // PS2X_TRACE_MAT=1: also dump 16 floats at a0 and a1 (entry) of traced functions.
+                    for (int vi : {20, 21, 22, 23, 28, 29, 30, 31})
+                    {
+                        float v4[4];
+                        _mm_storeu_ps(v4, ctx->vu0_vf[vi]);
+                        std::fprintf(stderr, "[VF] fn=%06X vf%d %g %g %g %g\n", targetPc, vi,v4[0], v4[1], v4[2], v4[3]);
+                    }
+                    for (int ai = 4; ai <= 6; ++ai)
+                    {
+                        const uint32_t pa = GPR_U32(ctx, ai);
+                        float fv[16] = {};
+                        if (isSpecialAddress(pa) || (pa & 0x1FFFFFFFu) < 0x02000000u)
+                            for (int k = 0; k < 16; ++k) { uint32_t w = isSpecialAddress(pa) ? Load32(rdram, ctx, pa + k * 4) : traceRdWord(rdram, pa + k * 4); std::memcpy(&fv[k], &w, 4); }
+                        std::fprintf(stderr, "[MAT] fn=%06X a%d=%08X %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g\n", targetPc, ai - 4, pa,
+                                     fv[0], fv[1], fv[2], fv[3], fv[4], fv[5], fv[6], fv[7], fv[8], fv[9], fv[10], fv[11], fv[12], fv[13], fv[14], fv[15]);
+                    }
+                }
             }
         }
     }

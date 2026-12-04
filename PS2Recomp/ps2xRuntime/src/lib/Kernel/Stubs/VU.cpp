@@ -502,13 +502,80 @@ namespace ps2_stubs
         setReturnS32(ctx, 0);
     }
 
+    // 0x141660 in the game is the libvu0 internal "ecossin" routine, not a C function. Its calling
+    // convention is register based (VU0 macro mode): input $vf6.x = t (= pi/2 - |angle|, prepared by
+    // the caller), $a3 = 1 when the original angle was negative; output $vf4 = (sin, cos, 0, 0),
+    // $vf5 = 0 (the caller builds its rotation matrix from vf4/vf5), clobbers vf6/vf7/vf8 and Q.
+    // The earlier stub treated it as sceVu0ecossin(dst=$a0, angle=$f12) and wrote into memory at $a0,
+    // which corrupted the caller's matrix (that was why every EE-built rotation matrix, e.g. the GARAGE
+    // car object matrix, came out as garbage). Below is a lane-exact transcription of the original
+    // instruction words 0x141660..0x1416CC (polynomial coefficient vector at 0x395600).
     void sceVu0ecossin(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        const uint32_t dstAddr = getRegU32(ctx, 4);
-        const float angle = ctx ? ctx->f[12] : 0.0f;
-        float out[4] = {std::cos(angle), std::sin(angle), 0.0f, 0.0f};
-        (void)writeVuVec4f(rdram, dstAddr, out);
-        setReturnS32(ctx, 0);
+        (void)runtime;
+        const uint8_t *coef = getConstMemPtr(rdram, 0x395600u);
+        __m128 v0 = ctx->vu0_vf[0];
+        __m128 v4 = ctx->vu0_vf[4];
+        __m128 v5 = coef ? _mm_loadu_ps(reinterpret_cast<const float *>(coef)) : _mm_setzero_ps();
+        __m128 v6 = ctx->vu0_vf[6];
+        __m128 v7 = ctx->vu0_vf[7];
+        __m128 v8;
+        auto bx = [](__m128 v) { return _mm_shuffle_ps(v, v, _MM_SHUFFLE(0, 0, 0, 0)); };
+        auto by = [](__m128 v) { return _mm_shuffle_ps(v, v, _MM_SHUFFLE(1, 1, 1, 1)); };
+        auto bz = [](__m128 v) { return _mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 2, 2, 2)); };
+        auto bw = [](__m128 v) { return _mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 3, 3, 3)); };
+#define ECS_BLEND(dst, val, imm) dst = _mm_blend_ps(dst, val, imm) /* imm bit i = lane i written */
+        // vmr32.w vf6, vf6 : w <- x
+        v6 = _mm_blend_ps(v6, bx(v6), 0x8);
+        // vaddx.x vf4, vf0, vf6x
+        ECS_BLEND(v4, PS2_VADD(v0, bx(v6)), 0x1);
+        // vmul.x vf6, vf6, vf6
+        ECS_BLEND(v6, PS2_VMUL(v6, v6), 0x1);
+        // vmulx.yzw vf4, vf4, vf0x
+        ECS_BLEND(v4, PS2_VMUL(v4, bx(v0)), 0xE);
+        // vmulw.xyzw vf8, vf5, vf6w
+        v8 = PS2_VMUL(v5, bw(v6));
+        // vsub.xyzw vf5, vf0, vf0
+        v5 = PS2_VSUB(v0, v0);
+        // vmulx.xyzw vf8, vf8, vf6x ; vmulx.xyz vf8, vf8, vf6x
+        v8 = PS2_VMUL(v8, bx(v6));
+        ECS_BLEND(v8, PS2_VMUL(v8, bx(v6)), 0x7);
+        // vaddw.x vf4, vf4, vf8w
+        ECS_BLEND(v4, PS2_VADD(v4, bw(v8)), 0x1);
+        // vmulx.xy vf8, vf8, vf6x
+        ECS_BLEND(v8, PS2_VMUL(v8, bx(v6)), 0x3);
+        // vaddz.x vf4, vf4, vf8z
+        ECS_BLEND(v4, PS2_VADD(v4, bz(v8)), 0x1);
+        // vmulx.x vf8, vf8, vf6x
+        ECS_BLEND(v8, PS2_VMUL(v8, bx(v6)), 0x1);
+        // vaddy.x vf4, vf4, vf8y ; vaddx.x vf4, vf4, vf8x
+        ECS_BLEND(v4, PS2_VADD(v4, by(v8)), 0x1);
+        ECS_BLEND(v4, PS2_VADD(v4, bx(v8)), 0x1);
+        // vaddx.xy vf4, vf5, vf4x
+        ECS_BLEND(v4, PS2_VADD(v5, bx(v4)), 0x3);
+        // vmul.x vf7, vf4, vf4
+        ECS_BLEND(v7, PS2_VMUL(v4, v4), 0x1);
+        // vsubx.w vf7, vf0, vf7x
+        ECS_BLEND(v7, PS2_VSUB(v0, bx(v7)), 0x8);
+        // vsqrt Q, vf7w (VU sqrt takes the absolute value) ; vwaitq
+        const float q = std::sqrt(std::fabs(_mm_cvtss_f32(bw(v7))));
+        ctx->vu0_q = q;
+        // vaddq.x vf7, vf0, Q (branch delay slot, always executed)
+        ECS_BLEND(v7, PS2_VADD(v0, _mm_set1_ps(q)), 0x1);
+        if (GPR_U64(ctx, 7) != 0u)
+        {
+            ECS_BLEND(v4, PS2_VSUB(v5, bx(v7)), 0x1); // vsubx.x vf4, vf5, vf7x
+        }
+        else
+        {
+            ECS_BLEND(v4, PS2_VADD(v5, bx(v7)), 0x1); // vaddx.x vf4, vf5, vf7x
+        }
+#undef ECS_BLEND
+        ctx->vu0_vf[4] = v4;
+        ctx->vu0_vf[5] = v5;
+        ctx->vu0_vf[6] = v6;
+        ctx->vu0_vf[7] = v7;
+        ctx->vu0_vf[8] = v8;
     }
 
     void sceVu0FTOI0Vector(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
