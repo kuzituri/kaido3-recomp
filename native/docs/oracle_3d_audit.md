@@ -42,6 +42,7 @@ Status: implemented / partial / missing. Trust: HIGH / MED / LOW for use as grou
   re-checked. Only matters if a microprogram reads those lanes.
 - Caveat C (FACT): MPG `imm*8 >= 16 KB` is ignored (`:570`), hardware wraps; VIF IRQ/stall bit is only latched (`:444-445`), no
   stall; FLUSH/FLUSHE/FLUSHA are no-ops (`:497`) - fine only because VU1 runs synchronously at MSCAL (see c).
+- Source check (7.1, 2026-12-05): rating CONFIRMED for transport. The UNPACK payload is a byte-exact copy of EE RAM at the DMA source; VIF1/DMA do not corrupt it. EE-built VU1 inputs: NOT TRUSTED for GARAGE (their contents are already garbage in EE RAM, see 7.1).
 - Trace to verify: log UNPACK header + source bytes + final VU address (hook 4.1) and diff against PCSX2's VIF dump or the
   native renderer's own copy of the model data. Specific check: V2/V3 lane contents after UNPACK if the microcode reads them.
 
@@ -439,3 +440,37 @@ never contained a car. The 2D backdrop in `tex_tbp0_psm0_1024x512.png` having no
 a RDRAM dump (`PS2X_DUMP_RDRAM_VSYNC=9120`, existing) plus the same garage script (`132:start:150,140:cross:150,145:cross:150,150:cross:150`, exit V 9128). Locate the
 UNPACK source address via the VIF packet in `unpack.bin` (srcvec 12, vifcode 0x6c0c0029), then find which EE function stores it (watch that address) and compare
 its COP2/FPU instruction sequence with the oracle implementation. Alternatively, run the same scene with PS2X_TRACE_VU on V 9078..9079 and diff qw 41..52 with a PCSX2 reference only if the user permits.
+
+## 7.1 Source check (RDRAM vs UNPACK) (2026-12-05)
+
+**Run:** `hr/src1.*` (`build/native_ref/vu_garage3/`), script `132:start:150,140:cross:150,145:cross:150,150:cross:150`, exit V 9122.
+`PS2X_TRACE_VU=1 FROM=9120 TO=9120` (with `PS2X_TRACE_VU_FILE`/`_DIR` in vu_garage3), `PS2X_DUMP_RDRAM_VSYNC=9119,9120,9121`
+(`vu_garage3/ram/rdram_v9119|9120|9121.bin`, 32 MB each), `PS2X_TRACE_DMASRC=1` with `PS2X_TRACE_GS_FROM=9120 TO=9120` (DMASRC
+gate). No code change. SAVE_OK before and after. One run.
+
+**Method:** the UNPACK record has no DMA address, so (1) the first three `vifcode=0x6c0c0029` UNPACK records in V 9120 (total 192,
+payload inline hex) were searched byte-for-byte in the RDRAM dumps; (2) the DMASRC chain trace gives the source of the bytes.
+
+**Result:**
+- All three records carry the same 192 bytes. They are found exactly in dump 9120 and dump 9121 at `0x8bac80` (plus six other
+  addresses with identical bytes: `0x8bb470, 0x8bb6e0, 0x8bb950, 0x8bbcc0, 0x8bbed0, 0x8bc2a0`). They are NOT in dump 9119.
+- DMA source (VIF1, channel 1, chain mode, V 9120): tag `0x8bac70` is id=2 (NEXT: data = tag+16, 13 qw, next tag = addr field
+  `0x8bad50`). Its data is EE `0x8bac80..0x8bad4f`, and the first 12 qw (`0x8bac80..0x8bad3f`) are the UNPACK payload.
+  Note: in the DMASRC line the `addr=` of a NEXT tag is the next tag address, not the data address.
+- Other identical copies (e.g. at `0x8bb470`) are the same object matrix repeated. Which of the 7 addresses each of the 3 UNPACK
+  records came from was not separated (the bytes are identical, so it does not change the verdict).
+- Byte compare: **SAME** (192 of 192 bytes, all three records).
+
+**Timing caveat:** dump N is taken right after vblank N, the same counter as the `vsync=N` trace label. The DMA runs inside window 9120.
+The bytes are equal at the window start (dump 9120) and the window end (dump 9121) and absent at 9119, so they were written before
+the window and not changed during it. No double-buffer reuse was observed in this window. Dumps are not per-DMA snapshots, so a
+write-and-revert inside the window cannot be excluded by this method (not observed).
+
+**Conclusion: SAME.** The garbage object matrix (qw 41.., e.g. `(0,0.195,0,8599538)`, `(0,0,0,NaN)`) is already in EE RAM when the DMA
+runs. The DMA/VIF1 path copies it faithfully. So the defect is EE-side (the game code that builds the matrix runs wrongly in the
+oracle, or reads an uninitialised input), not in DMA/VIF.
+
+**Consequences:**
+- Trust (a) rating CONFIRMED (transport is faithful). The VU1 inputs built by the EE are NOT TRUSTED for GARAGE until the EE side is fixed.
+- Next step (not run here): find the EE store that writes the 192-byte object matrix at `0x8bac80` (watchpoint or TRACE_CALLS on the
+  writer), then compare its COP2/FPU sequence with the oracle implementation.

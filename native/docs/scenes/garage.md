@@ -71,6 +71,25 @@ qw 17..20 view matrix (translation row (-0.5267, 0.0586, 10.12): camera 10 units
 Lights in VU memory: qw 5,6,7 light colours (0.5,0.5,0.5), qw 8 ambient (0.53,0.53,0.53,1), qw 9.. light direction (0.169,-0.309,0).
 The final matrices are built by the microcode itself (7.2).
 
+### 6.1 Placement check with the camera presets (no oracle)
+Tool: `native/tools/garage_preview.py` (read-only; renders to `build/garage_scratch/preview_<cam>_<angle>.png`, 640x448). Method: car body
+(TOC 2474 LOD0 + shared 2479) with the model matrix Ry(angle) * (p + (0,-0.1756,0)), view from preset A or B (eye (0,1.65,10), targets
+(0,0.53,0) / (0,0.45,0)), projection fx 1080.3 / fy 985.775, screen centre (320, 223.5) (= XYOFFSET 1728 / 1824.5 read as 2048 - centre).
+Approximations: triangles = `strips_to_tris` per batch (GUESS strip breaks) with triangles of an edge > 1.0 dropped (strip-join artifacts),
+painter's sort, fixed Lambert from the disc normals. Wheels are NOT decoded: TOC 2576..2582 are centred on their own origin (tyre radius 0.21,
+z +-0.07) and the corner placement is not in the disc. Preview uses TOC 2579 tyre meshes 0/1 at GUESSED corners (x +-1.4, y 0.21, z +-0.80).
+Results (FACT for the body, GUESS for wheels): body disc bbox x -2.33..2.23 (length 4.56), y -0.02..1.19, z +-0.98. Preset A, angle 0
+(`preview_A_0.png`): car side view, nose to screen left (long low slope), rear wing top right, upright, 502 px wide, centre about (329, 240),
+bottom at y 309. Angle +-pi/2 (`preview_A_1.5708.png`, `preview_A_-1.5708.png`): end-on, upright, about 240 px wide. Preset B (`preview_B_0.png`,
+`preview_B_1.5708.png`): about 8 px higher. Y convention: world +Y up on screen is upright; `--ydown` flips the car (wheels on top,
+`preview_A_0_ydown.png`), so +Y up is the right choice. Mirror (`--mirror`, `preview_A_0_mirror.png`) puts the nose on the right; mesh alone
+does not settle which is the true front, so the default (nose left, spoiler at the high end) is kept as the working guess. Square pixels
+(`--fov-fy square`, fy = fx, `preview_A_0_square.png`) make the car 9 percent taller; not decided.
+Against the 2D frame (`build/native_ref/garage_look/frame_11990.png`, blended in `build/garage_scratch/overlay_preview_A_0_on_11990.png`):
+the car spans y 171..309 and covers the GARAGE title, the PLAYER'S CAR bar and the icon row. The free area above the title is only about
+y 60..190. So with these presets as the only input the car would sit 80..110 px too low for the visible free area: either the 3D viewport /
+offset differs from the assumed centre, or the 2D layer is translucent there. Not resolved without GS data (open).
+
 ## 7. VU1 microcode (phase 2; image = 1802 instructions, hash 0x97de35690434486e, `native/tools/vu1_disasm.py`)
 Method: the image was assembled from the trace's `micro_*.bin` (`vu1_disasm.py --assemble`) and disassembled; the disassembly was then
 **replayed** (7.6) against the oracle trace, so statements marked FACT below are the ones the replay depends on.
