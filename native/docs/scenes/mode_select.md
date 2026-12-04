@@ -383,3 +383,46 @@ Measured (frame 1393, ON; full frame without x=639):
   to the old stride; no HEAD-vs-patched PSNR run was done.
 * The 35 dB target is NOT reached. Open: bold label face, help bar bitmap decode, bottom band, blink alpha ramp,
   and the exact GS filter/texel alignment of the 1:1 sprites.
+
+## 13. Frame map and field model (measured 2026-12-04, run `modesel_run.stderr.log` + fit on `frames_modesel`)
+
+* Present index F -> vsync at present (`[FRAMEVSYNC]`, this run): F 7904 -> V 7920, 7911 -> 7927, 7941 -> 7957,
+  8001 -> 8015, 8002 -> 8017, 8062 -> 8078, 8520 -> 8536, 9944 -> 9960 (V = F + 16 at the presents).
+  Presents were doubled / dropped at F 7977, 7983, 7986, 7999, 8002, 8004 (gaps of 2 vsync). The present-time vsync is
+  NOT the vsync of the content shown: the content is fitted below.
+* Fade-out content (fit of frame F against `frames_title` at the same index; no oracle pixel values are used in the
+  model): the presented frame shows black-quad step k = F - 7910 (A(k) = round(128 k / 30)). That is game vsync
+  P + k with P = 7920 at F = 7910. Frames F 7902..7910 equal `frames_title` exactly (A = 0). 7941..8000 are black.
+* INTERLACE: the frame is two fields. Rows of parity F & 1 carry step k, rows of the other parity carry step k - 1.
+  Fit per parity: even-row and odd-row sets each reach 50-51 dB with their own alpha (e.g. F 7915: even A = 17,
+  odd A = 21), while a single alpha for all rows caps at 36-39 dB. With the field model the fade-out window is:
+  7904..8000 min 50.72 dB, mean 79.79 dB (99 dB on the black frames). Blend rule: (dst * (128 - A) + 64) >> 7
+  (round-half-up); the floor / GS-subtract variants are 0.5-1 dB worse.
+* Consequence: the 21.8 dB static prototype renders into a single full-height frame and has no field model. The
+  static frame of the oracle is built from two 640x224 field buffers (fbp 210 = even rows, fbp 140 = odd rows; the
+  same as compose_load.compose_frame). Any static-window comparison must apply the field split.
+* `compose_modesel.py --range A B` now reproduces the fade-out window (see code, `transition_frame`).
+
+
+## 14. GS trace of the select screen and replay status (2026-12-04)
+
+* Trace: `build/native_ref/trace_gs_modesel/run2` (GS draws + texture dumps + host upload dump, vsync 7918..8610, same
+  input script as the reference run; exit reached normally). 137,503 host->local transfers (405 MB), 124,002 draws.
+* The static frame is drawn into two 640x224 field buffers (fbp 210 = even rows, fbp 140 = odd rows). Draws with
+  scissor 0..447 into fbp 0 are the 32-pixel CLEAR strips (tme 0, rgba 0, uv 2816,512).
+* From 8086 on, about 150 transfers per vsync write into the CLUT area (dbp 10656, CT32 8x2 blocks) and into the
+  PSMT8/PSMT4 texture areas (10720, 10752): the select screen rewrites its palettes every vsync. This is the mechanism
+  to model for the blink / highlight and for part of the icon animation (not yet analysed).
+* Texture identification by matching the first 64 bytes of each host upload chunk against the disc TOC entries:
+  - big static uploads (dbp 12576 152x224 CT32, 10912 240x304, 11680 344x256 PSMT4, 10784 256x200, 11168 384x72):
+    TOC 19298 (backdrop, car art, logo);
+  - 80x80 PSMT8 icon uploads (dbp 10688/10720): TOC 19299;
+  - help-bar chunks (dbp 10688 88x16, 10688 32x8 PSMT8/CT16): TOC 19241 / 19302 / 19303 (the 19303 copy is identical).
+  Many 16x16 CT32 chunks (dbp 10656..10732) match several TOC entries (common pattern); not resolved.
+* Replay (`native/tools/compose_modesel.py` is NOT the replay; the replay script is scratch only): traced draws
+  through the GS model of compose_load.py, host uploads applied in order, textures overlaid from the first-use dumps.
+  Result: fade-out frames 7920..8000 mean 74-75 dB (shift 10..12), but the static frames 8052..8500 only 15.8 dB mean
+  (min 13.7). So the replay has a defect for the static draws (candidates: first-use dump overlay order, CLUT latch
+  handling of cld 4/5 with per-draw TEX0, field pairing). Not resolved; the static prototype (21.7 dB) is still better.
+* Status: 35 dB NOT reached for the static, fade-in, blink or cursor windows. Fade-out window (7904..8000) reaches
+  min 50.7 dB with the field model in compose_modesel.py `--range`.
