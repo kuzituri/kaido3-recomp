@@ -508,7 +508,7 @@ Frames below 7850 were deleted by a side process while the run was going (the du
 Save hashes identical before and after (8.1); the script never confirms NEW GAME / ADVANCE NEW GAME. Press vsyncs observed: Start 7920, cross 8400, down 8580, down 8760, up 8940, up 9120, cross 9360 (every `P[1]` pulse at the expected V).
 The cursor starts on CONTINUE (row 0, `scr+0xCC = 0x80000000`), so the final cross is on CONTINUE as intended and leads to HOME (the same transition as 8.6).
 
-| move | press V | `scr+0xCC` (`0x8000_0000 | row << 16`) | first changed frame F | visual |
+| move | press V | `scr+0xCC` (`0x8000_0000 + (row << 16)`) | first changed frame F | visual |
 |---|---|---|---|---|
 | down 1 (CONTINUE -> NEW GAME) | 8580 | 0x80010000 written at V 8580 | F 8569..8571 (diffs 0.66, 0.64 then 0.02) = V - 11 .. V - 9 | highlight bar jumps to row 1 in ONE frame pair, no slide |
 | down 2 (-> ADVANCE NEW GAME) | 8760 | 0x80020000 at V 8760 | F 8749..8751 (0.46, 0.53) | jump to row 2 |
@@ -518,7 +518,7 @@ The cursor starts on CONTINUE (row 0, `scr+0xCC = 0x80000000`), so the final cro
 Findings: (1) the cursor index changes in the same vsync as the press (no delay) and the highlight is redrawn at its new row on the next presented frame; the two spike frames are the old highlight leaving and the text colour of the rows swapping, the following drift (0.02..0.15) is the highlight blink only.
 (2) No wrap-around was exercised (the script never presses up on CONTINUE / down on ADVANCE NEW GAME); **[guess]** wrap not present; question 7 for the sub menu is only partly answered. HOME-level Up/Down remain unexercised.
 (3) Cross on CONTINUE (V 9360): `scr+0xD4` (item mask) 7 -> 2 -> 7 is the single-vsync press marker; fade-out first visible F 9350 (V - 10), mean brightness falls linearly 82.1 -> 0 over F 9350..9392 (~40 frames), black F 9393..9404, fade-in from F 9405, HOME art visible by F 9425 (mean 159) and static at 130.6 from F 9475.
-`scr+0xD4 = 0` at V 9410 and `scr+0x10 = 0` at V 9415 mark the teardown of the select screen (**timing differs from 8.6 only by the cursor path**; the sequence is the same as the CONQUEST -> CONTINUE transition of `frames_home`, shifted by 960 frames).
+`scr+0xD4 = 0` at V 9410 and `scr+0x10 = 0` at V 9415 mark the teardown of the select screen (**timing differs from 8.6 only by the cursor path**; the sequence is the same as the CONQUEST -> CONTINUE transition of `frames_home`, shifted by +660 frames: CONTINUE is read at V 9360 here against V 8700 in `frames_home`; measured by the Python reference, which scores the same with the build start moved by +660).
 
 ### 8.8 Open questions / guesses (phase 2)
 
@@ -526,3 +526,69 @@ Findings: (1) the cursor index changes in the same vsync as the press (no delay)
 * Seq 6 (close) stepping on CANCEL: the draw counts and timings in 8.4 item 1 are measured (`cancel1`), but the seq-6 frame-by-frame content was not captured as frames (no frame dump of that run).
 * 8.5: atlas of the car-info panel text and some shared-slot textures are not TOC-identified (flagged `?`); exact glyph x positions of the sub-menu texts are in `hr/gs4.err` only.
 * The 6-draw drop at L 8702 and the 1-vsync offset at HOME build (8.6 remark 4) have no identified cause.
+
+## 9. Python reference (2026-12-04): `native/tools/home_scene.py`, `compose_home.py`, `kaido_save.py`
+
+Files: `kaido_save.py` (read-only save reader, `--dump` prints the fields), `home_scene.py` (scene), `compose_home.py` (CLI scorer, reuses the
+`compose_modesel` renderer: progressive candidates, `--deinterlace-aware` metric by default, `--field-aware` legacy, `--mode field` = the oracle's own two-stage
+structure for diagnosis, `--regions` per-region error shares, `--first L` build start label, `--oracle DIR`). Nothing is read from an oracle pixel; no game or
+save bytes are stored. The save is opened with mode `rb` only (`game/mc0`, else the protected copy in `build/native_ref/save_snapshot/mc0`).
+
+### 9.1 Save fields read (`kaido_save.py`, FORMATS 8b offsets)
+
+`+0x00` usable save, `+0x04` and `+0xCD4` (bit 2) -> 8-icon variant, `+0x17 / +0x18` nickname word ids, `+0xD10` days (header: min(n, 999), month `((n-1)/28)%12+1`, week
+`((n-1)/7)%4+1`, weekday `(n-1)%7`), `+0xD14` night flag, `+0xD70` CP (x 1000), `+0xD6C` FAN, `+0x387C / +0x3880` current car record -> model id `+8` (247). The popup check
+(`FUN_00353110` on the `+0xD0B8` container) is NOT decoded: the reader returns `None` and the scene assumes no popup (true for the reference save, FACT 8.4).
+Reference values: 140 days / month 5 / week 4 / weekday index 6 (SUN) / night / CP 963,498,000 / FAN 2391 / car 247 / 8 icons.
+
+### 9.2 Mechanisms (all data-driven unless marked)
+
+| part | how it is drawn |
+|---|---|
+| backdrop, curtains, arcs, info rows, side marks | object walk of TOC 19329 (parts in reverse order, depth first, layer >= 12 -> backdrop stage), sequences 55 (build, c = 0..60) and 56 (idle streaks, period 141) from motion bank 19297; CLUT bank 1 on cmd 43 / 44 (`FUN_002461C0`) |
+| art frame | cmd 48 / 49 frame = `FUN_00245940(cursor)` table (cursor 0 -> frame 2); both quads drawn (identical picture; cmd 48 should be invisible at the end, no visible effect) |
+| icon row | TOC 19673 (8 icons) / 19328 (7), sequence 773 / 57; generic reverse order reproduces the traced order; group 3 (picture 11, 80x80, CLUT bank 0..7 by the sequence) = frames, group 2 (picture 10) = gold highlight of the cursor icon only, blink alpha = sequence 0 (period 31, starts c = 61, peaks measured at F 8838 / 8869 = 8807 + 31 n: matches), group 1 = icons; icon 3 alpha 0.3; at night the 5th icon uses picture 9 (arrow + sun, "GO DAY TIME"), by day picture 5 |
+| nickname plate, FAN | text helpers cmd 29 / 30 of 19329 drawn with glyph font 19069 (16 px, advance 16; FAN digits advance 8, codes 1..10), alignment kind 18 centre / 20 right (node word +4 = 17 left, 18 centre, 20 right: FACT from the boxes) |
+| item label | text helper of the icon package, message of the cursor item (974 ...), Latin atlas 19072, advances from 19073 |
+| help line | message `0x9EE...` through glyph font 19068 (22 px cells, advance 11 below code 130, 22 otherwise), origin (24, 394) from the trace |
+| help panel | TRACED constants: the HOME help panel is taller than the select screen's: shadow gradient (alpha 0 -> 38, y 376..392), grey (192) panel y 392..448, blue tab (x 16..24, y 393..414), dark line y 390..392 replace the three shapes of 19241 (its sprites are walked as usual) |
+| header strip | walk of TOC 19301: digits = pictures 8 + digit (right aligned in 4 / 3 / 3 slots, higher slots hidden), panel p12 = picture 18 + night, banner p20 = picture 22 + night (weather: clear), weekday p13 = picture `[33, 37, 38, 36, 32, 34, 35][weekday]` (alphabetical FRI MON SAT SUN THU TUE WED = 32..38), CLUT bank of p0 = night |
+| CP | helper p11 of 19301, kind 20 right aligned, digits of `format(cp, ',') + ',000'` (comma = atlas cell 21) + "CP" ligature cell 33 with CLUT bank 4 (TRACED) |
+| car panel | TOC 19304 group (4WD / NA-TURBO badges: picture 7 = TURBO for model 247 [TRACED table `CAR_TURBO`, database lookup `FUN_00185C10` not implemented]) and its 16 text helpers in the narrow font TOC 19067 (256x192 PSMT4, 24x16 cells, cell = message code, fixed pitch 10, unit labels 24); name rows from messages `0x16 + id` / `0x142 + id` (ids < 709 are in TOC 19074), the five-dash value fields and the unit cells are TRACED constants for model 247 (no database values shown), class row text "SPECIAL" TRACED |
+| fade-in | overlay A = int(128 (20 - c) / 20), c = L - first + 1, c = 1..18 (generic manager) |
+
+Texts (nickname, FAN, label, car panel text and its badge group) are drawn only from c >= 60 (the +88 draw step of 8.6): FIT from frames 8780-8800 (no text before), cross-checked with the trace.
+Timing: first HOME draw label `first` = 8756 (frames_home; 9416 in frames_home2), sequence counter c = L - first - 1.
+
+### 9.3 PSNR (deinterlace-aware, x = 639 dropped, `compose_home.py --range A B`)
+
+| window (frames_home) | frames | min dB | mean dB | `--mode field` (oracle structure, field-aware metric) |
+|---|---|---|---|---|
+| fade-in (A 121 .. 0) | 8745-8762 | 29.58 | 38.79 | |
+| build (curtain sweep, icons, text pop at c = 60) | 8763-8805 | 27.57 (F 8782) | 30.00 | min 28.67 / mean 36.5 over 8744-8810 step 2 |
+| black -> build total | 8744-8810 | 27.57 | 33.35 | |
+| static HOME + blink | 8808-9084 | 29.11 (F 8900) | 29.90 | min 32.80 / mean 34.92 (step 10) |
+| frames_home2 build (first = 9416) | 9400-9470 | 27.57 (F 9442) | 37.05 | |
+| frames_home2 static | 9470-9704 | 29.11 (F 9560) | 29.90 | |
+
+The frames_home2 numbers equal those of frames_home frame by frame (F 9442 = 8782 + 660), which confirms the +660 shift and that the scene is a pure function of the build start.
+Per-region share of the squared error on the static window (`--regions`): help line + footer 46 %, CP digits 21 %, car panel text 13 %, nickname / FAN plate 5 %, label 4 %, art + arcs 11 %
+(mean 26 per px), icon row 4 % (mean 14), header 2 %; rows and side marks are exact (1.2).
+
+**The 35 dB target is NOT reached on HOME** (29-30 dB static). Diagnosis (FACT, measured): 90 % of the error is in small text and icon edges, i.e. in the oracle's two half-height fields. A glyph is a 22 / 16 / 32 px cell
+point-sampled to half height; the two fields of one frame sample texel rows that differ by one full-height row (help line: field A prefers a progressive dy of +1 (MSE 299), field B dy = -1 (332), the parity-independent
+compromise dy = 0 gives 347 / 348, a two-row mean 503 / 532 at best), so a progressive candidate cannot follow both. Rendering the same scene in the oracle's own two-stage structure (`--mode field`) reaches 32.8 min / 34.9 mean on the
+static window, so about 5 dB of the gap is the interlace sampling that the parity-independent rule forbids to fit; the remaining 2 dB is blink phase / sub-pixel differences. All geometry (x, alpha, order, banks) of the 375-draw list was checked against the traced list:
+backdrop stage draws identical (positions, alpha 115 / 77 / 26, UV), icon row x 31.5 + 72 i, text x exact (an x shift of 1 px costs 4x the error).
+
+### 9.4 Facts, fits, guesses
+
+FACT: object trees, sequences used, banks (cmd 43 / 44 bank 1), alpha values, draw order, text positions and fonts, help panel shape, peak positions of the blink (period 31), the +660 shift, text-visible-from c = 60.
+FIT: text visibility c = 60 (scan by eye on 8780-8806), first-draw label offset (sequence counter c = L - first - 1, `SEQ_DELAY`), blink start c = 61 (select rule; peaks agree with the frames), blink low point 0.3 (0.25 fits the alpha series and the traced 62/128 slightly better but gives no PSNR gain).
+GUESS: hidden cmd 48 art (alpha) during the build (art not visible before c = 60 in the model either: matches the oracle by eye), car-database values (dashes only for model 247), "SPECIAL" class row text, weekday index 0 = Monday, the 7-icon variant (never rendered here), popup path.
+Open: exact alpha curve of the HOME highlight blink (a plateau of 4 frames in the oracle alpha series is frame pacing, not logic); the idle streaks (seq 56) phase is 0.5 px off at F 8900 (x -42.8 vs -43.3 traced), i.e. the loop restart rule of sequence 56 is +-1 label uncertain; Up / Down / Left / Right cursor moves on HOME are implemented only as a static `cursor` parameter (no art cross-fade 903, no move blink restart).
+
+### 9.5 Sub menu re-check with the traced draw list (section 8.5, L 8549)
+
+The 45 glyph sprites of the traced list (CONQUEST MODE 13, CONTINUE 8, NEW GAME 8, ADVANCE NEW GAME 16, spaces drawn) were compared with `SubmenuScene.items`: all 45 x positions equal (traced x + 0.5 = pen), y = 2 (traced y + 0.25) (the 1 px TEXT_DY rule), all alpha 128, same order of rows. So text placement and alpha were already exact; the remaining 0.01 dB (34.99 at F 8488) is the documented
+two-field glyph-edge limit. Tried, no gain: doubling every glyph at two vertical offsets with half alpha (-2 .. -3 dB), blink low point 0.2 (34.79). `modesel_submenu.py` is unchanged (before = after: static 34.99 min / 35.04 mean, open 35.05, fade-out 35.04).
