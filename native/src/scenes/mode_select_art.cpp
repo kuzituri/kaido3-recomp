@@ -165,6 +165,41 @@ double MotionSeq::value(uint32_t obj, uint32_t prop, int64_t c, double current) 
     return std::get<1>(keys.back());
 }
 
+bool parse_motion_bank(const std::vector<uint8_t>& motion, std::map<int, MotionSeq>& out) {
+    // Motion bank: u32 count, u32 offset[count + 1], sequences at (count + 1) * 4 + offset[i].
+    if (motion.size() < 4) return false;
+    const uint32_t count = u32_at(motion, 0);
+    for (uint32_t i = 0; i < count; ++i) {
+        const size_t o = (count + 1) * 4 + u32_at(motion, 4 + 4 * size_t(i));
+        MotionSeq s;
+        s.length = u32_at(motion, o + 4);
+        const uint32_t n = u32_at(motion, o + 8);
+        for (uint32_t k = 0; k < n; ++k) {
+            const size_t kp = o + 12 + 32 * size_t(k);
+            const uint32_t obj = u32_at(motion, kp), prop = u32_at(motion, kp + 4), typ = u32_at(motion, kp + 8);
+            const int64_t t = static_cast<int64_t>(u32_at(motion, kp + 12));
+            const double val = f32_at(motion, kp + 16);
+            MotionTrack* track = nullptr;
+            for (MotionTrack& tr : s.tracks)
+                if (tr.obj == obj && tr.prop == prop) track = &tr;
+            if (!track) {
+                s.tracks.push_back(MotionTrack{obj, prop, {}});
+                track = &s.tracks.back();
+            }
+            track->keys.emplace_back(t, val, typ);
+        }
+        for (MotionTrack& tr : s.tracks)
+            std::stable_sort(tr.keys.begin(), tr.keys.end(),
+                             [](const auto& a, const auto& b) { return std::get<0>(a) < std::get<0>(b); });
+        out.emplace(static_cast<int>(i), std::move(s));
+    }
+    return true;
+}
+
+bool decode_picture_rgba(const UiPackage& pk, const UiPicture& pic, int bank, std::vector<uint8_t>& rgba) {
+    return decode_picture(pk, pic, bank, rgba);
+}
+
 // ------------------------------------------------------------------ assets
 bool ModeSelectArt::load(Renderer& r, const IFileSource& game, std::string& err) {
     BuildToc toc;
@@ -194,32 +229,7 @@ bool ModeSelectArt::load(Renderer& r, const IFileSource& game, std::string& err)
         err = "mode select motion bank (TOC 19297): " + err;
         return false;
     }
-    // Motion bank: u32 count, u32 offset[count + 1], sequences at (count + 1) * 4 + offset[i].
-    const uint32_t count = u32_at(motion_, 0);
-    for (uint32_t i = 0; i < count; ++i) {
-        const size_t o = (count + 1) * 4 + u32_at(motion_, 4 + 4 * size_t(i));
-        MotionSeq s;
-        s.length = u32_at(motion_, o + 4);
-        const uint32_t n = u32_at(motion_, o + 8);
-        for (uint32_t k = 0; k < n; ++k) {
-            const size_t kp = o + 12 + 32 * size_t(k);
-            const uint32_t obj = u32_at(motion_, kp), prop = u32_at(motion_, kp + 4), typ = u32_at(motion_, kp + 8);
-            const int64_t t = static_cast<int64_t>(u32_at(motion_, kp + 12));
-            const double val = f32_at(motion_, kp + 16);
-            MotionTrack* track = nullptr;
-            for (MotionTrack& tr : s.tracks)
-                if (tr.obj == obj && tr.prop == prop) track = &tr;
-            if (!track) {
-                s.tracks.push_back(MotionTrack{obj, prop, {}});
-                track = &s.tracks.back();
-            }
-            track->keys.emplace_back(t, val, typ);
-        }
-        for (MotionTrack& tr : s.tracks)
-            std::stable_sort(tr.keys.begin(), tr.keys.end(),
-                             [](const auto& a, const auto& b) { return std::get<0>(a) < std::get<0>(b); });
-        seqs_.emplace(static_cast<int>(i), std::move(s));
-    }
+    parse_motion_bank(motion_, seqs_);
 
     data.clear();
     if (!toc.read_entry(game, kTocWidths, data, err)) {

@@ -1,0 +1,103 @@
+#pragma once
+// HOME screen (screen 0x0D): assets, motion-bank overrides, object-tree walk and text placement of one reference label.
+// Port of native/tools/home_scene.py (HomeScene: overrides, items, _sprite / _texts_* / _cp_text / overlay). The
+// progressive emitters are the same as the select screen's (mode_select_art.cpp, compose_modesel 'prog' Geom).
+// Spec and traced facts: native/docs/scenes/home.md (sections 4, 8 and 9); the C++ port: home_cpp_port.md.
+//
+// Game data is read at runtime from the TOC: packages 19329, 19673 or 19328 (by icon variant), 19304, 19301, 19241;
+// motion bank 19297; glyph widths 19073; messages 19074 / 19075; fonts 19072 (Latin atlas), 19068 / 19069 (glyph
+// fonts), 19067 (narrow car-panel font). Nothing is embedded; the save values come from saveio::SaveData.
+#include <cstdint>
+#include <map>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "formats/save_data.h"
+#include "scenes/mode_select_art.h"
+#include "ui/gs_draw.h"
+#include "ui/ui_resource.h"
+#include "vfs/file_source.h"
+
+class Renderer;
+
+namespace home {
+
+// Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
+constexpr int kFirstDelayFromSelect = 55;
+constexpr int kFadeLen = 20;             // fade-in overlay A = int(128 (20 - c) / 20), c = L - first + 1 (c = 1..18)
+constexpr int kTextShowC = 60;           // texts / car panel appear from the sequence counter c = 60
+constexpr int kBlinkStartC = 61;         // highlight blink starts at c = 61 (first + 1 + 61 label)
+constexpr int kInputUnlockC = 61;        // P[0] = 1 at c = 61 (home.md 8.6): pad read from c = 61 on
+
+class HomeArt {
+public:
+    // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
+    bool load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err);
+    void unload(Renderer& r);
+
+    // GS draws of reference label L for the progressive candidate, fade-in overlay included. Labels below `first`
+    // draw nothing (the caller shows black).
+    void label_draws(int64_t L, int64_t first, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+
+    bool eight_icons() const { return n8_; }
+
+private:
+    struct Ctx;
+    const UiPackage& pkg(uint32_t toc_id) const;
+    double node_default(uint32_t pkid, uint32_t p, int prop) const;
+    void play_seq(Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop) const;
+    void overrides(Ctx& cx) const;
+    void walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double gsx, double gsy, double galpha, bool shapes) const;
+    bool frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, int64_t L, uint32_t& fidx) const;
+    void emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp, const std::map<int, double>& P, double x,
+                     double y, double sx, double sy, double alpha, double gx, double gy, double gsx, double gsy) const;
+    void emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double gx, double gy, double gsx, double gsy) const;
+    void emit_quad(Ctx& cx, bool field_stage, const GpuTexture* tex, double x0, double y0, double x1, double y1,
+                   const double uv[4], const int rgba[4]) const;
+    void emit_glyph(Ctx& cx, const GpuTexture* tex, double pen, double y_top, int a128) const;
+    void emit_black(Ctx& cx, int a128) const;
+    void help_panel(Ctx& cx) const;
+
+    // text helpers: a box (text helper object) of package pkid, placed and aligned as the reference
+    struct Box {
+        int x = 0, y = 0, w = 0;
+        uint32_t kind = 0;
+    };
+    Box box(uint32_t pkid, uint32_t p) const;
+    void line(Ctx& cx, const std::vector<uint32_t>& codes, const std::vector<int>& advs, const Box& b, int cw, int ch,
+              int ydy, int bank_kind /*0 glyph19069 1 glyph19068 2 atlas 3 small*/, int bank) const;
+    std::vector<uint32_t> msg(uint32_t mid) const;
+    int adv(uint32_t code) const;
+    void texts_19329(Ctx& cx) const;
+    void texts_icons(Ctx& cx) const;
+    void car_text(Ctx& cx) const;
+    void small_row(Ctx& cx, uint32_t part, const std::vector<uint32_t>& codes, int bank) const;
+    void help_text(Ctx& cx) const;
+    void cp_text(Ctx& cx) const;
+
+    const GpuTexture* picture_texture(uint32_t pkid, uint32_t pic, int bank) const;
+    const GpuTexture* cell_texture(int font, uint32_t code, int bank) const;
+
+    saveio::SaveData save_;
+    bool n8_ = true;
+    uint32_t icons_pkg_ = 19673;
+    std::map<uint32_t, UiPackage> pk_;      // by TOC id: 19329, icons, 19304, 19301, 19241
+    std::map<int, modesel::MotionSeq> seqs_;
+    std::vector<uint16_t> widths_;
+    UiMessages msgs_, msgs0_;               // 19075 (ids >= 709) and 19074 (ids < 709)
+    std::vector<uint8_t> atlas_idx_;        // 19072 Latin atlas: 512x128 PSMT4 indices
+    int atlas_w_ = 0, atlas_h_ = 0;
+    std::vector<uint8_t> atlas_clut_;       // 16 colours x 7 banks (64 bytes each)
+    std::vector<uint8_t> f68_, f69_, small_;// raw TOC data of the glyph fonts and of the narrow font
+    std::vector<uint8_t> small_idx_;        // 19067: 256x192 PSMT4 indices
+    int small_w_ = 0, small_h_ = 0;
+    std::vector<uint8_t> small_clut_;       // 6 banks x 64 bytes
+
+    Renderer* r_ = nullptr;
+    mutable std::map<std::tuple<uint32_t, uint32_t, int>, GpuTexture> pic_tex_;
+    mutable std::map<std::tuple<int, uint32_t, int>, GpuTexture> cell_tex_;
+};
+
+}  // namespace home

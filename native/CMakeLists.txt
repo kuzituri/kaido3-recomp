@@ -46,6 +46,7 @@ add_executable(kaido_native
     src/vfs/game_source.cpp
     src/render/renderer.cpp
     src/formats/toc.cpp
+    src/formats/save_data.cpp
     src/formats/nrv2e.cpp
     src/formats/tim2.cpp
     src/formats/pss.cpp
@@ -62,6 +63,8 @@ add_executable(kaido_native
     src/scenes/mode_select_scene.cpp
     src/scenes/mode_select_art.cpp
     src/scenes/mode_select_submenu.cpp
+    src/scenes/home_art.cpp
+    src/scenes/home_scene.cpp
     src/scenes/load_scene.cpp
     src/ui/gs_memory.cpp
     src/ui/ui_resource.cpp

@@ -40,6 +40,8 @@ Files the brief named that exist in GT3-revisited: `README.md`, `docs/ARCHITECTU
 - Acceptance per scene: **PSNR >= 35 dB** between the native frame and the oracle frame for the
   same scene and the same frame index, computed on RGB at the oracle's resolution. The metric and
   the frame-matching rule are in section 7.
+- Text-heavy screens (HOME, the CONQUEST sub menu): the same 35 dB bar on everything EXCEPT the text
+  regions, which are left out of the dB check and get a visual check instead (section 7, "Text-exclusion rule").
 
 ---
 
@@ -592,6 +594,28 @@ screen's fade-out window). The native port stays progressive AND stable (no fram
 evaluation is interlace aware.
 Timing rule and window results: `docs/scenes/mode_select.md` sections 17-18.
 
+**Text-exclusion rule (text-heavy screens, from 2026-12-04) [fact: rule; numbers measured on the Python references].**
+Small text is where a progressive native frame cannot follow the oracle's two half-height fields (glyph edges differ per
+field, see home.md 9.3), so for screens dominated by text the acceptance is: PSNR >= 35 dB (deinterlace-aware, x = 639
+dropped, as above) on all pixels OUTSIDE the text rectangles; the text rectangles are not dB-checked but must pass a
+visual check (side-by-side crops of oracle and native, enlarged 3x).
+- Rectangle source: the scene's OWN draw list, never an oracle pixel. A draw is text by its source, not by its pixels:
+  glyph-font cell draws (fonts 19067 / 19068 / 19069 / 19072: item labels, nickname, FAN, CP number, car panel rows, unit
+  labels, help line, sub menu rows) and, on HOME, the 19301 header digit pictures (days / month / week) and the weekday
+  picture. Icons, panels, art, the NIGHT/DAY word picture, the banner, bitmaps with baked-in text (help bar buttons, logo)
+  are NOT text and stay scored.
+- Rectangle = screen-space bounding box of the draw (progressive geometry: x - 0.5, y - 1 for field-stage items), grown
+  by ONE constant margin `TEXT_MARGIN_X = 2` columns and `TEXT_MARGIN_Y = 2` rows on every side (compose_modesel.py;
+  covers the point-sampling of the field rows at glyph edges). A glyph cell is its whole texture cell (e.g. 32 x 16), so
+  rects are generous. Oracle frame F uses the union of the rects of both candidates it is woven from (V = F + 10 and F + 9).
+- Scoring: the mask is on ORACLE full-frame pixels, applied to both fields alike (an oracle row inside a rect is dropped
+  from the field it belongs to); combined PSNR = sum of squared errors over the kept pixels / kept sample count.
+- Tools: `compare_native.py --deinterlace-aware --exclude-rects FILE` (JSON `{frame: [[x0, y0, x1, y1], ...]}` with oracle
+  frame keys and half-open pixel rects, or one list for every frame; prints the excluded fraction per frame);
+  `compose_home.py` / `compose_submenu.py --text-mask` score the Python reference the same way and `--write-rects FILE`
+  writes the rects the native comparison must use (identical by construction). Python reference with mask:
+  home.md 9.3 and conquest_submenu.md section 5.
+
 ### 11.3 Measured **[fill in: parent measurement]**
 
 - Live run, boot scene (2026-12-03, dev PC: Ryzen 7 9800X3D 8C/16T, Radeon RX 9070 XT, D3D12):
@@ -871,6 +895,9 @@ without the flow (`--disable-mode-select`).
 - `kBlack`: from input k = 36 (= 30 + kDisplayLag) the screen is black and the movie is not drawn.
 - `kSelect`: `ModeSelectScene` ticks from its constructor tick C = P+91 (title) / P+109 (opening), c = 0 at C.
   Its picture is GS draws (17.2). The screen request 0xF is logged at P+67 / P+85 (no effect).
+- Sub menu CONTINUE (`kHome`): OK on CONTINUE (`SubmenuState`, 40-frame fade-out to black) hands the screen to
+  `home::HomeScene` at its first draw label = select label + 55 (`home.md` 8.6 / 8.7; `home_cpp_port.md`). The save is read once
+  at load (read-only, `formats/save_data.*`). HOME draws black before its first label, as the faded select screen does.
 
 All offsets are named constants in `scenes/mode_select_scene.h` (namespace `modesel`).
 
@@ -902,6 +929,8 @@ All offsets are named constants in `scenes/mode_select_scene.h` (namespace `mode
 - Default: the flow above. `--disable-mode-select` returns to the movie-only path; `--enable-mode-select` is accepted
   as a no-op.
 - `--log-scene`: prints `flow:` and `mode-select:` lines with the tick.
+- `--memcard DIR` / `--dump-save`: HOME save root (default `<game>/mc0`, then the protected snapshot) and a dump of the
+  HOME fields; the save is only read.
 - `--capture-from N`: frames before N are rendered but not written (keeps long captures small).
 - `--selftest-mode-select`: runs `modesel::run_mode_select_selftest()` (lock, cursor sequence 0,1,2,4,5,0,1,0,5,
   Up/Down, repeat, cross targets, second pad, blink, fade curves, sub menu open / move / wrap / cancel / lock / select /

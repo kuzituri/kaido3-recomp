@@ -42,6 +42,10 @@ struct Options {
     bool enable_mode_select = true;  // --disable-mode-select clears it; --enable-mode-select is accepted (no-op)
     bool log_scene = false;           // --log-scene: print flow and select-screen events with their ticks
     bool selftest_mode_select = false;  // --selftest-mode-select: check the select-screen logic, then exit
+    // HOME screen save (native/docs/scenes/home_cpp_port.md): --memcard DIR overrides the memory-card root the save
+    // is read from (read-only); --dump-save prints the HOME fields of the save and exits.
+    std::string memcard;
+    bool dump_save = false;
     bool help = false;
 };
 

@@ -1,0 +1,119 @@
+#include "formats/save_data.h"
+
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+
+namespace saveio {
+namespace fs = std::filesystem;
+
+namespace {
+constexpr size_t kHeaderSize = 16;
+constexpr size_t kZeroPayload = 0x21E28;  // payload size of the reference SYS.00 (all reads stay inside it)
+constexpr int kMaxCarHops = 256;          // guard on the owned-car list walk (the reference save never walks it)
+
+bool read_file(const std::string& path, std::vector<uint8_t>& out) {
+    std::ifstream f(path, std::ios::binary);  // read-only
+    if (!f) return false;
+    f.seekg(0, std::ios::end);
+    const std::streamoff n = f.tellg();
+    if (n < 0) return false;
+    f.seekg(0, std::ios::beg);
+    out.resize(static_cast<size_t>(n));
+    return out.empty() || static_cast<bool>(f.read(reinterpret_cast<char*>(out.data()), n));
+}
+
+uint32_t le32(const uint8_t* p) {
+    return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+}
+}  // namespace
+
+SaveData SaveData::zeroed() {
+    SaveData s;
+    s.sys.assign(kZeroPayload, 0);
+    return s;
+}
+
+uint32_t SaveData::u32(size_t o) const { return o + 4 <= sys.size() ? le32(&sys[o]) : 0; }
+int32_t SaveData::s32(size_t o) const { return static_cast<int32_t>(u32(o)); }
+int16_t SaveData::s16(size_t o) const {
+    return o + 2 <= sys.size() ? static_cast<int16_t>(sys[o] | (sys[o + 1] << 8)) : 0;
+}
+uint8_t SaveData::u8(size_t o) const { return o < sys.size() ? sys[o] : 0; }
+
+bool SaveData::eight_icons() const { return u32(0x04) != 0 || (u32(0xCD4) & 4u) != 0; }
+
+// kaido_save.car_record_offset: index -1 = the "current" record at 0x3880; otherwise walk the owned-car list.
+size_t SaveData::car_record_offset() const {
+    const int32_t idx = s32(0x387C);
+    if (idx == -1) return 0x3880;
+    int node = s16(0xE40);
+    for (int32_t i = 0; i < idx && i < kMaxCarHops; ++i) {
+        if (node < 0) break;
+        node = s16(0xD74 + 4 * static_cast<size_t>(node));
+    }
+    if (node < 0) return 0xE48;
+    return 0xE48 + 0xD8 * static_cast<size_t>(s16(0xD76 + 4 * static_cast<size_t>(node)));
+}
+
+int16_t SaveData::car_model() const { return s16(car_record_offset() + 8); }
+
+HeaderStrip SaveData::header_strip() const {
+    HeaderStrip h;
+    const int32_t d = days();
+    const int32_t n = (d > 1 ? d : 1) - 1;
+    h.days = d < 999 ? d : 999;
+    h.month = (n / 28) % 12 + 1;
+    h.week = (n / 7) % 4 + 1;
+    h.weekday = n % 7;
+    return h;
+}
+
+bool load_save(const std::string& memcard, const std::string& game_dir, SaveData& out, std::string& err) {
+    std::vector<std::string> roots;
+    if (!memcard.empty()) {
+        roots.push_back(memcard);
+    } else {
+        if (!game_dir.empty()) {
+            std::error_code ec;
+            const fs::path g = fs::absolute(game_dir, ec);
+            roots.push_back((g / "mc0").string());
+            roots.push_back((g.parent_path() / "build" / "native_ref" / "save_snapshot" / "mc0").string());
+        }
+    }
+    std::string found;
+    for (const std::string& root : roots) {
+        const fs::path p = fs::path(root) / kSysName / kSysName;
+        std::error_code ec;
+        if (fs::is_regular_file(p, ec)) {
+            found = p.string();
+            break;
+        }
+    }
+    if (found.empty()) {
+        err = std::string("save ") + kSysName + " not found";
+        return false;
+    }
+    std::vector<uint8_t> raw;
+    if (!read_file(found, raw)) {
+        err = "cannot read " + found;
+        return false;
+    }
+    if (raw.size() < kHeaderSize) {
+        err = "save too short: " + found;
+        return false;
+    }
+    SaveData s;
+    for (int i = 0; i < 4; ++i) s.header[i] = le32(&raw[4 * i]);
+    const size_t size = s.header[2];
+    if (raw.size() != kHeaderSize + size) {
+        err = "unexpected save size " + std::to_string(raw.size()) + " (header payload " + std::to_string(size) + ")";
+        return false;
+    }
+    s.path = found;
+    s.sys.assign(raw.begin() + kHeaderSize, raw.end());
+    out = std::move(s);
+    return true;
+}
+
+}  // namespace saveio

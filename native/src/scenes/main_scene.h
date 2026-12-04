@@ -10,6 +10,7 @@
 
 #include "render/sprite_batch.h"
 #include "scenes/boot_scene.h"
+#include "scenes/home_scene.h"
 #include "scenes/mode_select_scene.h"
 #include "scenes/movie_scene.h"
 #include "scenes/scene.h"
@@ -19,6 +20,8 @@ using modesel::ModeSelectScene;
 struct FlowOptions {
     bool enabled = false;     // --enable-mode-select: the skip path and the ModeSelectScene are live
     bool log_events = false;  // --log-scene: print the flow and select-screen events with their ticks
+    std::string memcard;      // --memcard DIR: root of the memory card for the HOME save (read-only)
+    std::string game_dir;     // folder of the game data (empty for an ISO): default save locations
 };
 
 class MainScene : public Scene {
@@ -37,7 +40,8 @@ public:
 private:
     // kMovie: the attract movies play. kSkipFade: black fades in over the still running movie.
     // kBlack: screen black, waiting for the constructor. kSelect: the ModeSelectScene runs.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect };
+    // kHome: the HOME screen (entered from the CONQUEST sub menu after CONTINUE, native/docs/scenes/home.md).
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome };
 
     void flow_tick(uint64_t t);  // t = global tick index
 
@@ -51,5 +55,6 @@ private:
     uint64_t skip_tick_ = 0;  // P, the skip tick
     bool skip_title_ = false; // the skip was pressed on the title (01_TITLE), not on 00_OP
     std::unique_ptr<ModeSelectScene> select_;
+    std::unique_ptr<home::HomeScene> home_;
     GpuTexture white_;        // 1x1 white texture for the black fade quad (flow enabled only)
 };

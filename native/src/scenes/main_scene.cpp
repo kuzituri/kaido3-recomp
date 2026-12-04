@@ -3,6 +3,8 @@
 #include "input/pad_state.h"
 #include "platform/log.h"
 
+#include <utility>
+
 namespace {
 
 // Buttons that start the skip (doc section 2, native PadFrame bit layout): Start, Cross, Circle.
@@ -16,13 +18,23 @@ bool MainScene::load(Renderer& r, std::string& err) {
     const uint8_t white[4] = {255, 255, 255, 255};
     if (!r.create_texture(1, 1, white, white_, err)) return false;
     select_ = std::make_unique<ModeSelectScene>(flow_.log_events, *game_);
-    return select_->load(r, err);
+    if (!select_->load(r, err)) return false;
+    // HOME: the save is read once here (read-only); without a save HOME shows zeroed values.
+    saveio::SaveData save;
+    std::string save_err;
+    if (!saveio::load_save(flow_.memcard, flow_.game_dir, save, save_err)) {
+        log_info("home: warning: %s, HOME shows zeroed save values", save_err.c_str());
+        save = saveio::SaveData::zeroed();
+    }
+    home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, std::move(save));
+    return home_->load(r, err);
 }
 
 void MainScene::unload(Renderer& r) {
     boot_.unload(r);
     movie_.unload(r);
     if (select_) select_->unload(r);
+    if (home_) home_->unload(r);
     if (flow_.enabled) r.release_texture(white_);
 }
 
@@ -56,6 +68,7 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kSkipFade:
     case Phase::kBlack:
     case Phase::kSelect:
+    case Phase::kHome:
         break;
     }
 
@@ -64,6 +77,19 @@ void MainScene::flow_tick(uint64_t t) {
             select_->set_pad(p);
             select_->set_clock(t);
             select_->tick();
+            // CONQUEST -> CONTINUE: HOME takes the screen at its first draw label (sel label + 55, home.md 8.6 / 8.7).
+            // Before that label HOME draws black, as the select screen does after its 40-frame fade.
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const modesel::SubView v = select_->submenu().view(L);
+            if (v.selected && L >= v.sel_L + home::kFirstDelayFromSelect) {
+                phase_ = Phase::kHome;
+                home_->start(v.sel_L + home::kFirstDelayFromSelect);
+                if (flow_.log_events) log_info("flow: HOME tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(v.sel_L + home::kFirstDelayFromSelect));
+            }
+        } else if (phase_ == Phase::kHome) {
+            home_->set_pad(p);
+            home_->set_clock(t);
+            home_->tick();
         }
         return;
     }
@@ -100,6 +126,7 @@ bool MainScene::movie(MoviePass& out) const {
 void MainScene::draw_gs(GsBatch& gs) {
     boot_.draw_gs(gs);
     if (flow_.enabled && phase_ == Phase::kSelect) select_->draw_gs(gs, ticks_ - 1);
+    if (flow_.enabled && phase_ == Phase::kHome) home_->draw_gs(gs, ticks_ - 1);
 }
 
 void MainScene::draw(SpriteBatch& batch) {
@@ -120,5 +147,7 @@ void MainScene::draw(SpriteBatch& batch) {
         break;
     case Phase::kSelect:
         break;  // the select screen is drawn by draw_gs()
+    case Phase::kHome:
+        break;  // HOME is drawn by draw_gs()
     }
 }

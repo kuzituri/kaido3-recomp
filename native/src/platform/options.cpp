@@ -86,6 +86,10 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.log_scene = true;
         } else if (a == "--selftest-mode-select") {
             out.selftest_mode_select = true;
+        } else if (a == "--memcard") {
+            if (!next(out.memcard)) return false;
+        } else if (a == "--dump-save") {
+            out.dump_save = true;
         } else if (a == "--help" || a == "-h") {
             out.help = true;
         } else {

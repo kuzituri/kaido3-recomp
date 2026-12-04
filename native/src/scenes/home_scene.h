@@ -1,0 +1,50 @@
+#pragma once
+// HOME screen (screen 0x0D) as a Scene: entered from the CONQUEST sub menu after CONTINUE (native/docs/scenes/home.md
+// sections 3 and 8.6). The draw list of one label comes from HomeArt; this class holds the timeline (first draw label),
+// the input lock and the frame presentation. Spec: home.md; C++ port: home_cpp_port.md.
+#include <cstdint>
+#include <string>
+#include <utility>
+
+#include "formats/save_data.h"
+#include "render/gs_batch.h"
+#include "render/renderer.h"
+#include "scenes/home_art.h"
+#include "scenes/scene.h"
+
+namespace home {
+
+class HomeScene : public Scene {
+public:
+    HomeScene(bool log_events, const IFileSource& game, saveio::SaveData save)
+        : log_(log_events), game_(&game), save_(std::move(save)) {}
+    bool load(Renderer& r, std::string& err) override;
+    void unload(Renderer& r) override;
+    void tick() override;
+    void draw(SpriteBatch& batch) override { (void)batch; }  // the picture is drawn by draw_gs()
+    void draw_gs(GsBatch& gs) override { (void)gs; }         // see draw_gs(gs, frame)
+
+    // Clock of the tick being run (the input clock: the pad tick). Called before tick().
+    void set_clock(uint64_t t) { clock_ = t; }
+    // First HOME draw label (CONTINUE select label + kFirstDelayFromSelect). Set once, when HOME takes the screen.
+    void start(int64_t first_label);
+    // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
+    void draw_gs(GsBatch& gs, uint64_t frame);
+
+    bool input_open(int64_t L) const { return started_ && L >= first_ + kInputUnlockC + 1; }
+    int64_t first() const { return first_; }
+
+private:
+    bool log_;
+    const IFileSource* game_;
+    saveio::SaveData save_;
+    HomeArt art_;
+    bool started_ = false;
+    bool unlock_logged_ = false;
+    int64_t first_ = 0;
+    uint64_t clock_ = 0;
+    GpuTexture fb_;   // 640x448 frame target of the label draws
+    GpuTexture out_; // the output frame
+};
+
+}  // namespace home

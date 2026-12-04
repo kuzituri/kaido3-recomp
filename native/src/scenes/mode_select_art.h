@@ -53,6 +53,11 @@ struct MotionSeq {
     double value(uint32_t obj, uint32_t prop, int64_t c, double current) const;
 };
 
+// Shared with the HOME screen (home_art.h): motion bank (TOC 19297) parse into sequences by id, and the RGBA8 decode
+// of a picture with CLUT bank `bank` (the reference picture_tex rules).
+bool parse_motion_bank(const std::vector<uint8_t>& motion, std::map<int, MotionSeq>& out);
+bool decode_picture_rgba(const UiPackage& pk, const UiPicture& pic, int bank, std::vector<uint8_t>& rgba);
+
 class ModeSelectArt {
 public:
     // Loads every asset from the game (TOC entries listed above) and creates the picture caches.

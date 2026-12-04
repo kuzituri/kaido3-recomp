@@ -1,0 +1,53 @@
+#pragma once
+// Read-only reader of the KAIDO3 system save (memory card file BISLPM-66022-SYS.00) for the HOME screen.
+// Port of native/tools/kaido_save.py; layout in native/docs/FORMATS.md section 8b. The file is opened with
+// std::ios::binary and only read; nothing is written and no save bytes are kept beyond the in-memory payload.
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace saveio {
+
+constexpr const char* kSysName = "BISLPM-66022-SYS.00";
+
+// Day / month / week / weekday strip of the HOME header (kaido_save.header_strip).
+struct HeaderStrip {
+    int days = 0, month = 1, week = 1, weekday = 0;
+};
+
+class SaveData {
+public:
+    // All-zero payload (no save found, or the file did not parse): HOME shows zeroed values.
+    static SaveData zeroed();
+
+    bool usable() const { return u32(0x00) == 1; }          // sys+0x00 == 1 (a usable save exists)
+    bool eight_icons() const;                               // sys+4 != 0 or sys+0xCD4 bit 2 (8-icon HOME)
+    int nick_word(int k) const { return k == 0 ? u8(0x17) : u8(0x18); }   // message ids 0x650 + n / 0x688 + n
+    int32_t days() const { return s32(0xD10); }
+    bool night() const { return u8(0xD14) == 1; }
+    int rank() const { return u8(0xCD8); }
+    int32_t cp_k() const { return s32(0xD70); }             // CP in units of 1,000
+    uint32_t fan() const { return u32(0xD6C); }
+    int16_t car_model() const;                              // car record +8 (247 in the reference save)
+    HeaderStrip header_strip() const;
+
+    uint32_t u32(size_t o) const;
+    int32_t s32(size_t o) const;
+    int16_t s16(size_t o) const;
+    uint8_t u8(size_t o) const;
+
+    // Header words of the file (0..3) and the payload size; empty when zeroed().
+    uint32_t header[4] = {0, 0, 0, 0};
+    std::string path;           // empty when zeroed()
+    std::vector<uint8_t> sys;   // payload = the `sys` struct
+
+private:
+    size_t car_record_offset() const;
+};
+
+// Looks for the save under `memcard` (a root with <name>/<name> inside), else under the default locations of
+// kaido_save.py: <game_dir>/mc0 and <game_dir>/../build/native_ref/save_snapshot/mc0 (game_dir = folder of the game
+// data; empty when the game is an ISO). Returns false with `err` set when no file is found or it does not parse.
+bool load_save(const std::string& memcard, const std::string& game_dir, SaveData& out, std::string& err);
+
+}  // namespace saveio

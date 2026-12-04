@@ -18,6 +18,7 @@
 #include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "formats/tim2.h"
+#include "formats/save_data.h"
 #include "formats/toc.h"
 #include "input/input_script.h"
 #include "input/live_input.h"
@@ -177,6 +178,62 @@ void log_vfs_selftest(const IFileSource& src) {
 
 }  // namespace
 
+// Save self-test (HOME, native/docs/scenes/home_cpp_port.md): invariants of the parsed save and, when the save is the
+// reference save (payload 0x21E28, header word 2 = 0x4EB), its documented values. Skipped when no save is found.
+bool run_save_selftest(const std::string& memcard, const std::string& game_dir) {
+    saveio::SaveData s;
+    std::string err;
+    if (!saveio::load_save(memcard, game_dir, s, err)) {
+        log_info("save selftest: SKIP (%s)", err.c_str());
+        return true;
+    }
+    bool ok = true;
+    auto check = [&](bool c, const char* what) {
+        log_info("save selftest: %s %s", c ? "PASS" : "FAIL", what);
+        ok = ok && c;
+    };
+    const saveio::HeaderStrip h = s.header_strip();
+    check(s.header[2] == s.sys.size(), "payload size = header word 2");
+    check(h.days >= 0 && h.days <= 999, "header days in 0..999");
+    check(h.month >= 1 && h.month <= 12 && h.week >= 1 && h.week <= 4 && h.weekday >= 0 && h.weekday <= 6,
+          "header month / week / weekday in range");
+    check(s.nick_word(0) <= 0xFF && s.nick_word(1) <= 0xFF, "nickname words are bytes");
+    const saveio::SaveData z = saveio::SaveData::zeroed();
+    const saveio::HeaderStrip zh = z.header_strip();
+    check(!z.usable() && zh.days == 0 && zh.month == 1 && zh.week == 1 && zh.weekday == 0 && z.car_model() == 0,
+          "zeroed fallback: unusable, header 0 / 1 / 1 / 0, model 0");
+    if (s.header[2] == 0x21E28 && s.header[3] == 0x4EB) {
+        check(s.usable() && s.days() == 140 && s.night() && s.fan() == 2391 && s.cp_k() == 963498 && s.car_model() == 247,
+              "reference save: days 140, night, FAN 2391, CP 963498 (k), car 247");
+    }
+    log_info("save selftest: %s", ok ? "PASS" : "FAIL");
+    return ok;
+}
+
+// --dump-save: the HOME fields of the read-only memory-card save (kaido_save.py --dump), then exit.
+bool run_dump_save(const Options& opt, const std::string& game_dir) {
+    saveio::SaveData s;
+    std::string err;
+    if (!saveio::load_save(opt.memcard, game_dir, s, err)) {
+        log_error("save: %s", err.c_str());
+        return false;
+    }
+    const saveio::HeaderStrip h = s.header_strip();
+    log_info("file       : %s", s.path.c_str());
+    log_info("header     : 0x%x 0x%x payload=0x%x 0x%x", s.header[0], s.header[1], s.header[2], s.header[3]);
+    log_info("usable     : %d  sys+4 = %u  sys+0xCD4 = 0x%x -> %d icons", s.usable() ? 1 : 0, s.u32(4), s.u32(0xCD4),
+             s.eight_icons() ? 8 : 7);
+    log_info("nickname   : words %d, %d (messages 0x%X, 0x%X)", s.nick_word(0), s.nick_word(1), 0x650 + s.nick_word(0),
+             0x688 + s.nick_word(1));
+    log_info("days       : %d  (header %d, month %d, week %d, weekday %d)  night = %d  rank tag = %d", s.days(), h.days,
+             h.month, h.week, h.weekday, s.night() ? 1 : 0, s.rank());
+    log_info("CP         : %d,000 CP (sys+0xD70 = %d)", s.cp_k(), s.cp_k());
+    log_info("FAN        : %u", s.fan());
+    log_info("car        : model id %d (short msg 0x%X, full msg 0x%X)", s.car_model(), 0x142 + s.car_model(),
+             0x16 + s.car_model());
+    return true;
+}
+
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     auto* app = new App();
     *appstate = app;
@@ -191,7 +248,11 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         return SDL_APP_SUCCESS;
     }
     if (app->opt.selftest_mode_select) {
-        return modesel::run_mode_select_selftest() ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+        const bool select_ok = modesel::run_mode_select_selftest();
+        std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
+        const bool is_dir = !game_path.empty() && std::filesystem::is_directory(game_path);
+        const bool save_ok = run_save_selftest(app->opt.memcard, is_dir ? game_path : std::string());
+        return select_ok && save_ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
     if (app->opt.ui_check) {
         std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
@@ -201,6 +262,11 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
             return SDL_APP_FAILURE;
         }
         return SDL_APP_SUCCESS;
+    }
+    if (app->opt.dump_save) {
+        std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
+        const bool is_dir = !game_path.empty() && std::filesystem::is_directory(game_path);
+        return run_dump_save(app->opt, is_dir ? game_path : std::string()) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
     if (app->opt.dump_entry >= 0 || app->opt.dump_tim2 >= 0) {
         std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
@@ -276,6 +342,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         FlowOptions flow;
         flow.enabled = app->opt.enable_mode_select;
         flow.log_events = app->opt.log_scene;
+        flow.memcard = app->opt.memcard;
+        flow.game_dir = std::filesystem::is_directory(game_path) ? game_path : std::string();
         app->scene = std::make_unique<MainScene>(*app->game, mo, flow);
     }
     if (!app->scene->load(app->renderer, err)) {
