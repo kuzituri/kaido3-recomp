@@ -103,8 +103,8 @@ three directional lights and an ambient `0.53` (garage.md section 8).
 
 Stage the comparison; do not start with pixels.
 
-1. **Object space** (`match_vu.py objects`): FACT already, 322 of 399 distinct batches of the trace are the disc vertices
-   up to a constant offset. Native check: our decoded buffers equal those, vertex for vertex.
+1. **Object space** (`match_vu.py objects`): FACT already, 337 of 399 distinct batches of the trace are the disc vertices
+   up to a constant offset (334 same+offset, 3 identical; 59 wheel batches rewritten by the EE; 3 without a disc match). Native check: our decoded buffers equal those, vertex for vertex.
 2. **Transform stage** (`match_vu.py proto`, native C++ unit test with the same numbers): for the batches in the trace, our
    `mvp * pos` divided by w, times 16, must equal the oracle XYZ2 within 1 unit in X/Y and a few units in Z; ST within
    1e-6 relative. Stored as a golden file under `build/`, never in tracked paths (game data).
@@ -120,7 +120,7 @@ for stage 4.
 1. `model_pkg` + unit test: decode TOC 2474 and TOC 2858 and compare against `kaido_model.py` JSON output (counts, bbox).
 2. `model_gpu` + one draw: the car body LOD0, flat colour, camera from section 5, turntable angle fixed. Look at it.
 3. Textures and vertex colour: body atlas (512x512 PSMT8), wheels, mirrors. Stage 2 comparison (match_vu proto numbers).
-4. Room (TOC 2857/2858): needs the room program vertex layout (V3-16) which is not in the trace window; request a trace.
+4. Backdrop and bloom: the traced GARAGE state has no 3D room. The backdrop is 2D art drawn into the 3D target before the car (garage.md 7.4, draws 40..47), then the 3D target is composited as a texture with an additive fixed-alpha pass and a bloom chain. The sky dome TOC 2857/2858 (V3-32/V3-16 layout) is not drawn in V 9120..9121; implement it only if a later trace shows it. Reproduce the 2D backdrop with the existing sprite path.
 5. Lighting and the reflection pass; fog off.
 6. Camera spin: turntable angle as a function of time (the spin tables 0x3CA970/0x3CA9C0 and the angles `+-1.5708` at 0x3CAB80),
    compared per frame with the oracle (stage 4).
@@ -131,4 +131,6 @@ for stage 4.
 - Z handling: the oracle Z is the VU product `Z/W * 16` as an integer with a huge matrix scale; confirm the depth range
   and `ZBUF` format of the GARAGE frame before choosing the GPU depth format.
 - Origin of the `-0.1756` car Y offset (suspension / ride height field?).
-- The room program (layout V3-16, 38 batches) and the shadow draw: not in trace window V 9078..9083 (garage.md section 10).
+- Room/dome: absent from V 9078..9083 and V 9120..9121 (garage.md 7.4, 10). The shadow is a flat quad of the shared package (2479 mesh 0, program vi09 2075, prim 0x6C), GUESS.
+- Wheels: per-car tyre vertex rewrite by the EE (`transformed` batches, not affine) is not decoded; with the per-XGKICK matrix the plain projection of the oracle batch data matches the GS exactly (dXY 0, dZ 0) except 112 hub-axis vertices.
+- Matrices: use the vf01..04 at the vertex loop, not the run-start values (garage.md 7.7).

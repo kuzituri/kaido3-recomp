@@ -127,10 +127,34 @@ Integer-ALU quirk (FACT, needed for exact results): a branch that reads an integ
 (IADDIU, IADD/ISUB/IAND/IOR, IADDI, LQI/SQI/LQD/SQD pointer, MTIR) reads the OLD value. FMAND/FCAND/ILW results are seen immediately.
 Flag pipeline: MAC and CLIP flags become visible 4 cycles after the FMAC op; Q 7 cycles after DIV.
 
-### 7.4 Which program draws what (FACT from the replay and the draw records; mesh identification from match_vu.py objects)
-Car body LOD0/LOD1 (TOC 2474/2475) and shared parts (2479): programs 0x1CB8-family (lit, 2 passes), and 0xFD0 / 0x240 / 0x110 (unlit passes, prim 0x2C/0x3C).
-Wheels (2576..2582): same programs, vertices re-oriented by the EE. The room (V3-16 layout) and the shadow draw are NOT in the traced window
-(no V3-16 UNPACK anywhere); GUESS 0x1188/0x1690/0x1970 variants. Prim types seen: 0x2C (Gouraud tristrip, fog), 0x3C (+TME), 0x6C (+ABE), 0x27C (TME, ABE, context 2).
+### 7.4 Which program draws what (FACT; phase 3 trace build/native_ref/vu_garage2, V 9120..9121, `PS2X_TRACE_VU_RUNMEM`)
+Every vertex batch with a bbox header in the window (399 distinct, 3841 runs, both vsyncs) belongs to the car: the car body packages (TOC 2474 = LOD0, 2475 = LOD1,
+2479 = shared, 2180/2181/2185 carry identical batch headers to 2474/2475/2479, 262..265 also), the wheel/tyre packages 2576..2582 / 2780 / 2829. 396 of 399 batches have a disc
+header match; the other 3 (4, 8, 4 vertices, bbox within +-0.17 of the origin) have no TOC match and are never kicked (runs 0x240/vi09 2128 without XGKICK). There is NO room,
+dome or terrain batch (all 2857/2858 batch headers absent; no exact bytes of 2857/2858 in unpack.bin or runmem.bin). Note TOC 2857 mesh 0 is a **sky dome**, not a room.
+
+Program variants by (start PC, vi09). vi09 is the flag word the dispatcher at 0x240 tests; start PC 0x110/0x1C0/0x000 are the setup/begin phases, kicks come from the others.
+| start PC | vi09 (dec/hex) | GIF prim | what (TOC/mesh seen) |
+|---|---|---|---|
+| 0x240 -> 0xD88 | 17 / 0x11 | 0x2C | car mesh 12 (TOC 2474/2180), shared 2479 mesh 6 (small part at x -2.09..-1.52); untextured Gouraud |
+| 0x240 -> 0x6D0 | 18 / 0x12 | 0x2C | shared 2479 mesh 6 (16 runs), same part, other shading |
+| 0x240 -> 0x6D0 | 80 / 0x50 | 0x3C | car mesh 8 (121 vertices, bbox y 0.49..1.09; GUESS window glass), textured |
+| 0x110, 0x1188 | 2049 / 0x801 | 0x2C | car mesh 12 (401 vertices, bbox y 0.51..1.14; role GUESS); 262/263 mesh 0 at 0x240 (no kick) |
+| 0x110, 0xFD0 | 2064 / 0x810 | 0x2C | wheel mesh 0 (2582 / 2780, the 4 wheels), untextured |
+| 0x110, 0xFD0 | 2065 / 0x811 | 0x2C | wheel mesh 0, tyre 2579 sub-meshes, car mesh 0 sub-part (2180/2181) |
+| 0x110 | 2067 / 0x813 | 0x6C | car mesh 0 and mesh 15 (539 vertices, bbox x -2.08..-1.66, y 0.73..1.08; GUESS bonnet or front glass), alpha, untextured |
+| 0x110 | 2075 / 0x81B | 0x6C | shared 2479 mesh 0 (61 vertices, y 0.019..0.022, a flat quad at ground level, GUESS the shadow), alpha |
+| 0x110, 0xFD0 | 2128 / 0x850 | 0x3C | wheel mesh 0 (2582 sub-parts), tyres 2578/2579 (871 vertices), 2576 meshes 56/57; textured |
+| 0x1CB8 (+0x240) | 3088 / 0xC10 | 0x2C or 0x6C then 0x27C | lit untextured pass + reflection: wheels (2582/0 and /1), car mesh 0 and mesh 11 (0x2C), mesh 11/13 (0x6C); 262/263 mesh 13 |
+| 0x1CB8 (+0x240) | 3152 / 0xC50 | 0x3C then 0x27C | lit textured pass + reflection: car body mesh 0 (2180/2474, 2181/2475) and mesh 14, tyres 2579 |
+The reflection pass (prim 0x27C, context 2, alpha blend) always follows its lit packet in the same run (1810 runs of 0x1CB8 plus 0x240 3088/3152). GS side: the 3D draws are
+the contiguous range of triangle draws 70..17484 of the vsync, into frame buffer 0 (`fbp=0`, `zbp=140`): 14528 (512x512 PSMT8, body atlas), 8960 (256x256 PSM32, reflection
+map, abe), 15744/15808/15648/13504 (128x128 tyre/glass/lamp textures). Draws 0..69 and 17485..17768 are 2D sprites (z clear strips, HOME art, bloom chain in `fbp=280`
+draws 48..69 and 7919..7960, final composite of the 3D target as a texture `tbp0=0` 1024x512 PSM32 in 32-wide strips, `alpha=0x40000000a8`, then UI). So the "room" visible
+behind the car is NOT 3D here: it is the 2D art drawn into the 3D target before the car (draws 40..47: 2 quads, textures tbp 10688 and 11200 = 512x256 PSMT8 + CLUT) and the bloom
+composite. Where the car drawing and the dark HOME gradient overlap in the final frame (frames_garage 11983+ shows only the 2D HOME/GARAGE menu) the 3D layer is blended
+under the menu; the 3D car itself is not visible in those frames (not explained: could be the 3D target composite with `fix` alpha, or the car drawn before the viewer is shown).
+Prim types seen: 0x2C (Gouraud tristrip, fog), 0x3C (+TME), 0x6C (+ABE), 0x27C (TME, ABE, ctxt 2).
 
 ### 7.5 EATAN question (audit, answered)
 FACT: the image contains no EATAN/EATANxy/EATANxz instruction. The only EFU ops are `ERLENG P, vf11` (0x3730) + `WAITP` + `MFP` (a lit variant).
@@ -153,12 +177,22 @@ Details of the interpreter: in-order, FMAC results truncated toward zero, DIV ro
 `proto` (plain float transform of disc vertices + offset with the replay's vf01..vf04): car body mesh 0 of TOC 2474 (690 batches, 5712 checked vertices) and
 2475 (546 batches, 4380 vertices), shared mesh 2479/6 (1651 vertices): max |dXY| = 1 unit (1/16 px), max |dZ| = 1. Remaining: (a) ST is not compared by `proto` (its UV
 reader only handles V2-16; ST was verified bit-close by `replay`), (b) meshes with 0 checked vertices are drawn by the 2-pass lit programs whose first packet has
-a different vertex count or only ADC vertices in the window, (c) wheel mesh 2582/0 does NOT match (max dXY 5550): the same disc batch is drawn four times with
-per-wheel matrices and my matrix capture (vf01 at the end of the run) is not the matrix of that draw; fix by capturing the matrices at the XGKICK of each run.
+a different vertex count or only ADC vertices in the window, (c) wheel mesh 2582/0: phase 3 result below.
 
-## 8. 2D overlay
-Menu kit via ui_engine.md (same UI engine as HOME): instances of section 2, 9 items, shared state machine FUN_0020B820.
-While the 3D layer loads, GUESS: only instances 0x123/0x124 are shown until FUN_00366D10 reports ready.
+Phase 3 (`proto --start-snap 0 --matrix kick` on vu_garage2, vf01..vf04 captured at each XGKICK inside the replay): car body 2474/0 (460 batches, 3808 vertices) and
+2475/0 (406, 3204): max dXY 1, dZ 1; shared 2479/6 (32 batches, 1048 vertices): dXY 15 (plain run-start matrices give 1; see below); **wheel 2582/0 (448 batches, 10880 vertices):
+max dXY 0, dZ 0 for every vertex except the 112 hub-axis vertices (x = y = 0, z = -0.0867 + offset), which the VU projects to a fixed screen position
+(13240, 17117 in 1/16 px) instead of the plain projection (dXY 5550 if they are included)**. The earlier 5550 was the matrix capture, as suspected. Findings about matrices:
+- `RUNSTART vf01..vf04` of the oracle are the register file at run start and equal VU data qw 84..87, but that screen matrix is valid at run start only in about 40 % of the car runs at 0x1CB8 (244 of 604)
+  and in none of the 448 wheel runs: the program rebuilds vf01..04 inside the run (bbox cull at 0x2FF8 clobbers vf01..04 and reloads them from qw 84..87; the 0x2E70/0x2F20 pair saves and
+  restores vf21..26/vf17..19 in qw 224..236). The usable matrix is the one at the XGKICK / vertex loop, so `--matrix kick` (replay) is the reference. `--runstart --matrix mat` still
+  gives dXY <= 1 for car body and 2479/6, and 0 for 2474/12.
+- Wheel vertices in the batches: most are disc + (0, 0, -0.0635) (class same+offset); 23 distinct 2582 batches (59 over all wheel packages) are `transformed`: not affine
+  (least-squares fit error 0.02..0.04 m): the EE rewrites the vertices per car (tyre radius about +7 % in mesh 0 sub-part 0, z std 0.0025, xy per vertex 0.01..0.03). The EE
+  tyre-size code is not decoded; native must either port it or take the per-car tyre parameters from the car record (open).
+
+Room proto (task 3): not possible, there is no room batch in the trace (7.4). The sky dome TOC 2857/2858 mesh 0 (1785 vertices) was never uploaded in V 9120..9121; the
+car-only draw range is the entire 3D content of the window.
 
 ## 9. Native port notes
 1. Implement the 2D menu first (reuse HOME code); 3D can be a placeholder.
@@ -168,16 +202,17 @@ While the 3D layer loads, GUESS: only instances 0x123/0x124 are shown until FUN_
 3. Strip to list with the ADC rule of 7.3 (strip-start flag, clip history, backface) or simply draw triangle strips with the GPU culling.
 4. Car id -> TOC ids via section 4 (kaido_model.car_toc_ids / car_model_id). Apply the EE offsets (car Y -0.1756) as part of the model matrix.
 5. Acceptance in stages: `match_vu.py objects` (object space), `proto` (screen XY/Z/ST per mesh), then masked PSNR (audit section 3).
-6. Milestone order: car body flat -> textures -> wheels -> room -> lighting/reflection -> turntable spin (design_3d_draft.md section 7).
+6. Milestone order: car body flat -> textures -> wheels -> lighting/reflection -> turntable spin -> 2D backdrop/bloom composite (the room is 2D art here, see 7.4) (design_3d_draft.md section 7).
 
 ## 10. Open questions and trace requests
-- Room program and shadow: no V3-16 vertex batch or room draw exists in the window V 9078..9083. Request: same trace with window around the first frame where the
-  room is visible (the car is drawn alone there), or PS2X_TRACE_VU on V 9084..9120.
-- Origin of the Y offset -0.1756 (car) and Z -0.0635 (wheel part): EE code writes them into the vertex data; request a watch on the VU1 UNPACK source
-  address of one batch back to the RAM store (DMA source map, audit hook 4.8).
-- Wheel transform (`transformed` class, 59 batches): per-wheel rotation matrix; compare against disc vertices with a fitted matrix (not done).
-- Exact flag word vi09 bit meanings (7.1 dispatcher): log vi09 per run (add to RUN record) to label each program.
+- Room/dome: absent from V 9078..9083 and V 9120..9121; the visible backdrop is 2D art (7.4). If a 3D dome or room exists it must be in another GARAGE state (after choosing the
+  car icon in the menu, or at a later V); request: GS draw census (`PS2X_TRACE_GS`, no VU trace) per vsync while the user moves through GARAGE, looking for a new texture base or a new run of
+  prim-4 draws, then a VU trace of that window. Also unexplained: why the 3D car is not visible in frames_garage 11983+ (same GS state as vsync 9120).
+- Origin of the Y offset -0.1756 (car) and Z -0.0635 (wheel part) and of the tyre vertex rewrite (`transformed` class): EE code; request a DMA source map (audit hook 4.8).
+- Hub-axis wheel vertex (x = y = 0): fixed oracle output (13240, 17117); cause not found (program variant or clipper path).
+- 3 batches (4, 8, 4 vertices near the origin) with no disc header match and no kick: source unknown.
+- Exact meaning of the vi09 bits: table 7.4 gives the observed program per value; bit-by-bit decoding is not done.
 - Sub-part header GS registers (TEX0/ALPHA/ZBUF) and the A+D packet at qw 64: decode from the trace XGKICK 160-byte packets (not done).
 - Turntable speed and the car selection of the `0x3CAB60` block.
 - What GARAGE shows while loading (still GUESS: 0x123/0x124 overlay only).
-- TOC ids 18, 19, 20, 35, 21, 2576, 2579, 2829 roles: 2576..2582 are wheel/tyre packages (replay: vertices matched), 2829 = same data as 2582/2780.
+- TOC ids 18, 19, 20, 21, 35: 19/20/21/35 are not 0IVX model packages (not decodable by kaido_model.py); 18 is a 7-mesh model with no match in the window; 2576..2582 wheel/tyre; 2829 = same data as 2582/2780.

@@ -130,6 +130,9 @@ def _decode_batches(d, sub):
                     b.pos = [struct.unpack_from('<3f', d, cur + 12 * i) for i in range(num)]
                 elif fmt == 'V2-16' and cyc == (4, 1):
                     b.uv = [struct.unpack_from('<2h', d, cur + 4 * i) for i in range(num)]
+                elif fmt == 'V4-16' and cyc == (4, 1) and addr % 4 == 3:
+                    b.uv = [struct.unpack_from('<2h', d, cur + 8 * i) for i in range(num)]
+                    b.other.append((fmt, num, addr))
                 elif fmt == 'V3-8' and cyc == (4, 1):
                     b.nrm = [struct.unpack_from('<3b', d, cur + 3 * i) for i in range(num)]
                 elif fmt == 'S-8' and cyc == (4, 1):

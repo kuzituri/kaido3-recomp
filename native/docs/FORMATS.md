@@ -1013,3 +1013,11 @@ real rule lives in the VU1 microcode, not yet disassembled). Skinned / animated 
 - Vertex slot: qw TOP+2+4k position, +3 UV (two s16, `ITOF12` = /4096), +4 normal (three s8, `ITOF0` then x 1/127 in the lit programs), +5 flag or colour. S-8 UNPACK writes the byte to all four lanes.
 - Disc batches equal the traced UNPACK data except for a constant offset the EE adds (car Y -0.1756, wheel part Z -0.0635) and wheels, which are re-oriented per frame.
 - Reference tools: `native/tools/vu1_disasm.py`, `native/tools/match_vu.py` (objects / replay / proto).
+
+### 10.7 Additions from the second trace (phase 3, V 9120..9121) **[fact]**
+- All 399 distinct vertex batches of the GARAGE state are car or wheel data (TOC 2474/2475/2479 and duplicates 2180/2181/2185, 262..265, wheels 2576..2582/2780/2829). No batch
+  of TOC 2857/2858 (mesh 0 = sky dome, 1785 vertices) is uploaded; the room premise of 10.3 (V3-16 layout) is unverified for GARAGE and TOC 19/20/21/35 are not 0IVX model packages.
+- Wheel batches: class `transformed` batches are not affine images of the disc batch (fit error 0.02..0.04); the EE rewrites tyre vertices per car. Plain projection of the oracle's
+  batch data with the vf01..04 of the XGKICK matches the GS vertices exactly except hub-axis vertices (x = y = 0).
+- Another vertex layout accepted by `kaido_model.parse_model`: UV as `V4-16` (4,1) at addr%4 == 3 (first two s16 are the UV).
+- Programs are labelled by (start PC, vi09) in garage.md 7.4.

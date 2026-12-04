@@ -114,6 +114,7 @@ class VU:
         self.pc = startpc; self.stop = False; n = 0
         branch = None; stop_after = False; prevw = None
         self.kick_pending = []
+        self.kick_vf = []               # vf01..04 at every XGKICK (screen matrix of that packet)
         while n < maxpairs:
             n += 1
             lo, up = self.decode(self.pc)
@@ -167,7 +168,8 @@ class VU:
                 elif m[0] == 'P': self.ppend = (m[1], self.cycle + 12)
                 elif m[0] == 'MAC': self.pend.append((self.cycle + LAT['flag'], 'mac', m[1]))
                 elif m[0] == 'CLIP': self.pend.append((self.cycle + LAT['cflag'], 'clip', m[1]))
-                elif m[0] == 'KICK': self.kick_pending.append(m[1])
+                elif m[0] == 'KICK':
+                    self.kick_pending.append(m[1]); self.kick_vf.append([list(self.vf[r]) for r in (1, 2, 3, 4)])
             # flow
             nxt = pc + 8
             if branch is not None:
@@ -636,7 +638,7 @@ def replay(a, hook=None):
             unpack_apply(vu, e)
             pend_unpack.append(e)
         elif t == 'MSCAL':
-            vu.top, vu.itop, vu.kicks = int(e['top']), int(e['itop']), []
+            vu.top, vu.itop, vu.kicks, vu.kick_vf = int(e['top']), int(e['itop']), [], []
             cur = {'e': e, 'xg': [], 'unpack': pend_unpack}
             pend_unpack = []
             pc = vu.pc if e['startpc'] == 'resume' else int(e['startpc'], 16)
@@ -693,12 +695,59 @@ def cmd_replay(a):
                                                               s['adc_diff'], s['adc_diff_zero_area'], m['dxy'], m['dz'], m['dst']))
 
 
+def mat_mul(A, B):
+    return [[sum(A[i][k] * B[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+
+
+def trace_runs(a):
+    """Runs from a trace with RUNSTART records (PS2X_TRACE_VU_RUNMEM): no interpreter needed.
+    Yields dict(startpc, vi09, mat (vf01..vf04 at run start), xg (oracle packets), unpack (UNPACK events before the MSCAL))."""
+    ev = read_trace(a.trace)
+    rm = open(os.path.join(a.trace, 'runmem.bin'), 'rb').read()
+    pend, cur = [], None
+    for e in ev:
+        t = e['t']
+        if t == 'UNPACK':
+            pend.append(e)
+        elif t == 'MSCAL':
+            cur = {'unpack': pend, 'xg': [], 'kind': e['kind']}
+            pend = []
+        elif t == 'RUNSTART' and cur is not None:
+            cur['startpc'] = e['startpc']
+            cur['vi09'] = int(e['vi09'])
+            cur['mat'] = [[float(x) for x in e['vf0%d' % r].split(',')] for r in (1, 2, 3, 4)]
+            m = re.search(r'off:(\d+):len=(\d+)', e.get('runmem', ''))
+            if m and int(m.group(2)) >= 2048:
+                mem = rm[int(m.group(1)):int(m.group(1)) + 2048]
+                q = lambda a0, n: [list(struct.unpack_from('<4f', mem, 16 * (a0 + i))) for i in range(n)]
+                cur['mem'] = mem
+                cur['mem84'] = q(84, 4)
+                cur['prod'] = mat_mul(mat_mul(q(41, 4), q(17, 4)), q(21, 4))
+        elif t == 'XGKICK' and cur is not None:
+            cur['xg'].append(e['data'])
+        elif t == 'RUN' and cur is not None:
+            cur['vi09end'] = int(e.get('vi09end', -1))
+            yield cur
+            cur = None
+
+
 # ----------------------------------------------------------------------------------------------- prototype
+def draw_source(a):
+    """(run dict with 'unpack' and 'xg', matrix rows vf01..vf04). RUNSTART trace: matrices from the trace; else from the replay."""
+    if a.runstart:
+        for r in trace_runs(a):
+            yield r, r[getattr(a, 'matrix', 'mat')]
+    else:
+        for run, cur, mine, vu in replay(a):
+            cur['kick_vf'] = list(vu.kick_vf)
+            yield cur, [vu.vf[r] for r in (1, 2, 3, 4)]
+
+
 def cmd_proto(a):
     """Native-style transform of disc vertices against the oracle GS vertices of the textured passes (prim 0x2c/0x3c)."""
     ev = read_trace(a.trace)
     tb = trace_batches(ev)
-    tocs = list(range(2474, 2480)) + list(range(2576, 2583)) + [2780, 2829]
+    tocs = [int(x) for x in a.tocs.split(',')] if a.tocs else list(range(2474, 2480)) + list(range(2576, 2583)) + [2780, 2829]
     disc = load_disc_batches(tocs, a.game)
     lut = {}
     for (key, n, data), i in tb.items():
@@ -708,8 +757,8 @@ def cmd_proto(a):
             if k != 'transformed':
                 b = [x for x in c if x[0] == t and x[1] == mi and x[2] == si and x[3] == bi][0][4]
                 lut[(key, n, data)] = (t, mi, b, off)
-    stats = collections.defaultdict(lambda: {'verts': 0, 'dxy': 0, 'dz': 0, 'dst': 0.0, 'adc_bad': 0, 'adc_bad_deg': 0, 'batches': 0})
-    for run, cur, mine, vu in replay(a):
+    stats = collections.defaultdict(lambda: {'verts': 0, 'dxy': 0, 'dz': 0, 'dst': 0.0, 'adc_bad': 0, 'adc_bad_deg': 0, 'batches': 0, 'dxy_ex': 0, 'dz_ex': 0, 'axis': 0})
+    for cur, M in draw_source(a):
         # vertex batch of this run = the last pos UNPACK group before the MSCAL
         grp = [e for e in cur['unpack']]
         hdr = next((e for e in grp if e['vn'] == '3' and e['cl'] == '2' and e['wl'] == '2' and len(e['data']) == 32), None)
@@ -722,13 +771,14 @@ def cmd_proto(a):
             continue
         t, mi, b, off = hit
         pkt = None
-        for x in cur['xg']:
+        for xi, x in enumerate(cur['xg']):
             if prim_of(x) in (0x2C, 0x3C, 0x6C) and parse_gif3(x) and len(parse_gif3(x)) == n:
                 pkt = parse_gif3(x)
+                if a.matrix == 'kick' and xi < len(cur.get('kick_vf', [])):
+                    M = cur['kick_vf'][xi]
                 break
         if pkt is None:
             continue
-        M = [vu.vf[r] for r in (1, 2, 3, 4)]
         key = (t, mi)
         s = stats[key]
         s['batches'] += 1
@@ -742,6 +792,11 @@ def cmd_proto(a):
             sx, sy, sz = int(X[0] * q * 16), int(X[1] * q * 16), int(X[2] * q * 16)
             s['verts'] += 1
             adc = (u[2][3] >> 15) & 1
+            if not adc and abs(p[0]) + abs(p[1]) < 1e-6:
+                s['axis'] += 1          # wheel hub axis vertex: the VU output is not the plain projection (see garage.md 7.7)
+            elif not adc:
+                s['dxy_ex'] = max(s['dxy_ex'], abs(sx - u[2][0]), abs(sy - u[2][1]))
+                s['dz_ex'] = max(s['dz_ex'], abs((sz & 0xFFFFFFFF) - u[2][2]))
             if not adc:
                 s['dxy'] = max(s['dxy'], abs(sx - u[2][0]), abs(sy - u[2][1]))
                 s['dz'] = max(s['dz'], abs((sz & 0xFFFFFFFF) - u[2][2]))
@@ -749,10 +804,10 @@ def cmd_proto(a):
                     for val, ref in ((b.uv[k][0] / 4096.0 * q, u[0][0]), (b.uv[k][1] / 4096.0 * q, u[0][1])):
                         if abs(ref) > 1e-20:
                             s['dst'] = max(s['dst'], abs(val - ref) / abs(ref))
-    print('%-12s %8s %8s %6s %6s %10s' % ('toc/mesh', 'batches', 'verts', 'dXY', 'dZ', 'dST/ST'))
+    print('%-12s %8s %8s %6s %6s %10s %8s %8s %6s' % ('toc/mesh', 'batches', 'verts', 'dXY', 'dZ', 'dST/ST', 'dXYnoax', 'dZnoax', 'axisv'))
     for key in sorted(stats):
         s = stats[key]
-        print('%-12s %8d %8d %6d %6d %10.2e' % ('%d/%d' % key, s['batches'], s['verts'], s['dxy'], s['dz'], s['dst']))
+        print('%-12s %8d %8d %6d %6d %10.2e %8d %8d %6d' % ('%d/%d' % key, s['batches'], s['verts'], s['dxy'], s['dz'], s['dst'], s['dxy_ex'], s['dz_ex'], s['axis']))
 
 
 def main():
@@ -763,6 +818,8 @@ def main():
     ap.add_argument('--game', default='game')
     ap.add_argument('--tocs', help='comma list of TOC ids for objects')
     ap.add_argument('--start-snap', type=int, default=8, help='memsnap index to start the replay from (must be a MSCAL 0 setup)')
+    ap.add_argument('--runstart', action='store_true', help='trace has RUNSTART records (vu_garage2): use their matrices, no replay')
+    ap.add_argument('--matrix', default='mat', choices=('mat', 'mem84', 'prod', 'kick'), help='with --runstart: RUNSTART vf01..04, runmem qw84..87, or object x view x projection from runmem qw41/17/21')
     ap.add_argument('--max-runs', type=int, default=10 ** 9)
     a = ap.parse_args()
     {'objects': cmd_objects, 'replay': cmd_replay, 'proto': cmd_proto}[a.cmd](a)
