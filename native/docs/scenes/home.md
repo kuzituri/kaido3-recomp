@@ -614,3 +614,122 @@ Open: exact alpha curve of the HOME highlight blink (a plateau of 4 frames in th
 
 The 45 glyph sprites of the traced list (CONQUEST MODE 13, CONTINUE 8, NEW GAME 8, ADVANCE NEW GAME 16, spaces drawn) were compared with `SubmenuScene.items`: all 45 x positions equal (traced x + 0.5 = pen), y = 2 (traced y + 0.25) (the 1 px TEXT_DY rule), all alpha 128, same order of rows. So text placement and alpha were already exact; the remaining 0.01 dB (34.99 at F 8488) is the documented
 two-field glyph-edge limit. Tried, no gain: doubling every glyph at two vertical offsets with half alpha (-2 .. -3 dB), blink low point 0.2 (34.79). `modesel_submenu.py` is unchanged (before = after: static 34.99 min / 35.04 mean, open 35.05, fade-out 35.04).
+
+## 10. HOME cursor and OK on GARAGE (2026-12-04, static + `garage_a1` trace + `frames_garage` numbers)
+
+Sources: decompiles `build/native_ref/re/home_cur/w1..w9.c` (FUN_00217AF0/BF0, 217380/210, 1ED560, 23CC30/D0F0/D070/D940, 220330/410/E50/CE0, 221590, 201B20/A70/B90, 202450/380, 2454B0, 244980/AA0, 2452F0, 20B820/B730/B750, 245940/59C0, 227760, 2221F0), data dumps (vtable 0x3E1030, command table 0x3C68A8, label / help tables 0x3D8780..0x3D87F0), the oracle run `build/native_ref/hr/garage_a1.err` (script `132:start,140:cross,145:cross,150:up,153:down,156:right x7 every 3 s,177:triangle,180:left x6,198:cross`; presses at V 9000 up, 9180 down, 9360 + 180 k right (7x), 10620 triangle, 10800 + 180 k left (6x), 11880 cross) and numeric frame diffs of `build/native_ref/frames_garage` (script in the scratchpad, regions: art x 0..288 y 48..304, icon row y 300..385, label y 262..296, help y 390..425).
+`garage_runs.md` did not exist when this was written: the cross-check below is against the raw trace and frames, not against the runner's notes. V = guest vsync, L = V + 1 (GS label), F = frame index = V - 10 at the content level (8.3). "c" = vsyncs since the press vsync V (c = 0 at V).
+
+### 10.1 Order inside one HOME vsync (FACT: CALLTRACE order at V 8900, repeated in `garage_a1`)
+
+`FUN_00211270` -> `FUN_002118F0` -> `FUN_0020C3A0` -> **`FUN_002454B0`** (update: `FUN_0020B820`, pad -> cursor widget `FUN_0023CC30`, cues, `FUN_00244980` / `FUN_00244AA0`) -> **`FUN_00247A70`** (redraw dispatcher; its jump table lands in the body of `FUN_002461C0`: art swap `FUN_00220330`, label `FUN_002221F0`, blink `FUN_00220E50`, help bar `FUN_00227760`) -> overlay `FUN_0020C230`. So a cursor change and ALL its visual consequences are issued in the SAME vsync V as the press (c = 0). Measured: `P[1]` pulse, cursor word `0xD6CC7C` change, `20CFD0`, `220E50(a1 = new cursor)` all carry `vsync = V` (e.g. V 9360).
+
+### 10.2 Item table, mask and art frame (FACT: ctor FUN_00247C90, FUN_00245940 / 002459C0, tables 0x3D8780.. 0x3D87E0)
+
+Cursor byte: `scr+0xCE` (8-icon, `scr+0xD0 == 1`; oracle) or `scr+0xCD` (7-icon). The icon-row widget stores `{mask by value (+0xC), pointer to the cursor byte (+0x10)}`; masks `0xF7` (8-icon: bits 0,1,2,4,5,6,7) and `0x77` (7-icon: bits 0,1,2,4,5,6). Bit 3 is clear in both: TIE-UP SPONSOR is skipped (the mask never changes in this build).
+
+| idx (8-icon) | item | label msg | help msg | art frame (cmd 48/49 picture, 19329) | OK target |
+|---|---|---|---|---|---|
+| 0 | GARAGE | 974 (0x3CE) | 0x9EE | 2 | screen 0x0A |
+| 1 | MYSTERIOUS SHOP | 980 (0x3D4) | 0x9F5 | 10 | 0x10 |
+| 2 | GO PASS | 976 (0x3D0) | 0x9F0 | 4 | 0x0B |
+| 3 | TIE-UP SPONSOR (masked, never selectable) | 977 | 0x9F1 | 5 | (0x2B, unreachable) |
+| 4 | GO DAY TIME | 979 (0x3D3) | 0x9F6 | 6 | state 1, not a target |
+| 5 | OPTION | 997 (0x3E5) | 0x9F3 | 7 | 0x16 |
+| 6 | KAIDO THEATER | 981 (0x3D5) | 0x9F4 | 9 | 0x0E |
+| 7 | END GAME | 982 (0x3D6) | 0x9F8 | 8 | state 2 (dialog, cursor NO) |
+
+7-icon variant (never seen live): idx 0..6 = GARAGE, SHOP, GO PASS, SPONSOR (masked), GO DAY TIME, OPTION, END GAME; labels 0x3D8780 = 974, 980, 976, 977, 979, 997, 982; help 0x9EE, 0x9F5, 0x9F0, 0x9F1, 0x9F6, 0x9F3, 0x9F8; art frames 2, 10, 4, 5, 6, 7, 8 (FUN_002459C0); END GAME = idx 6.
+
+### 10.3 Step table, state 0, input enabled (`P[0] == 1`, no popup) - FACT unless marked
+
+Command word `P[1]` (a 1-vsync pulse at the press): 1 UP, 2 DOWN, 4 LEFT, 8 RIGHT, 0x10 OK, 0x20 CANCEL. Vtable 0x3E1030: +0x0C UP = FUN_0023D7C0 (no-op), +0x10 DOWN = FUN_0023D7A0 (no-op), +0x14 LEFT = FUN_00217AF0, +0x18 RIGHT = FUN_00217BF0, +0x1C OK / +0x20 CANCEL = no-op widget slots (OK and CANCEL are handled in FUN_002454B0 itself).
+`FUN_001ED560(mask, cur, step)`: repeat `cur += step` (step -1: from 0 jump to 31; step +1: from 31 jump to 0) until bit `cur` of the mask is set. Therefore **wrap-around exists**, **item 3 is skipped in both directions**, and a move is "blocked" only if the mask has a single bit (never here). The widget result byte: 0 = moved without wrap, 1 = moved with wrap, 2 = blocked (cursor unchanged). Widget also runs `FUN_00217CF0` every frame (step 0: moves the cursor to the next set bit if it sits on a clear one; no-op for HOME).
+
+| input at V | cursor byte | cue `FUN_0020CFD0(n)` | everything else |
+|---|---|---|---|
+| RIGHT | 8-icon: 0->1, 1->2, 2->4, 4->5, 5->6, 6->7, **7->0 (wrap, result byte 1)**; 7-icon: ..., 6->0 | `n = 3` for result byte 0 AND 1 (trace: V 9360..10260 `20CFD0(3)` from 0x24566C with a2 = 0, V 10440 the wrap press `20CFD0(3)` from 0x24567C with a2 = 1) | 10.4 |
+| LEFT | 8-icon: 7->6, 6->5, 5->4, 4->2, 2->1, 1->0, **0->7 (wrap)**; 7-icon: 0->6 (the wrap LEFT at idx 0 was NOT in the trace: derived from code, FACT-by-code only) | `n = 3` (same code path; trace V 10800..11700, 6 LEFTs, all result 0) | 10.4 |
+| UP, DOWN | unchanged | **no cue** (trace: V 9000 and 9180: no `20CFD0`, no cursor WATCH hit); result flag 0 | nothing: art, label, help, blink phase unchanged (frames: label / help / art diffs 0 around F 8990 and 9170; the blink reset seen there at F 8992 / 9178 is the periodic 31-frame loop, 9178 - 8992 = 6 * 31) |
+| CANCEL (0x20) | jumps to END GAME: `scr+0xCE = 7` (or `scr+0xCD = 6`), no state change, no history push (FUN_00244980: not in states 1/3/4/5) | `n = 2` (`uVar9 & 4` is set in state 0: 7 or 6; trace V 10620: `20CFD0(2)` from 0x2456B8). `n = 4` would only occur in states 1/4/5 | same visual consequences as a move (10.4); CANCEL while already on END GAME: nothing changes (art / blink / label untouched), cue 2 still plays |
+| OK (0x10) | unchanged | `n = 0` (cue 5), at V | `FUN_00244AA0` state-0 switch (10.6); input then dead |
+| any other bit (0x40, 0x80, 0x200 ...) | table entries exist (vtable +0x24.. no-ops) | none | none |
+
+Gating: `cmd = 0x100000` (no match) if `P[5] & cmd == 0`, or if `P[0] != 1` (unless cmd == 0x80000). `P[0]` is cleared by `FUN_0020B820` whenever the in/out animation flags or `mgr+0x48` (fade-in) or `mgr+0x4C` (fade-out) are nonzero. **No lock after a cursor move**: nothing in the move path writes `P[0]` or any animation busy flag (FACT: code; the traced presses were 180 vsync apart so this is not exercised dynamically - trace request 1). Auto-repeat of held directions lives in the pad layer, not analysed (GUESS: none inside the first 9 vsync as in mode_select.md 4.6).
+
+### 10.4 What a LEFT / RIGHT / CANCEL move starts (c = 0 at V) - FACT unless marked
+
+All of this runs in the redraw of vsync V (10.1), driven by the new cursor value `n`:
+
+1. **Label**: `FUN_002221F0(inst 0x54, cmd 0x1B, msg[n])` is issued EVERY vsync (7-icon: inst 0x53 cmd 0x18): the label text is the new message at V (drawn L = V + 1). No transition on the text. **Help bar**: `FUN_00227760(help[n])` every vsync, same: new text at V. Frames: label / help regions change at F = V - 10 (mixed field pair) and F = V - 9 (full), then are static (e.g. V 9360: label 9.79 / 9.10, help 13.3 / 13.2 at F 9350 / 9351, 0.0 from 9352).
+2. **Art cross-fade** (`FUN_00220330(widget = inst 0x52 + 0x4C, frame - 2)` every vsync; widget words: `[0x1C]` cur, `[0x1D]` prev, `[0x1B]` sequence 0x387, `[0x1E]` base 2, cmd 0x30 = 48 = old layer, cmd 0x31 = 49 = new layer). State: `cur` = art frame of the cursor item, `prev` = frame shown on the old layer.
+   * At V: if `frame != cur`: `FUN_00201A70` (slot 13 keys written to their end values), `prev := cur`, `cur := frame`, `FUN_00202450(inst, slot 13, seq 0x387, no loop)` (counter 0). Then (prev != cur and the slot is still running) the slot is stepped once, so **c = 0 evaluates the first key at V**.
+   * Sequence 0x387 (903): length 10, one track `obj 48 prop 15 (alpha) type 1 (smoothstep): 0:1.0, 10:0.0`. alpha48(c) for c = 0..10 = **1.0, 0.972, 0.896, 0.784, 0.648, 0.5, 0.352, 0.216, 0.104, 0.028, 0.0** (`MotionBank.seq(903).value(48, 15, c)`), then stays 0.
+   * Each vsync c = 1..10 the slot is stepped again (the helper `FUN_00201B20` steps while the slot runs); the step at c = 10 writes alpha 0 and clears "running". At c = 11 (V + 11) `prev := cur` and both cmd 48 and cmd 49 show the NEW picture (alpha48 stays 0, invisible).
+   * cmd 48 (old picture `2 + prev - 2`) is drawn ABOVE cmd 49 (new picture; parts are walked in reverse order, p49 first): visible result = old art fading out over the new art. c = 0: alpha 1 (no visible art change yet). Cmd 49 is not animated by this sequence (alpha 1 from sequence 55).
+   * Second move before c = 10: `prev := cur` (the FIRST move's target, not the art that was visible), `cur := new`, restart at c = 0 with alpha 1.0: the old layer pops to the intermediate picture at full opacity (FACT by code, not seen in the trace).
+   * Frames (`frames_garage`, art region diff per frame, label share removed): bell from F = V - 10 .. V + 2 (0.08, 0.36, 0.99, 1.88, 2.51, 2.84, 2.99, 2.82, 2.52, 1.89, 1.06, 0.36, 0.0 for F - V = -10 .. +2), centre F = V - 4.0; the model (c = 0 at F = V - 10, diffs at F - V = -9 .. 0) centres at V - 4.5: **+- 1 frame, the extra half frame is the 2-field presentation blur** (GUESS). Identical for RIGHT (V 9360), the wrap RIGHT (V 10440) and CANCEL (V 10620, peak F 10616 = V - 4).
+3. **Highlight blink restart** (`FUN_00220E50(widget = inst 0x54 + 0x4C, n, 4)`, group 0x1E, 8 children = the 80x80 highlight sprites at x = 31.5 + 72 i; 7-icon group 0x1B): runs when `FUN_0020B750() == 0 && FUN_0020B730() == 0` and no type-10 event, i.e. only while no fade-in (`mgr+0x48 == 0`), the menu target equals the current screen id, the in-animation flag `menu+0x1C == 0` and `mgr+0x4C == 0`. When `n != widget[4]`: old highlight child hidden (`FUN_00201900(obj, 8)`), new child shown (`FUN_002018E0`), `FUN_00202380(inst, slot 15, target = new child, seq 0, loop)` restarts the blink with counter 0, then **the slot is stepped in the same call** (every `FUN_00220E50` call ends with `FUN_00201B90(slot 15)`): **blink phase reset: alpha = 1.0 at V (c = 0)**.
+   * Blink alpha for c >= 0 since the last reset: `k = c mod 31`, `alpha = seq0(k)`: 1.0 at k = 0, `0.3 + 0.7 * (1 - smoothstep(k / 30))` for k = 0..30 (0.998, 0.991, ... 0.65 at 15, 0.3 at 29 and 30), reset to 1.0 at k = 31 (period 31, 8.4 / mode_select.md 7).
+   * Without a move the same call keeps stepping the blink every vsync; the blink is first started at c = 61 after the HOME constructor (unlock) and the loop reset phase is `F_first + 31 n` (F 8807 + 31 n; confirmed here: resets at F 8992, 9178 (= 8992 + 6 * 31), 9350 (move) ...).
+   * Frames (icon region means, new icon 1 at V 9360): old icon 94.58 -> 82.06 (c = 0, mixed 88.32 at F = V - 10, full at F = V - 9), then monotone rising to 90.98 at c = 29, **next reset at F 9381 / 9382 = 31 frames later**; the previous cursor icon drops to the unhighlighted value 98.79 (mixed 94.75 at F = V - 10).
+4. **Other effects**: none (no cue other than the move cue, no other sequence started, no input lock, no header / car panel change; those do not depend on the cursor). The idle streak (seq 56, slot 1 of inst 0x52, looping) is stepped every vsync by the redraw and is independent of the cursor.
+
+### 10.5 Cue ids (FACT: `FUN_0020CFD0` switch, `FUN_001D7510(cue, 0x60, 0x3C)`)
+
+`n -> cue id`: 0 -> 5 (OK), 1 -> 4, 2 -> 6 (CANCEL), 3 -> 7 (cursor move, wrap included), 4 -> 8 (blocked / error: never in HOME state 0), 5 -> 0x0F (first-visit stinger, not played in the oracle). Moves use `n = 3` (cue 7), CANCEL on HOME `n = 2` (cue 6), OK `n = 0` (cue 5). Mapping of cue ids to audio is not identified; the `FUN_0020CFD0` argument is what the trace records.
+
+### 10.6 OK (0x10) in state 0 (FUN_00244AA0) - FACT
+
+`FUN_0020CFD0(0)` then `FUN_00244AA0`. Index = `scr+0xCE` (8-icon). 0 -> `FUN_0020B7D0(menu, 0x0A)`; 1 -> 0x10; 2 -> 0x0B; 3 -> 0x2B (unreachable); 4 -> `scr+0xDC = (len < 6 ? 0 : len - 4)`, state 1 (TODAY'S RESULT, 4.7); 5 -> 0x16; 6 -> 0x0E; 7 -> `scr+0x104 = 1`, state 2 (YES / NO). Every `FUN_0020B7D0` arm is entered with `$a2 = 1` (set at 0x244D60, not clobbered; trace: `20B7D0 a1 = 0x0A a2 = 1` at V 11880), so the 40-frame fade-out is armed for all five targets. After the switch: `FUN_0020C0C0(menu, 0, 0)` (state request 0, no counter), `FUN_0023D070(list, 0)` (page 0 re-entered), history push `{0, 0}` (`scr+0xBC` 0 -> 1). The menu state stays 0.
+
+### 10.7 What HOME does during the 40-frame fade-out to 0x0A (V0 = the OK vsync; measured V0 = 11880)
+
+| V | event (trace unless marked) |
+|---|---|
+| V0 | pad `P[1] = 0x10`; `20CFD0(0)`; `20B7D0(menu, 0x0A, 1)`: `menu+0x28` (0xD6CBDC) 0x0D -> 0x0A, `mgr+0x4C` (0xD6CA9C) 0 -> 0x28 -> 0x27 in the same vsync (the overlay decrements it later in V0); `20C0C0(menu, 0, 0)`. The redraw of V0 still draws the highlight but does NOT step the blink: `FUN_0020B750()` is already 1 (`menu+0x28 != mgr+0x18`), so `FUN_00220E50` is skipped (FACT: code) and instead the else branch sets cmd 48 / 49 to the current art frame. Overlay quad A(0) = 0 (invisible) |
+| V0 + 1 | `FUN_0020B820` sees `menu+0x28 != mgr+0x18` and raises the redraw flag (`menu[8] = 1`), which calls vtable +0x30 = `FUN_00246E30` -> `FUN_00220CE0(highlight widget, 0)`: **all 8 highlight sprites hidden** and `widget[4] = -1`; it is re-raised every vsync of the fade, `FUN_00220E50` is never called again. The highlight is gone from the draw of V0 + 1 (L = V0 + 2) until the screen is torn down. Frame evidence (icon 0 / icon 1 mean ratio, cursor on icon 0): 1.004 at F = V0 - 10, mixed 1.039 at F 11871 (= V0 - 9), 1.077 at F 11872 and a constant 1.075 for the rest of the fade = the unhighlighted ratio (1.083 / 1.087 measured with the cursor elsewhere); a blink that kept running would reset to 0.89 at F 11877 (it does not) and a frozen blink would stay at about 1.00. Same mechanism explains the unexplained 6-draw drop at L 8702 in the select -> HOME fade (8.4 item 2): GUESS-consistent, same hook at the select screen |
+| V0 .. V0 + 40 | HOME keeps updating and drawing everything else: all 374 other draws unchanged; idle streak seq 56 keeps stepping (`FUN_00222720(inst 0x52, 1)` is unconditional in the redraw), label / help / car panel / header static, art cross-fade (if one was running) finishes; input dead (`P[0] = 0` while `mgr+0x4C != 0`, no press can start anything). Overlay: ONE black quad, `A(k) = floor(128 k / 40)` at L = V0 + 1 + k, k = 0..40 (8.4 item 2; measured frame mean 1.83 at F 11910 = k 40, 0.00 from F 11911) |
+| V0 + 39 | `mgr+0x4C` -> 0 (11919); `mgr+0x48 = 0x14` armed |
+| V0 + 40 | `mgr+0x1C` (0xD6CA6C) 0x0D -> 0x0A (11920) |
+| V0 + 41 | teardown: leave hook `FUN_002452F0` is called with menu state 0 and target 0x0A: **it does nothing** (it acts only for states 4 / 5, and for state 1 with target 0x0C where it calls `FUN_00239940`); load of the 0x0A list `FUN_0020D400` (11921), `FUN_0020D720` polled 11921..11932 |
+| V0 + 53 | GARAGE constructor FUN_00273FF0 (`221590` from 0x273DE4 at V 11933); black frames F 11911..11922 (V0 + 41 .. V0 + 52 content), first GARAGE pixels F 11923 (frame mean 3.6, 10.5, 17.7 ... 143 at F 11942: its own 20-frame fade-in) |
+
+So N (teardown + load + constructor) is 12 vsync for 0x0A, against 9 for 0x0D after the select screen. The screen id `mgr+0x20` seen by GARAGE's constructor is 0x0D. BGM chooser result for 0x0A (`FUN_0020CBD0`) was not read.
+
+### 10.8 Implementer summary (Python / C++)
+
+```
+state0 per vsync V (after unlock, c_home >= 61), pad cmd at V:
+  if cmd in (LEFT, RIGHT): n = step(cursor, -1/+1, mask 0xF7, wrap 31<->0); cue(3)   # always moves
+  elif cmd == CANCEL:      n = 7;           cue(2)          # 6 in 7-icon
+  elif cmd == OK:          cue(0); fade-out(target[cursor]) # 10.6 / 10.7
+  else (UP, DOWN, ...):    n = cursor                       # nothing
+  cursor = n
+  redraw(V):
+    label = LABEL[cursor]; help = HELP[cursor]                       # immediately
+    art:   if ART[cursor] != cur: prev = cur; cur = ART[cursor]; a_c = 0; running = True
+           if prev != cur:
+               if running: alpha48 = A903[a_c]; a_c += 1; running = (a_c <= 10)   # steps at c = 0..10
+               else:       prev = cur                                            # at c = 11
+           (A903[0..10] = 1.0 .972 .896 .784 .648 .5 .352 .216 .104 .028 0.0)
+           draw cmd 49 = pic ART[cur] (alpha 1), then cmd 48 = pic ART[prev] (alpha alpha48) on top
+    blink: if cursor != hl: hl = cursor; blink_c = 0 ; alpha = seq0(blink_c % 31) ; blink_c += 1   # alpha 1.0 at V
+           only while not fading out and not in the unlock animation
+    fade-out (after OK): highlight hidden from V0 + 1; blink not stepped; overlay A(k)
+```
+`running` details: the slot runs from the start vsync until the step at c = 10 has been executed (11 steps, c = 0..10); `prev := cur` happens at c = 11.
+
+### 10.9 Corrections to earlier sections (this section wins)
+
+* 1 / 4.6 / 4.2: UP/DOWN are no-ops without cue (FACT, was GUESS); LEFT = vtable +0x14 = FUN_00217AF0 (step -1), RIGHT = +0x18 = FUN_00217BF0 (step +1) (FACT, was GUESS); wrap-around exists (RIGHT at END GAME -> GARAGE; LEFT at GARAGE -> END GAME by code), item 3 skipped both ways (FACT, trace: 0, 1, 2, 4, 5, 6, 7, 0 and 7, 6, 5, 4, 2, 1, 0).
+* 4.6: the move cue is `FUN_0020CFD0(3)` for wrap too, cancel is `FUN_0020CFD0(2)` in state 0; the blocked cue (4) is never used on HOME state 0.
+* 9.4 "no art cross-fade 903, no move blink restart": both specified in 10.4. 9.2 blink: the blink stops (and the highlight disappears) during the fade-out to another screen (10.7).
+* 8.8 / 8.4: "HOME-level Up/Down/Left/Right: not exercised" -> answered; the 6-draw drop at L 8702 is the highlight hide (10.7, GUESS-consistent).
+
+### 10.10 Open questions and trace requests
+
+* Not exercised dynamically: LEFT at idx 0 (wrap to END GAME), rapid / held presses (input lock, art restart pop, pad repeat), the 7-icon variant, popup states.
+* Trace request A (oracle, cheap, no save risk; same base script): after HOME unlock press `left` once at V 9000 (LEFT on GARAGE), then `right` at V 9180 and again at V 9183 (3 vsync apart), then hold `right` (pad mask pulses) for 90 vsync from V 9360. Env: `PS2X_TRACE_CALLS=2454B0,23CC30,220E50,220330,20CFD0,2221F0,227760,201B90` windows V 8998..9004, 9178..9200, 9358..9380; `PS2X_TRACE_WATCH` the cursor word `0xD6CC7C`, `0xCDD5D0` (`P[0]`), `0xCDD5D4` (`P[1]`). Answers: wrap LEFT result, no input lock, art restart pop, auto-repeat timing.
+* Trace request B (OK window only, V0 - 2 .. V0 + 6 around the `garage_a1` OK at V 11880): `PS2X_TRACE_CALLS=246E30,220CE0,220E50,220330,20B750,20B730,20B820`; confirms the highlight hide at V0 + 1 and the skipped blink step at V0; GS draw counts at L V0 + 1, V0 + 2 (expect 375 -> 374).
+* Meaning of the unknown widget at `scr+0x224` (`vtable+0x44` called every frame by FUN_002454B0) and `FUN_00229A70(scr+0x2BC)`: not read (no visible effect in the traces).

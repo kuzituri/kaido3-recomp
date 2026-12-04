@@ -1,0 +1,242 @@
+# Oracle 3D trust audit (VIF1 / VU1 / GIF / GS)
+
+Scope: how far the oracle (recompiled KAIDO3 + its own VIF1 / VU1 / GIF / GS emulation) can be trusted as ground truth
+for 3D scenes (GARAGE screen 0x0A first, races later). Static code reading only; nothing was run or built.
+Tags: **FACT** = read in code (file:line), **GUESS** = inference or hardware knowledge not verified here.
+All paths are relative to `PS2Recomp/ps2xRuntime/src/lib/` unless stated. Line numbers are from the working tree of
+2026-12-04 (branch native-port).
+
+Short answer (FACT + GUESS): the front half (DMA -> VIF1 -> VU1 -> GIF) is a careful, cycle-aware, complete implementation and is the
+best ground truth for the native 3D port. The back half (GS raster) has been validated only on 2D content (sprites,
+axis-aligned quads), several 3D-relevant GS features are stored but never used, and in the oracle configuration
+(`PS2X_GS_BACKEND=gl`) almost every 3D textured draw is rendered by the CPU rasteriser anyway. So: compare against
+screen-space vertices + GS state (stage c/d), and use oracle pixels only with masks (section 3).
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 1. Trust table by stage
+
+Status: implemented / partial / missing. Trust: HIGH / MED / LOW for use as ground truth in a 3D scene.
+
+### (a) DMA / VIF1 input (UNPACK data landing in VU1 memory) - implemented, trust HIGH with 3 caveats
+
+- FACT: DMA kick is processed synchronously at the CHCR write (`ps2_memory.cpp:1709-1714` calls `processPendingTransfers`;
+  VIF1 data goes through `processVIF1Data` at `ps2_memory.cpp:1971-2027`). The whole DMA chain is first copied into one
+  buffer (`ps2_memory.cpp:1475-1700`, chain modes 0..7 incl. CALL/RET, TTE tag upper half sent for VIF at 1526-1544, max 4096
+  tags per kick). So the data seen by VIF1 is a snapshot taken at kick time.
+- FACT: UNPACK (`ps2_vif1_interpreter.cpp:615-873`): all 13 formats S/V2/V3/V4 x 32/16/8 and V4-5 (formats at 619-639 and 794-803),
+  USN (`:669`), FLG/TOPS add (`:665-667`), STCYCL CL/WL both CL>=WL (skip write) and CL<WL (fill write) (`:644-700`),
+  STMOD mode 0/1/2 (offset / difference, `:841-847`, V4-5 excluded at `:817`), STMASK masks with the 4-row clamp (`:822-863`),
+  STROW/STCOL (`:549-564`), NUM=0 means 256 (`:642`), destination wrap at 1024 qw (`:683-690`).
+- FACT: OFFSET/BASE/MSCAL/MSCNT double-buffer logic (TOP/TOPS/DBF/ITOP) at `:456-470, :501-538`; matches the documented hardware
+  sequence (TOP latched from TOPS at start, then TOPS flips). GUESS: correct (matches my knowledge of VIF1 double buffering).
+- FACT: EE can also write VU1 data/code memory directly (`ps2_memory.cpp:638-673, :990-1000`, code-modified generation bump
+  `ps2_memory.h:450`), and write VIF1_FIFO (`ps2_memory.cpp:1202-1207`).
+- Caveat A (FACT, silent): an UNPACK / MPG / STMASK / STROW / STCOL whose payload is not fully inside the current
+  `processVIF1Data` call is dropped silently: UNPACK `:671` (no `else`), then `:868-871` advances `pos` and breaks; MPG
+  `:575` (copy skipped, no log); STMASK/STROW/STCOL `:541, :551, :559` break and lose the VIFcode. Only DIRECT/DIRECTHL
+  keeps continuation state (`m_vif1PendingDirectQwc`, `:417-430, :594-613`). Risk: a split across two DMA kicks
+  or across 16-byte VIF1_FIFO writes (`ps2_memory.cpp:1202`) loses the upload with no message. Within one chain buffer it is fine.
+- Caveat B (GUESS, probably harmless): V2 / V3 leave the unwritten lanes at their OLD value (`:700, :743-750` start from
+  `lanes`). Hardware behaviour for the unused W (V3) / Z,W (V2) lane is documented as undefined/zero depending on source; PCSX2 behaviour not
+  re-checked. Only matters if a microprogram reads those lanes.
+- Caveat C (FACT): MPG `imm*8 >= 16 KB` is ignored (`:570`), hardware wraps; VIF IRQ/stall bit is only latched (`:444-445`), no
+  stall; FLUSH/FLUSHE/FLUSHA are no-ops (`:497`) - fine only because VU1 runs synchronously at MSCAL (see c).
+- Trace to verify: log UNPACK header + source bytes + final VU address (hook 4.1) and diff against PCSX2's VIF dump or the
+  native renderer's own copy of the model data. Specific check: V2/V3 lane contents after UNPACK if the microcode reads them.
+
+### (b) VU1 data memory after upload - implemented, trust HIGH
+
+- FACT: plain 16 KB array `m_vu1Data` written only by UNPACK, EE direct writes, and VU1 stores (SQ/SQI/SQD/ISW/ISWR, queued
+  with 1-cycle latency `ps2_vu1_core.cpp:655-670, 785-801`). Matrices / lights / per-object constants therefore reach the
+  microcode exactly as the game wrote them (EE stores through the recompiled code, or VIF UNPACK).
+- FACT: MSCAL runs the whole microprogram inline during VIF1 parsing (`ps2_runtime.cpp:915-932` -> `VU1Interpreter::execute`), so
+  VU1 memory seen by the microprogram is exactly the state after all earlier VIFcodes of the chain. No async race.
+- Risk (GUESS): none structural. A game that relies on VU1 running concurrently with EE direct writes (EE writing VU1 memory
+  while a program runs) would be serialised differently; unlikely for GT-style engines.
+- Trace to verify: snapshot of the 16 KB (or hashes of the regions used) at each MSCAL/MSCNT (hook 4.3); the native port can
+  diff its own per-object constants against it.
+
+### (c) VU1 microcode execution and output (XGKICK packets) - implemented, trust HIGH (one known wrong instruction family)
+
+- FACT: complete ISA. Upper: all 48 ops 0x00-0x2F plus the 0x3C-0x3F special group incl. ITOF/FTOI 0/4/12/15, ABS, CLIP, OPMULA/OPMSUB,
+  ADDA..MSUBA (`ps2_vu1_upper.cpp:51-505`). Lower: LQ/SQ/ILW/ISW, IADDIU/ISUBIU, IADD/ISUB/IADDI/IAND/IOR, all branches B/BAL/JR/JALR/IBEQ/IBNE/IBLTZ/IBGTZ/IBLEZ/IBGEZ, all F* flag ops (FCAND..FSOR, FMEQ/FMAND/FMOR, FCGET),
+  LQI/SQI/LQD/SQD, MOVE/MR32/MFIR/MTIR/ILWR/ISWR, DIV/SQRT/RSQRT/WAITQ, RNEXT/RGET/RINIT/RXOR, MFP/WAITP, XTOP/XITOP/XGKICK, E-series (`ps2_vu1_lower.cpp:82-788`).
+  Anything undecoded -> `reportReservedInstruction` (RUNTIME_ERROR + stop, `ps2_vu1_core.cpp:1575-1585, 1643-1647`): loud, not silent.
+- FACT: cycle-aware scheduling with FMAC latency 4, Q/DIV 7 (SQRT 7, RSQRT 13), EFU latencies 11/12/18/24/29/44/54, LSU 4,
+  per-lane VF/ACC/VI ready times and pipelined writes (`ps2_vu1_core.cpp:745-841, 989-1076, 1159-1508`; `ps2_vu1.h:194-195`).
+  Q and P are read stale until their ready cycle (no interlock for upper ops, as on hardware, GUESS), WAITQ/WAITP stall.
+  Branch delay slot = 1 instruction (`ps2_vu1_lower.cpp:263-383`), integer-register branch read of the pre-write value
+  (`ps2_vu1_core.cpp:159-178, 1767-1768`), I/E/M/D/T bits handled (`:1693-1699, 1794-1820`).
+- FACT: arithmetic model: rounding set to toward-zero for the run (`:1632-1633`), denormal operands/results flushed to signed zero,
+  exponent 0xFF clamped to +-max (no inf/NaN) (`:109-152, 197-430`), MAC/status/sticky/clip flags via a 4-stage flag pipeline
+  (`:491-541, 745-766`), CLIP uses |w| ordered-int compare (`ps2_vu1_upper.cpp:385-416`), FTOI truncates and saturates (`:10-19`).
+- FACT: XGKICK copies PATH1 data from VU1 memory progressively at 1 qw per 2 cycles (`:843-915`, issue cycle counts) into a
+  64 KB buffer and submits `Path1` on EOP, draining immediately (`:917-927`; `ps2_memory.cpp:2113-2137`). Remaining pipelines are flushed when the program ends
+  (`:1827-1830`), so a packet always completes before the next VIFcode. Packet > 64 KB or illegal FLG -> loud error.
+- WRONG (FACT code, GUESS hardware identity): `EATAN`, `EATANxy`, `EATANxz` compute `pi/4 + t*poly(t^2)` with t = x or y/x
+  (`ps2_vu1_lower.cpp:13-31, 704-717, 763-768`). The hardware routine computes atan(x) as `pi/4 + atan((x-1)/(x+1))`; the code omits the
+  `(x-1)/(x+1)` step, so e.g. EATAN(0) returns 0.785 instead of 0. Silent wrong result. Only matters if a microprogram uses EATAN
+  (rare in 3D transform code; angle-from-vector effects). Check by scanning the uploaded microcode for lower special2 ops 0x74/0x75/0x7C.
+- Suspicious but minor (GUESS): MAX/MINI compare as float, hardware compares as sign-magnitude integers (differs for +-0, denormals) (`ps2_vu1_upper.cpp:97-118, 205-231`);
+  OPMSUB/OPMULA write w=0 only through the dest mask; branch inside a branch delay slot is not modelled (`ps2_vu1_lower.cpp:263-383`
+  overwrites `branchPending`); `LQ/SQ` addresses wrap into data memory instead of hitting the VU register window (`:91, 108`).
+- Silent truncation (FACT): per-MSCAL budget of 65536 cycles (`ps2_runtime.cpp:928, 946`; loop at `ps2_vu1_core.cpp:1634-1660`) and
+  `pc + 8 > codeSize` (`:1639-1640`) end the run with no log. A truncated program yields partial geometry. `resume()` (MSCNT) does not clear
+  `m_stopRequested` after an error (`:1611-1621`), so after one reserved-instruction error later MSCNT runs silently do nothing
+  until the next MSCAL.
+- D/T-bit stops set VPU_STAT bits (`ps2_runtime.cpp:927-931`) but no VIF1/INTC interrupt is raised (GUESS: none found; grep not exhaustive).
+- Trace to verify: XGKICK packet dump (hook 4.5) per MSCAL; compare vertex count, XYZ2 values, Q, ST, RGBA to the native projection.
+  The strongest check is a native reimplementation of the transform vs the dumped packet: both sides are deterministic.
+
+### (d) GIF / GS register state and primitive setup - implemented, trust MED-HIGH
+
+- FACT: GIF tag parsing for PACKED / REGLIST / IMAGE / FLG=3 and PRE (`gs_frontend.cpp:1054-1151`); packed register decode
+  for PRIM, RGBAQ, ST(+Q), UV, XYZF2/XYZ2 with ADC, FOG, XYZF3/XYZ3, A+D (`:1299-1481`; bit positions match the GS packed format, GUESS from memory).
+- FACT: vertex queue and topology: POINT, LINE, LINESTRIP, TRIANGLE, TRISTRIP, TRIFAN, SPRITE; ADC (XYZ2 with bit 111 / XYZ3) suppresses the
+  draw but still shifts the strip/fan queue (`gs_frontend.cpp:1965-2048`). PRIM write resets the queue (`:1576-1577`). PRMODE / PRMODECONT
+  switching (`:1713-1731`). Context select via PRIM.CTXT (`:2154`). All register groups for contexts 1/2 are kept separately.
+- Deviations (FACT): `m_curQ = 1.0f` at the start of every GIF tag (`:1091, 1171`), and Q==0 is replaced by 1.0 for RGBAQ/packed ST (`:1320-1321, 1588-1589`).
+  GUESS: hardware keeps Q across tags and Q=0 is a degenerate perspective case. Harmless when every vertex carries ST+Q (the usual VU1 output).
+- FACT: XYOFFSET keeps the 12.4 value but the triangle path (CPU and GL) and lines use `ofx >> 4`, i.e. drop the fractional part
+  (`gs_cpu_backend.cpp:1572-1573, 1765-1766`; `gs_gl_backend.cpp:4465`), while sprites use the exact `ofx/16` (`gs_cpu_backend.cpp:1451-1452`; GL `:217, 283`). A 3D scene with fractional OFX/OFY (e.g. 0.5) renders triangles up to 15/16 pixel off versus sprites. The
+  oracle's own GSTRACE shows ofx/ofy raw (e.g. 27648 = 1728.0, integer), so check the 3D scene's values.
+- FACT: `TEX1` (LCM, MXL, MMAG, MMIN, K, L), `MIPTBP1/2`, `CLAMP` are stored raw (`:1670-1686, 1868-1881`); only CLAMP is consumed by the
+  rasteriser (see e). The per-draw filter flag is a single bit from MMAG|MMIN (`:2168-2171`).
+- Trace to verify: GSTRACE already prints most state per draw (`gs_frontend.cpp:76-115`) but NOT ZBUF, FBA, TEXA.TA1, PABE, FOGCOL, DTHE, COLCLAMP,
+  MIPTBP, and prints floats with default 6 significant digits (no `setprecision`: Z of 24 bits, e.g. 8388607, is printed in e-notation and loses
+  ~3 digits; x/y with OFX are recoverable by rounding to 1/16). See hook 4.7.
+
+### (e) GS rasterisation - mixed; CPU raster is the reference; trust LOW-MED for pixel-exact 3D, MED for interiors
+
+Which backend: FACT `PS2X_GS_BACKEND` default is cpu; `gl` selects the OpenGL backend (`ps2_runtime.cpp:875-893`). The GL backend owns a
+GSCpuBackend whose VRAM is the source of truth and sends only a subset of draws to the GPU; everything else is rasterised by the
+CPU code (`gs_gl_backend.cpp:4240-4320, 5233-5260`). FACT, reject reasons (draws that go to CPU): STQ textures (`:4212`), Z32 buffers (`:4177`), non-integer / out-of-range Z (`:4186`),
+DATE (`:4260`), FBA (`:4257`), FBMSK != 0 (`:4254`), frame PSM != CT32 (`:4252`), alpha test with Z write (`:4274`), lines / points (`:4290`),
+texture AFAIL=RGB_ONLY (`:4303`), untextured alpha-test with non-uniform alpha (`:4312`). Perspective-textured 3D geometry (FST=0) is therefore
+CPU-rasterised in the oracle; notes of 2026-11-30 count ~220k CPU-fallback draws in the GARAGE (memory `gs-gl-backend-status`, FACT from notes).
+`PS2X_GS_GL_SHADOW=1` compares GL vs CPU VRAM (`:4684-4691, 5615-5640`) and reported 0 mismatches (FACT from notes) - this proves GL == CPU on the draws the
+GL path accepts, NOT that CPU == hardware. There is no PCSX2 / hardware comparison for 3D (the project explicitly dropped PCSX2 as an acceptance reference, memory `text-region-acceptance`).
+
+| Feature | Status | Evidence | 3D risk |
+|---|---|---|---|
+| Triangle / strip / fan | implemented | `gs_cpu_backend.cpp:1564-1741` | edge coverage convention unverified for fractional vertices (below) |
+| Coverage / fill rule | partial | exact double-precision edge test, top-left rule, sample point at pixel centre x+0.5 (`:1613-1669`); sprites use [ceil(X0), ceil(X1)) i.e. centre at integer (`:1493-1496`) | FACT: the two conventions are not equivalent for non-integer vertices. GUESS: one of them is half a pixel off versus hardware. Edge pixels of 3D triangles are not trustworthy. |
+| Gouraud (IIP) / flat | implemented | linear screen-space barycentric, flat = last vertex (`:1678-1691`) | OK (GS is linear in screen space); int truncation instead of rounding of colour (`:1680`), up to 1 LSB |
+| FST (UV) | implemented | `:1697-1704, 1376-1380` | OK; UV interpolated and truncated to uint16 |
+| STQ perspective | implemented in CPU only | S,T,Q interpolated linearly then divided per pixel (`:1706-1713, 1383-1385`) | correct form. Point sampling truncates toward zero (`:1420` `static_cast<int>`), wrong for negative S/Q coordinates under REPEAT (should floor). |
+| Z test / Z write | partial | ZTST NEVER/ALWAYS/GEQUAL/GREATER, ZMSK (`:1214-1237, 1311`); Z32/Z24/Z16/Z16S addresses (`:793-805`); Z interpolated in double and rounded (`:1675, 1738`) | hardware interpolates Z in fixed point: coplanar / z-fighting pixels can flip; ZTE bit ignored (GUESS harmless); 32-bit Z compared unmasked against 16-bit buffer values |
+| Depth-order of tests | implemented | scissor -> alpha test -> DATE -> Z (`:1154-1237`), AFAIL KEEP/FB_ONLY/ZB_ONLY/RGB_ONLY (`:320-343`) | OK |
+| Alpha test / DATE / DATM | implemented (CPU), GL falls back | `:272-365` | OK |
+| FBA | implemented (CPU) | `:1285-1288` | FBMSK is applied in 8888 space even for 16-bit frames (`:1292-1306`, minor) |
+| Fog (FGE/FOG/FOGCOL) | implemented | `(F*C + (255-F)*FOGCOL) >> 8`, F linear in screen space (`:1157-1168, 1737`) | OK (GUESS same as hardware) |
+| Alpha blend / PABE | implemented | `((A-B)*C >> 7) + D`, Cd from frame, 0x80 for CT24 (`:1245-1283`) | OK |
+| COLCLAMP | MISSING | stored `gs_frontend.cpp:1865`; not read by any backend (grep over gs/ finds no consumer) | always clamps; wrap mode (COLCLAMP=0) wrong |
+| DTHE / DIMX | MISSING | stored `:1859-1863`; no consumer | no dithering; only matters for 16-bit frame buffers |
+| AA1 | MISSING | decoded `:164`; no consumer; lines drawn with plain Bresenham, no AA, no texture, no sub-pixel (`gs_cpu_backend.cpp:1743-1808`) | edge AA lines wrong if used |
+| SCANMSK | MISSING | stored `:1856-1858` | field-mask rendering ignored |
+| Texture filter | partial | nearest / bilinear (8-bit weights) chosen by one flag from MMAG|MMIN (`gs_frontend.cpp:2168-2171`; `gs_cpu_backend.cpp:1418-1437`) | no separate magnify vs minify decision, no LOD |
+| Mipmaps (LCM/MXL/K/L/MIPTBP) | MISSING | TEX1 / MIPTBP only stored; no consumer | base level always used; any mipmapped 3D texture differs from hardware |
+| CLAMP (REPEAT/CLAMP/REGION_CLAMP/REGION_REPEAT) | implemented | `:251-270, 1368-1391`; GL mirrors it (`gs_gl_backend.cpp:1127`) | OK |
+| TEXA / AEM / TFX / TCC | implemented | `:199-227, 375-423` | OK |
+| CLUT (CSM1/CSM2, CSA, CPSM) | implemented | `:1317-1358` | OK |
+| Scissor | implemented, inclusive bounds | `:1154` | OK |
+| Triangle clip / guard band | GS has none; VU clip flags in microcode | bbox clamped to scissor (`:1587-1590`) | OK |
+
+Trace to verify (e): per draw, dump VRAM rectangle of the draw bounding box before/after for a few suspect draws; native port compares its
+own rasteriser on identical GS state (trace) -> isolates raster differences from geometry differences.
+
+### (f) Display output - implemented for 2D, partly uncertain for 3D
+
+- FACT: field handling: interlaced output built from field-height buffers (height <= 256) is captured per field and woven
+  (`gs_frontend.cpp:685-730`; `gs_cpu_backend.cpp:649-715`); full-height frame buffers in interlaced mode are read as a whole frame (`CopyFrameToHostRgba`, `gs_cpu_backend.cpp:2115-2215`, display
+  read origin from DISPFB DBX/DBY `:590-595`). GUESS: the GARAGE (GT-style FRAME-mode, 640x448 buffer) takes the second path, so the
+  oracle shows one rendered frame per vsync with no field offset; the native port can therefore compare frame-for-frame. Verify via DISPFB/DISPLAY/SMODE2 of a garage frame.
+- FACT (documented): column x = 639 is black in oracle frames where the game's DISPFB has DBX = 1 (title screen: "column 639 and rows >= 448 read black",
+  `native/docs/scenes/title.md:76`; dropped from every PSNR, `native/docs/DESIGN.md:589-600`). GUESS on the code cause: with source origin x = 1 and width 640
+  the last column reads x = 640, beyond FBW*64 (`gs_cpu_backend.cpp:2133-2162`); real hardware would show the next buffer row's data or garbage, the oracle shows black. If the garage uses DBX = 0 the column is not black;
+  keep dropping it until checked.
+- FACT: presentation latch, GS thread (MTGS) and frame dump path are pure post-processing and do not touch rendering results (`ps2_runtime.cpp`, `gs_command_sink.cpp`; async latch noted in memory).
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 2. Unimplemented or suspicious items (one list)
+
+"Silent" = can produce wrong output without any log; "loud" = RUNTIME_ERROR / crash / visible stop.
+
+| # | Item | Where | Kind | Notes |
+|---|---|---|---|---|
+| 1 | EATAN / EATANxy / EATANxz missing the (x-1)/(x+1) reduction | `ps2_vu1_lower.cpp:13-31, 704-717, 763-768` | silent wrong value | FACT code; GUESS identity. Rare in transform code. |
+| 2 | UNPACK / MPG / STMASK / STROW / STCOL dropped when split across calls (DMA kicks, FIFO writes) | `ps2_vif1_interpreter.cpp:575, 671, 541, 551, 559, 868-871` | silent loss of data | no continuation state except DIRECT |
+| 3 | VU1 run budget 65536 cycles, `pc+8>size` | `ps2_vu1_core.cpp:1634-1660, 1639` | silent truncation | add a log in the trace (hook 4.4) |
+| 4 | `m_stopRequested` not cleared by `resume()` | `ps2_vu1_core.cpp:1611-1621, 1636` | silent no-op MSCNT after an error | |
+| 5 | Mipmapping (LCM/MXL/K/L, MIPTBP) not implemented; MMAG/MMIN collapsed into one flag | `gs_frontend.cpp:2168-2171`, no consumer | silent | base level always sampled |
+| 6 | COLCLAMP, DTHE, DIMX, SCANMSK stored, never used | `gs_frontend.cpp:1856-1866` | silent | |
+| 7 | AA1, textured lines, textured points; lines with integer ofx and integer endpoints | `gs_cpu_backend.cpp:1138-1145, 1743-1808` | silent | |
+| 8 | Triangle path (CPU+GL) uses integer part of XYOFFSET; sprites use full precision | `gs_cpu_backend.cpp:1572`, `gs_gl_backend.cpp:4465` vs `gs_cpu_backend.cpp:1451` | silent, up to 15/16 px | check OFX/OFY of the garage scene |
+| 9 | Pixel-centre convention differs between triangle (x+0.5) and sprite (integer) paths | `gs_cpu_backend.cpp:1628, 1661` vs `:1493` | silent, sub-pixel edges | |
+| 10 | Point sampling truncates toward zero for STQ | `gs_cpu_backend.cpp:1420` | silent at texture repeat seams | |
+| 11 | Q reset to 1.0 per GIF tag; Q==0 -> 1.0 | `gs_frontend.cpp:1091, 1171, 1320, 1588` | silent for odd packets | |
+| 12 | V2/V3 UNPACK leaves old lanes; MAX/MINI float compare; branch-in-delay-slot; VU register window aliasing | see (a)/(c) | silent, minor | GUESS |
+| 13 | ZTE bit ignored; Z32 stored vs z compare unmasked for 16-bit buffers; Z interpolated in double | `gs_cpu_backend.cpp:1182-1232, 1675` | silent, z-fighting only | |
+| 14 | FBMSK applied in 8888 space for 16-bit frames | `gs_cpu_backend.cpp:1292-1306` | silent, minor | |
+| 15 | GL path sends only a subset of draws to the GPU; shadow check validates only GL==CPU | `gs_gl_backend.cpp:4240-4320`, `PS2X_GS_GL_SHADOW` | not a gap, a limit of the evidence | 3D STQ draws are CPU-rasterised in the oracle |
+| 16 | GSTRACE lacks ZBUF/FBA/TA1/PABE/FOGCOL/DTHE/COLCLAMP/MIPTBP and truncates float precision | `gs_frontend.cpp:76-115` | trace gap | fix when hooking |
+| 17 | Reserved/unknown VU opcodes, packet > 64 KB, bad FLG in XGKICK | `ps2_vu1_core.cpp:1575, 852-894` | loud | RUNTIME_ERROR |
+| 18 | Unknown VIFcodes (opcode not in the table) are skipped one word at a time | `ps2_vif1_interpreter.cpp:874-877` | silent | |
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 3. Recommendation
+
+1. Primary ground truth for the native 3D renderer = stage (c)/(d): the XGKICK packet stream (post-VU1, pre-GS), i.e. per draw the GS
+   state (PRIM, TEX0/1, CLAMP, ALPHA, TEST, FRAME, ZBUF, XYOFFSET, SCISSOR, FOG...) and the vertices (XYZ2 12.4 coordinates, Z, ST+Q or UV, RGBA, FOG, ADC bits).
+   Rationale: the VU1 interpreter is complete and cycle-aware, the VIF1 path is deterministic, there is no asynchronous behaviour. The only
+   known wrong VU1 family is EATAN*, which can be excluded by scanning the uploaded microcode.
+2. Intermediate checks (to localise errors): stage (a)/(b) object-space vertex data + matrices from UNPACK dumps and VU1 memory at MSCAL.
+   The native port compares its own model data / matrices against these, then its own projection against the XGKICK packet (tolerance: 1/16 pixel for XY,
+   exact for Z if it implements the same fixed-point range, 1 LSB for colour). Use this to separate "geometry is wrong" from "raster is different".
+3. Oracle frame pixels (PSNR): trust only masked regions. Use pixels of surfaces that are opaque (or blended with known state), texture sampled at the base level
+   (check TEX1.MXL/LCM in the trace; if any garage draw has MXL>0 or MMIN in 2..5, mask or accept lower PSNR for that draw), interior of triangles (erode the
+   mask by 1 pixel around all triangle edges because of the unverified coverage convention, items 8/9), and not within a Z-fight neighbourhood (items 13). Exclude: x = 639 (known),
+   lines/points/AA1 content, 16-bit frame buffer dithering regions (DTHE unimplemented), any draw with COLCLAMP=0 or SCANMSK != 0 (trace shows), text-like glyph regions as already decided (`text-region-acceptance`).
+   Depth-sensitive overlaps (intersecting surfaces) are only reliable if the native port reproduces the same Z numbers; if Z is derived by the native renderer with floating point
+   expect +-1 Z flips -> exclude intersections.
+4. Do not treat the oracle's perspective-textured 3D output as hardware truth beyond what (c)/(d) state supports: the CPU rasteriser was validated on 2D content only.
+   A one-off independent check against real hardware or PCSX2 for a single garage frame (read-only reference, not used for acceptance) would turn items 5-9 from GUESS to FACT; this is a
+   decision for the owner.
+5. Before relying on any frame, run the trace-based audit from section 4 for the garage vsync window and assert: no "VU1 reserved" error, no budget-exhausted event, no dropped UNPACK/MPG,
+   no EATAN op in the active microcode, OFX/OFY integer, TEX1.MXL == 0.
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 4. Suggested env-gated trace hook points (specification only, nothing implemented)
+
+Design rules (FACT-based pattern already in the code): one config struct read once with `static const` from `getenv` (see `GsTraceConfig`, `gs_frontend.cpp:25-56`),
+checked as a single bool in the hot path; window by vsync with `ps2DmaSrcVsync()` (`gs_frontend.cpp:743`, already declared in `ps2_memory.cpp:29`); output to a file or stderr
+with a line prefix per record. Suggested variable: `PS2X_TRACE_VU=1` plus `PS2X_TRACE_GS_FROM/_TO` (reuse), `PS2X_TRACE_VU_DIR=<dir>` for binary dumps. Off by default, no
+allocation when off.
+
+| # | Hook | File:function:line | Record |
+|---|---|---|---|
+| 4.1 | VIF1 UNPACK | `ps2_vif1_interpreter.cpp:processVIF1Data`, UNPACK branch just after `vuAddr`/`zeroExtend` are known (`:665-669`) and again after the write loop (`:868`) | vsync, vif1 code word, vn/vl/usn/flg/m, NUM, CL/WL, mode, MASK, ROW, COL, TOPS/BASE/OFST/DBF, final VU1 qw address (post-TOPS), totalBytes, hash of the payload (FNV-1a), optionally the raw payload (cap per record); and a `DROPPED` record when the `pos + totalBytes <= sizeBytes` test at `:671` fails |
+| 4.2 | VIF1 MPG | same function, MPG branch (`:565-585`) | destAddr, instruction count, hash of the microcode bytes, `DROPPED` if `:575` fails; also log code generation (`m_vu1CodeGeneration`, `ps2_memory.h:450`) so EE-direct code writes are visible (`ps2_memory.cpp:990-1112`) |
+| 4.3 | MSCAL / MSCNT | `ps2_vif1_interpreter.cpp:processVIF1Data` (`:501-538`) for start PC, TOP/TOPS/ITOP; snapshot at the callbacks `ps2_runtime.cpp` MSCAL lambda (`:915-932`) and MSCNT lambda (`:933-949`), right before `m_vu1->execute/resume` | startPC (MSCAL only), top, itop, vu1_fbrst D/T enable, hash of full 16 KB data memory, optional raw 16 KB dump (cap: first N per vsync), hash of the 16 KB code memory (once per generation) |
+| 4.4 | VU1 run end | `ps2_vu1_core.cpp:VU1Interpreter::run`, after the loop (`:1827-1838`) and at loop exit by budget (`:1636, 1660`) | cycles used, programEnded, stoppedByD/T, budget exhausted (new, currently silent), `pc+8>codeSize` exit (`:1639`), reserved-instruction events (already RUNTIME_ERROR, `:1575`); count of lower ops with special2 0x74/0x75/0x7C (EATAN) executed |
+| 4.5 | XGKICK | `ps2_vu1_core.cpp:finishXgkick` (`:917-927`) | vsync, issue cycle (`m_xgkick.issueCycle`), source qw address (`m_xgkick.sourceAddress / 16`), totalBytes, hash and raw packet bytes (`m_xgkick.packet`), parsed GIFtag list (NLOOP/FLG/NREG/REGS/PRE/PRIM) |
+| 4.6 | GIF submit | `ps2_memory.cpp:submitGifPacket` (`:2113-2137`) | path id (1/2/3), size, hash; used to prove PATH1 vs PATH2 ordering and that no 3D draw arrives via PATH3 |
+| 4.7 | GS draw | extend `gs_frontend.cpp:traceGsDraw` (`:76-115`) and `GS::vertexKick` ADC branch (`:2013-2021`) | add ZBUF (zbp, psm, zmsk), FBA, TEXA full, PABE, FOGCOL, DTHE, DIMX, COLCLAMP, SCANMSK, TEX1 decoded (LCM/MXL/MMAG/MMIN/K/L), MIPTBP1/2, raw XYOFFSET, prim type incl. strip/fan index, ADC-suppressed vertex count; print floats with `setprecision(9)` or as hex bits; add a per-draw backend tag (GPU or CPU fallback + reject reason, `gs_gl_backend.cpp:5233-5360` / `RejectGpu`) so it is visible which draws were rasterised by CPU |
+| 4.8 | DMA source map | `ps2_memory.cpp` chain walk near the end of the tag loop (`:1494-1496, 1686`, `dmaSegs`) for channel 0x10009000 | stream offset -> EE address map for VIF1 chains (today `dmaSrcScanGif` covers only GIF/PATH3, `ps2_memory.cpp:48-110`) so UNPACK data can be traced back to the game's source buffers in RDRAM |
+| 4.9 | RDRAM dump | existing `PS2X_DUMP_RDRAM_VSYNC` (`gs_frontend.cpp` `dumpRdramIfRequested`, `gs_frontend.cpp:748`) | reuse: dump EE RAM at a garage vsync to read model data / matrices from game memory next to the VU1 snapshot |
+
+Existing traces to reuse (FACT): `PS2X_TRACE_GS` (+ `_FROM/_TO/_DUMPTEX/_HOSTDUMP`), `PS2X_TRACE_DMASRC`, `PS2X_DUMP_RDRAM_VSYNC`, `PS2X_GS_GL_STATS`,
+`PS2X_GS_GL_MMDBG`, parser `build/native_ref/hr/gsparse.py` (does not know the fields listed in 4.7).
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 5. Open questions that need a trace or the other agents' results
+
+- Does the garage microcode use EATAN, mipmapping (TEX1.MXL), fractional OFX/OFY, COLCLAMP=0, DTHE, AA1, SCANMSK, FBMSK, Z32? (all checkable from one GSTRACE window + microcode scan)
+- Is the garage display FRAME-mode full-height (no field offset) or field-height (woven)? Does DISPFB use DBX = 1 (x = 639 black)?
+- Which half-pixel / coverage convention is right for 3D triangles (GUESS: affects item 8/9 only at triangle edges).
+- Whether any UNPACK/MPG is split across DMA kicks or FIFO writes in the garage (4.1 `DROPPED` records answer this).

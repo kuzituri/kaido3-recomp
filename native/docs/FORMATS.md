@@ -930,3 +930,78 @@ HOME also reads the fixed table of the car database and the message tables 19074
 8. Frame timing: frame index = vsync is supported by the trace (draw contents match at the same index).
    The movie's picture cadence is a guess (8.5).
 9. `sceCdStRead` (movie streaming, CD.cpp line ~878) is not covered by FILETRACE.
+
+## 10. 3D model package (cars, rooms, wheels, props) **[fact unless marked]**
+
+Added by the GARAGE study (native/docs/scenes/garage.md). Reference decoder: `native/tools/kaido_model.py`
+(`python -I native/tools/kaido_model.py --toc N` or `--car <car db id>`). Loader code: FUN_001A26B0 (parse),
+FUN_001A2C40 (mesh size walk), FUN_001A2D60.
+
+### 10.1 Package container
+```
++0x00 u32 count            (2 for car LOD / room packages, 3..5 for wheels / props with extra chunks)
++0x04 u32 offset[count]    chunk offsets from the package start; chunk 0 starts right after (0x20 or 0x30)
+chunk 0 = geometry ("model chunk"), chunk 1 = texture bank, further chunks = extra texture banks (GUESS)
+```
+Example TOC 1405 (car shared package): count 2, offsets 0x20 / 0x15040, 90976 bytes. TOC 2857 (room, day):
+count 2, offsets 0x20 / 0x8B20, 102240 bytes.
+
+### 10.2 Model chunk (chunk 0)
+```
++0x00 8 bytes  "0IVX00.1"        +0x10 16 bytes "LDMX00.1MRON00.1"   (tags, byte-reversed "XVI0" "XMDL" "NORM")
++0x20 u32 nrec  u32 nmesh  u32 ?  u32 slot_bytes        (slot_bytes: 0x10 room/LOD3, 0x100 body, 0xB0 LOD0 ...)
++0x30 slot table: slot_bytes bytes, then nrec*0x30 record bytes (nrec = 1 in every file seen)
+then nmesh meshes back to back (FUN_001A2C40 gives the size of each)
+```
+Mesh (variable size, starts at `p`):
+```
++0x00 u32 flags     bit 0x10 = has geometry (0x00 = empty mesh, size 0x50 only); 0x20/0x40 seen (GUESS: LOD / kind)
++0x04 u32 id/index  (GUESS: slot reference)
++0x5C u32 nsub      number of sub-parts            (only if flags & 0x10)
++0x60 f32[3] bbox min   +0x70 f32[3] bbox max      (all 40 non-empty meshes of TOC 1395 match the decoded vertices within 0.02)
++0x80 first sub-part ... then 0x30 trailing bytes
+```
+Sub-part at `q`:
+```
++0x00 u32 flags     bit 0x10000 = extended header: u32 ex at +0xA0, data DD = q + ex + 0xB0
+                    low bits seen: 0x11/0x12/0x13/0x14/0x50/0x51/0x410/0x450 (GUESS: material / program kind)
++0x04 ..0x9F        header (GS register values for the draw: GUESS, not decoded)
+DD = q + 0xA0       (or the extended position)
+DD+0x08 u32 n       DMA chain length - 1; chain = (n+1) qwords at DD, followed by 0x30 bytes
+size = header + (n+1)*0x10 + 0x30
+```
+Worked example, TOC 2857 mesh 0 (sky dome): nmesh 1, flags 0x50, 1 sub-part (flags 0x100014), 2195 qwords,
+38 batches, 1785 vertices, bbox (-10,-10,0.001)..(10,10,10.001).
+
+### 10.3 Vertex data: VIF1 stream in the DMA chain
+The chain is plain PS2 DMA (VIF1 path): each qword = DMA tag (QWC, ID) + 2 VIF words; payload follows.
+VIF codes: `0x60|m<<4|vn<<2|vl` = UNPACK, addr = low 10 bits of the immediate, bit 15 = FLG (add TOPS).
+A vertex batch (what the VU1 program consumes) is:
+```
+STCYCL CL=4 WL=1                          (4 qword vertex slots, stride 4 qwords)
+UNPACK V4-32 x2 at addr 0,1               batch header: bbox min / max (xyz + w), w of qword0 low bits = count, |0x8000
+UNPACK V3-32 at addr 2+4k                 position (float x,y,z)
+UNPACK V2-16 / V4-16 at addr 3+4k         UV: s16 / 4096 (V4-16 = u,v + 2 extra values)
+UNPACK V3-8  at addr 4+4k                 normal, s8 / 127  (room batches use V3-16 here: GUESS vertex colour / normal)
+UNPACK S-8 / V4-8 at addr 5+4k            per-vertex flag byte(s): 255 = strip start (no kick), 254 = kicked vertex (see 10.5)
+MSCAL / MSCNT                             run the VU1 program on the batch
+```
+Layouts seen in TOC 1395: `V4-32,V3-32,V4-16,V3-8,S-8`; `V4-32,V3-32,V4-8`; `V4-32,V3-32,V2-16,S-8`; the room
+(TOC 2857) uses `V4-32,V3-32,V3-16` (35 batches) and the same plus `S-8` (2 batches).
+
+### 10.4 Texture bank (chunk 1)
+Rooms: a normal TIM2 file (see section 3), e.g. TOC 2857: 1 picture 256x256 PSMT8, 0x10430 bytes.
+Cars: no TIM2 file header; a headerless sequence of TIM2 picture blocks:
+```
++0x00 u32 total   +0x04 u32 clut_bytes  +0x08 u32 image_bytes  +0x0C u16 header_size (0x30)  +0x0E u16 clut_colours
++0x11 u8 mips  +0x12 u8 clut_type  +0x13 u8 image_type  +0x14 u16 w  u16 h  +0x18 u64 GS TEX0
+image at +header_size, CLUT = last clut_bytes of the block, 256-colour CLUTs use the CSM1 swizzle (section 3)
+```
+Blocks with image_bytes = 0 (total 0x30) are TEX0-only references to a texture that lives in another block.
+Example TOC 1395 (car 247 LOD, 763920 bytes, chunk 1 at 0x63980): 7 blocks: 512x512 PSMT8 (total 0x40480, the body
+atlas), 2 reference-only blocks, 128x128 PSMT8, 256x256 PSMT8, 1 reference, 128x128 PSMT4.
+
+### 10.5 Strip topology **[GUESS]**
+Where an S-8 flag slot exists and contains 254, vertices with 254 kick a triangle (255 = first two vertices of a strip).
+Batches with no flag slot are decoded as one strip (rendering of the body as a recognisable sedan is the check; the
+real rule lives in the VU1 microcode, not yet disassembled). Skinned / animated parts: not decoded.
