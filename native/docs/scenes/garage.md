@@ -58,16 +58,103 @@ Textures: raw block bank (512x512 PSMT8 body atlas, headlight / badge / grille t
 (1785 vertices, 38 batches, 256x256 PSMT8 TIM2). Decoding verified by rendering the body as a recognisable sedan.
 Not decoded: sub-part header GS registers, strip breaks without flag slot (GUESS), skinned parts.
 
-## 6. Camera, lights, turntable (tables, GUESS for interpretation)
-Tables at 0x3CAAC0 (camera), 0x3CAB00, 0x3CAB60 (light), 0x3CA970, 0x3CA9C0 (spin); FUN_003658D0 applies the turntable rotation.
-Exact projection / FOV / orbit radius values not extracted yet (open).
+## 6. Camera, lights, turntable (phase 2)
+FACT (static tables, game ELF): garage camera preset A at 0x3CAB00: eye (0, 1.65, 10), target (0, 0.53, 0), 33.0 (degrees, horizontal FOV);
+preset B at 0x3CAB30: eye (0, 1.65, 10), target (0, 0.45, 0), 40.0 and 0x78. Copies at 0x3CA970 (eye, target, target). Light block
+0x3CA9C0: ambient (0.53, 0.53, 0.53), light directions (-20,-100,-60), (30,-90,20), (0,0,10) (unnormalised), colours 0.5 (0x3CAA00).
+Turntable angles +-1.5708 (pi/2) at 0x3CAB80..0x3CABB0 (FUN_003658D0 applies the rotation; per-frame spin speed not extracted: GUESS it is
+in the 0x3CAB60 block, first float 2.0).
+FACT (VU memory of the trace, snapshot 9, vsync 9080): qw 21..24 hold the projection: (1080.3,0,0,0), (0,985.775,0,0), (2048,2048,-63.06,1),
+(0,0,32531.5,0). 1080.3 = 320 / tan(16.5 deg), i.e. horizontal FOV 33 deg for a 640 wide game area; 985.775 = 1080.3 * 0.9125 (GUESS: aspect
+factor). Screen x = 2048 + 1080.3 * X / Z, y likewise (the GS 2048 offset), z' = -63.06 * Z + 32531.5 (row-vector convention, w' = Z).
+qw 17..20 view matrix (translation row (-0.5267, 0.0586, 10.12): camera 10 units away), qw 41..44 object matrix, qw 9..12 light matrix.
+Lights in VU memory: qw 5,6,7 light colours (0.5,0.5,0.5), qw 8 ambient (0.53,0.53,0.53,1), qw 9.. light direction (0.169,-0.309,0).
+The final matrices are built by the microcode itself (7.2).
 
-## 7. VU1
-- FACT: microprograms A..F live in the ELF .data and are DMA-loaded with MPG; selected by FUN_00197360(ctx, prog)
-  (-> FUN_001973E0 with 0x30000000 flag), from FUN_0019A9A0 (model draw begin, FUN_0019B120), FUN_0019CCC0 (environment, program D via FUN_0019CF70)
-  and function 0x382370. FUN_0019AF90 loops sub-parts calling FUN_0019ABD0 with FUN_001A2B50 matrices; FUN_0019B0A0 toggles the
-  double buffer (param+0x91) via FUN_00198060; base address 0x4020E0 (FUN_00197A50).
-- GUESS: the room uses program D (environment), the car C or E. Main loop (transform, clip, lighting, fog) NOT disassembled.
+## 7. VU1 microcode (phase 2; image = 1802 instructions, hash 0x97de35690434486e, `native/tools/vu1_disasm.py`)
+Method: the image was assembled from the trace's `micro_*.bin` (`vu1_disasm.py --assemble`) and disassembled; the disassembly was then
+**replayed** (7.6) against the oracle trace, so statements marked FACT below are the ones the replay depends on.
+
+### 7.1 Entry points and roles
+| PC | Seen as | Role |
+|---|---|---|
+| 0x000 | MSCAL (313 x) | FACT setup per object: three 4x4 products via the sub at 0x2298 (see 7.2), loads vf01-08, vf09-12, vf16-19, vf27, vf31; E-bit, resume 0x110 |
+| 0x110 | resume | B 0x0DA8: lit loop (colour = vertex colour x light) |
+| 0x1C0 | MSCAL (697 x) | FACT "begin batch": reads flag word vi09 = VU mem 53.x, scales material colour (vf28 -> qw 218, qw 219), XGKICK of the A+D GS-state packet at qw 64 (tag 0x...0E00..., 3..9 registers: TEX0, ALPHA, ...), E-bit |
+| 0x240 | resume (671 x) | FACT dispatcher on vi09 bits: 0x200 -> 0x35C8, 0x400 -> 0x16A8, (0x1002) -> 0x1CD8, 0x140 -> 0x14C0, 0x800 -> table by flags, else 0x330 |
+| 0x330 / 0x458 | via 0x240 | FACT default loop: bbox test (0x2FF8), then per vertex transform + divide + clip + backface (7.3); output at VU qw TOP+206 |
+| 0x6D0, 0xA48..0xAC8, 0xD88, 0xDA8, 0xE68, 0xFD0 | resume points (E-bit stops) | FACT variants of the same loop (colour source: V3-8 normal x light / V4-8 byte colour / S-8 flag; flag from the LSB of position Y in 0xE68) |
+| 0x1188 -> 0x11A0, 0x14A8, 0x1690, 0x1970 | resume points | FACT other variants (0x1CB8 family has the normal / environment path) |
+| 0x1CB8 -> 0x16A8 / 0x1CD8 / 0x1E10 | resume (2891 x, most common) | FACT lit + reflection: first XGKICK prim 0x3C (textured, lit), then an A+D packet (32 bytes), then prim 0x27C (alpha blend, context 2, reflection UV from the normal), then the A+D packet of qw 64 (160 bytes) |
+| 0x2298 | BAL | FACT 4x4 matrix product `dest[j] = sum_i A[i] * B[j][i]` (row-vector convention) |
+| 0x2360-0x2F20 | BAL from loops | FACT triangle clipper (used when the CLIP history is neither all-inside nor all-outside); 0x2E70 saves, 0x2F20 restores the registers |
+| 0x2FF8 | BAL from the batch entries | FACT bounding-box cull: the 8 bbox corners of the batch header (qw TOP / TOP+1) are transformed with the clip matrix and tested with the FCOR plane patterns 0xFDF7DF.. |
+
+### 7.2 Setup program (0x000..0x108) and VU data memory map (FACT unless marked)
+| qw | content |
+|---|---|
+| 0 / 1 | (1,1,1,1) / (255,255,255,128) material scale |
+| 5..8 | three light colours (0.5) and ambient (0.53,0.53,0.53,1) -> vf09..vf12 |
+| 9..12 | light directions matrix (world); rotated to object space into qw 88..91 -> vf05..vf08 |
+| 17..20, 21..24 | view matrix, projection (section 6) |
+| 25..28, 29..31 | second camera-related matrix, GUESS shadow / env matrix |
+| 32 | (-1, 1, 0, -255): vf31 = winding sign x/y, fog constant w (255) |
+| 33..36 | clip scale (0.0005..), (-1.024,-1.024,1.00006,1) |
+| 41..44 | object (model) matrix (EE writes 12 qw at 41..52) |
+| 45..52 | clip matrices |
+| 53 | x = flag word vi09 (program selector, see 7.1); 54 material colour (e.g. 1,1,1,0.8); 55, 56 (1,1,1,1); 59/60 GIF tag words |
+| 64..73 | A+D packet of GS registers kicked by 0x1C0 |
+| 84..87 | combined screen matrix = obj(41..44) x view(17..20) x proj(21..24) (BAL 0x2298 twice via qw 92..95); vf01..vf04 |
+| 88..91 | light matrix; 92..95 scratch; 218/219 material; 224..236 save area of the clipper |
+| TOP = 239 or 631 | vertex batch (double buffer): TOP bbox min (w = winding sign), TOP+1 bbox max (w = n | 0x8000), vertices from TOP+2, stride 4: pos / uv (ints, ITOF12) / normal / flag-or-colour |
+| TOP+204 + 2 | output GIF packet (XGKICK source, e.g. qw 445 or 837) |
+
+### 7.3 Main loop semantics (FACT, replay-verified, program 0x330/0x458 and variants)
+Per vertex (software pipelined over 4 vertices):
+1. `ACC = vf01*x + vf02*y + vf03*z + vf04` gives screen-space (X,Y,Z,W) (vf03 in the 0x458 listing); the same for the clip matrix vf16..19.
+2. `Q = 1/W` (`DIV Q, vf00.w, W`), `xyz = XYZ*Q`, `FTOI4` -> 12.4 fixed X/Y and Z*16 (XYZ2.z). Fog: `F = min(255, 255*(W - vf31.z))` then
+   `FTOI4`; F is stored in the XYZF2 w lane (x16); in GARAGE the matrix scale makes W huge so F = 255 (no fog).
+3. ST = `(ITOF12(uv)) * Q` with z = Q (RGBAQ Q = same). Colour = `ITOF0(bytes) * material` (vf26 or vf23 = qw 218 x 1/255 x qw 54), FTOI0, clamped by `MINI vf28` (255).
+4. `CLIP xyz, w` on the three last vertices (3 x 6 bits history); `FCAND 0x3FFFF` = any of the last three outside a plane.
+5. Backface: `OPMULA/OPMSUB` cross product of the screen-space edges, `z * vf31.y` (winding sign from the batch header, flipped each
+   vertex: `MULbc.y vf31, vf31, vf31.x`), sign flag read with `FMAND vi, 0x20` (MAC sign of z).
+6. ADC bit (0x8000 in XYZF2.w; vi13 = 0x8000 built from `IADDIU 0x7FFF + 1`) is OR-ed in when: the strip-start flag is set (LSB of the Y
+   position bits in 0xE68, or the flag byte vi12 & 1), or the clip history is non-zero, or the triangle is backfacing. Triangles that need
+   clipping go through the clipper (0x2360+) which rebuilds the packet.
+7. GIF packet: tag (NLOOP = n, EOP, PRE with PRIM, NREG = 3: ST, RGBAQ, XYZF2) written as `ISWR.x`/`SQI.yzw`, then 3 qw per vertex.
+8. Double buffering: `XTOP vi04` at every resume; EE UNPACKs the next batch into the other TOPS half while the program runs; one E-bit stop per batch.
+Integer-ALU quirk (FACT, needed for exact results): a branch that reads an integer register written by the previous instruction
+(IADDIU, IADD/ISUB/IAND/IOR, IADDI, LQI/SQI/LQD/SQD pointer, MTIR) reads the OLD value. FMAND/FCAND/ILW results are seen immediately.
+Flag pipeline: MAC and CLIP flags become visible 4 cycles after the FMAC op; Q 7 cycles after DIV.
+
+### 7.4 Which program draws what (FACT from the replay and the draw records; mesh identification from match_vu.py objects)
+Car body LOD0/LOD1 (TOC 2474/2475) and shared parts (2479): programs 0x1CB8-family (lit, 2 passes), and 0xFD0 / 0x240 / 0x110 (unlit passes, prim 0x2C/0x3C).
+Wheels (2576..2582): same programs, vertices re-oriented by the EE. The room (V3-16 layout) and the shadow draw are NOT in the traced window
+(no V3-16 UNPACK anywhere); GUESS 0x1188/0x1690/0x1970 variants. Prim types seen: 0x2C (Gouraud tristrip, fog), 0x3C (+TME), 0x6C (+ABE), 0x27C (TME, ABE, context 2).
+
+### 7.5 EATAN question (audit, answered)
+FACT: the image contains no EATAN/EATANxy/EATANxz instruction. The only EFU ops are `ERLENG P, vf11` (0x3730) + `WAITP` + `MFP` (a lit variant).
+The oracle's "eatan=266" counter (ps2_vu1_core.cpp:1677) tests the lower word's low bits without checking the opcode, so FCOR immediates and
+`LQ` words with offset bits 0xFC are counted as EATAN: false positives (8 such words in the image: 0x630, 0xCE8, 0x2028, 0x2388, 0x23D8, ...).
+The wrong EATAN implementation therefore does not affect GARAGE.
+
+### 7.6 Acceptance: the replay (native/tools/match_vu.py replay, FACT)
+A Python VU1 interpreter was run on the trace from the first MSCAL 0 of the window (V 9080) over 5590 runs (about 112 s): every XGKICK packet has
+the same length as the oracle's (0 length mismatches), RGBA is identical for all 356 000 vertices, XY and Z agree within 1 unit (1/16 pixel), ST
+within 4e-7 relative (the 6.7e-2 entries are tiny values near zero). 681 of 681 state packets (0x1C0) are byte exact; 6566 of 10960 textured packets
+are byte exact; the rest differ only in the last bit of float results and in ADC bits of zero-area triangles (all adc_diff entries except 60 at 0x110 are
+cross product = 0 in the oracle's own coordinates). So the microcode semantics above reproduce the oracle's GS vertices.
+Details of the interpreter: in-order, FMAC results truncated toward zero, DIV rounded to nearest, 4-cycle MAC flag latency, no VF stalls modelled
+(timing of VF/LQ latency made no difference).
+
+### 7.7 Native prototype (native/tools/match_vu.py proto and objects)
+`objects`: of 399 distinct vertex batches in the trace, 334 are disc vertices plus a constant offset, 3 identical, 59 moved by the EE (wheels, class
+`transformed`), 3 have no disc header match. Offsets: car body (TOC 2474 LOD0: 182 batches, 2475 LOD1: 130, shared 2479: 6) Y = -0.1756; wheel part 2582 Z = -0.0635.
+`proto` (plain float transform of disc vertices + offset with the replay's vf01..vf04): car body mesh 0 of TOC 2474 (690 batches, 5712 checked vertices) and
+2475 (546 batches, 4380 vertices), shared mesh 2479/6 (1651 vertices): max |dXY| = 1 unit (1/16 px), max |dZ| = 1. Remaining: (a) ST is not compared by `proto` (its UV
+reader only handles V2-16; ST was verified bit-close by `replay`), (b) meshes with 0 checked vertices are drawn by the 2-pass lit programs whose first packet has
+a different vertex count or only ADC vertices in the window, (c) wheel mesh 2582/0 does NOT match (max dXY 5550): the same disc batch is drawn four times with
+per-wheel matrices and my matrix capture (vf01 at the end of the run) is not the matrix of that draw; fix by capturing the matrices at the XGKICK of each run.
 
 ## 8. 2D overlay
 Menu kit via ui_engine.md (same UI engine as HOME): instances of section 2, 9 items, shared state machine FUN_0020B820.
@@ -75,13 +162,22 @@ While the 3D layer loads, GUESS: only instances 0x123/0x124 are shown until FUN_
 
 ## 9. Native port notes
 1. Implement the 2D menu first (reuse HOME code); 3D can be a placeholder.
-2. The 3D layer needs: package loader (FORMATS 10), mesh batches as VBOs (pos, uv, normal), textures from the bank (CLUT swizzle in kaido_extract).
-3. Car id -> TOC ids via section 4 (kaido_model.car_toc_ids / car_model_id). Keep the loads asynchronous (several MB of LOD0).
-4. Use frames of the oracle (V 11921..11954 load, then the steady turntable) as the acceptance image.
+2. 3D: do not emulate VIF/VU1. Decode packages once (FORMATS 10), build vertex/index buffers, transform in an HLSL vertex shader with the matrices of
+   section 6/7.2 (object x view x projection, row-vector convention in the original), STQ perspective texturing, colour = vertex colour x material,
+   Lambert with 3 lights + ambient on lit programs, reflection pass 0x27C second. Details: `native/docs/design_3d_draft.md`.
+3. Strip to list with the ADC rule of 7.3 (strip-start flag, clip history, backface) or simply draw triangle strips with the GPU culling.
+4. Car id -> TOC ids via section 4 (kaido_model.car_toc_ids / car_model_id). Apply the EE offsets (car Y -0.1756) as part of the model matrix.
+5. Acceptance in stages: `match_vu.py objects` (object space), `proto` (screen XY/Z/ST per mesh), then masked PSNR (audit section 3).
+6. Milestone order: car body flat -> textures -> wheels -> room -> lighting/reflection -> turntable spin (design_3d_draft.md section 7).
 
 ## 10. Open questions and trace requests
-- Strip break rule and which VU1 program each draw uses: need a VU1 microcode dump + one GIF packet capture of a car draw after the load.
-- Camera/light constants: watch FUN_003658D0 and the tables 0x3CAAC0..0x3CAB60 at runtime.
-- Arguments of FUN_001A06E0 / FUN_003235A0 / FUN_0017F120 during GARAGE; mgr+0x8C/0x8D timeline.
-- What 2829, 18, 19, 20, 35, 21, 2576, 2579 hold exactly (2829 = 4-part wheel-like meshes of 0.16 size, 2576/2579 many small quads).
-- Meaning of sub-part header words and flags 0x11/0x12/0x13/0x14/0x410/0x450.
+- Room program and shadow: no V3-16 vertex batch or room draw exists in the window V 9078..9083. Request: same trace with window around the first frame where the
+  room is visible (the car is drawn alone there), or PS2X_TRACE_VU on V 9084..9120.
+- Origin of the Y offset -0.1756 (car) and Z -0.0635 (wheel part): EE code writes them into the vertex data; request a watch on the VU1 UNPACK source
+  address of one batch back to the RAM store (DMA source map, audit hook 4.8).
+- Wheel transform (`transformed` class, 59 batches): per-wheel rotation matrix; compare against disc vertices with a fitted matrix (not done).
+- Exact flag word vi09 bit meanings (7.1 dispatcher): log vi09 per run (add to RUN record) to label each program.
+- Sub-part header GS registers (TEX0/ALPHA/ZBUF) and the A+D packet at qw 64: decode from the trace XGKICK 160-byte packets (not done).
+- Turntable speed and the car selection of the `0x3CAB60` block.
+- What GARAGE shows while loading (still GUESS: 0x123/0x124 overlay only).
+- TOC ids 18, 19, 20, 35, 21, 2576, 2579, 2829 roles: 2576..2582 are wheel/tyre packages (replay: vertices matched), 2829 = same data as 2582/2780.

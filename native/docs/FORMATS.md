@@ -1005,3 +1005,11 @@ atlas), 2 reference-only blocks, 128x128 PSMT8, 256x256 PSMT8, 1 reference, 128x
 Where an S-8 flag slot exists and contains 254, vertices with 254 kick a triangle (255 = first two vertices of a strip).
 Batches with no flag slot are decoded as one strip (rendering of the body as a recognisable sedan is the check; the
 real rule lives in the VU1 microcode, not yet disassembled). Skinned / animated parts: not decoded.
+
+### 10.6 Additions from the VU1 replay (phase 2) **[fact]**
+- Strip topology (supersedes the guess in 10.5): the microcode sets the GIF ADC bit of a vertex when it is the strip start, when the CLIP history of the last three
+  vertices is non-zero, when the triangle is back facing, or when the strip flag of the vertex is set. The flag is the S-8 / V4-8 byte (bit 0) where the batch has one,
+  and the least significant bit of the position Y float in the V3-32-only layout. A batch with `w = -1.0` in the min qword of its bbox header flips the winding.
+- Vertex slot: qw TOP+2+4k position, +3 UV (two s16, `ITOF12` = /4096), +4 normal (three s8, `ITOF0` then x 1/127 in the lit programs), +5 flag or colour. S-8 UNPACK writes the byte to all four lanes.
+- Disc batches equal the traced UNPACK data except for a constant offset the EE adds (car Y -0.1756, wheel part Z -0.0635) and wheels, which are re-oriented per frame.
+- Reference tools: `native/tools/vu1_disasm.py`, `native/tools/match_vu.py` (objects / replay / proto).
