@@ -283,7 +283,6 @@ const GpuTexture* ModeSelectArt::glyph_texture(uint32_t code) const {
 struct ModeSelectArt::Ctx {
     int64_t L = 0;      // reference label drawn
     int64_t c = 0;      // select counter c = L - L0
-    int p = 0;          // progressive parity of the candidate (prog_p)
     int cursor = 0;     // cursor_at(L)
     const Move* mv = nullptr;  // last_move(L)
     uint32_t front = 0, back = 0;  // car art pictures
@@ -385,8 +384,9 @@ void ModeSelectArt::overrides(Ctx& cx) const {
 // ------------------------------------------------------------------ emitters (compose_modesel item_events, prog)
 void ModeSelectArt::emit_quad(Ctx& cx, bool field_stage, const GpuTexture* tex, double x0, double y0, double x1,
                               double y1, const double uv[4], const int rgba[4]) const {
-    // prog Geom: x - 0.5; y + dy with dy = -1 + p for field-stage items and -0.5 for the backdrop stage
-    const double dy = field_stage ? -1.0 + cx.p : -0.5;
+    // prog Geom (parity independent, mode_select.md section 17): x - 0.5; y - 1 for field-stage items, y - 0.5 for the
+    // backdrop stage
+    const double dy = field_stage ? -1.0 : -0.5;
     const int32_t vx0 = kOfx + gs_q16(x0 - 0.5), vx1 = kOfx + gs_q16(x1 - 0.5);
     const int32_t vy0 = kOfyFb0 + gs_q16(y0 + dy), vy1 = kOfyFb0 + gs_q16(y1 + dy);
     const int32_t U0 = gs_q16(uv[0]), V0 = gs_q16(uv[1]), U1 = gs_q16(uv[2]), V1 = gs_q16(uv[3]);
@@ -452,7 +452,7 @@ void ModeSelectArt::emit_shape(Ctx& cx, int pkid, size_t off, double alpha, doub
     const uint32_t layer = u32_at(d, off + 0x40);
     const double nx = f32_at(d, off + 8), ny = f32_at(d, off + 12);
     const bool field = layer < kLayerFb0Min;
-    const double dy = field ? -1.0 + cx.p : -0.5;
+    const double dy = field ? -1.0 : -0.5;
     std::vector<GsVtx> vs;
     for (uint32_t i = 0; i < nverts; ++i) {
         const size_t q = off + 0x4C + 12 * size_t(i);
@@ -490,9 +490,9 @@ void ModeSelectArt::emit_text(Ctx& cx, size_t box_off, double alpha) const {
     for (uint16_t code : msgs_.message(mid)) {
         if (code == 0xFFFF) break;
         const GpuTexture* tex = glyph_texture(code);
-        // prog: field-stage item, x - 0.5, y + (-1 + p); prim 6 with the ATE test of the text pass
+        // prog: field-stage item, x - 0.5, y - 1; prim 6 with the ATE test of the text pass
         const double X0 = pen - 0.5, X1 = pen + 32 - 0.5;
-        const double dy = -1.0 + cx.p;
+        const double dy = -1.0;
         const double Y0 = by + kTextDy + dy, Y1 = by + kTextDy + 16 + dy;
         const int32_t vx0 = kOfx + gs_q16(X0), vx1 = kOfx + gs_q16(X1);
         const int32_t vy0 = kOfyFb0 + gs_q16(Y0), vy1 = kOfyFb0 + gs_q16(Y1);
@@ -547,11 +547,10 @@ void ModeSelectArt::walk(Ctx& cx, int pkid, int gid, double gx, double gy, doubl
 }
 
 // ------------------------------------------------------------------ label
-void ModeSelectArt::label_draws(int64_t L, int p, const Timeline& tl, const GpuTexture& fb, std::vector<GsDraw>& out) {
+void ModeSelectArt::label_draws(int64_t L, const Timeline& tl, const GpuTexture& fb, std::vector<GsDraw>& out) {
     Ctx cx;
     cx.L = L;
     cx.c = L - tl.L0;
-    cx.p = p;
     cx.fb = &fb;
     cx.out = &out;
     cx.tl = &tl;

@@ -582,10 +582,14 @@ python -I native/tools/compose_boot.py --game game --frames build/native_ref/fra
 
 Optional: `--stats` prints fps and tick rate once per second; `--driver direct3d12` pins the GPU driver.
 
-Interlaced oracle scenes (game-mode select): `compare_native.py --field-aware` (opt-in; defaults unchanged) compares
-oracle frame F rows of parity F & 1 with native frame F and the other parity with native frame F - 1 (a fixed rule,
-not a per-frame best score), x = 639 dropped. It prints combined PSNR (squared error over both fields / pixel count),
-per-field PSNR and the plain full-frame PSNR. The native port stays progressive; only the evaluation is field aware.
+Interlaced oracle scenes (game-mode select): `compare_native.py --deinterlace-aware` (opt-in; defaults unchanged) is the
+acceptance metric. Oracle frame F rows of parity F & 1 are field A (native frame F), the other rows field B (native frame
+F - 1); each oracle field row r (either parity) is compared with native row 2r, because both fields hold the same
+half-height image (a fixed rule, not a per-frame best score, independent of the parity), x = 639 dropped. It prints
+combined PSNR (squared error over both fields / pixel count), per-field PSNR and the plain full-frame PSNR.
+`--field-aware` (oracle rows of parity p vs the same-parity native rows) remains for movie content (the select
+screen's fade-out window). The native port stays progressive AND stable (no frame-parity dependent geometry); only the
+evaluation is interlace aware.
 Timing rule and window results: `docs/scenes/mode_select.md` sections 17-18.
 
 ### 11.3 Measured **[fill in: parent measurement]**
@@ -895,7 +899,7 @@ All offsets are named constants in `scenes/mode_select_scene.h` (namespace `mode
 - `--selftest-mode-select`: runs `modesel::run_mode_select_selftest()` (lock, cursor sequence 0,1,2,4,5,0,1,0,5,
   Up/Down, repeat, cross targets, second pad, blink, fade curves) and exits 0 on pass.
 - Checks (2026-12-04, Release, default options, no input, oracle `frames_*` of native_ref; field-aware for the
-  select screen): see mode_select.md "C++ port". Mode select 7904-10125: every window >= 36.79 dB (min 36.79, 8504-8549).
+  select screen): see mode_select.md "C++ port". Mode select 7904-10125: every window >= 36.59 dB (deinterlace-aware, min 36.59, 8504-8549; fade-out window field-aware 50.75).
   No-input regression (default compare, no `--drop-last-col`): LOAD 52-168 min 48.21; copyright 180-823 min 37.23;
   00_OP 960-7357 min 99.00 except frame 7357 at 65.85 (the documented half-brightness transition frame, FORMATS.md
   8.6; identical with and without the flow); title 7574-9327 min 50.54; restart 9552-10099 min 99.00. Vulkan and

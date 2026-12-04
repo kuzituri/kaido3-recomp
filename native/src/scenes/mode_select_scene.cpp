@@ -140,7 +140,7 @@ void ModeSelectScene::tick() {
 
 void ModeSelectScene::draw_gs(GsBatch& gs, uint64_t frame) {
     // Frame F shows the reference label F - kDisplayLag + kLabelOfTick (candidate of oracle frame F: V = F + 10,
-    // label V + 1, parity F & 1). Progressive: one state per frame, rendered into fb_ and copied 1:1 to the output.
+    // label V + 1; no parity dependence). Progressive: one state per frame, rendered into fb_ and copied 1:1 to the output.
     std::vector<GsDraw> list;
     GsDraw clear;
     clear.clear = true;
@@ -148,7 +148,7 @@ void ModeSelectScene::draw_gs(GsBatch& gs, uint64_t frame) {
     list.push_back(clear);
     if (ctor_seen_) {
         const int64_t L = static_cast<int64_t>(frame) - kDisplayLag + kLabelOfTick;
-        art_.label_draws(L, static_cast<int>(frame & 1u), timeline_, fb_, list);
+        art_.label_draws(L, timeline_, fb_, list);
     }
     for (const GsDraw& d : list) emit_draw(d, gs);
 

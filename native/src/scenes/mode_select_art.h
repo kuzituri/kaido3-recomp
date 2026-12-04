@@ -58,10 +58,10 @@ public:
     bool load(Renderer& r, const IFileSource& game, std::string& err);
     void unload(Renderer& r);
 
-    // GS draw records of reference label L for the progressive candidate with parity p (compose_modesel
+    // GS draw records of reference label L for the progressive candidate (compose_modesel
     // label_events(mode 'prog')): the fade-in overlay is included. The records target `fb` (the 640x448 frame).
     // Labels below tl.L0 draw nothing (the caller draws black for them).
-    void label_draws(int64_t L, int p, const Timeline& tl, const GpuTexture& fb, std::vector<GsDraw>& out);
+    void label_draws(int64_t L, const Timeline& tl, const GpuTexture& fb, std::vector<GsDraw>& out);
 
 private:
     struct Ctx;

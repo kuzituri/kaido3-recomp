@@ -8,8 +8,9 @@ mode_select.md (sections 13-16), engine: native/docs/ui_engine.md.
 
 Candidate frames are indexed by the GAME VSYNC V (candidate(V) = state of GS trace label V + 1).  The oracle frames
 (build/native_ref/frames_modesel, F = oracle frame index) are interlaced: rows of parity (F & 1) show V = F + 10, the other
-rows V = F + 9 (mode_select.md 15.1).  Scoring uses compare_native.field_aware_psnr (opt-in interlace-aware metric):
-field A = rows of parity (F & 1) vs candidate(F + 10), field B = the other rows vs candidate(F + 9); x = 639 is dropped.
+rows V = F + 9 (mode_select.md 15.1).  Scoring uses compare_native.deinterlace_aware_psnr (interlace-aware metric, --field-aware = the legacy same-parity
+metric): field A = the oracle rows of parity (F & 1) vs candidate(F + 10), field B = the other rows vs candidate(F + 9),
+every oracle field row r against candidate row 2r (parity independent); x = 639 is dropped.
 
 Modes (--mode):
   prog   (default) progressive candidates: every item drawn at full height into one 640x448 buffer, no field copy.
@@ -74,12 +75,12 @@ def _fade_strips(F, a):
 class Geom:
     """Stage geometry: fb0 = full resolution (x - 0.5, y - 0.5); field = half height (x - 0.5, y / 2 - 0.25)."""
 
-    def __init__(self, stage, L, F, prog_p=None):
-        """prog_p: None = the oracle's two-stage structure; 0 / 1 = progressive full-height draw for the field rows of
-        that parity: backdrop-stage items at y - 0.5 (their field copy is a 2-row box filter), field-stage items at
-        y - 1 + p (the two fields' sharp items sit exactly one full-height row apart, mode_select.md 15.2)."""
-        self.field = stage == 'field' and prog_p is None
-        self.dy = -0.5 if (prog_p is None or stage != 'field') else -1.0 + prog_p
+    def __init__(self, stage, L, F, prog=False):
+        """prog False = the oracle's two-stage structure; True = progressive full-height draw, parity independent:
+        backdrop-stage items at y - 0.5 (fb0 geometry), field-stage items at y - 1 (a field row r point-samples the
+        scene at full-height row 2r, mode_select.md section 17)."""
+        self.field = stage == 'field' and not prog
+        self.dy = -1.0 if (prog and stage == 'field') else -0.5
         self.ofy = S.OFY_FIELD if self.field else S.OFY_FB0
         self.fbp = F if self.field else 0
         self.sc = [0, 639, 0, 223] if self.field else [0, 639, 0, 447]
@@ -111,7 +112,7 @@ def item_events(it, g):
     raise ValueError(it['kind'])
 
 
-def label_events(scene, L, mode, prog_p=0):
+def label_events(scene, L, mode):
     """GS event list of label L.  mode 'field': the oracle's frame structure (the field of label L);
     mode 'prog': one progressive full-height frame."""
     F = field_fbp(L)
@@ -130,7 +131,7 @@ def label_events(scene, L, mode, prog_p=0):
             ev += _fade_strips(F, ov)
     else:
         for it in items:
-            g = Geom(it['stage'], L, F, prog_p)
+            g = Geom(it['stage'], L, F, True)
             g.par = 0
             ev += item_events(it, g)
         if ov > 0:
@@ -160,8 +161,8 @@ class Renderer:
             self._title[i] = C.load_ppm(os.path.join(self.title, 'frame_%05d.ppm' % i))
         return self._title[i]
 
-    def render_label(self, L, mode, p=0):
-        comp = S.UiComposer({'events': label_events(self.scene, L, mode, p)}, b'', self.disc)
+    def render_label(self, L, mode):
+        comp = S.UiComposer({'events': label_events(self.scene, L, mode)}, b'', self.disc)
         res = {}
 
         def on_end(v, c):
@@ -177,9 +178,9 @@ class Renderer:
         t = self.title_frame(V - V_OF_FRAME_A).astype(np.int64)
         return ((t * (128 - a) + 64) >> 7).astype(np.uint8)
 
-    def candidate(self, V, mode='prog', p=0):
+    def candidate(self, V, mode='prog'):
         """Progressive candidate frame of game vsync V (uint8 448x640x3)."""
-        key = (V, mode, p)
+        key = (V, mode)
         if key in self._cache:
             return self._cache[key]
         if V < self.sc.P:
@@ -189,7 +190,7 @@ class Renderer:
         elif V < self.sc.C:
             img = np.zeros((448, 640, 3), np.uint8)
         elif mode == 'prog':
-            img = self.render_label(V + 1, 'prog', p)
+            img = self.render_label(V + 1, 'prog')
         else:
             img = self.weave_field(V)
         self._cache[key] = img
@@ -205,12 +206,12 @@ class Renderer:
             out[p::2] = self.render_label(L, 'field')
         return out
 
-    def score(self, F, mode='prog'):
+    def score(self, F, mode='prog', field_aware=False):
         ref = C.load_ppm(os.path.join(self.oracle, 'frame_%05d.ppm' % F))
-        pa = F & 1                                   # field A = rows of parity F & 1 (V = F + 10), field B = the others (V = F + 9)
-        cur = self.candidate(F + V_OF_FRAME_A, mode, pa)
-        prev = self.candidate(F + V_OF_FRAME_B, mode, 1 - pa)
-        return CN.field_aware_psnr(F, ref, cur, prev), cur
+        cur = self.candidate(F + V_OF_FRAME_A, mode)
+        prev = self.candidate(F + V_OF_FRAME_B, mode)
+        metric = CN.deinterlace_aware_psnr if (mode == 'prog' and not field_aware) else CN.field_aware_psnr
+        return metric(F, ref, cur, prev), cur
 
 
 def save_png(path, img):
@@ -225,6 +226,7 @@ def main(argv=None):
     ap.add_argument('--title', default=TITLE_DIR, help='un-faded title frames (fade-out underlay)')
     ap.add_argument('--range', type=int, nargs=2, metavar=('A', 'B'), required=True, help='oracle frames A..B')
     ap.add_argument('--mode', choices=('prog', 'field'), default='prog')
+    ap.add_argument('--field-aware', action='store_true', help='legacy row-by-row field-aware metric (prog mode)')
     ap.add_argument('--out-dir', help='write the candidate frames (PNG) here')
     ap.add_argument('--step', type=int, default=1, help='score every Nth frame')
     a = ap.parse_args(argv)
@@ -233,9 +235,9 @@ def main(argv=None):
         os.makedirs(a.out_dir, exist_ok=True)
     vals = []
     for F in range(a.range[0], a.range[1] + 1, a.step):
-        (comb, pa, pb, plain), img = r.score(F, a.mode)
+        (comb, pa, pb, plain), img = r.score(F, a.mode, a.field_aware)
         vals.append((comb, F))
-        print('frame %d field-aware %.2f  fieldA %.2f  fieldB %.2f  plain %.2f' % (F, comb, pa, pb, plain), flush=True)
+        print('frame %d score %.2f  fieldA %.2f  fieldB %.2f  plain %.2f' % (F, comb, pa, pb, plain), flush=True)
         if a.out_dir:
             save_png(os.path.join(a.out_dir, 'modesel_%05d.png' % F), img)
     lo = min(vals)

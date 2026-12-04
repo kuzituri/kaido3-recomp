@@ -502,49 +502,68 @@ objects land on top of the half-height copy of the backdrop.
 * Field timing rule (FIT of the fade model + draw trace): oracle frame F shows rows of parity (F & 1) at game vsync
   V = F + 10 and the rows of the other parity at V = F + 9. The label that a vsync draws is L = V + 1 and the field it
   fills has parity (L - 1) % 2 (even rows from fbp 140 for odd labels, odd rows from fbp 210 for even labels).
-* Field-aware metric (`compare_native.py --field-aware`, function `field_aware_psnr`, also used by
-  `compose_modesel.py`): rows of parity F & 1 of the oracle frame F are compared with candidate F, rows of the other
-  parity with candidate F - 1 (a rule, not a per-frame best score). Reported: combined PSNR = 10 log10(255^2 / MSE)
-  over all rows with x = 639 dropped, per-field PSNR, and the plain full-frame PSNR for reference. Default compare
-  modes (load, copyright, movie, title) are unchanged.
-* Progressive vertical sampling convention (DERIVED, not fitted per frame): the oracle's two fields sample a 448-row
-  frame at half-field-row offsets (y/2 - 0.25 with the +-8/16 interlace offset), so field A's sharp (field-stage)
-  items sit at y - 1 + p and field B's at y - 1 + (1 - p) in full-height rows, where p = F & 1 selects the parity; the
-  fb0-stage items (field copy = 2-row box filter) are drawn at y - 0.5. `Geom(prog_p)` implements this; the renderer
-  draws candidate (V = F + 10, p = F & 1) and (V = F + 9, p = 1 - (F & 1)). The 0.5-row choices were tried as global
-  offsets first (-1.5 .. +0.5): none exceeded 26.5 dB, because the two parities want opposite offsets; the per-parity
-  convention reaches 37.5 dB.
+* Evaluation metric (acceptance, `compare_native.py --deinterlace-aware`, function `deinterlace_aware_psnr`, also used by
+  `compose_modesel.py`): same timing rule (rows of parity F & 1 of oracle frame F show candidate F, the other rows candidate
+  F - 1), but every oracle field row r (either parity) is compared with candidate row 2r. Reported: combined PSNR =
+  10 log10(255^2 / MSE) over all field rows (x = 639 dropped), per-field PSNR, plain full-frame PSNR. Not parity
+  dependent, no per-frame best score. The older `--field-aware` (oracle rows of parity p vs the same-parity rows of the
+  candidate) stays available; it is still the right comparison for MOVIE content (the fade-out window 7904-8000 is the
+  title movie frame under a black quad, full vertical detail, no half-height UI), and it is what the fade-out numbers use.
+  Default compare modes (load, copyright, movie, title) are unchanged.
+* WHY the old progressive convention shook (FACT, user-visible bug): the renderer drew the sharp (field-stage) items at
+  y - 1 + p with p = frame parity, so the whole screen moved one full-height row up and down at 60 Hz. It had been copied
+  from the reference because the old metric compared same-parity rows and rewarded that shift.
+* Field geometry (DERIVED, then checked): the oracle draws a field-stage item at field row y / 2 - 0.25 with a half-field-row
+  (one full-height row) GS offset that differs per field, and the field's rows are one full-height row apart as well, so a
+  field row r (frame row 2r + q) covers the same scene row (2r) in both fields. Check on the oracle (static frame 8300,
+  x < 639): mean squared difference even field vs odd field at the same field row 24.8, odd row r vs even row r + 1
+  753.6. I.e. both fields hold ONE half-height image, point-sampled (nearest texel, no minification filter) from the scene
+  at the top row of each full-height row pair; the weave only puts its lines one row apart on the TV. The backdrop (fb0)
+  stage reaches the field through the 2-row-box copy of rows 2r, 2r + 1 (section 15, row 5), drawn at y - 0.5.
+* Progressive vertical sampling convention (parity independent): backdrop-stage items at y - 0.5, field-stage items at
+  y - 1 (a field-stage row-2r pixel centre 2r + 0.5 is covered iff 2r + 0.5 >= y - 1, which is the oracle's coverage
+  test for field row r). A static screen therefore renders identical frames on consecutive ticks except for the blink.
+* Alternatives that were measured on the static frame 8300 (reference, combined PSNR; field-stage dy / backdrop dy):
+  two-row mean of rows 2r, 2r + 1 as the resampling: best 31.4 dB (dy -0.25 / -0.5), 27.3 dB at the "centre" convention
+  (-0.5 / -0.5): the oracle point-samples minified textures (icon / label / text detail), which no box filter of a
+  full-height frame reproduces. Tent (1, 2, 1) around row 2r + q: 28.1. Same-parity rows against a fixed candidate: 24.3 to
+  28.6. Row 2r (this metric) at -1 / -0.5: 37.1 (-1 / -1 35.6, -1 / 0 33.5, -0.75 / -0.5 33.2, -0.5 / -0.5 28.8).
+  Weakness: only candidate rows 2r are scored; the odd rows (what a progressive display also shows) are covered by the
+  native-vs-reference full-frame check (51 dB, table under "C++ port").
 
-## 18. PSNR windows vs `frames_modesel` (field-aware, x = 639 dropped) - milestone (d)
+## 18. PSNR windows vs `frames_modesel` (deinterlace-aware, x = 639 dropped) - milestone (d)
 
-Command: `compose_modesel.py --oracle build/native_ref/frames_modesel --range A B --mode prog` (default mode). Min / mean
-over all frames of the window, combined field-aware PSNR:
+Command: `compose_modesel.py --oracle build/native_ref/frames_modesel --range A B --mode prog` (default mode; the fade-out
+row uses `--field-aware`, see section 17). Min / mean over all frames of the window, combined PSNR. Re-scored 2026-12-04
+with the parity independent convention and the deinterlace-aware metric (the earlier per-parity convention scored 36.84-39.04):
 
 | window | frames | min | mean | note |
 |--------|--------|-----|------|------|
 | fade-out (progressive black quad, alpha round(128 k / 30)) | 7904-8000 | 50.72 | 79.79 | 99 dB on the black frames |
-| fade-in / fill | 7995-8100 | 37.49 | 45.87 | |
-| static incl. blink | 8100-8500 | 37.46 | 37.49 | |
-| cursor move 1 (R, press V 8520) | 8504-8549 | 36.84 | 37.47 | |
-| cursor move 2 | 8684-8729 | 37.61 | 38.55 | |
-| cursor move 3 | 8864-8909 | 38.28 | 38.46 | |
-| cursor move 4 | 9044-9089 | 38.46 | 38.99 | |
-| cursor move 5 | 9224-9269 | 37.26 | 37.84 | |
-| cursor move 6 | 9404-9449 | 36.84 | 37.47 | |
-| cursor move 7 (L) | 9584-9629 | 37.40 | 37.62 | |
-| cursor move 8 (L) | 9764-9809 | 37.46 | 38.63 | |
-| up press | 9944-10000 | 39.04 | 39.07 | |
+| fade-in / fill | 7995-8100 | 37.09 | 45.66 | |
+| static incl. blink | 8100-8500 | 37.07 | 37.09 | |
+| cursor move 1 (R, press V 8520) | 8504-8549 | 36.60 | 37.22 | |
+| cursor move 2 | 8684-8729 | 37.40 | 38.28 | |
+| cursor move 3 | 8864-8909 | 38.02 | 38.20 | |
+| cursor move 4 | 9044-9089 | 38.20 | 38.72 | |
+| cursor move 5 | 9224-9269 | 36.97 | 37.52 | |
+| cursor move 6 | 9404-9449 | 36.60 | 37.22 | |
+| cursor move 7 (L) | 9584-9629 | 37.01 | 37.30 | |
+| cursor move 8 (L) | 9764-9809 | 37.07 | 38.33 | |
+| up press | 9944-10000 | 38.75 | 38.79 | |
 
-All windows >= 35 dB. Plain full-frame PSNR of the same candidates is 23-30 dB (the oracle is interlaced; a progressive
-frame cannot match both fields), so the 35 dB acceptance is only meaningful with the field-aware metric.
+All windows >= 35 dB. Plain full-frame PSNR of the same candidates is 23-24 dB (the oracle is interlaced and half
+height; a progressive full-height frame cannot match it), so the 35 dB acceptance is only meaningful with an
+interlace-aware metric.
 
 Facts and guesses:
 * FACT: draw list, stage rule, layer split, text/icon/help-bar parameters, sequences and their targets (sections 15-16).
-* FIT (documented, not per-frame): the field timing rule and the per-parity vertical offset of section 17.
+* FIT (documented, not per-frame): the field timing rule; the vertical sampling of section 17 is derived from the field
+  geometry and checked on the oracle, not fitted per frame or per parity.
 * GUESS: the exact meaning of prop 7 (a wipe at screen y); cursor wrap beyond the 6 enabled icons is modelled from
   the script (moves 5 -> 0, 0 -> 5 occur and match); the row-to-object identity column of section 15 rows 8-21 is by
   draw order and texture area, not by an independent per-draw check.
-* Static 37.5 dB is the limit of the progressive-sample convention (the remainder is the two-field vs one-frame
+* Static 37.1 dB is the limit of the progressive-sample convention (the remainder is the two-field vs one-frame
   structure of fine detail: icon / text edges and the fb0 field-copy filter), not of the scene logic.
 * compose_load2.py regression: frames 52-168 give min 54.52 / mean 59.20 with and without the changed tool files
   (git stash A/B of kaido_ui.py + compare_native.py: identical).
@@ -556,25 +575,35 @@ Facts and guesses:
 * (c) 2026-12-04: label text, help bar, blink, CLUT bank select, wipe (prop 7) and cursor-move sequences in the same walk. All cursor windows pass (see table below).
 * (d) 2026-12-04: no-input regression passes (DESIGN.md 17.3), path default on, `--disable-mode-select` added, DESIGN.md section 17 rewritten.
 
-Field-aware min / mean per window (`compare_native.py --field-aware --drop-last-col`, native from the default build, oracle `frames_modesel`; the first frame of each window is compared with the frame before it):
+2026-12-04 (jitter fix): the first C++ port copied the per-parity offset (y - 1 + (frame & 1)), which made the picture
+shake one row at 60 fps. Native now draws field-stage items at y - 1 and backdrop items at y - 0.5 whatever the frame
+parity (`label_draws` no longer has a parity argument); the metric moved into `compare_native.py --deinterlace-aware`
+(section 17). Static frames are bit-identical between ticks except for animation: of 61 frames 8300-8360, 83.8 % of the
+pixels never change, and over those pixels the SSE of frame F + 1 against frame F shifted by -3..+3 rows is
+4.9e10, 3.5e10, 1.6e10, 0, 1.6e10, 3.6e10, 5.0e10 (best shift 0 for all 60 pairs; whole-frame best shift 0 for all pairs).
 
-| window | min dB | mean dB |
-|--------|--------|---------|
-| fade-out 7904-8000 | 50.75 | 77.44 |
-| fade-in / static start 7995-8100 | 37.40 | 44.36 |
-| static 8100-8500 | 37.38 | 37.40 |
-| cursor 1 (8504-8549) | 36.79 | 37.39 |
-| cursor 2 (8684-8729) | 37.53 | 38.48 |
-| cursor 3 (8864-8909) | 38.18 | 38.36 |
-| cursor 4 (9044-9089) | 38.37 | 38.90 |
-| cursor 5 (9224-9269) | 37.19 | 37.73 |
-| cursor 6 (9404-9449) | 36.79 | 37.39 |
-| cursor 7 (9584-9629) | 37.32 | 37.53 |
-| cursor 8 (9764-9809) | 37.38 | 38.56 |
-| up press (9944-10000) | 38.93 | 38.97 |
+Min / mean per window (`compare_native.py --deinterlace-aware --drop-last-col`, native from the default build with the
+input script of the reference run, oracle `frames_modesel`; the first frame of each window is compared with the frame
+before it; the fade-out row is `--field-aware`, movie content). The Python reference (section 18) is in the last column:
 
-The reference's own numbers (section 18): 50.72, 37.49, 37.46 and so on; the native windows are within about 0.12 dB of them.
-Not run: Vulkan / D3D12 identity for 8500-8550 (the coordinator waived it; 8290-8310 is identical, 21 frames).
+| window | min dB | mean dB | reference min |
+|--------|--------|---------|---------------|
+| fade-out 7904-8000 (field-aware) | 50.75 | 77.31 | 50.72 |
+| fade-in / static start 7995-8100 | 37.07 | 44.70 | 37.09 |
+| static 8100-8500 | 37.05 | 37.07 | 37.07 |
+| cursor 1 (8504-8549) | 36.59 | 37.20 | 36.60 |
+| cursor 2 (8684-8729) | 37.37 | 38.26 | 37.40 |
+| cursor 3 (8864-8909) | 37.97 | 38.16 | 38.02 |
+| cursor 4 (9044-9089) | 38.15 | 38.68 | 38.20 |
+| cursor 5 (9224-9269) | 36.95 | 37.49 | 36.97 |
+| cursor 6 (9404-9449) | 36.59 | 37.20 | 36.60 |
+| cursor 7 (9584-9629) | 36.99 | 37.28 | 37.01 |
+| cursor 8 (9764-9809) | 37.05 | 38.30 | 37.07 |
+| up press (9944-10000) | 38.72 | 38.75 | 38.75 |
+
+(The numbers above this paragraph in earlier revisions were measured with the per-parity convention and the
+`--field-aware` metric: 36.79-38.93.) Not re-run: Vulkan / D3D12 identity (no shader changed). Regression after the
+change: LOAD 52-168 min 48.21, title 7574-9327 min 50.54, `--selftest-mode-select` passes.
 
 Native vs the Python reference, plain full-frame PSNR of native frame F against `modesel_F.png` (compose_modesel.py,
 prog candidate of F; the native frame is that candidate by construction):

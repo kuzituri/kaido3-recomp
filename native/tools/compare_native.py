@@ -131,6 +131,40 @@ def field_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True):
     return db(comb), db(ea.mean()), db(eb.mean()), db(((a - o) ** 2).mean())
 
 
+def field_rows_of(cand):
+    """The progressive rows a field row stands for: field row r <-> full-height row 2r (top row of the pair 2r, 2r + 1),
+    float64, shape (h / 2, w, 3).  Both oracle fields hold the SAME half-height image (their draw offsets differ by one
+    full-height row exactly as their rows do, mode_select.md section 17), and that image is a nearest-texel (point)
+    sample of the scene at the pair's top row, so the matching progressive sample is row 2r - the same for both parities.
+    (A two-row mean was tried: it scores 10 dB lower because it cannot reproduce the oracle's point sampling of
+    minified textures.)"""
+    return cand.astype(np.float64)[0::2]
+
+
+def deinterlace_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True):
+    """Interlace-aware comparison of a PROGRESSIVE candidate with an interlaced oracle frame (--deinterlace-aware).
+
+    Same timing rule as field_aware_psnr (rows of parity f & 1 show candidate f, the other rows candidate f - 1), but the
+    candidate is resampled to the field's sampling instead of being compared row by row with the same-parity rows: each
+    oracle field row r (either parity) is compared with candidate row 2r (field_rows_of).  Nothing depends on the parity,
+    so a candidate cannot gain by drifting vertically from frame to frame; only rows 2r of the candidate are scored.  Returns (combined_db, field_a_db, field_b_db, plain_db) like
+    field_aware_psnr (combined = both fields' squared error over the whole frame; plain = full-frame PSNR of cand)."""
+    o = oracle.astype(np.float64)
+    if drop_last_col:
+        o, cand, cand_prev = o[:, :-1], cand[:, :-1], cand_prev[:, :-1]
+    a = field_rows_of(cand)
+    b = field_rows_of(cand_prev)
+    pa = f & 1
+    ea = (a - o[pa::2]) ** 2
+    eb = (b - o[1 - pa::2]) ** 2
+
+    def db(mse):
+        return PSNR_CAP if mse == 0.0 else min(PSNR_CAP, round(10.0 * math.log10(255.0 * 255.0 / mse), 2))
+
+    comb = (ea.sum() + eb.sum()) / float(o.size)
+    return db(comb), db(ea.mean()), db(eb.mean()), db(((cand.astype(np.float64) - o) ** 2).mean())
+
+
 def find_frame(directory, index):
     """Finds frame_NNNNNN.ppm (native) or frame_NNNNN.ppm (oracle) for index."""
     for pattern in ('frame_%06d.ppm', 'frame_%05d.ppm'):
@@ -163,12 +197,18 @@ def main(argv=None):
                     help='PROGRESSIVE native frames vs the interlaced oracle: parity (f & 1) rows vs native frame f, the other '
                          'parity vs native frame f-1; prints combined / fieldA / fieldB / plain PSNR per frame (opt-in; '
                          'implies --drop-last-col; default numbers of the other modes are unchanged)')
+    ap.add_argument('--deinterlace-aware', action='store_true',
+                    help='acceptance metric for the game-mode select screen: like --field-aware (same timing rule) but each '
+                         'oracle field row r (either parity) is compared with candidate row 2r, independent of the '
+                         'parity (implies --drop-last-col)')
     ap.add_argument('--csv', help='per-frame CSV (default: <native>/psnr_vs_oracle.csv)')
     ap.add_argument('--worst', type=int, default=10, help='how many worst frames to list (default 10)')
     args = ap.parse_args(argv)
 
     csv_path = args.csv or os.path.join(args.native, 'psnr_vs_oracle.csv')
-    if args.field_aware:
+    if args.field_aware or args.deinterlace_aware:
+        metric = deinterlace_aware_psnr if args.deinterlace_aware else field_aware_psnr
+        tag = 'deinterlace-aware' if args.deinterlace_aware else 'field-aware'
         vals = []
         for n in range(args.first, args.last + 1):
             nat, prev = find_frame(args.native, n), find_frame(args.native, n - 1)
@@ -176,11 +216,11 @@ def main(argv=None):
             if nat is None or prev is None or ora is None:
                 print('missing frame %d (needs native %d and %d, oracle %d)' % (n, n, n - 1, n + args.offset), file=sys.stderr)
                 return 1
-            r = field_aware_psnr(n + args.offset, load_ppm(ora), load_ppm(nat), load_ppm(prev))
+            r = metric(n + args.offset, load_ppm(ora), load_ppm(nat), load_ppm(prev))
             vals.append(r)
-            print('frame %d field-aware %.2f  fieldA %.2f  fieldB %.2f  plain %.2f' % ((n,) + r))
-        print('field-aware frames %d-%d: min %.2f mean %.2f' % (
-            args.first, args.last, min(v[0] for v in vals), sum(v[0] for v in vals) / len(vals)))
+            print('frame %d %s %.2f  fieldA %.2f  fieldB %.2f  plain %.2f' % ((n, tag) + r))
+        print('%s frames %d-%d: min %.2f mean %.2f' % (
+            tag, args.first, args.last, min(v[0] for v in vals), sum(v[0] for v in vals) / len(vals)))
         return 0
     rows = []
     for n in range(args.first, args.last + 1):
