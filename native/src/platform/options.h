@@ -6,11 +6,12 @@
 //                                [--fixed-step] [--stats] [--driver <sdl gpu driver name>]
 //                                [--scene boot|test] [--show-fps]
 //                                [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]
-//                                [--enable-mode-select] [--log-scene] [--selftest-mode-select]
+//                                [--disable-mode-select] [--log-scene] [--selftest-mode-select]
 struct Options {
     std::string game_path;    // folder or ISO image; empty = search for a game folder
     uint64_t frames = 0;      // quit after this many rendered frames; 0 = run until closed
     std::string capture_dir;  // write the 640x448 target of every frame as PPM; empty = off
+    uint64_t capture_from = 0; // --capture-from N: frames before N are rendered but not written
     bool fixed_step = false;  // one logic tick per rendered frame, no vsync wait
     bool stats = false;       // print fps and tick rate once per second
     bool show_fps = false;    // --show-fps: FPS overlay on the window (F3 toggles it at run time)
@@ -36,8 +37,9 @@ struct Options {
     int input_vsync_offset = 16;
     bool input_log = false;   // --input-log: print tick and pressed mask whenever the mask changes
     // Skip of the attract movies (Start / Cross / Circle) and the game-mode select screen (native/docs/scenes/
-    // mode_select.md). Off by default: without the flag the run is byte-identical to the movie-only path.
-    bool enable_mode_select = false;  // --enable-mode-select
+    // mode_select.md). On by default; --disable-mode-select restores the movie-only path. Without input the run is
+    // byte-identical to the movie-only path (the skip needs a press).
+    bool enable_mode_select = true;  // --disable-mode-select clears it; --enable-mode-select is accepted (no-op)
     bool log_scene = false;           // --log-scene: print flow and select-screen events with their ticks
     bool selftest_mode_select = false;  // --selftest-mode-select: check the select-screen logic, then exit
     bool help = false;

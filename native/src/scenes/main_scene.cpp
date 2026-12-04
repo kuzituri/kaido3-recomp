@@ -15,7 +15,7 @@ bool MainScene::load(Renderer& r, std::string& err) {
     if (!flow_.enabled) return true;
     const uint8_t white[4] = {255, 255, 255, 255};
     if (!r.create_texture(1, 1, white, white_, err)) return false;
-    select_ = std::make_unique<ModeSelectScene>(flow_.log_events);
+    select_ = std::make_unique<ModeSelectScene>(flow_.log_events, *game_);
     return select_->load(r, err);
 }
 
@@ -62,6 +62,7 @@ void MainScene::flow_tick(uint64_t t) {
     if (phase_ != Phase::kSkipFade && phase_ != Phase::kBlack) {
         if (phase_ == Phase::kSelect) {
             select_->set_pad(p);
+            select_->set_clock(t);
             select_->tick();
         }
         return;
@@ -71,7 +72,8 @@ void MainScene::flow_tick(uint64_t t) {
     const int64_t k = static_cast<int64_t>(t - skip_tick_);
     const int request = skip_title_ ? modesel::kRequestDelayTitle : modesel::kRequestDelayOpening;
     const int ctor = skip_title_ ? modesel::kCtorDelayTitle : modesel::kCtorDelayOpening;
-    if (phase_ == Phase::kSkipFade && k >= modesel::kSkipFadeSteps) {
+    // The fade is drawn with the display lag, so its last (black) step is seen kDisplayLag ticks after k = 30.
+    if (phase_ == Phase::kSkipFade && k >= modesel::kSkipFadeSteps + modesel::kDisplayLag) {
         phase_ = Phase::kBlack;
         if (flow_.log_events) log_info("flow: fade end (black) tick=%llu k=%lld", static_cast<unsigned long long>(t), static_cast<long long>(k));
     }
@@ -84,6 +86,7 @@ void MainScene::flow_tick(uint64_t t) {
             log_info("flow: mode-select constructor tick=%llu (C = P+%d)", static_cast<unsigned long long>(t), ctor);
         }
         select_->set_pad(p);
+        select_->set_clock(t);
         select_->tick();
     }
 }
@@ -94,10 +97,16 @@ bool MainScene::movie(MoviePass& out) const {
     return movie_.movie(out);
 }
 
+void MainScene::draw_gs(GsBatch& gs) {
+    boot_.draw_gs(gs);
+    if (flow_.enabled && phase_ == Phase::kSelect) select_->draw_gs(gs, ticks_ - 1);
+}
+
 void MainScene::draw(SpriteBatch& batch) {
     boot_.draw(batch);
     if (!flow_.enabled) return;
-    const int64_t k = static_cast<int64_t>(ticks_) - 1 - static_cast<int64_t>(skip_tick_);
+    // The frame drawn at this tick shows the fade step of tick k - kDisplayLag (see modesel_scene.h clock notes).
+    const int64_t k = static_cast<int64_t>(ticks_) - 1 - static_cast<int64_t>(skip_tick_) - modesel::kDisplayLag;
     switch (phase_) {
     case Phase::kMovie:
         break;
@@ -110,7 +119,6 @@ void MainScene::draw(SpriteBatch& batch) {
         modesel::draw_black_overlay(batch, white_, 128, Renderer::kTargetW, Renderer::kTargetH);
         break;
     case Phase::kSelect:
-        select_->draw(batch);
-        break;
+        break;  // the select screen is drawn by draw_gs()
     }
 }

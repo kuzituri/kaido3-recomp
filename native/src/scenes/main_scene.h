@@ -24,13 +24,13 @@ struct FlowOptions {
 class MainScene : public Scene {
 public:
     MainScene(const IFileSource& game, MovieOptions movie_options, FlowOptions flow)
-        : boot_(game), movie_(game, std::move(movie_options)), flow_(flow) {}
+        : boot_(game), movie_(game, std::move(movie_options)), flow_(flow), game_(&game) {}
 
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
     void tick() override;
     void draw(SpriteBatch& batch) override;
-    void draw_gs(GsBatch& gs) override { boot_.draw_gs(gs); }
+    void draw_gs(GsBatch& gs) override;
     bool movie(MoviePass& out) const override;
     void report() const override { movie_.report(); }
 
@@ -44,6 +44,7 @@ private:
     BootScene boot_;
     MovieScene movie_;
     FlowOptions flow_;
+    const IFileSource* game_;
     uint64_t ticks_ = 0;     // logic ticks run so far (tick index of the current one = ticks_ - 1)
     Phase phase_ = Phase::kMovie;
     bool skip_seen_ = false;  // the game's skip flag: once set, further presses do nothing

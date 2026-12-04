@@ -548,3 +548,57 @@ Facts and guesses:
   structure of fine detail: icon / text edges and the fb0 field-copy filter), not of the scene logic.
 * compose_load2.py regression: frames 52-168 give min 54.52 / mean 59.20 with and without the changed tool files
   (git stash A/B of kaido_ui.py + compare_native.py: identical).
+
+## C++ port
+
+* (a) 2026-12-04: clock constants (`kInputVsyncOffset` 16, `kFrameVsyncOffset` 10, `kDisplayLag` 6, `kLabelOfTick` 17) and the skip fade aligned with the display lag (black phase from input k = 36). Fade-out window 7904-8000 field-aware min 50.75 dB (Python reference 50.72). 8001-8010 are black placeholders until (b) and are not yet passing.
+* (b) 2026-12-04: asset loading (TOC 19298 / 19299 / 19241, 19297, 19072, 19073, 19075), motion bank, sequence player, object walk and static draw in `scenes/mode_select_art.*`, GS draws through `emit_draw`. Static 8100-8500 field-aware min 37.38 dB (Python 37.46), native vs Python mean abs diff 0.29 at F 8300. Shader flag 32 (opaque copy) fixes the presentation: the framebuffer alpha had been used as the blend factor.
+* (c) 2026-12-04: label text, help bar, blink, CLUT bank select, wipe (prop 7) and cursor-move sequences in the same walk. All cursor windows pass (see table below).
+* (d) 2026-12-04: no-input regression passes (DESIGN.md 17.3), path default on, `--disable-mode-select` added, DESIGN.md section 17 rewritten.
+
+Field-aware min / mean per window (`compare_native.py --field-aware --drop-last-col`, native from the default build, oracle `frames_modesel`; the first frame of each window is compared with the frame before it):
+
+| window | min dB | mean dB |
+|--------|--------|---------|
+| fade-out 7904-8000 | 50.75 | 77.44 |
+| fade-in / static start 7995-8100 | 37.40 | 44.36 |
+| static 8100-8500 | 37.38 | 37.40 |
+| cursor 1 (8504-8549) | 36.79 | 37.39 |
+| cursor 2 (8684-8729) | 37.53 | 38.48 |
+| cursor 3 (8864-8909) | 38.18 | 38.36 |
+| cursor 4 (9044-9089) | 38.37 | 38.90 |
+| cursor 5 (9224-9269) | 37.19 | 37.73 |
+| cursor 6 (9404-9449) | 36.79 | 37.39 |
+| cursor 7 (9584-9629) | 37.32 | 37.53 |
+| cursor 8 (9764-9809) | 37.38 | 38.56 |
+| up press (9944-10000) | 38.93 | 38.97 |
+
+The reference's own numbers (section 18): 50.72, 37.49, 37.46 and so on; the native windows are within about 0.12 dB of them.
+Not run: Vulkan / D3D12 identity for 8500-8550 (the coordinator waived it; 8290-8310 is identical, 21 frames).
+
+Native vs the Python reference, plain full-frame PSNR of native frame F against `modesel_F.png` (compose_modesel.py,
+prog candidate of F; the native frame is that candidate by construction):
+
+| F | what it shows | PSNR dB | mean abs diff | pixels with max channel diff > 8 |
+|---|---|---|---|---|
+| 8006 | fade-in start | 51.65 | 0.44 | 0.00% |
+| 8062 | APPEAR (c = 61) | 51.89 | 0.29 | 0.03% |
+| 8515 | move 1, wipe / car-art fade | 51.95 | 0.29 | 0.03% |
+| 8525 | move 1, later | 51.80 | 0.30 | 0.03% |
+| 9590 | Left move | 51.80 | 0.30 | 0.03% |
+| 9960 | Up press, static | 51.91 | 0.29 | 0.03% |
+
+The residual 0.03% is the rasteriser / blend rounding of the GPU path against the Python GS model.
+
+Deviations and open points (for the coordinator):
+* Display lag: the drawn state is looked up `kDisplayLag` = 6 ticks back (frame F shows tick F - 6). The alternative
+  would move every event by +6 ticks, which also shifts the input-lock window and the move times: the same offset
+  spread over more constants. Not changed; the coordinator decides.
+* The lag applies to the whole skip (the fade and the black phase too), so the opening-skip path (P+85 / P+109 with
+  its own doc constants) is shifted by the same 6 ticks in its fade. That path is not scored and not verified.
+* Frame 7357 (00_OP) is the half-brightness transition that FORMATS.md 8.6 documents as not reproduced.
+* Facts vs guesses: FACT: the draw list, the sequences, the object walk, the clock relation (the reference numbers).
+  GUESS (inherited from the spec): the meaning of prop 7 as a screen-space wipe, and the auto-repeat numbers 20 / 9.
+* Performance (`--fixed-step --frames 8200 --stats`, 2026-12-04): 8200 frames in 9.8 s wall time, the stats line reads
+  736-893 ticks/s (about 1.1-1.4 ms per fixed-step frame, headless, no capture).
+* `register_functions.cpp` in PS2Recomp was modified before this work and is not part of it.

@@ -9,6 +9,7 @@
 //   bit 2  GS FIX 0x40 colour factor: output alpha 0.5 (see the half blend states)
 //   bit 3  field compose: outputs the field texel of row (y >> 1) for rows of parity bit 4, others dropped
 //   bit 4  compose parity (0 = even output rows from the field passed as texture, 1 = odd rows)
+//   bit 5  opaque copy: outputs the texel colour with alpha 1 (presents a rendered frame 1:1, mode select)
 //
 // Texture and sampler are in space2, as SDL_GPU expects (see sprite_ps.hlsl).
 [[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
@@ -27,6 +28,11 @@ struct PSIn
 float4 main(PSIn i) : SV_Target0
 {
     const uint f = (uint)(i.flags + 0.5);
+
+    if ((f & 32u) != 0u)
+    {
+        return float4(gsTex.Sample(gsSamp, i.uv).rgb, 1.0);
+    }
 
     if ((f & 8u) != 0u)
     {

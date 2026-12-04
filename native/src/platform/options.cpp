@@ -26,6 +26,15 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             }
         } else if (a == "--capture-dir") {
             if (!next(out.capture_dir)) return false;
+        } else if (a == "--capture-from") {
+            std::string v;
+            if (!next(v)) return false;
+            char* end = nullptr;
+            out.capture_from = std::strtoull(v.c_str(), &end, 10);
+            if (v.empty() || *end != '\0') {
+                err = "bad --capture-from value: " + v;
+                return false;
+            }
         } else if (a == "--fixed-step") {
             out.fixed_step = true;
         } else if (a == "--stats") {
@@ -70,7 +79,9 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
         } else if (a == "--input-log") {
             out.input_log = true;
         } else if (a == "--enable-mode-select") {
-            out.enable_mode_select = true;
+            out.enable_mode_select = true;  // default; kept for old command lines
+        } else if (a == "--disable-mode-select") {
+            out.enable_mode_select = false;
         } else if (a == "--log-scene") {
             out.log_scene = true;
         } else if (a == "--selftest-mode-select") {
@@ -90,5 +101,5 @@ const char* usage_text() {
            "                    [--fixed-step] [--stats] [--driver NAME] [--scene boot|test]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
-           "                    [--enable-mode-select] [--log-scene] [--selftest-mode-select]\n";
+           "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n";
 }

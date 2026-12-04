@@ -333,7 +333,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     app->scene->draw(batch);
     app->scene->draw_gs(gs);
 
-    const bool want_capture = !app->opt.capture_dir.empty();
+    const bool want_capture = !app->opt.capture_dir.empty() && app->frames >= app->opt.capture_from;
     std::string err;
     MoviePass movie;
     app->scene->movie(movie);

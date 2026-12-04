@@ -87,6 +87,10 @@ bool UiPackage::parse(std::vector<uint8_t> bytes, std::string& err) {
         s.sy = f32(d, p + 0x34);
         s.alpha = f32(d, p + 0x3C);
         s.color = u32(d, p + 0x64);
+        s.tw = u32(d, p + 0x4C);
+        s.th = u32(d, p + 0x50);
+        s.layer = u32(d, p + 0x40);
+        s.clut_sel = u32(d, p + 0x5C);
     }
     o += kSpriteSize * n_t0;
     groups.resize(n_t1);

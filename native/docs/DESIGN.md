@@ -849,10 +849,11 @@ Notes on the table:
 - Live mode: connected Xbox pad detected (`input: gamepad "Xbox One Controller" connected`); no spurious input
   without key or pad presses.
 
-## 17. Implemented (scaffold): attract skip and game-mode select (`--enable-mode-select`)
+## 17. Implemented: attract skip and game-mode select (default; `--disable-mode-select` turns it off)
 
-Spec: `docs/scenes/mode_select.md`. Off by default: without `--enable-mode-select` no scene reads a press and the
-output is byte-identical to the movie-only path (checked with SHA-256 of every frame).
+Spec and measurements: `docs/scenes/mode_select.md` (sections 13-18, "C++ port"). The flow is on by default. Without
+input the skip never starts (it needs a Start / Cross / Circle press): frames 52-823 are SHA-256 identical with and
+without the flow (`--disable-mode-select`).
 
 ### 17.1 Flow
 
@@ -862,34 +863,53 @@ output is byte-identical to the movie-only path (checked with SHA-256 of every f
   presses before frame `MovieScene::kStartFrame` (960) are ignored. The clip (00_OP or 01_TITLE) is taken from
   `MovieScene::is_title_frame()`.
 - `kSkipFade`: a black quad with GS-style alpha `modesel::skip_fade_alpha(k)` = round(128*k/30) is drawn over the
-  still running movie (sprite pass, after the movie pass).
-- `kBlack`: from k = 30 the screen is black (alpha 128) and the movie is not drawn.
-- `kSelect`: `ModeSelectScene` ticks from its constructor tick C (c = 0). Constructor at P+91 (title) / P+109
-  (opening); the screen request 0xF is logged at P+67 / P+85 (no effect yet).
+  still running movie. k is counted with the display lag (see 17.2), so the fade runs input ticks P+6 .. P+36.
+- `kBlack`: from input k = 36 (= 30 + kDisplayLag) the screen is black and the movie is not drawn.
+- `kSelect`: `ModeSelectScene` ticks from its constructor tick C = P+91 (title) / P+109 (opening), c = 0 at C.
+  Its picture is GS draws (17.2). The screen request 0xF is logged at P+67 / P+85 (no effect).
 
 All offsets are named constants in `scenes/mode_select_scene.h` (namespace `modesel`).
 
-### 17.2 ModeSelectScene
+### 17.2 Clock and drawing
 
-- `modesel::ModeSelectState::step(const PadFrame&)` is pure logic and is what the self-test drives: input lock for
-  c in [0, 61], edge Left/Right with auto-repeat (20 then every 9 ticks, GUESS), Up/Down ignored, Cross/Circle on an
-  enabled entry reports the target id of the doc table (entries 0 and 2 open a sub menu: not modelled), enable mask
-  0x37 (VS = bit 3 only with a second pad), wrap-around, blink (restarts on every cursor move), select fade-in
-  overlay A = int(128*(20-c)/20).
-- Drawing is a PLACEHOLDER (`TODO(render)`): dark background, a highlight box with the blink alpha, and debug-font
-  text with the cursor, label message id and state. Replace once the Python reference fixes the draw list.
-- The scene never changes scene: a cross on an entry is logged only.
+- Input clock: the pad of tick T is read at game vsync V = T + 16 (`kInputVsyncOffset`); the Start press at tick 7904
+  is read at P = 7920. Oracle frame F shows vsync V = F + 10 (`kFrameVsyncOffset`), so the frame drawn at tick F shows
+  the logic state of tick F - `kDisplayLag` (6). Labels: label = tick + 17 (`kLabelOfTick`).
+- `ModeSelectScene::draw_gs(gs, F)` draws reference label L = F - 6 + 17 for the progressive candidate of frame F
+  (parity F & 1), exactly as `native/tools/compose_modesel.py` (mode 'prog'): one state per frame, drawn into a
+  640x448 frame target and copied 1:1 into the output with the GS opaque-copy flag (bit 5 of `gs_ps.hlsl`).
+- `scenes/mode_select_art.*` loads the game data at runtime (TOC 19298 / 19299 / 19241 packages, motion bank 19297,
+  font atlas 19072, glyph widths 19073, messages 19075), runs the motion-bank sequences (smoothstep keys, looping
+  slots), the object-tree walk (positions, scale, alpha, CLUT bank select = property 23, wipe = property 7), the
+  label text, the help bar, the blink, the VS icon alpha and the car-art fade of each cursor move. Items are emitted as
+  `GsDraw` records and go through the same `emit_draw` path as the LOAD screen.
+- `ModeSelectState` (the logic) is unchanged: cursor state machine, input lock, auto-repeat, blink origin. The scene
+  records each cursor move with its label (`Timeline::moves`).
 
 ### 17.3 Options and checks
 
-- `--enable-mode-select`: the flow above.
-- `--log-scene`: prints `flow:` and `mode-select:` lines with the tick (needs `--enable-mode-select`).
+- Default: the flow above. `--disable-mode-select` returns to the movie-only path; `--enable-mode-select` is accepted
+  as a no-op.
+- `--log-scene`: prints `flow:` and `mode-select:` lines with the tick.
+- `--capture-from N`: frames before N are rendered but not written (keeps long captures small).
 - `--selftest-mode-select`: runs `modesel::run_mode_select_selftest()` (lock, cursor sequence 0,1,2,4,5,0,1,0,5,
   Up/Down, repeat, cross targets, second pad, blink, fade curves) and exits 0 on pass.
+- Checks (2026-12-04, Release, default options, no input, oracle `frames_*` of native_ref; field-aware for the
+  select screen): see mode_select.md "C++ port". Mode select 7904-10125: every window >= 36.79 dB (min 36.79, 8504-8549).
+  No-input regression (default compare, no `--drop-last-col`): LOAD 52-168 min 48.21; copyright 180-823 min 37.23;
+  00_OP 960-7357 min 99.00 except frame 7357 at 65.85 (the documented half-brightness transition frame, FORMATS.md
+  8.6; identical with and without the flow); title 7574-9327 min 50.54; restart 9552-10099 min 99.00. Vulkan and
+  Direct3D 12 frames 8290-8310: 21 SHA-256 identical.
 
 ### 17.4 Open
 
-- The movie scene stops ticking at the end of the skip fade (`kBlack`), which is not the oracle teardown: the oracle
-  stops the movie over 14 (title) / 32 (opening) ticks after P+30, and the audio cut is not modelled.
+- The movie's teardown is not the oracle's: the oracle stops the movie over 14 (title) / 32 (opening) ticks after P+30,
+  and the audio cut is not modelled.
 - The movie's own initial fade-in (oracle state 0) and a button held from before the movie starts are not modelled.
-- Select-screen draw list, the car artwork swap, the sub menu and the target scenes are not implemented.
+- The sub menu of entries 0 and 2, the target scenes and the screen request 0xF are not implemented (a cross is logged).
+- The fade-out (7904-8000) is the movie scene's skip overlay (SpriteBatch alpha), not the GS model; its field-aware
+  min is 50.75 dB, the same as the reference.
+- Deviation: the display lag (`kDisplayLag` = 6) is applied to the whole skip (fade and black phase), not only to the
+  select screen. It is needed for the fade and the select screen alike, and the input clock (lock window, move times)
+  stays on the pad ticks. The opening-skip constants (`kRequestDelayOpening`, `kCtorDelayOpening`) are unchanged and the
+  opening path is not scored (`build/native_ref/frames_opskip` exists for a check).

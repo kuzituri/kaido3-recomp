@@ -7,7 +7,8 @@
 #include <vector>
 
 #include "platform/log.h"
-#include "render/debug_font8x8.h"
+#include "ui/gs_draw.h"
+#include "render/gs_batch.h"
 #include "render/renderer.h"
 
 namespace modesel {
@@ -82,35 +83,8 @@ float ModeSelectState::blink_alpha() const {
 }
 
 // ---------------------------------------------------------------------------------------------
-// ModeSelectScene (placeholder drawing)
+// ModeSelectScene
 // ---------------------------------------------------------------------------------------------
-
-namespace {
-
-constexpr int kScreenW = Renderer::kTargetW;
-constexpr int kScreenH = Renderer::kTargetH;
-
-// Icon row positions of the placeholder highlight (doc section 4.3: icons at x = 32 + 72*i, y = 32).
-constexpr float kIconX0 = 32.0f;
-constexpr float kIconStep = 72.0f;
-constexpr float kIconY = 32.0f;
-constexpr float kIconSize = 80.0f;
-
-void draw_text(SpriteBatch& b, const GpuTexture& font, float x, float y, const std::string& s, Color c) {
-    constexpr float kAtlasW = static_cast<float>(debug_font::kAtlasW);
-    constexpr float kAtlasH = static_cast<float>(debug_font::kAtlasH);
-    for (size_t i = 0; i < s.size(); ++i) {
-        int ch = static_cast<unsigned char>(s[i]);
-        if (ch < debug_font::kFirstChar || ch > debug_font::kLastChar) ch = '?';
-        const int g = ch - debug_font::kFirstChar;
-        const float col = static_cast<float>(g % debug_font::kAtlasCols) * 8.0f;
-        const float row = static_cast<float>(g / debug_font::kAtlasCols) * 8.0f;
-        b.draw(font, x + 8.0f * static_cast<float>(i), y, 8.0f, 8.0f, c, false, col / kAtlasW, row / kAtlasH,
-               (col + 8.0f) / kAtlasW, (row + 8.0f) / kAtlasH);
-    }
-}
-
-}  // namespace
 
 void draw_black_overlay(SpriteBatch& batch, const GpuTexture& white, int alpha128, int screen_w, int screen_h) {
     if (alpha128 <= 0) return;
@@ -122,33 +96,28 @@ void draw_black_overlay(SpriteBatch& batch, const GpuTexture& white, int alpha12
 }
 
 bool ModeSelectScene::load(Renderer& r, std::string& err) {
-    const uint8_t white[4] = {255, 255, 255, 255};
-    if (!r.create_texture(1, 1, white, white_, err)) return false;
-
-    // Glyph atlas: white glyph pixels, alpha = ink (same layout as the renderer's overlay font).
-    std::vector<uint8_t> atlas(static_cast<size_t>(debug_font::kAtlasW) * debug_font::kAtlasH * 4, 0);
-    for (int g = 0; g < debug_font::kGlyphCount; ++g) {
-        const int x0 = (g % debug_font::kAtlasCols) * 8, y0 = (g / debug_font::kAtlasCols) * 8;
-        for (int row = 0; row < 8; ++row) {
-            for (int col = 0; col < 8; ++col) {
-                if (!((debug_font::kGlyphs[g][row] >> col) & 1)) continue;
-                uint8_t* p = &atlas[(static_cast<size_t>(y0 + row) * debug_font::kAtlasW + (x0 + col)) * 4];
-                p[0] = p[1] = p[2] = p[3] = 255;
-            }
-        }
-    }
-    return r.create_texture(debug_font::kAtlasW, debug_font::kAtlasH, atlas.data(), font_, err);
+    if (!art_.load(r, *game_, err)) return false;
+    if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
+    out_ = r.output_target();
+    return true;
 }
 
 void ModeSelectScene::unload(Renderer& r) {
-    r.release_texture(white_);
-    r.release_texture(font_);
+    art_.unload(r);
+    r.release_texture(fb_);
 }
 
 void ModeSelectScene::tick() {
     const StepResult r = state_.step(pad());
+    if (!ctor_seen_ && state_.c() == 0) {
+        ctor_seen_ = true;
+        timeline_.L0 = static_cast<int64_t>(clock_) + kLabelOfTick;  // label of c = 0 (= C + 1 in vsync terms)
+    }
+    if (r.cursor_moved) {
+        timeline_.moves.push_back(Move{static_cast<int64_t>(clock_) + kLabelOfTick, r.old_cursor, r.new_cursor});
+    }
     if (!log_) return;
-    const unsigned long long tick = pad().tick;
+    const unsigned long long tick = clock_;
     if (state_.c() == kInputUnlock) log_info("mode-select: input unlocked tick=%llu (c=%d)", tick, kInputUnlock);
     if (state_.c() == kBlinkStart) log_info("mode-select: blink started tick=%llu (c=%d)", tick, kBlinkStart);
     if (r.cursor_moved) {
@@ -169,32 +138,28 @@ void ModeSelectScene::tick() {
     }
 }
 
-void ModeSelectScene::draw(SpriteBatch& batch) {
-    // TODO(render): PLACEHOLDER. Replace with the real select screen once the Python reference fixes the
-    // draw list. Here: a dark background, a highlight box on the cursor icon with the blink alpha, and the
-    // state as debug-font text.
-    const Color bg{0.08f, 0.08f, 0.12f, 1.0f};
-    batch.draw(white_, 0.0f, 0.0f, static_cast<float>(kScreenW), static_cast<float>(kScreenH), bg, false);
-
-    const float bx = kIconX0 + kIconStep * static_cast<float>(state_.cursor()) - 6.0f;
-    const float blink = state_.blink_alpha();
-    if (state_.blink_started()) {
-        batch.draw(white_, bx, kIconY - 6.0f, kIconSize + 12.0f, kIconSize + 12.0f,
-                   Color{1.0f, 0.6f, 0.1f, blink}, false);
+void ModeSelectScene::draw_gs(GsBatch& gs, uint64_t frame) {
+    // Frame F shows the reference label F - kDisplayLag + kLabelOfTick (candidate of oracle frame F: V = F + 10,
+    // label V + 1, parity F & 1). Progressive: one state per frame, rendered into fb_ and copied 1:1 to the output.
+    std::vector<GsDraw> list;
+    GsDraw clear;
+    clear.clear = true;
+    clear.target = &fb_;
+    list.push_back(clear);
+    if (ctor_seen_) {
+        const int64_t L = static_cast<int64_t>(frame) - kDisplayLag + kLabelOfTick;
+        art_.label_draws(L, static_cast<int>(frame & 1u), timeline_, fb_, list);
     }
+    for (const GsDraw& d : list) emit_draw(d, gs);
 
-    char line[96];
-    const Color text{1.0f, 1.0f, 1.0f, 1.0f};
-    std::snprintf(line, sizeof line, "MODE SELECT (PLACEHOLDER) cursor %d", state_.cursor());
-    draw_text(batch, font_, 16.0f, 160.0f, line, text);
-    std::snprintf(line, sizeof line, "label message 0x%X  enable 0x%02X", static_cast<unsigned>(state_.label_message()),
-                  static_cast<unsigned>(state_.enable_mask()));
-    draw_text(batch, font_, 16.0f, 176.0f, line, text);
-    std::snprintf(line, sizeof line, "blink alpha %.2f  input %s", blink, state_.input_locked() ? "locked" : "open");
-    draw_text(batch, font_, 16.0f, 192.0f, line, text);
-
-    // Fade-in overlay: black over the whole screen, A = int(128 * (20 - c) / 20).
-    draw_black_overlay(batch, white_, state_.fade_in_alpha(), kScreenW, kScreenH);
+    // present: fb_ (640x448, pixel centres at +0.5) -> output, opaque copy of the texel (shader flag 32)
+    const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
+    const GsVertex t1[3] = {{0, 0, 0, 0, 128, 128, 128, 128, 32}, {W, 0, 1, 0, 128, 128, 128, 128, 32},
+                            {0, H, 0, 1, 128, 128, 128, 128, 32}};
+    const GsVertex t2[3] = {{W, 0, 1, 0, 128, 128, 128, 128, 32}, {0, H, 0, 1, 128, 128, 128, 128, 32},
+                            {W, H, 1, 1, 128, 128, 128, 128, 32}};
+    gs.add_triangle(out_, &fb_, GsBlend::kNormal, t1);
+    gs.add_triangle(out_, &fb_, GsBlend::kNormal, t2);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -23,6 +23,9 @@ struct UiSprite {
     float sx = 1, sy = 1;     // +0x30 / +0x34 scale
     float alpha = 1;          // +0x3C (1.0 = opaque)
     uint32_t color = 0;       // +0x64 modulation colour 0x00BBGGRR
+    uint32_t tw = 0, th = 0;  // +0x4C / +0x50 texture rectangle (0 = use w / h)
+    uint32_t layer = 0;       // +0x40 draw layer (>= 0xC: full-resolution backdrop stage, mode select)
+    uint32_t clut_sel = 0;    // +0x5C CLUT bank select (property 23)
 };
 
 // t1 record (0x48 bytes): group node (translation / scale / alpha) and the group id.

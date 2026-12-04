@@ -11,12 +11,23 @@
 
 #include "input/pad_state.h"
 #include "render/sprite_batch.h"
+#include "scenes/mode_select_art.h"
 #include "scenes/scene.h"
 
 namespace modesel {
 
 // --- Movie -> select timeline, counted from the skip tick P (doc section 1; title / opening runs) ---
 constexpr int kSkipFadeSteps = 30;        // fade k = 0..30; black from k = 30 on
+// Clock relation of the reference run (mode_select.md 13-15, compose_modesel.py): the pad of tick T is read at game
+// vsync V = T + 16 (the Start press at tick 7904 is read at P = 7920), while oracle frame F shows vsync V = F + 10.
+// The frame drawn at tick F therefore shows the logic state of tick F - kDisplayLag. Every event below is counted
+// on the input clock (tick); the drawn state is looked up kDisplayLag ticks earlier.
+constexpr int kInputVsyncOffset = 16;
+constexpr int kFrameVsyncOffset = 10;
+constexpr int kDisplayLag = kInputVsyncOffset - kFrameVsyncOffset;  // 6
+// Move / label clock: the reference label L of a pad tick T is L = T + 17 (V + 1, compose_modesel: candidate(V) draws
+// label V + 1). The label of the select screen's c = 0 is L0 = C + 1.
+constexpr int kLabelOfTick = kInputVsyncOffset + 1;
 constexpr int kRequestDelayTitle = 67;    // P+67: screen request 0xF (title)
 constexpr int kRequestDelayOpening = 85;  // P+85: screen request 0xF (opening)
 constexpr int kCtorDelayTitle = 91;       // C = P+91: select screen constructor (title)
@@ -97,24 +108,36 @@ private:
     int64_t hold_ticks_ = 0;              // ticks the held direction has been down
 };
 
-// The select screen as a Scene. TODO(render): the draw is a placeholder (dark background, debug font
-// text with the cursor, label message id and blink alpha) until the real draw list is known.
+// The select screen as a Scene. The picture is the GS draw list of the reference label (mode_select_art.h), drawn
+// by draw_gs() into a 640x448 frame target and presented 1:1 into the output.
 class ModeSelectScene : public Scene {
 public:
-    explicit ModeSelectScene(bool log_events) : log_(log_events) {}
+    ModeSelectScene(bool log_events, const IFileSource& game) : log_(log_events), game_(&game) {}
 
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
     void tick() override;
-    void draw(SpriteBatch& batch) override;
+    void draw(SpriteBatch& batch) override { (void)batch; }  // the picture is drawn by draw_gs()
+    void draw_gs(GsBatch& gs) override { (void)gs; }         // see draw_gs(gs, frame)
+
+    // Clock of the tick being run (the input clock: the pad tick). Called before tick().
+    void set_clock(uint64_t t) { clock_ = t; }
+    // GS draws of the frame `frame` (the presented frame index = tick index): shows the state of tick
+    // frame - kDisplayLag, see the clock notes above.
+    void draw_gs(GsBatch& gs, uint64_t frame);
 
     const ModeSelectState& state() const { return state_; }
 
 private:
     ModeSelectState state_;
     bool log_;
-    GpuTexture white_;
-    GpuTexture font_;
+    const IFileSource* game_;
+    ModeSelectArt art_;
+    Timeline timeline_;
+    uint64_t clock_ = 0;
+    bool ctor_seen_ = false;
+    GpuTexture fb_;   // 640x448 frame target of the label draws
+    GpuTexture out_;  // the output frame
 };
 
 // Black overlay quad with the GS-style alpha of the fade: out = dst * (1 - a / 128) (black source).
