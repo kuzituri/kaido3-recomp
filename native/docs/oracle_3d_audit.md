@@ -550,3 +550,30 @@ Code: `PS2Recomp/ps2xRuntime/src/lib/gs/gs_gl_backend.cpp` (no PCSX2 code was ad
 **Speed** (live, no dumps, `PS2X_FPS_LOG=1`, GARAGE static, window of the [FPS] log): before game 1.9-2.9 fps (mean about 2.4), host about 11-12 fps; after game 3.8-3.99 fps, host about 11 fps; process CPU about 1.24 cores after (the before CPU figure was not captured). So about 1.6x, not the order of magnitude hoped for: the remaining cost is no longer the rasteriser. GL stats per 5 s window after the change: depth upload `UploadDepth` n=55k / 430 ms, `ReadCpuFallbackDraw` (the remaining CPU draws, before the NEVER/FB_ONLY case was moved) 880 ms, `DepthResolve` 330 ms, `PresenterPresent` 310 ms, `UploadFull` 150 ms; the rest is EE/VU1 emulation. Not tuned here by instruction.
 
 **Remaining fallbacks:** STQ sprites, NEVER+RGB_ONLY with Z write (20 draws to V9215), FB_ONLY/ZB_ONLY/RGB_ONLY with a real alpha comparison.
+
+## 10. GARAGE speed: depth path
+
+Result: **no code change.** The depth path costs real GPU/readback time, but it runs on the GS thread and is not what limits the GARAGE frame rate. The limit is the EE thread (EE code plus VU1 emulation).
+
+**Fast script to GARAGE** (units of 60 vsync): `20:start:150,26:cross:150,31:cross:150,34:cross:150`, run with `build/native_ref/hr/run2.sh name "<script>" exit_vsync`.
+Timeline (checked with PS2X_TRACE_WATCH='*4FEB98+1C' and PS2X_TRACE_CALLS): Start at V1200 during 00_OP -> mode select; cross V1560 (CONQUEST) -> sub menu; cross V1860 (CONTINUE) -> HOME: screen id 0x0D at V1900, HOME ctor 247C90 at V1910 (input unlocks about V1977); cross V2040 (GARAGE) -> screen id 0x0A at V2080, GARAGE ctor 273FF0 at V2093. Frame index = vsync - 13. Car body pixels (yellow-green count): F2100 0, F2120 248, F2130 2005, F2140 10712, F2160 11194, F2200 11474, F2220 11522, so the car is static from about F2140 (V2153). Whole path to V2300 takes about 80 s wall clock. The script never presses cross on GO DAY TIME / END GAME.
+
+**Measurements** (static GARAGE, V2150..3300, same script, PS2X_FPS_LOG=1; "game fps" = emulated vsync per second)
+
+| Configuration | game fps | host fps | process CPU |
+|---|---|---|---|
+| GL backend, GS thread (default) | 3.65-4.9, mean about 3.9 | about 12 | 1.16 cores (EE thread 1.0, GS thread about 0.09, presenter/others about 0.05) |
+| GL backend, `PS2X_GS_THREAD=0` (GS inline on the EE thread) | about 3.2 (2.85-3.85) | about 12.5 | n/a |
+| **CPU rasteriser** (`PS2X_GS_BACKEND=cpu`) | 3.64-3.98 | about 11.9 | n/a |
+
+GL stats for a 5 s window (about 20 game frames, `PS2X_GS_GL_STATS=1`): ReadbackTotal 500 ms (ReadTargetSwitch 390 ms of it, ReadDepthPrepare 44 ms), DepthResolve 140 calls / 515 ms, UploadDepth 6400 calls (64 rows each) / 54 ms, UploadFull 60 / 21 ms, PresenterPresent 17 ms, SubmitFlush 50 ms. The depth upload count (about 320 per game frame) is small and cheap in time (54 ms, about 1 %); the expensive part is DepthResolve/ReadTargetSwitch, a synchronous glReadPixels stall on the GS thread (3.7 ms each). 140 resolves per 5 s is about 7 per game frame, which matches the target switches of the 3D pass (GARAGE renders to several off-screen targets, then composites).
+
+**Why it is not worth tuning now**
+- The CPU rasteriser gives the same game fps (3.6-4.0) as the GL backend. So at this point the GS backend is not the bottleneck at all; even a free GS would not raise the frame rate.
+- The GS thread is idle most of the time (0.09 core). Its 1.1 s of instrumented time per 5 s is mostly waiting for the GPU, hidden behind the EE thread (vsync-ahead 2).
+- Serialising the GS onto the EE thread (`PS2X_GS_THREAD=0`) costs only about 50 ms per vsync (3.9 -> 3.2 fps); that is the upper bound of what any GS-side work (depth path included) could return, and the threaded default already hides it.
+- The EE thread is at 1.0 core: EE code plus VU1 microcode emulation producing about 18k draws per vsync (about 65k draws/s at 3.9 fps, about 14 us per draw). That is what dominates; not tuned here by instruction.
+
+**Design notes for later** (if the GS side ever matters, e.g. on a slower machine or with a faster EE): keep the depth buffer GPU-resident and download only when a CPU fallback draw or a texture read overlaps the Z pages (PCSX2 GSTextureCache model; none of its code was used). The existing lazy path (`PS2X_GS_GL_LAZY_Z`, `FlushParkedDepth`) already defers resolves to the pages that are consumed; the remaining resolves in GARAGE come from the 20 NEVER+RGB_ONLY ATE+Z CPU draws per 5 s (ReadCpuFallbackDraw, ReadDepthPrepare 40 per window) and from the target-switch parking.
+
+**Reference** (taken before any change, for future gates): `build/native_ref/frames_garage3d_cpu_fast/` = CPU rasteriser dump F2100..2220 (every frame, 135 files incl. a few beyond 2220), same script, exit vsync 2240. SAVE_OK before/after every run (gs0..gs6).
