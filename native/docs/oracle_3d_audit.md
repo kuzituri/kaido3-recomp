@@ -526,3 +526,27 @@ Verification after the final code (no code change since commit 5c22c5a): F0..200
 (F9125, gl backend) prints `[GS-GL-FALLBACK] stq=160154 atezw=3352 gpu=85150 cpu=163506 total=248656` (cumulative counters): the reject
 reason is `stq` (perspective-textured STQ prims, the car) plus a few `atezw` (alpha-test with Z write); every other reject is 0.
 The 3D pass issues ~17k draws per vsync, so ~2/3 of all draws go through the CPU path (gs_gl_backend.cpp GpuReject::stq).
+
+## 9. GL path for STQ and ATE+Z draws
+
+Goal: stop the oracle's GL backend from sending GARAGE's perspective-textured (STQ) triangles and ATE+Z draws to the CPU rasteriser.
+Code: `PS2Recomp/ps2xRuntime/src/lib/gs/gs_gl_backend.cpp` (no PCSX2 code was adapted; the shader mirrors `DrawTriangle()` / `SampleTexture()` of `gs_cpu_backend.cpp`).
+
+**Design**
+- STQ triangles (`TextureSupported`): `GpuReject::Stq` now applies only to STQ sprites (kept on the CPU). The textured vertex stream gets a 15th flat record (`location 15`, `aQ`/`vQ`: Q0,Q1,Q2 and an STQ flag, set in `AppendTexturedTriangle`); records 5/6 carry S,T instead of U,V. The fragment shader interpolates S,T,Q linearly with the existing w0/w1/w2, then does what `SampleTexture()` does: `invQ = 1/(|q|>1e-8 ? q : 1)`, `u = s*invQ*texW`, `v = t*invQ*texH`, then the unchanged point/bilinear sampling (point truncates, as the CPU). The division is made IEEE-exact with one `fma` Newton step (plain GPU `/` gave 1 LSB differences on 1-8 pixels per frame).
+- `SampledTexels()` returns a conservative rectangle for STQ (whole texture / region) for the overlap and sample-copy logic.
+- ATE+Z (`ClassifyGpuDraw`): AFAIL=KEEP is handled by the shader `discard` (no colour, no Z, no stencil mark). ATST=NEVER with AFAIL=FB_ONLY is "colour only, depth tested, never writes Z": the draw is classified with `zWrite=false` and the alpha uniformity test is skipped (this was the GARAGE `untex_alpha` and most `atezw` cases: test=0x51001, tristrip, ABE, ZTST=GEQUAL). Other ATE+Z cases (FB_ONLY/ZB_ONLY/RGB_ONLY with a real alpha comparison) still reject as `atezw`.
+- NEVER + RGB_ONLY (sprites, test=0x33001) was also tried on the GPU (env `PS2X_GS_GL_NEVER=3`) but gave visible differences (59 px at F9080, growing to PSNR 35 dB), cause not found, so it stays on the CPU (default `PS2X_GS_GL_NEVER=1`).
+- Debug/measurement switches: `PS2X_GS_GL_STQ_CPU=1` (old behaviour for STQ and ATE+Z), `PS2X_GS_GL_NEVER` (bit0 FB_ONLY, bit1 RGB_ONLY), `[GS-GL-ATEZ]` log of the first ATE+Z rejects with stats on, `PS2X_FRAME_DUMP_FROM=n` in `gs_cpu_backend.cpp` (frame dump lower bound).
+
+**Gates** (script `132:start:150,140:cross:150,145:cross:150,150:cross:150`, SAVE_OK before and after every run)
+- 2D identity (frames_boot/title/home): SKIPPED at the user's request.
+- CPU rasteriser vs old GL fallback, F9080..9192: 0 differing pixels (references `build/native_ref/frames_garage3d_cpu`, `frames_garage3d_glfb`; the CPU run ends at F9192 because of its exit vsync).
+- New GL path vs CPU, F9080..9192: 0 differing pixels in every frame (PSNR infinite); F9193..9199 exist only for GL. Without the fma division step: 1-8 px per frame, max abs diff 2.
+- Shadow check (`PS2X_GS_GL_SHADOW=1`, whole VRAM compared every vsync, to V9135): 0 mismatching words in 9167 compares.
+- Fallback stats (cumulative to V9215): before `stq=142400 atezw=2160 gpu=74519 cpu=144560`; after `stq=0 atezw=20 untex_alpha=0 gpu=369366 cpu=20`.
+- PNGs (CPU | GL | diff x64): `build/native_ref/garage_gl/cmp_9110.png`, `cmp_9150.png`, `cmp_9192.png`.
+
+**Speed** (live, no dumps, `PS2X_FPS_LOG=1`, GARAGE static, window of the [FPS] log): before game 1.9-2.9 fps (mean about 2.4), host about 11-12 fps; after game 3.8-3.99 fps, host about 11 fps; process CPU about 1.24 cores after (the before CPU figure was not captured). So about 1.6x, not the order of magnitude hoped for: the remaining cost is no longer the rasteriser. GL stats per 5 s window after the change: depth upload `UploadDepth` n=55k / 430 ms, `ReadCpuFallbackDraw` (the remaining CPU draws, before the NEVER/FB_ONLY case was moved) 880 ms, `DepthResolve` 330 ms, `PresenterPresent` 310 ms, `UploadFull` 150 ms; the rest is EE/VU1 emulation. Not tuned here by instruction.
+
+**Remaining fallbacks:** STQ sprites, NEVER+RGB_ONLY with Z write (20 draws to V9215), FB_ONLY/ZB_ONLY/RGB_ONLY with a real alpha comparison.

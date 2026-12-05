@@ -1068,6 +1068,7 @@ layout(location = 11) in vec4 aWrap2;
 layout(location = 12) in vec4 aAlpha;
 layout(location = 13) in vec4 aZ;
 layout(location = 14) in vec4 aF;
+layout(location = 15) in vec4 aQ;
 uniform vec2 uInvTargetSize;
 flat out vec4 vP0;
 flat out vec4 vP1;
@@ -1083,6 +1084,7 @@ flat out vec4 vWrap2;
 flat out vec4 vAlpha;
 flat out vec4 vZ;
 flat out vec4 vF;
+flat out vec4 vQ;
 void main()
 {
     gl_Position = vec4(aPosition * uInvTargetSize - vec2(1.0), 0.0, 1.0);
@@ -1100,6 +1102,7 @@ void main()
     vAlpha = aAlpha;
     vZ = aZ;
     vF = aF;
+    vQ = aQ;
 }
 )";
 
@@ -1122,6 +1125,7 @@ flat in vec4 vWrap2;
 flat in vec4 vAlpha;
 flat in vec4 vZ;
 flat in vec4 vF;
+flat in vec4 vQ;
 out vec4 fragColor;
 
 // Mirrors wrapTextureCoordinate() in gs_cpu_backend.cpp.
@@ -1285,8 +1289,27 @@ void main()
         fogv = clamp(int(fogD), 0, 255);
         precise float iuF = vUV.x * w0 + vUV.z * w1 + vUV2.x * w2;
         precise float ivF = vUV.y * w0 + vUV.w * w1 + vUV2.y * w2;
-        fu = float(int(iuF) & 0xFFFF) / 16.0;
-        fv = float(int(ivF) & 0xFFFF) / 16.0;
+        if (vQ.w != 0.0)
+        {
+            // STQ: S, T and Q are interpolated linearly, then divided per pixel as
+            // SampleTexture() does (fabsQ(), then s * invQ * size).
+            precise float iq = vQ.x * w0 + vQ.y * w1 + vQ.z * w2;
+            precise float qd = abs(iq) > 1.0e-8 ? iq : 1.0;
+            // GPU division may be off by an ULP: one fma Newton step makes 1/qd correctly rounded,
+            // matching the CPU's IEEE division.
+            precise float invQ = 1.0 / qd;
+            precise float rem = fma(-qd, invQ, 1.0);
+            invQ = fma(invQ, rem, invQ);
+            precise float suF = iuF * invQ;
+            precise float tvF = ivF * invQ;
+            fu = suF * vSize.x;
+            fv = tvF * vSize.y;
+        }
+        else
+        {
+            fu = float(int(iuF) & 0xFFFF) / 16.0;
+            fv = float(int(ivF) & 0xFFFF) / 16.0;
+        }
     }
 
     ivec4 color = shade;
@@ -1525,7 +1548,7 @@ constexpr uint32_t kVramPageCount = 512u;
 // Texture cache capacity; the least recently used entry is evicted first.
 constexpr size_t kMaxTextures = 128;
 // Textured vertices: a position plus twelve vec4 attribute records (see kTexVertexSource).
-constexpr size_t kTexFloatsPerVertex = 2 + 14 * 4;
+constexpr size_t kTexFloatsPerVertex = 2 + 15 * 4;
 constexpr size_t kTexRingVertices = size_t(1) << 16;
 
 // Everything that the decoded RGBA8 texels depend on. Wrap modes, filtering and TFX/TCC
@@ -1880,7 +1903,7 @@ static void WriteDepthValue(uint8_t psm, uint8_t *vram, uint32_t bp, uint32_t bw
 // carries all twelve records, so the shader sees the same values at every vertex.
 struct TexAttribs
 {
-    float a[14][4] = {};
+    float a[15][4] = {};
 };
 
 static void SetRecord(TexAttribs &at, int index, float x, float y, float z, float w)
@@ -2065,6 +2088,8 @@ struct SampleRect
 static SampleRect SampledTexels(const GSDrawState &state, const GSPrimitiveBatch &batch)
 {
     const uint32_t count = state.prim.type == GS_PRIM_SPRITE ? 2u : 3u;
+    // STQ coordinates are only known after the per-pixel division: assume any texel can be reached.
+    const bool stq = !state.prim.fst;
     float uMin = static_cast<float>(batch.vertices[0].u) / 16.0f;
     float uMax = uMin;
     float vMin = static_cast<float>(batch.vertices[0].v) / 16.0f;
@@ -2077,6 +2102,11 @@ static SampleRect SampledTexels(const GSDrawState &state, const GSPrimitiveBatch
         uMax = std::max(uMax, u);
         vMin = std::min(vMin, v);
         vMax = std::max(vMax, v);
+    }
+    if (stq)
+    {
+        uMin = vMin = -1.0e6f;
+        uMax = vMax = 1.0e6f;
     }
     const int32_t w = state.textureWidth;
     const int32_t h = state.textureHeight;
@@ -2586,7 +2616,7 @@ bool GlRenderer::Create(std::string &reason)
     m_api.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kTexRingVertices * kTexFloatsPerVertex * sizeof(float)),
                        nullptr, GL_STREAM_DRAW);
     const GLsizei texStride = static_cast<GLsizei>(kTexFloatsPerVertex * sizeof(float));
-    for (GLuint location = 0; location <= 14; ++location)
+    for (GLuint location = 0; location <= 15; ++location)
     {
         // Location 0 is the vec2 position; locations 1..12 are the vec4 records.
         const GLint size = location == 0 ? 2 : 4;
@@ -4209,7 +4239,14 @@ static GLenum DepthFuncFor(uint32_t ztst)
 static GpuReject TextureSupported(const GSDrawState &state)
 {
     const GSContext &ctx = state.context;
-    if (!state.prim.fst)
+    // STQ triangles are sampled on the GPU; STQ sprites (a divide per corner, then a linear ramp) stay on the CPU.
+    // PS2X_GS_GL_STQ_CPU=1 restores the old behaviour (all STQ draws and all ATE+Z draws on the CPU); measurement only.
+    static const bool legacyCpu = []()
+    {
+        const char *e = std::getenv("PS2X_GS_GL_STQ_CPU");
+        return e != nullptr && std::strcmp(e, "0") != 0;
+    }();
+    if (!state.prim.fst && (state.prim.type == GS_PRIM_SPRITE || legacyCpu))
         return GpuReject::Stq;
     switch (ctx.tex0.psm)
     {
@@ -4261,7 +4298,13 @@ static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy
         return RejectGpu(GpuReject::Date);
     // The Z test runs on the depth mirror. ZTE is ignored, as in WritePixel().
     const uint32_t ztst = static_cast<uint32_t>((test >> 17) & 0x3u);
-    const bool zWrite = !ctx.zbuf.zmask;
+    // ATST=NEVER fails every fragment, so AFAIL decides the whole draw: FB_ONLY and RGB_ONLY never
+    // write Z (the classic "colour only, depth tested" draw), whatever ZMSK says.
+    const uint32_t afail = static_cast<uint32_t>((test >> 12) & 0x3u);
+    static const unsigned neverMask = []() { const char *e = std::getenv("PS2X_GS_GL_NEVER"); return e ? static_cast<unsigned>(std::atoi(e)) : 1u; }();
+    const bool neverNoZ = (test & 0x1u) != 0u && ((test >> 1) & 0x7u) == 0u &&
+                          ((afail == 1u && (neverMask & 1u)) || (afail == 3u && (neverMask & 2u)));
+    const bool zWrite = !ctx.zbuf.zmask && !neverNoZ;
     const bool depthNeeded = zWrite || ztst != 1u;
     if (depthNeeded)
     {
@@ -4269,9 +4312,21 @@ static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy
         if (depthWhy != GpuReject::Ok)
             return RejectGpu(depthWhy);
     }
-    // Z is written only by fragments that pass alpha. A failing alpha test would need
-    // the write suppressed per fragment, so such draws stay on the CPU.
-    if (zWrite && (test & 0x1u) != 0u && ((test >> 1) & 0x7u) != 1u)
+    // Z is written only by fragments that pass alpha. AFAIL=KEEP discards failing fragments
+    // (no colour, no Z), which the shader does. FB_ONLY, ZB_ONLY and RGB_ONLY would need the Z
+    // or colour write suppressed per fragment, so such draws with a Z write stay on the CPU
+    // (an untextured draw whose uniform alpha passes is still fine; checked below).
+    const bool atezWrite = zWrite && (test & 0x1u) != 0u && ((test >> 1) & 0x7u) != 1u;
+    if (g_glStatsOn && atezWrite)
+    {
+        static int logged = 0;
+        if (logged++ < 12)
+            std::fprintf(stderr, "[GS-GL-ATEZ] test=0x%llx tme=%d abe=%d prim=%d ztst=%u afail=%u verts=%u\n",
+                         static_cast<unsigned long long>(test), state.prim.tme ? 1 : 0, state.prim.abe ? 1 : 0,
+                         static_cast<int>(state.prim.type), static_cast<unsigned>((test >> 17) & 3u), afail, batch.vertexCount);
+    }
+    static const bool legacyAtez = std::getenv("PS2X_GS_GL_STQ_CPU") != nullptr;
+    if (legacyAtez && atezWrite)
         return RejectGpu(GpuReject::AtezWrite);
 
     switch (state.prim.type)
@@ -4301,17 +4356,22 @@ static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy
         // shader. RGB_ONLY keeps the target's old alpha, which the shader cannot write.
         if ((test & 0x1u) != 0u && ((test >> 12) & 0x3u) == 3u)
             return RejectGpu(GpuReject::TexAfail3);
+        if (atezWrite && afail != 0u)
+            return RejectGpu(GpuReject::AtezWrite);
         return true;
     }
     if ((test & 0x1u) == 0u || ((test >> 1) & 0x7u) == 1u)
         return true;
 
     // A failing alpha test only decides the whole draw when its alpha is uniform.
+    // ATST=NEVER fails whatever the alpha is.
     uint8_t alpha = 0;
-    if (!UniformPrimitiveAlpha(batch, alpha))
+    if (((test >> 1) & 0x7u) != 0u && !UniformPrimitiveAlpha(batch, alpha))
         return RejectGpu(GpuReject::UntexAlpha);
     if (AlphaTestPasses(test, alpha))
         return true;
+    if (atezWrite && afail != 0u)
+        return RejectGpu(GpuReject::AtezWrite);
 
     // Failing fragments follow AFAIL: 0 KEEP, 1 FB_ONLY, 2 ZB_ONLY, 3 RGB_ONLY.
     // ZB_ONLY writes only Z, which ZMSK suppresses here, so it draws nothing too.
@@ -4517,8 +4577,18 @@ static bool AppendTexturedTriangle(std::vector<float> &out, const GSPrimitiveBat
     SetRecord(at, 2, static_cast<float>(v0.r), static_cast<float>(v0.g), static_cast<float>(v0.b), static_cast<float>(v0.a));
     SetRecord(at, 3, static_cast<float>(v1.r), static_cast<float>(v1.g), static_cast<float>(v1.b), static_cast<float>(v1.a));
     SetRecord(at, 4, static_cast<float>(v2.r), static_cast<float>(v2.g), static_cast<float>(v2.b), static_cast<float>(v2.a));
-    SetRecord(at, 5, static_cast<float>(v0.u), static_cast<float>(v0.v), static_cast<float>(v1.u), static_cast<float>(v1.v));
-    SetRecord(at, 6, static_cast<float>(v2.u), static_cast<float>(v2.v), 0.0f, 0.0f);
+    if (state.prim.fst)
+    {
+        SetRecord(at, 5, static_cast<float>(v0.u), static_cast<float>(v0.v), static_cast<float>(v1.u), static_cast<float>(v1.v));
+        SetRecord(at, 6, static_cast<float>(v2.u), static_cast<float>(v2.v), 0.0f, 0.0f);
+    }
+    else
+    {
+        // STQ: records 5 and 6 carry S and T, record 14 carries Q and the STQ flag.
+        SetRecord(at, 5, v0.s, v0.t, v1.s, v1.t);
+        SetRecord(at, 6, v2.s, v2.t, 0.0f, 0.0f);
+        SetRecord(at, 14, v0.q, v1.q, v2.q, 1.0f);
+    }
     SetRecord(at, 12, static_cast<float>(v0.z), static_cast<float>(v1.z), static_cast<float>(v2.z), 0.0f);
     SetRecord(at, 13, static_cast<float>(v0.fog), static_cast<float>(v1.fog), static_cast<float>(v2.fog),
               state.prim.fge ? 1.0f : 0.0f);

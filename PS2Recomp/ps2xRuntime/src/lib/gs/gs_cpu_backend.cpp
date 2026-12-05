@@ -551,7 +551,13 @@ namespace
             const char *env = std::getenv("PS2X_FRAME_DUMP_LIMIT");
             return env ? static_cast<uint32_t>(std::max(1, std::atoi(env))) : UINT32_MAX;
         }();
-        if (!dir || (presentIndex % every) != 0u || presentIndex >= limit || width == 0u || height == 0u)
+        // PS2X_FRAME_DUMP_FROM=n: skip frames below n (debug only; default 0 keeps every frame).
+        static const uint32_t from = []()
+        {
+            const char *env = std::getenv("PS2X_FRAME_DUMP_FROM");
+            return env ? static_cast<uint32_t>(std::max(0, std::atoi(env))) : 0u;
+        }();
+        if (!dir || (presentIndex % every) != 0u || presentIndex < from || presentIndex >= limit || width == 0u || height == 0u)
             return;
         const size_t stride = static_cast<size_t>(kHostFrameWidth) * 4u;
         if (pixels.size() < stride * height)
