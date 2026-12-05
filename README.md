@@ -2,90 +2,101 @@
 
 [日本語](README.ja.md)
 
-![Opening movie running natively (OpenGL renderer)](docs/screenshot-opening-s15.png)
+A project to run KAIDO -Touge no Densetsu- (KAIDO-峠の伝説-, `SLPM_660.22`) natively on Windows, lighter than an emulator. KAIDO is the Japanese release of the game known in North America as Tokyo Xtreme Racer: Drift 2.
 
-*The opening movie running natively on Windows with the OpenGL renderer.*
+The repository has two parts:
 
-A fork of [PS2Recomp](https://github.com/ran-j/PS2Recomp), the PlayStation 2 static recompiler, for getting one game, KAIDO -Touge no Densetsu- (KAIDO-峠の伝説-, `SLPM_660.22`), running natively on Windows. KAIDO is the Japanese release of the game known in North America as Tokyo Xtreme Racer: Drift 2. Along the way it adds runtime, IOP and GS features.
+- **Native port** (`native/`): a C++ re-implementation of the game on SDL3 and SDL_GPU (Direct3D 12 or Vulkan). It runs no PS2 code at run time: there is no EE, IOP, VU or GS emulation. Each screen is rewritten from the game's own disc assets and logic. This is the goal of the project.
+- **Oracle** (`PS2Recomp/`): a fork of the [PS2Recomp](https://github.com/ran-j/PS2Recomp) static recompiler with a GS reimplementation (CPU and OpenGL renderers). It runs the original game code and is used to produce the reference frames and traces that every native screen is compared with.
 
-The original upstream README is kept as [PS2Recomp/README.md](PS2Recomp/README.md). See it for the general recompiler workflow: `ps2xAnalyzer`, `ps2xRecomp` and the TOML configs.
+> No game data is included. You need your own legally obtained copy of the game. Data extracted from the disc, the generated game code (`PS2Recomp/ps2xRuntime/src/runner/sub_*.cpp`) and reference frames are never committed; the native port reads everything from the disc and the memory card at run time.
 
-> No game data is included. You need your own legally obtained copy of the game, and the generated game code (`ps2xRuntime/src/runner/sub_*.cpp`, `register_functions.cpp`) is not committed.
+![Opening movie (oracle, OpenGL renderer)](docs/screenshot-opening-s15.png)
 
-## What this fork adds
+## Status (native port)
 
-- **IOP / audio:** a native SPU2, libsd and cdvdstm modules, and IOP-to-EE `sceSifCallRpc`. The game's sound driver uses these to stream and loop the menu BGM.
-- **MPEG HLE:** a correct end of stream. The opening movie finishes, and then the title, PRESS START and movie loop runs.
-- **EE scheduler:** RPC end callbacks are deferred while SBUS interrupts are masked.
-- **GS:** an **OpenGL 4.3 hardware renderer**, used by default by `run.bat` and `scripts/run.ps1`, plus fixes to the CPU (software) renderer. The OpenGL output is validated pixel by pixel against the CPU renderer.
-- **Tooling:** an FPS overlay, scripted input, frame and audio dumps, and a host sampling profiler.
+| Screen | State |
+|---|---|
+| LOAD SYSTEM DATA, copyright, opening movie, title, attract loop | done, compared with the oracle |
+| Game-mode select, CONQUEST sub menu | done |
+| HOME (screen 0x0D): built from the save, cursor, OK on GARAGE | done |
+| GARAGE (screen 0x0A): 3D car with wheels, floor reflection, shadow, composite under the 2D menu; cursor (9 items, wrap), CANCEL back to HOME, re-entry | in progress: runs end to end, but not yet within the 35 dB acceptance (car region about 17 dB) |
+| Everything after GARAGE (tune-up, races, ...) | not started |
+
+- Up to HOME it runs at 60 fps on the development PC with a few percent of one CPU core (GARAGE not measured yet); Direct3D 12 and Vulkan output are byte-identical.
+- No BGM or sound effects yet (the sound driver is not ported), and no memory-card writes (the save is read only).
+
+Acceptance per screen: PSNR of at least 35 dB against the oracle's frames (interlace handled on the comparison side; text areas are checked by eye). Details: [native/docs/DESIGN.md](native/docs/DESIGN.md), formats in [native/docs/FORMATS.md](native/docs/FORMATS.md), per-screen specs in [native/docs/scenes/](native/docs/scenes/).
 
 ## Layout
 
 ```text
-/              this game project: README, .recomp.json, .gitignore, .github/
-/PS2Recomp/    the PS2Recomp engine: ps2xAnalyzer, ps2xRecomp, ps2xRuntime, ps2xIOP, ps2xStudio, ps2xTest, ...
-/config/       kaido3.toml, the recompiler config for the game
-/scripts/      build_release.ps1, build_debug.ps1, run.ps1 and small helpers
-/tools/        Python analysis helpers, and tools/ghidra/ (Ghidra scripts)
-/game/         (not tracked) your game files (see game/README.md)
-/build/        (not tracked) build output
+/native/       the native port: src/ (formats, render, scenes, ui, input, platform), shaders/ (HLSL), tools/ (Python references and comparison tools), docs/
+/PS2Recomp/    the oracle: PS2Recomp engine (ps2xAnalyzer, ps2xRecomp, ps2xRuntime, ps2xIOP, ...)
+/config/       kaido3.toml, the recompiler config for the oracle
+/scripts/      build_native.ps1, build_release.ps1, run.ps1 and helpers
+/tools/        Python analysis helpers and Ghidra scripts
+/game/         (not tracked) your game files, see game/README.md
+/build/        (not tracked) build output, reference frames, traces
 ```
 
-## Build (Windows)
+## Native port
 
-Requirements: Visual Studio 2022 (MSVC), CMake and Python 3.
+### Build (Windows)
+
+Requirements: Visual Studio (MSVC, with its bundled CMake) and Python 3. SDL3 is fetched by CMake if not installed. The opening movie uses an LGPL shared build of FFmpeg (`native/tools/fetch_ffmpeg.ps1`); shaders are compiled with DXC (`native/tools/fetch_dxc.ps1`, `native/tools/compile_shaders.ps1`; the generated headers are committed).
+
+```powershell
+powershell -NoProfile -File scripts/build_native.ps1
+```
+
+Output: `build/native/Release/kaido_native.exe`.
+
+### Run
+
+```powershell
+build\native\Release\kaido_native.exe --game game --memcard <folder with your memory card data>
+```
+
+| Option | Meaning |
+|---|---|
+| `--game <folder-or-iso>` | game files: an extracted folder or an ISO image (if omitted, a game folder is searched for) |
+| `--memcard DIR` | memory card folder; the save is read, never written |
+| `--driver direct3d12\|vulkan` | GPU backend |
+| `--show-fps` | FPS overlay (F3 toggles) |
+| `--fixed-step --frames N --capture-dir DIR [--capture-from F]` | deterministic run that writes frames for comparison |
+| `--input-script SCRIPT` | scripted pad input, `sec:button:holdMs,...` (same time units as the oracle's `PS2X_INPUT_SCRIPT`) |
+| `--log-scene` | log scene changes and press labels |
+| `--dev-garage3d` | development: start in a pinned GARAGE state |
+
+Comparison with the oracle: `python -I native/tools/compare_native.py --help`.
+
+## Oracle
+
+### Build and run
 
 ```powershell
 powershell -NoProfile -File scripts/build_release.ps1
-```
-
-The runner is built at `build/ps2xRuntime/Release/ps2EntryRunner.exe`. Regenerate the game code with `ps2xRecomp` first; see the upstream README.
-
-## Run
-
-```powershell
 build\ps2xRuntime\Release\ps2EntryRunner.exe <path>\SLPM_660.22
 ```
 
-Or run `powershell -NoProfile -File scripts/run.ps1`, which runs `game\SLPM_660.22`.
+Regenerate the game code with `ps2xRecomp` first; see the upstream README kept as [PS2Recomp/README.md](PS2Recomp/README.md). `run.bat` and `scripts/run.ps1` run `game\SLPM_660.22` with the OpenGL renderer.
 
-On Windows 10 or 11 you can also double-click `run.bat`. It uses `game\SLPM_660.22` and the gl renderer by default; `run.bat <path to SLPM_660.22> cpu` picks another ELF and the CPU renderer. Logs go to `run.log` and `run_err.log` next to the exe.
+What the fork adds to PS2Recomp: a native SPU2 / libsd / cdvdstm on the IOP side (menu BGM streams and loops), MPEG end-of-stream handling, an OpenGL 4.3 GS renderer validated pixel by pixel against the CPU renderer (including perspective-textured and alpha-test-with-Z draws for 3D scenes), fixes that make the GARAGE 3D car correct (`sceVu0ecossin` stub, VU1 `JR`/`JALR`), and env-gated traces (GS, VU1, calls, memory watch) used to study the game. 3D scenes are slow (GARAGE about 4 game fps), bound by the EE thread (recompiled EE code plus the interpreted VU1).
 
-## Environment variables
+### Environment variables (selection)
 
 | Variable | Meaning |
 |---|---|
-| `PS2X_GS_BACKEND` | `gl` (OpenGL 4.3 renderer; set by `run.bat` and `scripts/run.ps1`) or `cpu` (software renderer; used when the variable is unset) |
-| `PS2X_GS_GL_SHADOW=1` | GL renderer only. A CPU shadow renderer checks every GPU result against VRAM; slow, for debugging |
-| `PS2X_GS_THREAD=0` | Run GS work on the game (EE) thread instead of the dedicated GS thread (on by default) |
-| `PS2X_GS_THREAD_VSYNC_AHEAD` | How many vblanks the game thread may run ahead of the GS thread (default 2) |
-| `PS2X_GS_SYNCPATH_DRAIN=1` | Make `sceGsSyncPath` wait until the GS thread has drained its queue (the old behaviour) |
-| `PS2X_FPS_LOG=1` | Print game and host FPS once per second (`[FPS]`) |
-| `PS2X_GS_GL_STATS=1` | GL renderer only. Print readback counts and timings by reason every 5 s (`[GS-GL-STATS]`) |
-| `PS2X_GS_GL_MMDBG=1` | GL renderer only, with `PS2X_GS_GL_SHADOW=1`. On a mismatch, dump the recent GS operations that touched the mismatched pages |
-| `PS2X_SHOW_FPS=0` | Hide the FPS overlay. F3 also toggles it |
-| `PS2X_INPUT_SCRIPT` | Scripted pad input, `sec:button:holdMs[:repeat:count],...` |
-| `PS2X_INPUT_SCRIPT_VSYNC=1` | Script times count in emulated seconds (vsync/60), not wall-clock time |
-| `PS2X_FRAME_DUMP_DIR`, `_EVERY`, `_LIMIT` | Dump presented frames |
-| `PS2X_AUDIO_DUMP` | Dump audio output (48 kHz stereo s16le) |
-| `PS2X_PROFILE_SECONDS`, `PS2X_PROFILE_DELAY` | Host sampling profiler |
-
-## Status
-
-- Boot, the opening movie, the title, the game-mode select screen, and the CONQUEST to HOME path work on the CPU renderer. Menu BGM plays and loops.
-- The GL renderer produces identical output (0 shadow mismatches in the movie and HOME) and is now faster than the CPU renderer:
-
-  | Scene | gl (vsync/s) | cpu (vsync/s) |
-  |---|---|---|
-  | Opening movie | about 60 | about 53 |
-  | Game-mode select | about 60 | about 50 |
-  | HOME | about 60 | about 42 |
-
-- GPU readbacks dropped from about 550/s to about 150/s after fixing false overlap hits (non-indexed CLUT loads, and depth buffers tested with the wrong page geometry).
-- The GS runs on its own thread, and the game thread no longer waits for it in `sceGsSyncPath`. Decoded textures are cached by palette contents and revalidated against their source bytes.
-- Known issue: the 3D car view (HOME → PLAYER'S CAR) draws garbage geometry and drops to a few vsync/s on both renderers. The bad vertex data is produced by game code on the EE side; the root cause is still being investigated.
+| `PS2X_GS_BACKEND` | `gl` (OpenGL renderer) or `cpu` (software renderer, default when unset) |
+| `PS2X_INPUT_SCRIPT`, `PS2X_INPUT_SCRIPT_VSYNC=1` | scripted pad input; with VSYNC=1 times count in emulated seconds (vsync/60) |
+| `PS2X_EXIT_AFTER_VSYNC` | exit after the given vsync |
+| `PS2X_FRAME_DUMP_DIR`, `_FROM`, `_EVERY`, `_LIMIT` | dump presented frames |
+| `PS2X_TRACE_GS` (`_FROM`, `_TO`, `_DUMPTEX`, `_HOSTDUMP`) | GS draw / register / upload trace for a vsync window |
+| `PS2X_TRACE_VU` (`_FROM`, `_TO`, `_RUNMEM`, ...) | VIF1 / VU1 trace (unpacks, runs, XGKICK packets) |
+| `PS2X_FPS_LOG=1`, `PS2X_GS_GL_STATS=1` | FPS and GL renderer statistics |
+| `PS2X_GS_THREAD=0` | run GS work on the EE thread |
 
 ## License and credits
 
-This fork is based on [ran-j/PS2Recomp](https://github.com/ran-j/PS2Recomp) and its contributors. It is distributed under the same license; see [LICENSE](LICENSE) (GNU GPL).
+The oracle is based on [ran-j/PS2Recomp](https://github.com/ran-j/PS2Recomp) and its contributors and is distributed under the same license; see [LICENSE](LICENSE) (GNU GPL). The native port's design follows the approach of [GT3-revisited](https://github.com/matt-pulsipher/GT3-revisited) (MIT); see native/docs/DESIGN.md.

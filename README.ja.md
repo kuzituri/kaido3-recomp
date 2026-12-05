@@ -2,90 +2,109 @@
 
 [English](README.md)
 
-![ネイティブ実行中のオープニングムービー（OpenGL 描画）](docs/screenshot-opening-s15.png)
+KAIDO-峠の伝説-（`SLPM_660.22`）を、エミュレーターより軽く Windows でネイティブに動かすためのプロジェクトです。北米では Tokyo Xtreme Racer: Drift 2 として出たゲームの日本版です。
 
-*Windows 上でネイティブに再生しているオープニングムービー（OpenGL 描画）*
+リポジトリは 2 つの部分からできています。
 
-PS2 用の静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) をベースにしたフォークです。KAIDO-峠の伝説-（`SLPM_660.22`）を Windows 上でネイティブに動作させることを目的とし、そのためにランタイム・IOP・GS まわりの機能を追加しています。
+- **ネイティブ版**（`native/`）: SDL3 と SDL_GPU（Direct3D 12 または Vulkan）の上で、ゲームを C++ で作り直したものです。実行中に PS2 のコードは使いません（EE、IOP、VU、GS のエミュレーションはありません）。画面ごとに、ゲーム自身のディスクのデータと処理を読み解いて書き直します。これがこのプロジェクトの目標です。
+- **オラクル**（`PS2Recomp/`）: 静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) のフォークに、GS の再現（CPU と OpenGL の描画）を加えたものです。元のゲームのコードを動かし、ネイティブ版の画面と見比べるための正解のフレームと追跡ログを作ります。
 
-PS2Recomp 本家の README は [PS2Recomp/README.md](PS2Recomp/README.md) にそのまま残しています。リコンパイラ自体の使い方（`ps2xAnalyzer`、`ps2xRecomp`、TOML による設定）については、そちらを参照してください。
+> ゲームのデータは含まれていません。正規に入手したゲームが必要です。ディスクから抜き出したデータ、生成したゲームのコード（`PS2Recomp/ps2xRuntime/src/runner/sub_*.cpp`）、正解のフレームはコミットしません。ネイティブ版は、すべてを実行時にディスクとメモリーカードから読みます。
 
-> このリポジトリにはゲームのデータは含まれていません。ゲームは各自で正規に入手したものをご用意ください。また、リコンパイラが生成するゲームコード（`ps2xRuntime/src/runner/sub_*.cpp`、`register_functions.cpp`）もリポジトリには含めていません。
+![オープニングムービー（オラクル、OpenGL 描画）](docs/screenshot-opening-s15.png)
 
-## 本家からの主な追加・変更点
+## 現状（ネイティブ版）
 
-- **IOP・サウンド**：ネイティブ実装の SPU2、libsd・cdvdstm モジュール、IOP から EE への `sceSifCallRpc` を実装しました。ゲームのサウンドドライバーはこれらを使ってメニュー BGM をストリーミング再生し、ループさせています。
-- **MPEG（HLE）**：ストリーム終端の処理を修正しました。これにより、オープニングムービーが最後まで再生され、「タイトル → PRESS START → ムービー」という流れが繰り返されるようになりました。
-- **EE スケジューラー**：SBUS 割り込みがマスクされている間は、RPC 完了時のコールバックを実行せず、割り込みが許可されるまで待たせるようにしました。
-- **GS**：**OpenGL 4.3 によるハードウェア描画**を追加し、`run.bat` と `scripts/run.ps1` の既定にしています。ソフトウェア描画（CPU）の不具合も修正しました。OpenGL の描画結果がソフトウェア描画と画素単位で一致することは確認済みです。
-- **開発用ツール**：FPS 表示、入力の自動操作（スクリプト）、フレーム画像や音声の書き出し、ホスト側のサンプリングプロファイラーを追加しました。
+| 画面 | 状態 |
+|---|---|
+| LOAD SYSTEM DATA、著作権表示、オープニングムービー、タイトル、デモのループ | 完成、オラクルと照合済み |
+| ゲームモード選択画面、CONQUEST の小メニュー | 完成 |
+| HOME（画面 0x0D）: セーブから組み立て、カーソル、GARAGE で決定 | 完成 |
+| GARAGE（画面 0x0A）: ホイール付きの 3D の車、床への映り込み、影、2D メニューの下への合成、カーソル（9 項目、折り返し）、キャンセルで HOME へ、入り直し | 作業中: 最後まで動くが、合格の 35dB に届いていない（車の範囲は約 17dB） |
+| GARAGE より先（チューンアップ、レースなど） | 未着手 |
 
-## フォルダー構成
+- HOME までは、開発機で 60fps、CPU は 1 コアの数 % で動きます（GARAGE は未計測）。Direct3D 12 と Vulkan の出力はバイト単位で一致します。
+- BGM と効果音はまだありません（サウンドドライバーを移植していません）。メモリーカードへの書き込みもしません（セーブは読むだけ）。
+
+画面ごとの合格基準は、オラクルのフレームに対して PSNR 35dB 以上です（インターレースは比べる側で扱い、文字の部分は目視で確かめます）。詳しくは [native/docs/DESIGN.md](native/docs/DESIGN.md)、形式は [native/docs/FORMATS.md](native/docs/FORMATS.md)、画面ごとの仕様は [native/docs/scenes/](native/docs/scenes/) にあります。
+
+## 構成
 
 ```text
-/              プロジェクトのルート：README、.recomp.json、.gitignore、.github/
-/PS2Recomp/    PS2Recomp 本体（ps2xAnalyzer、ps2xRecomp、ps2xRuntime、ps2xIOP、ps2xStudio、ps2xTest など）
-/config/       kaido3.toml（このゲーム用のリコンパイラ設定）
-/scripts/      ビルド・実行用のスクリプト（build_release.ps1、build_debug.ps1、run.ps1 など）
-/tools/        解析用の Python スクリプトと Ghidra スクリプト（tools/ghidra/）
-/game/         ゲームのファイルの置き場所（Git 管理外。詳しくは game/README.md）
-/build/        ビルドの出力先（Git 管理外）
+/native/       ネイティブ版: src/（formats, render, scenes, ui, input, platform）、shaders/（HLSL）、tools/（Python の参照実装と比較の道具）、docs/
+/PS2Recomp/    オラクル: PS2Recomp のエンジン（ps2xAnalyzer, ps2xRecomp, ps2xRuntime, ps2xIOP など）
+/config/       kaido3.toml（オラクル用のリコンパイラの設定）
+/scripts/      build_native.ps1、build_release.ps1、run.ps1 などの補助
+/tools/        Python の解析用の道具と Ghidra のスクリプト
+/game/         （追跡しない）ゲームのファイル。game/README.md を参照
+/build/        （追跡しない）ビルドの出力、正解のフレーム、追跡ログ
 ```
 
-## ビルド方法（Windows）
+## ネイティブ版
 
-必要な環境：Visual Studio 2022（MSVC）、CMake、Python 3
+### ビルド（Windows）
+
+必要なもの: Visual Studio（MSVC と付属の CMake）、Python 3。SDL3 は、インストールされていなければ CMake が取得します。オープニングムービーには FFmpeg の LGPL 版の共有ビルドを使います（`native/tools/fetch_ffmpeg.ps1`）。シェーダーは DXC でコンパイルします（`native/tools/fetch_dxc.ps1`、`native/tools/compile_shaders.ps1`。生成したヘッダーはコミット済み）。
+
+```powershell
+powershell -NoProfile -File scripts/build_native.ps1
+```
+
+出力: `build/native/Release/kaido_native.exe`
+
+### 実行
+
+```powershell
+build\native\Release\kaido_native.exe --game game --memcard <メモリーカードのデータのフォルダー>
+```
+
+| オプション | 意味 |
+|---|---|
+| `--game <フォルダーまたは ISO>` | ゲームのファイル。抜き出したフォルダーか ISO イメージ（省略するとゲームのフォルダーを探す） |
+| `--memcard DIR` | メモリーカードのフォルダー。セーブは読むだけで書かない |
+| `--driver direct3d12\|vulkan` | GPU のバックエンド |
+| `--show-fps` | FPS の表示（F3 で切り替え） |
+| `--fixed-step --frames N --capture-dir DIR [--capture-from F]` | 比較用にフレームを書き出す、決まった進み方の実行 |
+| `--input-script SCRIPT` | 入力の台本 `秒:ボタン:押す時間ms,...`（オラクルの `PS2X_INPUT_SCRIPT` と同じ時刻の単位） |
+| `--log-scene` | 場面の切り替えと入力の時刻をログに出す |
+| `--dev-garage3d` | 開発用: GARAGE の決まった状態から始める |
+
+オラクルとの比較: `python -I native/tools/compare_native.py --help`
+
+## オラクル
+
+### ビルドと実行
 
 ```powershell
 powershell -NoProfile -File scripts/build_release.ps1
-```
-
-ビルドが成功すると、`build/ps2xRuntime/Release/ps2EntryRunner.exe` が生成されます。ビルドの前に、`ps2xRecomp` でゲームコードを生成しておく必要があります（手順は本家の README を参照してください）。
-
-## 実行方法
-
-```powershell
 build\ps2xRuntime\Release\ps2EntryRunner.exe <パス>\SLPM_660.22
 ```
 
-`powershell -NoProfile -File scripts/run.ps1` を実行すると、`game\SLPM_660.22` が起動します。
+先に `ps2xRecomp` でゲームのコードを生成してください。手順は、元の README を残した [PS2Recomp/README.md](PS2Recomp/README.md) にあります。`run.bat` と `scripts/run.ps1` は、`game\SLPM_660.22` を OpenGL の描画で動かします。
 
-Windows 10 / 11 では、`run.bat` をダブルクリックしても起動できます。既定では `game\SLPM_660.22` を gl 描画で起動します。`run.bat <SLPM_660.22 のパス> cpu` とすると、別の場所の ELF やソフトウェア描画を指定できます。ログは exe と同じフォルダーの `run.log` と `run_err.log` に出力されます。
+このフォークで PS2Recomp に加えたもの:
 
-## 環境変数
+- IOP 側のネイティブの SPU2 / libsd / cdvdstm（メニューの BGM がストリーム再生されループする）
+- MPEG のストリーム終端の扱い
+- OpenGL 4.3 の GS の描画。CPU の描画と画素単位で照合済みで、3D の場面のパースペクティブ付きテクスチャや、Z 付きのアルファテストの描画も扱う
+- GARAGE の 3D の車を正しく出す修正（`sceVu0ecossin` のスタブ、VU1 の `JR`/`JALR`）
+- ゲームを調べるための、環境変数で有効にする追跡（GS、VU1、関数呼び出し、メモリーの監視）
 
-| 変数 | 内容 |
+3D の場面は遅く（GARAGE は約 4 ゲーム fps）、EE のスレッド（リコンパイルした EE のコードとインタプリタの VU1）が律速になっています。
+
+### 環境変数（抜粋）
+
+| 変数 | 意味 |
 |---|---|
-| `PS2X_GS_BACKEND` | 描画方式の切り替え。`gl`（OpenGL 4.3 描画。`run.bat` と `scripts/run.ps1` が設定）または `cpu`（ソフトウェア描画。変数が未設定のときに使用） |
-| `PS2X_GS_GL_SHADOW=1` | `gl` のときのみ有効。ソフトウェア描画を並行して動かし、GPU の描画結果と毎回照合します（低速。デバッグ用） |
-| `PS2X_GS_THREAD=0` | GS の処理を専用スレッドではなく、ゲーム（EE）のスレッドで行います（既定は専用スレッドを使用） |
-| `PS2X_GS_THREAD_VSYNC_AHEAD` | ゲームのスレッドが GS スレッドより何 vsync 先行してよいか（既定 2） |
-| `PS2X_GS_SYNCPATH_DRAIN=1` | `sceGsSyncPath` で、GS スレッドがキューを処理し終えるまで待つようにします（以前の動作） |
-| `PS2X_FPS_LOG=1` | ゲームとホストの FPS を 1 秒ごとにログに出力します（`[FPS]`） |
-| `PS2X_GS_GL_STATS=1` | `gl` のときのみ有効。GPU からの読み戻しの回数と時間を、原因別に 5 秒ごとに表示します（`[GS-GL-STATS]`） |
-| `PS2X_GS_GL_MMDBG=1` | `gl` かつ `PS2X_GS_GL_SHADOW=1` のときのみ有効。照合で不一致が出たとき、そのページに触れた直近の GS 操作を書き出します |
-| `PS2X_SHOW_FPS=0` | FPS 表示を無効にします（実行中は F3 キーで表示を切り替えられます） |
-| `PS2X_INPUT_SCRIPT` | パッド入力を自動で行うスクリプト。書式は `秒:ボタン:押下時間ms[:repeat:回数],...` |
-| `PS2X_INPUT_SCRIPT_VSYNC=1` | スクリプトの秒数を、実時間ではなくゲーム内の経過時間（vsync 数 ÷ 60）で数えます |
-| `PS2X_FRAME_DUMP_DIR`、`_EVERY`、`_LIMIT` | 表示されたフレームを画像として書き出します |
-| `PS2X_AUDIO_DUMP` | 音声出力をファイルに書き出します（48 kHz、ステレオ、16 ビット符号付き・リトルエンディアン） |
-| `PS2X_PROFILE_SECONDS`、`PS2X_PROFILE_DELAY` | ホスト側のサンプリングプロファイラーの設定 |
-
-## 現在の状況
-
-- ソフトウェア描画では、起動からオープニングムービー、タイトル、ゲームモード選択画面を経て、CONQUEST モードの HOME 画面まで動作します。メニューの BGM も再生され、正しくループします。
-- OpenGL 描画は、ソフトウェア描画と同じ結果を出し（ムービーと HOME で照合の不一致 0 件）、速度もソフトウェア描画を上回りました。
-
-  | 場面 | gl（vsync/s） | cpu（vsync/s） |
-  |---|---|---|
-  | オープニングムービー | 約 60 | 約 53 |
-  | ゲームモード選択画面 | 約 60 | 約 50 |
-  | HOME | 約 60 | 約 42 |
-
-- 重なり判定の誤検出（CLUT を使わないテクスチャでの CLUT 読み込み、深度バッファのページ形状の誤り）を直したことで、GPU からの読み戻しが毎秒約 550 回から約 150 回に減りました。
-- GS の処理は専用のスレッドで行い、`sceGsSyncPath` でゲームのスレッドが GS の完了を待たないようにしました。デコードしたテクスチャは、パレットの内容をキーにしてキャッシュし、元データが変わっていなければ再利用します。
-- 既知の問題：車の 3D 表示（HOME → PLAYER'S CAR）では、崩れたポリゴンが描かれ、どちらの描画方式でも数 vsync/s まで遅くなります。頂点データはゲーム（EE）側のコードの段階で既に壊れており、原因は調査中です。
+| `PS2X_GS_BACKEND` | `gl`（OpenGL の描画）または `cpu`（ソフトウェアの描画。未設定のときの既定） |
+| `PS2X_INPUT_SCRIPT`、`PS2X_INPUT_SCRIPT_VSYNC=1` | 入力の台本。VSYNC=1 のとき時刻はエミュレーション上の秒（vsync/60） |
+| `PS2X_EXIT_AFTER_VSYNC` | 指定した vsync で終了 |
+| `PS2X_FRAME_DUMP_DIR`、`_FROM`、`_EVERY`、`_LIMIT` | 表示したフレームの書き出し |
+| `PS2X_TRACE_GS`（`_FROM`、`_TO`、`_DUMPTEX`、`_HOSTDUMP`） | vsync の区間を指定した GS の描画・レジスタ・転送の追跡 |
+| `PS2X_TRACE_VU`（`_FROM`、`_TO`、`_RUNMEM` など） | VIF1 / VU1 の追跡（UNPACK、実行、XGKICK のパケット） |
+| `PS2X_FPS_LOG=1`、`PS2X_GS_GL_STATS=1` | FPS と OpenGL の描画の統計 |
+| `PS2X_GS_THREAD=0` | GS の処理を EE のスレッドで行う |
 
 ## ライセンスとクレジット
 
-このリポジトリは、[ran-j/PS2Recomp](https://github.com/ran-j/PS2Recomp) とそのコントリビューターの成果をもとにしています。ライセンスは本家と同じ GNU GPL です（[LICENSE](LICENSE)）。
+オラクルは [ran-j/PS2Recomp](https://github.com/ran-j/PS2Recomp) とその貢献者の成果にもとづき、同じライセンスで配布しています。[LICENSE](LICENSE)（GNU GPL）を参照してください。ネイティブ版の設計は [GT3-revisited](https://github.com/matt-pulsipher/GT3-revisited)（MIT）のやり方にならっています。native/docs/DESIGN.md を参照してください。
