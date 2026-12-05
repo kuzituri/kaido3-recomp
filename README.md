@@ -11,7 +11,11 @@ The repository has two parts:
 
 > No game data is included. You need your own legally obtained copy of the game. Data extracted from the disc, the generated game code (`PS2Recomp/ps2xRuntime/src/runner/sub_*.cpp`) and reference frames are never committed; the native port reads everything from the disc and the memory card at run time.
 
-![Opening movie (oracle, OpenGL renderer)](docs/screenshot-opening-s15.png)
+| Title screen (native, done) | GARAGE (native, in progress) |
+|---|---|
+| ![Title screen drawn by the native port](docs/screenshot-native-title.png) | ![GARAGE drawn by the native port](docs/screenshot-native-garage.png) |
+
+*Both frames are drawn by the native port (no PS2 code at run time).*
 
 ## Status (native port)
 
