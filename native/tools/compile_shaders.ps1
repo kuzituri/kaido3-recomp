@@ -45,7 +45,9 @@ $jobs = @(
     @{ src = 'sprite_ps'; profile = 'ps_6_0'; id = 'sprite_ps' },
     @{ src = 'gs_vs'; profile = 'vs_6_0'; id = 'gs_vs' },
     @{ src = 'gs_ps'; profile = 'ps_6_0'; id = 'gs_ps' },
-    @{ src = 'movie_ps'; profile = 'ps_6_0'; id = 'movie_ps' }
+    @{ src = 'movie_ps'; profile = 'ps_6_0'; id = 'movie_ps' },
+    @{ src = 'model_vs'; profile = 'vs_6_0'; id = 'model_vs' },
+    @{ src = 'model_ps'; profile = 'ps_6_0'; id = 'model_ps' }
 )
 foreach ($j in $jobs) {
     $hlsl = Join-Path $shaders ($j.src + '.hlsl')

@@ -1,0 +1,85 @@
+#pragma once
+// GARAGE 3D layer (the original's kind-2 layer): the car of the save, rendered into the 3D target T3 (640 x 448 RGBA8 +
+// D32 depth) in the order of the oracle's GS recipe (native/docs/scenes/garage_render.md 2.1 G0..G12, 8), and composited
+// under the 2D UI. Data sources: car DB + save (car_setup), car packages (car_db), wheel / tyre / rim packages, room 2858
+// (environment layer A), TOC 19614 (floor), the EE tyre rewrite (tyre_rewrite) and the sub-part materials (car_material).
+// Camera, depth constants, lighting and the turntable law are the decoded rules of oracle_3d_audit.md 11 / 12 and
+// garage_render.md 10.4.
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "formats/car_setup.h"
+#include "formats/model_pkg.h"
+#include "formats/save_data.h"
+#include "render/gs_batch.h"
+#include "render/model_gpu.h"
+#include "render/model_pass.h"
+#include "render/renderer.h"
+#include "vfs/file_source.h"
+
+namespace garage {
+
+// Stages of one frame (dev gates G1..G3; the flow uses kStageAll).
+enum Garage3DStage : unsigned {
+    kStageBackdrop = 1,   // clear + 2D backdrop into T3
+    kStageMirror = 2,     // environment map, mirrored car, floor
+    kStageUpright = 4,    // environment map (swapped), shadow, upright car, wheels
+    kStageAll = 7,
+};
+
+class Garage3D {
+public:
+    bool load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err);
+    void unload(Renderer& r);
+    bool loaded() const { return loaded_; }
+
+    const GpuTexture& target() const { return t3_; }
+
+    // Adds the ops of one frame to `gs`: clear T3, `backdrop()` (the scene's 2D backdrop into T3), then the model passes
+    // with the environment-map builds in between. `yaw_deg` = turntable yaw of the car (modelxf::turntable_yaw_deg).
+    void emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop);
+
+    // Dump of the transformed vertices of the passes at `yaw_deg` (native/tools/check_xform_vs_oracle.py).
+    bool dump_xform(const std::string& path, double yaw_deg, std::string& err) const;
+
+private:
+    struct WheelSet {   // the GPU copies of the wheel packages of one axle
+        ModelGpu tyre_a, tyre_b, rim;     // 2578, 2579, 2582 after the EE rewrite with this axle's parameters
+        modelpkg::Package tyre_a_pkg, tyre_b_pkg, rim_pkg;
+    };
+
+    void build_passes(double yaw_deg);
+    void append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) const;
+    void append_body_upright(ModelPass& pass, const ModelDrawSpec& spec) const;
+    void append_wheels(ModelPass& pass, double theta, bool mirror, ModelCull cull, const GpuTexture* env) const;
+    void build_env(GsBatch& gs, const GpuTexture& target, bool flip_a);
+    void floor_quad(ModelPass& pass) const;
+
+    bool loaded_ = false;
+    carsetup::CarSetup setup_;
+    carmat::PaintTable paint_;
+    modelpkg::Package lod0_pkg_, lod1_pkg_, shared_pkg_;
+    uint32_t toc_lod0_ = 0, toc_lod1_ = 0, toc_shared_ = 0;
+    ModelGpu lod0_, lod1_, shared_;
+    TextureBanks banks_;
+    std::unique_ptr<WheelSet> wheels_[2];   // axle 0 / axle 1 parameter sets (identical parameters share set 0)
+    int wheel_set_of_axle_[2] = {0, 0};
+
+    GpuTexture t3_, depth_, e_mirror_, e_real_;
+    GpuTexture env_a_;        // room 2858 picture (environment layer A)
+    GpuTexture env_b_;        // generated reflection map (environment layer B)
+    GpuTexture floor_tex_;    // TOC 19614
+    SDL_GPUBuffer* quad_vb_ = nullptr;
+    SDL_GPUBuffer* quad_ib_ = nullptr;
+    bool env_built_ = false;
+
+    ModelPass pass_a_, pass_b_;
+    double built_yaw_ = -1e9;
+    unsigned built_stages_ = 0;
+    double yaw_last_ = 0;
+};
+
+}  // namespace garage

@@ -1,0 +1,121 @@
+#include "scenes/garage_art.h"
+
+#include <algorithm>
+
+#include "formats/toc.h"
+#include "scenes/mode_select_submenu.h"
+
+namespace garage {
+namespace {
+
+constexpr uint32_t kTocBackdrop = 19500;  // instance 0x123
+constexpr uint32_t kTocMenu = 19501;      // instance 0x124
+constexpr uint32_t kTocHeader = 19301;    // top info panel (shared with HOME)
+constexpr uint32_t kTocCar = 19305;       // stats block = UI object 4 (GARAGE; HOME uses 19304, garage_render.md 11.3)
+constexpr uint32_t kTocHelp = 19241;      // help bar (shared with HOME)
+constexpr int kSeqEntry = 386;            // entry animation (35 vsyncs, slot 0 of instance 0x124)
+constexpr int kSeqBlink = 0;              // highlight blink (period 31), as HOME
+constexpr int kPropAlpha = 15;
+constexpr uint32_t kHlPart0 = 11;         // group 2 (9 highlight frames): parts 11..19, item n = 11 + n
+constexpr uint32_t kLabelBoxPart = 29;    // text box record of 19501 (other 0): item label
+constexpr int kLabelFont = 2;             // Latin atlas 19072 (as the HOME icon label)
+constexpr int kHelpFont = 1;              // kanji / kana font 19068
+constexpr int kHelpX = 24, kHelpY = 394;  // help text pen (authored, garage_render.md 11.3)
+// Glyph cell top = text box y + 1 (garage_render.md 11.3, the HOME text rule of home_art.cpp).
+constexpr int kTextDy = 1;
+constexpr int kCpBank = 4, kPalDash = 22;  // as HOME car_text()
+
+}  // namespace
+
+bool GarageArt::load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err) {
+    if (!kit_.load(r, game, save, err)) return false;
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    for (uint32_t id : {kTocBackdrop, kTocMenu, kTocCar}) {
+        std::vector<uint8_t> data;
+        if (!toc.read_entry(game, id, data, err) || !kit_.pk_[id].parse(std::move(data), err)) {
+            err = "GARAGE package " + std::to_string(id) + ": " + err;
+            return false;
+        }
+    }
+    return true;
+}
+
+void GarageArt::unload(Renderer& r) { kit_.unload(r); }
+
+void GarageArt::backdrop(int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.L = L;
+    cx.fb = &fb;
+    cx.out = &out;
+    // Backdrop package defaults: group 0 (two 320x224 halves, alpha 0.7 at y 48), the 0.3 full-screen picture and the
+    // gradient shape, in the order of the oracle draws G2 / G3 / G4 (garage_render.md 2.2 / 8).
+    kit_.walk(cx, kTocBackdrop, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+}
+
+// Every element is placed from its package record (x, y of the group / part / text box) with the HOME emitters. The
+// vertical sample offset cx.ey is 0 as in HOME (home_art.cpp), so GARAGE and HOME use the same field rule.
+void GarageArt::ui(int64_t L, int64_t enter, const GarageState& st, const GpuTexture& fb,
+                   std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.L = L;
+    cx.first = enter;
+    cx.cursor = st.cursor;
+    cx.show = st.ui_visible;
+    cx.car_pkid = kTocCar;
+    cx.fb = &fb;
+    cx.out = &out;
+
+    // Entry animation: item icons (objects 20..28 scale), GARAGE word, title and plates (garage.md 11.5).
+    if (L >= enter) kit_.play_seq(cx, kTocMenu, kSeqEntry, L - enter, false);
+    // Highlight: child n of group 2 carries the blink alpha (phase reset at each move), the others are hidden.
+    for (uint32_t i = 0; i < static_cast<uint32_t>(kItems); ++i) cx.ov[{kTocMenu, kHlPart0 + i}][kPropAlpha] = 0.0;
+    if (st.ui_visible && st.blink_origin >= 0) {
+        const int64_t k = (st.blink_L - st.blink_origin) % kBlinkPeriod;
+        const double v = kit_.seqs_.at(kSeqBlink).value(0, kPropAlpha, k, 1.0);
+        cx.ov[{kTocMenu, kHlPart0 + static_cast<uint32_t>(st.cursor)}][kPropAlpha] = v;
+    }
+    kit_.walk(cx, kTocMenu, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    // Item label (message 983 + n) in the label bar, written from E + 36 (oracle c = 37, garage_render.md 11.2).
+    if (st.ui_visible) {
+        const std::vector<uint32_t> codes = kit_.msg(kLabelMsg0 + static_cast<uint32_t>(st.cursor));
+        std::vector<int> advs;
+        for (uint32_t c : codes) advs.push_back(kit_.adv(c));
+        kit_.line(cx, codes, advs, kit_.box(kTocMenu, kLabelBoxPart), 32, 16, kTextDy, kLabelFont, 0);
+        // Stats block (UI object 4, TOC 19305): the HOME rows at the authored GARAGE positions, no instance offset.
+        kit_.walk(cx, kTocCar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        const int mid = kit_.save_.car_model();
+        kit_.small_row(cx, 2, {55, 52, 41, 39, 45, 37, 48}, 0);  // "SPECIAL" (TRACED, as HOME)
+        kit_.small_row(cx, 3, kit_.msg(0x16 + static_cast<uint32_t>(mid)), 0);
+        kit_.small_row(cx, 4, kit_.msg(0x142 + static_cast<uint32_t>(mid)), kCpBank);
+        for (uint32_t part = 6; part <= 11; ++part) kit_.small_row(cx, part, std::vector<uint32_t>(5, kPalDash), 3);
+        kit_.small_row(cx, 12, {104}, kCpBank);
+        kit_.small_row(cx, 13, {102}, kCpBank);
+        kit_.small_row(cx, 14, {103, 24}, kCpBank);
+        kit_.small_row(cx, 15, {108, 24}, kCpBank);
+        kit_.small_row(cx, 16, {107}, kCpBank);
+        kit_.small_row(cx, 17, {107}, kCpBank);
+    }
+
+    // Top info panel (header 19301, money) and the help bar (19241 + help text, message 2827 + n).
+    kit_.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit_.cp_text(cx);
+    kit_.help_panel(cx);
+    kit_.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    int pen = kHelpX;
+    for (uint32_t code : kit_.msg(kHelpMsg0 + static_cast<uint32_t>(st.cursor))) {
+        kit_.emit_glyph(cx, kit_.cell_texture(kHelpFont, code, 0), pen, kHelpY, 128);
+        pen += code < 130 ? 11 : 22;
+    }
+
+    // Fade-in overlay: A = int(128 (20 - c) / 20) for c = L - E + 1 = 1..18 (oracle c = tick - ctor, garage_render.md 11.2).
+    const int64_t c = L - enter + 1;
+    if (c >= 1 && c < kFadeInLen - 1) {
+        kit_.emit_black(cx, static_cast<int>(128.0 * (kFadeInLen - c) / static_cast<double>(kFadeInLen)));
+    }
+    // CANCEL fade-out: A = floor(128 k / 40), black from k = 40 (garage_render.md 11.4).
+    if (st.fade_k >= 1) kit_.emit_black(cx, modesel::sub_fade_alpha(std::min<int64_t>(st.fade_k, kCancelFade)));
+}
+
+}  // namespace garage

@@ -10,6 +10,7 @@
 //   bit 3  field compose: outputs the field texel of row (y >> 1) for rows of parity bit 4, others dropped
 //   bit 4  compose parity (0 = even output rows from the field passed as texture, 1 = odd rows)
 //   bit 5  opaque copy: outputs the texel colour with alpha 1 (presents a rendered frame 1:1, mode select)
+//   bit 6  GARAGE composite: vertical 3-tap filter of the 640 x 448 3D target, texel fetch at the pixel (GARAGE 3D layer)
 //
 // Texture and sampler are in space2, as SDL_GPU expects (see sprite_ps.hlsl).
 [[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
@@ -32,6 +33,19 @@ float4 main(PSIn i) : SV_Target0
     if ((f & 32u) != 0u)
     {
         return float4(gsTex.Sample(gsSamp, i.uv).rgb, 1.0);
+    }
+
+    if ((f & 64u) != 0u)
+    {
+        // The oracle's composite (garage_render.md 1, 8): two bilinear passes 0.5 Cs + 0.5 Cs one line lower. For the
+        // sample position of a field row r (v = 2r + 1/16, bilinear centre -0.5, second pass one line lower) the weights on
+        // the 3D target rows (2r - 1, 2r, 2r + 1) are (7/32, 1/2, 9/32). Derived from the recipe numbers, not fitted.
+        const int2 p = int2(floor(i.pos.xy));
+        const int ymax = 447;
+        const float3 c0 = gsTex.Load(int3(p.x, max(p.y - 1, 0), 0)).rgb;
+        const float3 c1 = gsTex.Load(int3(p.x, p.y, 0)).rgb;
+        const float3 c2 = gsTex.Load(int3(p.x, min(p.y + 1, ymax), 0)).rgb;
+        return float4(c0 * (7.0 / 32.0) + c1 * 0.5 + c2 * (9.0 / 32.0), 1.0);
     }
 
     if ((f & 8u) != 0u)

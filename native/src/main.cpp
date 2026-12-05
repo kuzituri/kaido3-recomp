@@ -18,11 +18,13 @@
 #include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "formats/tim2.h"
+#include "formats/model_selftest.h"
 #include "formats/save_data.h"
 #include "formats/toc.h"
 #include "input/input_script.h"
 #include "input/live_input.h"
 #include "input/pad_state.h"
+#include "scenes/dev_garage3d_scene.h"
 #include "scenes/main_scene.h"
 #include "scenes/mode_select_scene.h"
 #include "scenes/test_scene.h"
@@ -268,6 +270,36 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         const bool is_dir = !game_path.empty() && std::filesystem::is_directory(game_path);
         return run_dump_save(app->opt, is_dir ? game_path : std::string()) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
+    if (app->opt.selftest_model >= 0 || app->opt.selftest_car) {  // model decoder self-test: JSON, no window
+        std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
+        const bool is_dir = !game_path.empty() && std::filesystem::is_directory(game_path);
+        auto game = game_path.empty() ? nullptr : open_game_source(game_path, err);
+        std::string json;
+        bool ok = game != nullptr;
+        if (!game) {
+            err = err.empty() ? "no game folder found" : err;
+        } else if (app->opt.selftest_model >= 0) {
+            ok = model_selftest_json(*game, static_cast<size_t>(app->opt.selftest_model), json, err);
+        } else {
+            ok = car_selftest_json(*game, app->opt.car_id >= 0, static_cast<uint32_t>(app->opt.car_id),
+                                   app->opt.memcard, is_dir ? game_path : std::string(), json, err);
+        }
+        if (!ok) {
+            log_error("selftest: %s", err.c_str());
+            return SDL_APP_FAILURE;
+        }
+        if (!app->opt.dump_out.empty()) {
+            std::ofstream f(app->opt.dump_out, std::ios::binary);
+            f << json;
+            if (!f) {
+                log_error("selftest: cannot write %s", app->opt.dump_out.c_str());
+                return SDL_APP_FAILURE;
+            }
+        } else {
+            std::fputs(json.c_str(), stdout);
+        }
+        return SDL_APP_SUCCESS;
+    }
     if (app->opt.dump_entry >= 0 || app->opt.dump_tim2 >= 0) {
         std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
         auto game = game_path.empty() ? nullptr : open_game_source(game_path, err);
@@ -330,6 +362,20 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
 
     if (app->opt.scene == "test") {
         app->scene = std::make_unique<TestScene>();
+    } else if (app->opt.dev_garage3d) {
+        if (!app->game) {
+            log_error("dev-garage3d: needs the game data (--game <folder>, or a game folder near the working directory)");
+            return SDL_APP_FAILURE;
+        }
+        const std::string game_dir = std::filesystem::is_directory(game_path) ? game_path : std::string();
+        auto dev = std::make_unique<DevGarage3DScene>(*app->game, app->opt.memcard, game_dir);
+        garage::GarageScene::DevPin pin;
+        pin.turntable_n = app->opt.dev_garage3d_n;
+        pin.stages = static_cast<unsigned>(app->opt.dev_garage3d_stages);
+        pin.ui = app->opt.dev_garage3d_ui;
+        dev->set_pin(pin);
+        dev->set_dump_xform(app->opt.dump_xform);
+        app->scene = std::move(dev);
     } else {
         if (!app->game) {
             log_error("scene boot: needs the game data (--game <folder>, or a game folder near the working directory)");
@@ -405,7 +451,8 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     std::string err;
     MoviePass movie;
     app->scene->movie(movie);
-    if (!app->renderer.render(batch, gs, movie.active ? &movie : nullptr, want_capture ? &app->capture : nullptr, err)) {
+    if (!app->renderer.render(batch, gs, movie.active ? &movie : nullptr, app->scene->model_pass(),
+                              want_capture ? &app->capture : nullptr, err)) {
         log_error("render: %s", err.c_str());
         return SDL_APP_FAILURE;
     }

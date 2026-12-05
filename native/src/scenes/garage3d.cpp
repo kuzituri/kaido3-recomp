@@ -1,0 +1,453 @@
+#include "scenes/garage3d.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+
+#include "formats/car_db.h"
+#include "formats/car_material.h"
+#include "formats/toc.h"
+#include "formats/tyre_rewrite.h"
+#include "platform/log.h"
+#include "render/model_xform.h"
+#include "scenes/env_layer_b.h"
+#include "ui/gs_memory.h"
+
+namespace garage {
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+// Wheel / tyre / rim packages of the GARAGE car 247 (garage.md section 3, audit 11.2: 2576 parts, tyre 2578 and 2579, rim
+// 2582). TODO(oracle_3d_audit 13): selection from the car record (tyre / rim names at desc+0x4ac / +0x508).
+constexpr uint32_t kTocTyreA = 2578, kTocTyreB = 2579, kTocRim = 2582;
+constexpr uint32_t kTocFloor = 19614;     // floor sheet (garage_render.md 10.2): image @448, CLUT @65984
+constexpr size_t kFloorImage = 448, kFloorClut = 65984;
+
+// Meshes of the car packages that are never drawn: 1, 2, 3 (vi09 0x851: no oracle run) and 7 (all-ADC quad), FORMATS 10.8.4.
+bool mesh_skipped(uint32_t mesh) { return mesh == 1 || mesh == 2 || mesh == 3 || mesh == 7; }
+
+// Sub-part flags of the shell parts that the mirror pass takes from LOD0 (audit 11.2).
+constexpr uint32_t kSubFlagLodZero = 0x100013;
+
+uint32_t le32(const std::vector<uint8_t>& d, size_t o) {
+    return static_cast<uint32_t>(d[o]) | (static_cast<uint32_t>(d[o + 1]) << 8) | (static_cast<uint32_t>(d[o + 2]) << 16) |
+           (static_cast<uint32_t>(d[o + 3]) << 24);
+}
+
+float f32(const std::vector<uint8_t>& d, size_t o) {
+    const uint32_t v = le32(d, o);
+    float f;
+    std::memcpy(&f, &v, sizeof f);
+    return f;
+}
+
+bool read_package(const BuildToc& toc, const IFileSource& game, uint32_t id, modelpkg::Package& pkg,
+                  std::vector<uint8_t>* raw, std::string& err) {
+    std::vector<uint8_t> data;
+    if (!toc.read_entry(game, id, data, err) || !modelpkg::parse_package(data, pkg, err)) {
+        err = "package " + std::to_string(id) + ": " + err;
+        return false;
+    }
+    if (raw) *raw = std::move(data);
+    return true;
+}
+
+// The SubDraws of mesh `mesh` in stage order (opaque sub-parts, then alpha ones; FUN_0019ABD0), sub index order inside a stage.
+std::vector<const ModelGpu::SubDraw*> mesh_subs(const ModelGpu& g, uint32_t mesh) {
+    std::vector<const ModelGpu::SubDraw*> out;
+    for (int stage = 0; stage < 2; ++stage)
+        for (const ModelGpu::SubDraw& s : g.subs())
+            if (s.mesh == mesh && s.mat.alpha_stage == (stage == 1)) out.push_back(&s);
+    return out;
+}
+
+const ModelGpu::SubDraw* find_sub(const ModelGpu& g, uint32_t mesh, uint32_t sub) {
+    for (const ModelGpu::SubDraw& s : g.subs())
+        if (s.mesh == mesh && s.sub == sub) return &s;
+    return nullptr;
+}
+
+// Mesh numbers of a package in list order (the draw loop's slot order within one table).
+std::vector<uint32_t> mesh_order(const ModelGpu& g) {
+    std::vector<std::pair<uint32_t, uint32_t>> v;   // (mesh_pos, mesh)
+    for (const ModelGpu::SubDraw& s : g.subs()) v.push_back({s.mesh_pos, s.mesh});
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+    std::vector<uint32_t> out;
+    for (auto& p : v) out.push_back(p.second);
+    return out;
+}
+
+GsVertex gv(float x, float y, float u, float v, float r, float g, float b, float a, float flags) {
+    return GsVertex{x, y, u, v, r, g, b, a, flags};
+}
+
+// One full-target quad textured with `tex` (uv flipped in v when `flip_v`), 0x48 add blend, GS colour (c, c, c, 128).
+void env_quad(GsBatch& gs, const GpuTexture& target, const GpuTexture& tex, bool flip_v, float c) {
+    const float W = static_cast<float>(target.w), H = static_cast<float>(target.h);
+    const float v0 = flip_v ? 1.0f : 0.0f, v1 = flip_v ? 0.0f : 1.0f;
+    const GsVertex a[3] = {gv(0, 0, 0, v0, c, c, c, 128, 1), gv(W, 0, 1, v0, c, c, c, 128, 1), gv(0, H, 0, v1, c, c, c, 128, 1)};
+    const GsVertex b[3] = {gv(W, 0, 1, v0, c, c, c, 128, 1), gv(0, H, 0, v1, c, c, c, 128, 1), gv(W, H, 1, v1, c, c, c, 128, 1)};
+    gs.add_triangle(target, &tex, GsBlend::kAdd, a);
+    gs.add_triangle(target, &tex, GsBlend::kAdd, b);
+}
+
+}  // namespace
+
+bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err) {
+    const uint32_t car_id = static_cast<uint32_t>(static_cast<uint16_t>(save.car_model()));
+    uint16_t model_id = 0;
+    if (!cardb::model_id_of_car(game, car_id, 0, model_id, err)) return false;
+    const cardb::CarTocIds ids = cardb::toc_ids_of_model(model_id);
+    log_info("garage3d: car %u, model %u, LOD0 TOC %u, LOD1 TOC %u, shared TOC %u", car_id, ids.model_id, ids.lod[0],
+             ids.lod[1], ids.shared);
+    if (!carsetup::load_car_setup(game, car_id, save, setup_, err)) return false;
+    paint_ = carmat::PaintTable::from_setup(setup_);
+    if (std::fabs(setup_.body_pitch_deg) > 1e-4f) {
+        log_info("garage3d: ride height not level (pitch %.4f deg): body pitch not applied (TODO(placement))",
+                 setup_.body_pitch_deg);
+    }
+
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    std::vector<uint8_t> shared_raw;
+    if (!read_package(toc, game, ids.lod[0], lod0_pkg_, nullptr, err) || !read_package(toc, game, ids.lod[1], lod1_pkg_, nullptr, err) ||
+        !read_package(toc, game, ids.shared, shared_pkg_, &shared_raw, err)) {
+        return false;
+    }
+    toc_lod0_ = ids.lod[0];
+    toc_lod1_ = ids.lod[1];
+    toc_shared_ = ids.shared;
+
+    // Body Y offset (FUN_0017AD80): minus the mean of the y translations (mesh +0x24) of the four hub-node meshes 2..5 of
+    // the shared package; added to every vertex of the body packages.
+    float y_offset = 0.0f;
+    {
+        float sum = 0.0f;
+        int n = 0;
+        for (size_t k = 2; k <= 5 && k < shared_pkg_.model.meshes.size(); ++k) {
+            const size_t o = shared_pkg_.model.meshes[k].offset + 0x24;
+            if (o + 4 <= shared_raw.size()) {
+                sum += f32(shared_raw, o);
+                ++n;
+            }
+        }
+        if (n == 4) y_offset = -sum / 4.0f;
+        log_info("garage3d: body y offset %.8f (4 hub nodes: %d)", y_offset, n);
+    }
+
+    carmat::Runtime rt;
+    carmat::Runtime rt_mirror_lod = rt;
+    rt_mirror_lod.mirror_lod_alpha = true;
+    if (!lod0_.build(r, lod0_pkg_, toc_lod0_, y_offset, paint_, rt, err) ||
+        !lod1_.build(r, lod1_pkg_, toc_lod1_, y_offset, paint_, rt_mirror_lod, err) ||
+        !shared_.build(r, shared_pkg_, toc_shared_, y_offset, paint_, rt, err)) {
+        return false;
+    }
+    banks_.bank[0] = &shared_;
+    banks_.bank[1] = &lod0_;
+    banks_.bank[2] = &lod1_;
+
+    // Wheels: one rewritten set per distinct axle parameter set (the tyre rewrite depends on the tyre record).
+    const carsetup::TyreParams* P[2] = {&setup_.front, &setup_.rear};   // record "front" = axle 0, "rear" = axle 1
+    for (int ax = 0; ax < 2; ++ax) {
+        wheel_set_of_axle_[ax] = ax;
+        if (ax == 1 && P[1]->rim_in == P[0]->rim_in && P[1]->width_m == P[0]->width_m &&
+            P[1]->rim_width_in == P[0]->rim_width_in && P[1]->aspect == P[0]->aspect) {
+            wheel_set_of_axle_[1] = 0;
+            continue;
+        }
+        auto ws = std::make_unique<WheelSet>();
+        if (!read_package(toc, game, kTocTyreA, ws->tyre_a_pkg, nullptr, err) ||
+            !read_package(toc, game, kTocTyreB, ws->tyre_b_pkg, nullptr, err) ||
+            !read_package(toc, game, kTocRim, ws->rim_pkg, nullptr, err)) {
+            return false;
+        }
+        for (modelpkg::Package* tp : {&ws->tyre_a_pkg, &ws->tyre_b_pkg}) {
+            tyre::rewrite_tyre_mesh(*tp, 0, *P[ax], 0);
+            tyre::rewrite_tyre_mesh(*tp, 1, *P[ax], 1);
+        }
+        tyre::rewrite_rim(ws->rim_pkg, *P[ax]);
+        const carmat::PaintTable none;   // wheels carry no paint slots
+        carmat::Runtime wrt;
+        if (!ws->tyre_a.build(r, ws->tyre_a_pkg, kTocTyreA, 0.0f, none, wrt, err) ||
+            !ws->tyre_b.build(r, ws->tyre_b_pkg, kTocTyreB, 0.0f, none, wrt, err) ||
+            !ws->rim.build(r, ws->rim_pkg, kTocRim, 0.0f, none, wrt, err)) {
+            return false;
+        }
+        wheels_[ax] = std::move(ws);
+    }
+
+    // Environment layer A: the room picture (TOC 0xB28 + env, env 1 day / 2 night), 256 x 256 PSMT8 + CLUT.
+    {
+        modelpkg::Package room;
+        if (!read_package(toc, game, cardb::room_toc(save.night() ? 2 : 1), room, nullptr, err)) return false;
+        if (room.textures.blocks.empty() || !room.textures.blocks[0].has_pixels) {
+            err = "room package has no texture";
+            return false;
+        }
+        const modelpkg::TexBlock& tb = room.textures.blocks[0];
+        if (!r.create_texture(tb.width, tb.height, tb.rgba.data(), env_a_, err)) return false;
+    }
+    // Environment layer B: the Phong sphere map (FUN_001a22e0), 128 x 128 RGBA.
+    {
+        std::vector<uint8_t> px;
+        make_env_layer_b(px);
+        if (!r.create_texture(kEnvBSize, kEnvBSize, px.data(), env_b_, err)) return false;
+    }
+    // Floor sheet: TOC 19614 holds a 128 x 128 CT32 word stream (dbw 2) the game samples as 256 x 256 PSMT8 (tbw 4) with a
+    // CSM1 CLUT (garage_render.md 10.2, 10.3).
+    {
+        std::vector<uint8_t> data;
+        if (!toc.read_entry(game, kTocFloor, data, err)) return false;
+        if (data.size() < kFloorClut + 1024) {
+            err = "floor package too short";
+            return false;
+        }
+        GsMemory vram;
+        vram.host_write(0, 2, 0, 128, 128, data.data() + kFloorImage);
+        std::vector<uint8_t> rgba(256 * 256 * 4);
+        for (uint32_t y = 0; y < 256; ++y) {
+            for (uint32_t x = 0; x < 256; ++x) {
+                const uint32_t e = vram.read_t8(0, 4, x, y);
+                const uint32_t s = (e & ~0x18u) | ((e & 8u) << 1) | ((e & 0x10u) >> 1);   // CSM1 entry swizzle
+                const uint32_t raw = le32(data, kFloorClut + 4 * s);
+                uint8_t* p = &rgba[(y * 256 + x) * 4];
+                p[0] = static_cast<uint8_t>(raw & 255);
+                p[1] = static_cast<uint8_t>((raw >> 8) & 255);
+                p[2] = static_cast<uint8_t>((raw >> 16) & 255);
+                p[3] = static_cast<uint8_t>(std::min<uint32_t>(255, (raw >> 24) * 255 / 128));   // GS alpha 0x80 -> 255
+            }
+        }
+        if (!r.create_texture(256, 256, rgba.data(), floor_tex_, err)) return false;
+    }
+
+    // Targets: T3, its depth, the two environment maps (256 x 256).
+    if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, t3_, err) ||
+        !r.create_depth_target(Renderer::kTargetW, Renderer::kTargetH, depth_, err) ||
+        !r.create_render_target(256, 256, e_mirror_, err) || !r.create_render_target(256, 256, e_real_, err)) {
+        return false;
+    }
+
+    // Floor quad: GS sprite (-0.5, 223) .. (639.5, 415) (G9), uv 0..1, vertex colour 255 (scale 128.01 = 1.0), z = 0.
+    {
+        auto mv = [](float x, float y, float u, float v) {
+            ModelVertex m{};
+            m.pos[0] = x;
+            m.pos[1] = y;
+            m.pos[2] = 0.0f;
+            m.uv[0] = u;
+            m.uv[1] = v;
+            m.col[0] = m.col[1] = m.col[2] = m.col[3] = 255;
+            m.spare = 1.0f;
+            return m;
+        };
+        const ModelVertex v[4] = {mv(-0.5f, 223.0f, 0, 0), mv(639.5f, 223.0f, 1, 0), mv(-0.5f, 415.0f, 0, 1), mv(639.5f, 415.0f, 1, 1)};
+        const uint32_t idx[6] = {0, 1, 2, 1, 3, 2};
+        if (!r.create_static_buffer(v, sizeof v, SDL_GPU_BUFFERUSAGE_VERTEX, quad_vb_, err) ||
+            !r.create_static_buffer(idx, sizeof idx, SDL_GPU_BUFFERUSAGE_INDEX, quad_ib_, err)) {
+            return false;
+        }
+    }
+    log_info("garage3d: LOD0 %zu draws %u vertices, LOD1 %zu / %u, shared %zu / %u", lod0_.subs().size(), lod0_.vertex_count(),
+             lod1_.subs().size(), lod1_.vertex_count(), shared_.subs().size(), shared_.vertex_count());
+    loaded_ = true;
+    return true;
+}
+
+void Garage3D::unload(Renderer& r) {
+    loaded_ = false;
+    pass_a_ = ModelPass{};
+    pass_b_ = ModelPass{};
+    lod0_.release(r);
+    lod1_.release(r);
+    shared_.release(r);
+    for (auto& w : wheels_) {
+        if (!w) continue;
+        w->tyre_a.release(r);
+        w->tyre_b.release(r);
+        w->rim.release(r);
+        w.reset();
+    }
+    for (GpuTexture* t : {&t3_, &depth_, &e_mirror_, &e_real_, &env_a_, &env_b_, &floor_tex_}) r.release_texture(*t);
+    r.release_buffer(quad_vb_);
+    r.release_buffer(quad_ib_);
+}
+
+void Garage3D::append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) const {
+    // Reflection pass (audit 11.2): LOD1 for the lit sub-meshes (meshes 0, 11, 13, 14, 15 except the 0x100013 shell parts),
+    // LOD0 for the unlit alpha / glass ones (mesh 8, the 0x100013 parts), mesh 12 and the shadow are not drawn.
+    for (uint32_t mesh : mesh_order(lod0_)) {
+        if (mesh_skipped(mesh) || mesh == 12) continue;
+        const bool lit_mesh = mesh == 0 || mesh == 11 || mesh == 13 || mesh == 14 || mesh == 15;
+        for (const ModelGpu::SubDraw* s0 : mesh_subs(lod0_, mesh)) {
+            const bool shell = (s0->mat.flags & 0xFFFFFFu) == kSubFlagLodZero;
+            const bool from_lod1 = lit_mesh && !shell;
+            if (from_lod1) {
+                if (const ModelGpu::SubDraw* s1 = find_sub(lod1_, mesh, s0->sub)) lod1_.append(pass, spec, *s1, banks_);
+            } else if (mesh == 8 || shell) {
+                lod0_.append(pass, spec, *s0, banks_);
+            }
+        }
+    }
+    for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 6)) shared_.append(pass, spec, *s, banks_);
+}
+
+void Garage3D::append_body_upright(ModelPass& pass, const ModelDrawSpec& spec) const {
+    for (uint32_t mesh : mesh_order(lod0_)) {
+        if (mesh_skipped(mesh)) continue;
+        for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, mesh)) lod0_.append(pass, spec, *s, banks_);
+    }
+    for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 6)) shared_.append(pass, spec, *s, banks_);
+}
+
+void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, ModelCull cull, const GpuTexture* env) const {
+    const float theta = static_cast<float>(theta_deg * kPi / 180.0);
+    const modelxf::Mat4 view = modelxf::view_matrix();
+    for (int w = 0; w < 4; ++w) {
+        const carsetup::Wheel& wh = setup_.wheel[w];
+        const WheelSet& ws = *wheels_[wheel_set_of_axle_[wh.front ? 1 : 0]];
+        const int side = wh.right ? 1 : 0;
+        const float cam = static_cast<float>(wh.camber_deg * kPi / 180.0), toe = static_cast<float>(wh.toe_deg * kPi / 180.0);
+        auto spec_for = [&](bool flip) {
+            const modelxf::Mat4 up = modelxf::wheel_obj(theta, wh.hub, cam, toe, flip);
+            const modelxf::Mat4 obj = mirror ? modelxf::mirror_of(up) : up;
+            ModelDrawSpec s;
+            s.screen = modelxf::screen_matrix(obj, mirror);
+            s.mv = modelxf::mul(obj, view);
+            s.rot = up;
+            s.cull = cull;
+            s.env_tex = env;
+            return s;
+        };
+        // Tyres use side specific meshes (0 for z < 0, 1 for z > 0); the rim draws mesh 0 with F for the z > 0 wheels.
+        const ModelDrawSpec tyre_spec = spec_for(false);
+        for (const ModelGpu* g : {&ws.tyre_a, &ws.tyre_b}) {
+            TextureBanks tb;
+            tb.bank[0] = tb.bank[1] = tb.bank[2] = g;
+            for (const ModelGpu::SubDraw* s : mesh_subs(*g, static_cast<uint32_t>(side))) g->append(pass, tyre_spec, *s, tb);
+        }
+        const ModelDrawSpec rim_spec = spec_for(wh.right);
+        TextureBanks tb;
+        tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.rim;
+        for (const ModelGpu::SubDraw* s : mesh_subs(ws.rim, 0)) ws.rim.append(pass, rim_spec, *s, tb);
+    }
+}
+
+void Garage3D::floor_quad(ModelPass& pass) const {
+    ModelDraw d;
+    d.vb = quad_vb_;
+    d.ib = quad_ib_;
+    d.first_index = 0;
+    d.index_count = 6;
+    d.tex = floor_tex_.tex;
+    d.blend = ModelBlend::kNormal;
+    d.depth = ModelDepth::kAlwaysWrite;
+    d.cull = ModelCull::kNone;
+    d.sampler = 1;
+    // Screen-space transform: X = (x + 1728, y + 1824, 0, 1), so the VS maps the quad back to the pixel position with z = 0.
+    modelxf::Mat4 s{};
+    s.m[0][0] = 1.0f;
+    s.m[1][1] = 1.0f;
+    s.m[3][0] = modelxf::kOffsetX;
+    s.m[3][1] = modelxf::kOffsetY;
+    s.m[3][3] = 1.0f;
+    ModelDrawSpec spec;
+    spec.screen = s;
+    spec.mv = modelxf::identity();
+    spec.rot = modelxf::identity();
+    const float mat[4] = {1, 1, 1, 1};
+    fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 128.01f, false, 0.0f);
+    d.ps.flags[0] = 1.0f;
+    d.ps.flags[1] = 0.0f;
+    pass.draws.push_back(d);
+}
+
+void Garage3D::build_passes(double yaw_deg) {
+    const float theta = static_cast<float>(yaw_deg * kPi / 180.0);
+    const modelxf::Mat4 view = modelxf::view_matrix();
+    const modelxf::Mat4 rot = modelxf::ry(theta);
+    const modelxf::Mat4 obj_up = modelxf::body_obj(theta, setup_.body_y);
+    const modelxf::Mat4 obj_mirror = modelxf::mirror_of(obj_up);
+
+    // Pass A: mirrored car (G7), then the floor sprite (G9).
+    pass_a_.color = &t3_;
+    pass_a_.depth = &depth_;
+    pass_a_.clear_color = false;
+    pass_a_.clear_depth = true;
+    pass_a_.draws.clear();
+    {
+        ModelDrawSpec m;
+        m.screen = modelxf::screen_matrix(obj_mirror, true);
+        m.mv = modelxf::mul(obj_mirror, view);
+        m.rot = rot;
+        m.cull = ModelCull::kFront;   // opposite winding (audit 11.7)
+        m.env_tex = &e_mirror_;
+        append_body_mirror(pass_a_, m);
+        append_wheels(pass_a_, yaw_deg, true, ModelCull::kFront, &e_mirror_);
+        floor_quad(pass_a_);
+    }
+
+    // Pass B: shadow (G11), upright car (G12).
+    pass_b_.color = &t3_;
+    pass_b_.depth = &depth_;
+    pass_b_.clear_color = false;
+    pass_b_.clear_depth = false;
+    pass_b_.draws.clear();
+    {
+        ModelDrawSpec sh;
+        const modelxf::Mat4 obj_shadow = modelxf::shadow_obj(theta);
+        sh.screen = modelxf::screen_matrix(obj_shadow, false);
+        sh.mv = modelxf::mul(obj_shadow, view);
+        sh.rot = rot;
+        sh.cull = ModelCull::kBack;
+        sh.force_shadow = true;
+        sh.env = false;
+        for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 0)) shared_.append(pass_b_, sh, *s, banks_);
+
+        ModelDrawSpec u;
+        u.screen = modelxf::screen_matrix(obj_up, false);
+        u.mv = modelxf::mul(obj_up, view);
+        u.rot = rot;
+        u.cull = ModelCull::kBack;
+        u.env_tex = &e_real_;
+        append_body_upright(pass_b_, u);
+        append_wheels(pass_b_, yaw_deg, false, ModelCull::kBack, &e_real_);
+    }
+    built_yaw_ = yaw_deg;
+}
+
+void Garage3D::build_env(GsBatch& gs, const GpuTexture& target, bool flip_a) {
+    // G5 / G6 (and G8 / G10): clear E, add layer A (v flipped when flip_a) and layer B x 2 (flipped when not flip_a).
+    gs.clear_target(target, 0, 0, 0, 0);
+    env_quad(gs, target, env_a_, flip_a, 128.0f);
+    env_quad(gs, target, env_b_, !flip_a, 255.0f);
+}
+
+void Garage3D::emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop) {
+    if (!loaded_) return;
+    if (!env_built_) {
+        // Static maps: layer A is a picture and layer B is generated once. The mirror pass takes layer A flipped, the real
+        // car layer B flipped (garage_render.md 2.1 G6 / G10).
+        build_env(gs, e_mirror_, true);
+        build_env(gs, e_real_, false);
+        env_built_ = true;
+    }
+    if (built_yaw_ != yaw_deg || pass_a_.draws.empty()) build_passes(yaw_deg);
+
+    // G0 / G1: colour (17, 16, 15, 128), depth 0. G2..G4: the 2D backdrop (the scene's draws, into T3).
+    gs.clear_target(t3_, 17.0f / 255.0f, 16.0f / 255.0f, 15.0f / 255.0f, 128.0f / 255.0f);
+    if ((stages & kStageBackdrop) && backdrop) backdrop();
+    if (stages & kStageMirror) gs.add_model(pass_a_);
+    if (stages & kStageUpright) gs.add_model(pass_b_);
+}
+
+bool Garage3D::dump_xform(const std::string&, double, std::string& err) const {
+    err = "dump-xform: not implemented yet";
+    return false;
+}
+
+}  // namespace garage

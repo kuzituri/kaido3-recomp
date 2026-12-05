@@ -23,6 +23,10 @@
 
 class Renderer;
 
+namespace garage {
+class GarageArt;  // reuses the HOME kit (walker, emitters, text helpers) for the GARAGE 2D art
+}
+
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
@@ -33,6 +37,7 @@ constexpr int kBlinkStartC = 61;         // highlight blink starts at c = 61 (fi
 constexpr int kInputUnlockC = 61;        // P[0] = 1 at c = 61 (home.md 8.6): pad read from c = 61 on
 
 class HomeArt {
+    friend class garage::GarageArt;  // GARAGE art (garage_art.h) uses the same walker and text helpers
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err);
@@ -46,7 +51,21 @@ public:
     bool eight_icons() const { return n8_; }
 
 private:
-    struct Ctx;
+    // Draw context of one label: the timeline values, the overrides of the object properties and the output list.
+    struct Ctx {
+        int64_t L = 0;
+        int64_t first = 0;
+        HomeState st;
+        int cursor = 0;
+        uint32_t ip = 0;                       // icon package (TOC id of the row)
+        bool n8 = true;
+        bool show = false;                     // texts and car panel: c >= 60
+        uint32_t car_pkid = 19304;             // car panel package of the stats texts (19304 HOME, 19305 GARAGE)
+        double ey = 0.0;                       // extra vertical emitter offset in frame lines (0 for HOME and GARAGE)
+        std::map<std::pair<uint32_t, uint32_t>, std::map<int, double>> ov;
+        const GpuTexture* fb = nullptr;
+        std::vector<GsDraw>* out = nullptr;
+    };
     const UiPackage& pkg(uint32_t toc_id) const;
     double node_default(uint32_t pkid, uint32_t p, int prop) const;
     void play_seq(Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop) const;

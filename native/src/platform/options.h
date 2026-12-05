@@ -46,6 +46,23 @@ struct Options {
     // is read from (read-only); --dump-save prints the HOME fields of the save and exits.
     std::string memcard;
     bool dump_save = false;
+    // Model decoder self-test (native/src/formats/model_selftest.h): --selftest-model TOC writes the JSON summary of a
+    // package; --selftest-car writes the car choice (car id from --car-id, else from the save). Output goes to --out
+    // when given, else to stdout. Both exit without opening a window.
+    int64_t selftest_model = -1;
+    bool selftest_car = false;
+    int64_t car_id = -1;
+    // --dev-garage3d: starts in the GARAGE 3D shortcut (no boot, no HOME): the save's car, camera preset A, a 3D target
+    // with depth, composited into the output (native/docs/DESIGN.md 19.7 step 3). Development only.
+    // --dev-garage3d: shows one fixed state of the production GARAGE (scenes/garage_scene.h DevPin) instead of the flow.
+    // --dev-garage3d-n N: vsyncs since the turntable reset (default 30 = the oracle's V2160 state, yaw 11.2305 deg).
+    // --dev-garage3d-stages MASK: 1 backdrop, 2 mirror + floor + env, 4 shadow + car + wheels (default 7).
+    // --dev-garage3d-ui 0|1: draw the 2D UI (default 1). --dump-xform FILE: transformed vertices (check_xform_vs_oracle.py).
+    bool dev_garage3d = false;
+    int dev_garage3d_n = 30;
+    int dev_garage3d_stages = 7;
+    bool dev_garage3d_ui = true;
+    std::string dump_xform;
     bool help = false;
 };
 

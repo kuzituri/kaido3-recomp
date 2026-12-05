@@ -26,9 +26,9 @@ bool MainScene::load(Renderer& r, std::string& err) {
         log_info("home: warning: %s, HOME shows zeroed save values", save_err.c_str());
         save = saveio::SaveData::zeroed();
     }
+    garage_ = std::make_unique<garage::GarageScene>(flow_.log_events, *game_, save);
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, std::move(save));
     if (!home_->load(r, err)) return false;
-    garage_ = std::make_unique<garage::GarageScene>();
     return garage_->load(r, err);
 }
 
@@ -101,7 +101,19 @@ void MainScene::flow_tick(uint64_t t) {
             if (gl >= 0 && L >= gl) {
                 phase_ = Phase::kGarage;
                 garage_->start(gl);
-                if (flow_.log_events) log_info("flow: GARAGE placeholder tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
+                if (flow_.log_events) log_info("flow: GARAGE tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
+            }
+        } else if (phase_ == Phase::kGarage) {
+            // GARAGE -> HOME: CANCEL fades out (40 labels), then HOME is rebuilt with the cursor on GARAGE (garage.md 11.6).
+            garage_->set_pad(p);
+            garage_->set_clock(t);
+            garage_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t ex = garage_->exit_label();
+            if (ex >= 0 && L >= ex) {
+                phase_ = Phase::kHome;
+                home_->start(ex);
+                if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
             }
         }
         return;

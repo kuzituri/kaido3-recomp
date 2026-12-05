@@ -1,0 +1,111 @@
+// 3D model vertex shader (GARAGE car, native/docs/DESIGN.md 19.4; formulas of native/docs/oracle_3d_audit.md 11.3, 11.4).
+// The C++ twin is native/src/render/model_xform.h (gs_transform, vertex_colour): the two must agree.
+//   X = pos * screen                    row-vector product, screen = obj x view x proj (GS 2048 centre)
+//   q = 1 / X.w
+//   gs16.xy = trunc(16 * X.xy * q)      the VU's FTOI4 (1/16 GS unit); pixel = gs16 / 16 - (1728, 1824)
+//   zi = trunc(16 * X.z * q)            the VU's Z; depth = zi / 2^24 (larger = nearer, GEQUAL)
+//   colour = the per-family formula of audit 11.3, in GS colour bytes (the PS divides by 255 / 128)
+// SV_Position = (ndc * W, depth * W, W) so the rasteriser divides by W again and interpolates perspective-correct.
+//
+// Binding convention as in gs_vs.hlsl: vertex uniforms in space1 (set 1 for SPIR-V).
+[[vk::binding(0, 1)]]
+cbuffer ModelVsParams : register(b0, space1)
+{
+    row_major float4x4 screen;     // obj x view x projection
+    row_major float4x4 rot;        // upright object rotation (normals, lighting)
+    row_major float4x4 mv;         // object x view of this pass (reflection packet normal)
+    float4 light0;                 // direction toward light 0 (xyz)
+    float4 light1;                 // direction toward light 1 (xyz)
+    float4 amb;                    // x = qw56 (ambient factor)
+    float4 mat;                    // qw54 rgba
+    float4 family;                 // x = program family (0 lit normal, 1 lit x vcol, 2 unlit vcol), y = qw218 scale,
+                                   // z = 1: reflection packet (env draw), w = qw53.w
+    float4 xyoff;                  // xy = GS offset in pixels (1728, 1824)
+    float4 target;                 // xy = target size (640, 448), z = depth scale, w = pixel centre shift
+};
+
+// Vertex layout (40 bytes): pos float3, uv float2, normal float3, colour ubyte4 normalised, spare float.
+// The spare float (triangle winding sign) is not read by this shader.
+struct VSIn
+{
+    float3 pos : TEXCOORD0;
+    float2 uv  : TEXCOORD1;
+    float3 nrm : TEXCOORD2;
+    float4 col : TEXCOORD3;
+};
+
+struct VSOut
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+    float4 col : COLOR0;     // GS colour bytes (integer valued), see the pixel shader
+};
+
+// Lighting and colour of audit 11.3. The lights have colour 0.5 each, the ambient is 0.53 * qw56.
+float4 vertex_colour(float3 nrm, float4 vcolf)
+{
+    // Vertex colour bytes (the normalised UBYTE4 gives k / 255; round to the exact byte first).
+    const float3 vc = round(vcolf.rgb * 255.0);
+    const float va = round(vcolf.a * 255.0);
+    const float scale = family.y;
+    const int fam = (int)family.x;
+
+    const float3 nw = mul(float4(nrm, 0.0), rot).xyz;
+    const float d0 = max(0.0, dot(nw, light0.xyz));
+    const float d1 = max(0.0, dot(nw, light1.xyz));
+    const float light = 0.53 * amb.x + 0.5 * d0 + 0.5 * d1;
+
+    float4 c;
+    if (fam == 0)
+    {
+        // lit by normal: trunc(light * qw218 * qw54), clamped to 255; alpha = trunc(128 * qw54.w), clamped to 128
+        c.rgb = min(float3(255.0, 255.0, 255.0), trunc(light * scale * mat.rgb));
+        c.a = min(128.0, trunc(128.0 * mat.a));
+    }
+    else if (fam == 1)
+    {
+        // lit x vertex colour: trunc(light * (vcol * qw218 / 255 * qw54)), clamped
+        c.rgb = min(float3(255.0, 255.0, 255.0), trunc(light * (vc * scale / 255.0 * mat.rgb)));
+        c.a = min(128.0, trunc(va * 128.0 / 255.0 * mat.a));
+    }
+    else
+    {
+        // unlit vertex colour: trunc(vcol * qw218 / 255 * qw54), no clamp, no light
+        c.rgb = trunc(vc * scale / 255.0 * mat.rgb);
+        c.a = trunc(va * 128.0 / 255.0 * mat.a);
+    }
+    return c;
+}
+
+VSOut main(VSIn i)
+{
+    const float4 p = mul(float4(i.pos, 1.0), screen);
+    const float q = 1.0 / p.w;
+    const float gx = trunc(p.x * q * 16.0) / 16.0;   // GS 1/16 grid, GS units
+    const float gy = trunc(p.y * q * 16.0) / 16.0;
+    const float zi = trunc(p.z * q * 16.0);
+    const float depth = zi * target.z;
+
+    const float2 px = float2(gx - xyoff.x, gy - xyoff.y) + target.w;   // pixels of the target (GS centres at integers)
+    const float2 ndc = float2(px.x * 2.0 / target.x - 1.0, 1.0 - px.y * 2.0 / target.y);
+
+    VSOut o;
+    o.pos = float4(ndc * p.w, depth * p.w, p.w);
+    if (family.z > 0.5)
+    {
+        // Reflection packet (prim 0x27C, audit 11.3): position, Q and depth are those of the lit packet. vn = normal x
+        // model-view rotation, e = vn + (1, 1, 1); u = 0.5 e.x, v = 0.5 e.y into the 256 x 256 reflection map; rgb = the
+        // grazing brightness min(255, trunc(128.01 (1 + 2 e.z^2))); a = trunc(128 qw53.w).
+        const float3 vn = mul(float4(i.nrm, 0.0), mv).xyz;
+        const float3 e = vn + float3(1.0, 1.0, 1.0);
+        const float g = min(255.0, trunc(128.01 * (1.0 + 2.0 * e.z * e.z)));
+        o.uv = float2(0.5 * e.x, 0.5 * e.y);
+        o.col = float4(g, g, g, trunc(128.0 * family.w));
+    }
+    else
+    {
+        o.uv = i.uv;
+        o.col = vertex_colour(i.nrm, i.col);
+    }
+    return o;
+}

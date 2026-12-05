@@ -1,5 +1,6 @@
 #pragma once
 #include "render/gs_batch.h"
+#include "render/model_pass.h"
 #include "render/movie_pass.h"
 #include "render/renderer.h"
 #include "input/pad_state.h"
@@ -19,6 +20,8 @@ public:
         (void)out;
         return false;
     }
+    // The 3D model pass of this frame, or nullptr. The list is built by the scene (static buffers); the renderer draws it.
+    virtual const ModelPass* model_pass() const { return nullptr; }
     virtual void report() const {}  // end-of-run statistics (--stats)
 
     // Pad state of the tick being run. The main loop calls set_pad() before each tick(). No scene reads it yet.

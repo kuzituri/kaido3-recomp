@@ -90,6 +90,34 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             if (!next(out.memcard)) return false;
         } else if (a == "--dump-save") {
             out.dump_save = true;
+        } else if (a == "--selftest-model" || a == "--car-id") {
+            std::string v;
+            if (!next(v)) return false;
+            char* end = nullptr;
+            const long long n = std::strtoll(v.c_str(), &end, 10);
+            if (v.empty() || *end != '\0' || n < 0) {
+                err = "bad " + a + " value: " + v;
+                return false;
+            }
+            (a == "--selftest-model" ? out.selftest_model : out.car_id) = n;
+        } else if (a == "--selftest-car") {
+            out.selftest_car = true;
+        } else if (a == "--dev-garage3d") {
+            out.dev_garage3d = true;
+        } else if (a == "--dev-garage3d-n" || a == "--dev-garage3d-stages" || a == "--dev-garage3d-ui") {
+            std::string v;
+            if (!next(v)) return false;
+            char* end = nullptr;
+            const long n = std::strtol(v.c_str(), &end, 10);
+            if (v.empty() || *end != 0) {
+                err = "bad " + a + " value: " + v;
+                return false;
+            }
+            if (a == "--dev-garage3d-n") out.dev_garage3d_n = static_cast<int>(n);
+            else if (a == "--dev-garage3d-stages") out.dev_garage3d_stages = static_cast<int>(n);
+            else out.dev_garage3d_ui = n != 0;
+        } else if (a == "--dump-xform") {
+            if (!next(out.dump_xform)) return false;
         } else if (a == "--help" || a == "-h") {
             out.help = true;
         } else {
@@ -105,5 +133,7 @@ const char* usage_text() {
            "                    [--fixed-step] [--stats] [--driver NAME] [--scene boot|test]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
-           "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n";
+           "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"
+           "                    [--selftest-model TOC | --selftest-car [--car-id N]] [--memcard DIR] [--out FILE]\n"
+           "                    [--dev-garage3d [--dev-garage3d-n N] [--dev-garage3d-stages MASK] [--dev-garage3d-ui 0|1] [--dump-xform FILE]]\n";
 }

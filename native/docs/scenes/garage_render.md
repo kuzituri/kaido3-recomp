@@ -307,3 +307,41 @@ Runs (all rc=0, SAVE_OK before and after, same GARAGE script, exit 2175, scratch
 - Closed form (deg, one call per vsync, n = vsyncs since the reset call, n >= 1): `angle = -0.25 * (n + 19 * (1 - 0.95^n))` degrees; the per-vsync step is `0.25 * (1 + 0.95^n)` degrees (0.4875 deg at n = 1, 0.2979 deg at V2160 (n = 31), -> 0.25 deg asymptote). The VU yaw is the opposite sign (yaw = +|angle| plus the camera/placement offset).
 - Reconciliation: the VU-trace yaw of +0.30 deg per vsync at V2160..V2162 is simply this ease: step at n = 31..33 is 0.2979, 0.2951, 0.2922 deg (measured 0.3009, 0.2985: the measured values were rounded and also include the one-frame offset; yaw(V2160) = 11.2305 = 0.25 * (30 + 19*(1-0.95^30)) = 11.23 using the update of the previous vsync, n = 30). Neither 0.5 nor 0.25 per vsync is correct for the observed window; 0.25 deg/vsync is the settled rate (period 1440 vsyncs = 360/0.25, the period measured in the presented frames at late times), and the first seconds after the reset are faster.
 - Real hardware (60 fields/s): one update per vsync is the oracle's rate (the game runs its 3D update from the vsync-driven main loop, FACT in the oracle, assumed identical on hardware since no time input exists in the code): 15 deg/s at the settled rate, 29 deg/s right after the reset (k = 1.95), exponential approach with time constant 20 vsyncs (0.95^20 = 0.36).
+
+## 11. Timing, frame mapping and UI layout (2026-12-06)
+
+Evidence: oracle runs with PS2X_TRACE_FRAME_VSYNC, GS trace, CALLTRACE/WATCH (run tm1, frames F4340..4457), frames_garage_menu, frames_garage_reenter. FACT = measured/derived from code or trace; GUESS = inference.
+
+### 11.1 Frame index F vs vsync V
+- FACT: draws carrying GS trace tag L appear in dumped frame F = L - 11. (Section 3 / audit 10 "F = V - 13" is the naive relation between the EE tick at dump time and F; the display adds 2 more vsyncs: draw in tick, flip, display next tick, capture at the following vblank.)
+- FACT: each dumped frame updates only one field parity: even F -> even rows (odd-V field), odd F -> odd rows (even-V field). Fresh rows of parity F&1 show candidate f, the other parity candidate f-1 (matches compare_native.py).
+- Proof: fade brightness of the fresh-parity rows for F2083..2100 matches 1 - A/128 with L = F + 11 within 0.002-0.005 (offset 12 would be 2x off); RIGHT pressed at script 2400 first changes F2390 (L2401).
+- Game tick t (CALLTRACE vsync) -> draws tagged L = t + 1 -> frame F = t - 10. Native kDisplayLag=6 = 16 - 10 and kLabelOfTick=17 are consistent with this.
+
+### 11.2 Timeline (c = tick - ctor tick; ctor = state-enter)
+| event | first entry (ctor t=2093) | re-entry (ctor t=4373 = OK+53) |
+|---|---|---|
+| fade draws A = floor(128 - 6.4k), k = L - ctor_L (1..18), 0 from L = ctor+19 | L2094..2111 | L4374..4391 |
+| first 3D update (3674B0, cmd5, 366960) | c=26 (t2119) | c=25 (t4398) |
+| first 3D draws (10367) / mirror+env (17874) | tag 2120 / 2121 | tag 4399 / 4400 |
+| 20F020 returns 0 | t2120 | t4399 |
+| poll 273BC0 -> 0, 20B750 1->0, 20B6D0 0->1 | t2129 (c=36) | t4409 (c=36) |
+| first label/highlight (220E50/2221F0) drawn | tag 2130 (F2119) | tag 4410 |
+| input P[0]=1 | from t2130 (c=37) | from t4410 (c=37) |
+| turntable angle reset to 0 | t2130 (c=37) | t4408 (c=35) |
+| veil start tag (w = 1 - smoothstep((L-Ls)/20)) | 2132 (c=39) | 4411 (c=38) |
+Label/input timing relative to ctor is identical on re-entry; the 3D layer and veil are 1 vsync earlier, the turntable reset 2 earlier (FACT). Rule: the 3D start is event driven (load completion), not a fixed delay. Reset is issued by FUN_00366520 -> 003674B0 via 0x20AA18 inside the FUN_0020A910 chain; the 2224D0 call at 0x20AB48 runs every vsync and is only an observation point (corrects 10.4). GUESS: reset follows BGM start.
+- Input unlock is E+37 (tick of P[0]=1), not E+36; the first RIGHT edge accepted at t2134 (earlier edges at 2100, 2127/2128 ignored).
+- Veil: gradient weights A = floor(128*a0*w + 0.5), a0 = 1.0/0.3/0.7 for the three gradient layers, ends 20 vsync after start (3 of 19 samples are 1 higher than the formula; rounding on the 0.7 layer). Bars+logo (last 8 draws) use a different 10-vsync dip: A 124,115,100,83,64,45,28,13,4 for 4411..4419 then 128.
+- Same event sequence on re-entry (cmd 0 car load at ctor), car yaw differs between entries because the reset phase differs.
+
+### 11.3 UI layout
+- FACT: field-stage vertex for authored (x_a, y_a): x = x_a - 0.5; y(even-V screen) = (y_a - 1)/2 - 0.25, odd-V screen +0.5 (XYOFFSET 30984 vs 30976); heights halved. Checked: icon group (32,280) -> 139.25; label bar (0,240) -> 119.25; GARAGE word (32,200) -> 99.25; stats group (24,352) -> 175.25; glyph cell top = box y + 1.
+- FACT: with the 2:1 vertical scale, texel row t lands at frame row y_a + t in both fields; untextured shapes cover frame rows [y_a, y_a + h). So no true per-element offset exists. The fitted +0.38 / +0.75 / +0.5 come from native conventions: vertex y = y_a - 1 + ey with GPU centres +0.5 (ey = 1.0 exact even-field sample, 0 exact odd-field, 0.5 bilinear average = L2-optimal for the deinterlace-aware pair metric), sprites get a further +0.5 corner in emit_draw, nearest-sampled glyphs (TEX1 0x340) cannot blend (plausibly the label 0.75). GUESS: header 0.38 is the same effect on gradient shapes. Rule for C++: use the authored package position directly, emit with the field-stage formula, and choose ey per element class (0.5 for linear-sampled, 1.0 or 0 for nearest glyphs); do not add per-element constants.
+- FACT: positions come straight from packages: 19501 icon group 3 (32,280), highlight group 2 (32,280), label group 1 (32,280), title bar group 0 (0,240), GARAGE word sprite (32,200) alpha 0.6, label text box (32,249); header 19301; help bar 19241 shared with HOME; help text pen (24,394) with 22x22 cells; money digits y_a 24, x 471..592.
+- Stats block: FUN_00222AF0(rec, mode, 0x30e): mode 1 (HOME) = UI id 3 (TOC 19304), mode 0 (GARAGE) = id 4 (TOC 19305), mode 2 = id 5 (TOC 19739). TOC 19305 has 19304's layout authored at the GARAGE position (no instance offset): group (24,352); name boxes (104,352)/(104,368) w210; parts 6/7 x364 (19304: 374), 8/9 468, 10/11 542, 12/13 414 (424), 14/15 508, 16/17 592, 18/19 354 (364), 20/21 448 (458); rows y 352 and 368 (pitch 16). Native should read 19305 directly instead of the (-302,+304) and (0,+273) fits, which miss the -10 x shifts of parts 6,7,12,13,18..21 and the text +1.
+
+### 11.4 CANCEL -> HOME first label
+- FACT: CANCEL at tick 3960 (label L3961): fade-out from F3951 (L3962), black from F3990 (L4001 = L3961 + 40); black F3990..4003 (14 frames); first lit frame F4004 = L4015; rises about 8 per frame, steady HOME by F4022 (same 18-step ramp as 11.2). Calls: 222850 x3 (HOME sequence start) appear at tick 4015, after an idle gap in the call trace for ticks 4001..4014.
+- Result: first HOME label = press label + 40 + 14 = L3961 + 54 = 4015, i.e. native's fitted +40+14 is correct and decomposes as 40-frame fade-out + 14-frame black. Identical for frames_garage_menu and frames_garage_reenter.
+- GUESS: the 14-frame black is the HOME load wait; native may keep it constant.

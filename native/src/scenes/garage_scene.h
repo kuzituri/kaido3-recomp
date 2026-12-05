@@ -1,36 +1,80 @@
 #pragma once
-// GARAGE screen (screen 0x0A): PLACEHOLDER. Entered from HOME after the OK-fade (home.md section 10.7): the screen is
-// black, draws nothing and ignores input.
-// TODO (3D milestone): the GARAGE 2D build (fade-in from the first 0x0A draw, garage_runs.md section 4: F 11923..11942),
-// the 3D car view (first depth-carrying draws at V 11960, F 11950), and the GARAGE input. Until then every frame is black,
-// which matches the oracle for F 11911..11922 (the window that is scored).
+// GARAGE screen (screen 0x0A) as a Scene: entered from HOME at the OK-fade end (home.md 10.7, OK label + 53), left by
+// CANCEL to HOME (garage.md 11.6). The timeline is garage_state.h, the 2D art is garage_art.h (HOME kit + 19500 / 19501).
+// The 3D car is NOT here: draw_3d_target() is the hook for the 3D task (called after the backdrop, under the 2D UI).
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "formats/save_data.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
+#include "scenes/garage3d.h"
+#include "scenes/garage_art.h"
+#include "scenes/garage_state.h"
 #include "scenes/scene.h"
 
 namespace garage {
 
 class GarageScene : public Scene {
 public:
+    GarageScene(bool log_events, const IFileSource& game, saveio::SaveData save)
+        : log_(log_events), game_(&game), save_(std::move(save)) {}
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
-    void tick() override {}  // TODO (3D milestone): GARAGE input. Pad ignored for now.
-    void draw(SpriteBatch& batch) override { (void)batch; }
+    void tick() override;  // input: LEFT / RIGHT / CANCEL (UP, DOWN, OK are no-ops for now)
+    void draw(SpriteBatch& batch) override { (void)batch; }  // the picture is drawn by draw_gs(gs, frame)
     void draw_gs(GsBatch& gs) override { (void)gs; }
-    // Black frame: the render target is cleared and presented (the frame index is only kept for the call shape).
+
+    // Clock of the tick being run (the input clock: the pad tick). Called before tick().
+    void set_clock(uint64_t t) { clock_ = t; }
+    // First GARAGE draw label E (HOME OK label + 53, or HOME's garage_label()). Starts the timeline with the cursor
+    // on item 0 (coming from HOME, garage.md 11.2).
+    void start(int64_t enter_label);
+    // Label at which HOME is rebuilt after CANCEL, or -1 while no CANCEL is pending (garage.md 11.6).
+    int64_t exit_label() const { return tl_.exit_label(); }
+    bool started() const { return started_; }
+    // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);
 
-    // Label of the first GARAGE draw (set when the scene takes the screen; log only for now).
-    void start(int64_t first_label) { first_ = first_label; started_ = true; }
+    // Development pin (--dev-garage3d): shows one fixed state of the scene. `label_after_enter` = draw label of the frame
+    // relative to the first draw label, `turntable_n` = vsyncs since the turntable reset (the oracle's V2160 state is 30),
+    // `stages` = Garage3DStage mask, `ui` = draw the 2D UI. Nothing else changes: it is the production draw path.
+    struct DevPin {
+        bool on = false;
+        int64_t label_after_enter = 66;   // oracle tag L2160 with E = L2094 (garage_render 11.2)
+        int turntable_n = 30;
+        unsigned stages = kStageAll;
+        bool ui = true;
+    };
+    void set_dev_pin(const DevPin& p) { pin_ = p; }
+    Garage3D& layer3d() { return g3d_; }
 
 private:
-    GpuTexture fb_;
-    GpuTexture out_;
-    int64_t first_ = 0;
+    // garage_render 11.2 (first entry; c = L - ctor_L, E = ctor_L + 1): turntable reset at c = 37, first 3D draws at c = 26
+    // (mirror + env layers one later), veil start at c = 39. Re-entry differs (35 / 25 / 38): the 3D start is event driven.
+    // TODO(garage_render 11): re-entry constants.
+    static constexpr int kTurntableResetAfterEnter = 36;   // c = 37 -> L = E + 36
+    static constexpr int kFirst3dAfterEnter = 25;          // c = 26 -> L = E + 25
+    static constexpr int kVeilStartAfterEnter = 38;        // c = 39 -> L = E + 38
+    static constexpr int kVeilLen = 20;
+    double turntable_yaw(int64_t L) const;
+
+    bool log_;
+    const IFileSource* game_;
+    saveio::SaveData save_;
+    GarageArt art_;
+    GarageTimeline tl_;
     bool started_ = false;
+    bool unlock_logged_ = false;
+    int64_t enter_ = 0;
+    uint64_t clock_ = 0;
+    Garage3D g3d_;    // the 3D layer (car, mirror, floor, composite source)
+    bool g3d_ok_ = false;
+    DevPin pin_;
+    GpuTexture fb_;   // 640x448 frame target
+    GpuTexture out_; // the output frame
 };
 
 }  // namespace garage

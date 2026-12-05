@@ -1,0 +1,69 @@
+#pragma once
+// Draw list of one 3D model pass (native/docs/DESIGN.md 19.5). A scene builds it once at load (the vertex and index
+// buffers are static, see render/model_gpu.h); the renderer draws it into `color` / `depth` either before the GS ops
+// of the frame (Scene::model_pass, the dev scene) or in sequence with them (GsBatch::add_model, the GARAGE layer).
+// Depth: D32_FLOAT, GREATER_OR_EQUAL (larger Z = nearer, GS convention), clear 0.
+//
+// Draw classes (GS state of the sub-part header, audit 11.2, garage_render.md 2.2):
+//   blend  kOpaque  no blend                         (ABE = 0)
+//          kNormal  ALPHA 0x44: Cs * As + Cd * (1 - As)
+//          kAdd     ALPHA 0x48: Cd + Cs * As          (also env pass B, 0x8000000048)
+//          kEnvDstAlpha  ALPHA 0x8000000058: Cd + Cs * Ad   (env pass A: strength = destination alpha)
+//   depth  kWrite       test GEQUAL, write           (TEST 0x50000 / alpha key)
+//          kTestOnly    test GEQUAL, no write        (TEST 0x51001: colour only; the shadow)
+//          kAlwaysWrite test ALWAYS, write           (the floor sprite: Z := 0 over its band)
+// The destination alpha always receives As (the GS writes the source alpha), so env pass A can read it.
+#include <cstdint>
+#include <vector>
+
+#include <SDL3/SDL_gpu.h>
+
+#include "render/sprite_batch.h"
+
+enum class ModelBlend : uint8_t { kOpaque = 0, kNormal = 1, kAdd = 2, kEnvDstAlpha = 3, kCount = 4 };
+enum class ModelDepth : uint8_t { kWrite = 0, kTestOnly = 1, kAlwaysWrite = 2, kCount = 3 };
+enum class ModelCull : uint8_t { kBack = 0, kFront = 1, kNone = 2, kCount = 3 };
+
+// Vertex uniforms (b0 space1) of model_vs.hlsl. The layout is the HLSL cbuffer; every member is a float4 or a
+// row-major float4x4, so the C++ struct has the same 16-byte packing.
+struct ModelVsUniform {
+    float screen[16];       // object x view x projection, row-major (p * screen), mirror or upright
+    float rot[16];          // upright object rotation (row-major): the normal of the lighting (audit 11.3)
+    float mv[16];           // object x view of this pass (row-major): the reflection packet takes its 3x3 (audit 11.3)
+    float light[2][4];      // light directions toward the light (world), xyz; w unused
+    float amb[4];           // x = qw56 (ambient factor), yzw unused
+    float mat[4];           // qw54: material rgba scalars (1.0 = unchanged); env draw: w unused
+    float family[4];        // x = program family (0 lit normal, 1 lit x vcol, 2 unlit vcol), y = qw218 scale,
+                            // z = 1: reflection packet (env draw, uv / rgb / a from the normal, audit 11.3), w = qw53.w
+    float xyoff[4];         // xy = GS offset in pixels (1728, 1824), zw unused
+    float target[4];        // xy = target size in pixels (640, 448), z = depth scale (1 / 2^24), w = pixel centre shift
+};
+
+// Fragment uniforms (b0 space3) of model_ps.hlsl.
+struct ModelPsUniform {
+    float flags[4];         // x = textured (sample the texture), y = alpha-key AREF (0 = no test; GS alpha > AREF passes)
+};
+
+// One draw: a triangle-list range of a vertex / index buffer pair, with its own texture and GS state.
+struct ModelDraw {
+    SDL_GPUBuffer* vb = nullptr;      // vertex buffer (40-byte vertices)
+    SDL_GPUBuffer* ib = nullptr;      // index buffer (uint32)
+    uint32_t first_index = 0;
+    uint32_t index_count = 0;
+    SDL_GPUTexture* tex = nullptr;    // nullptr = untextured (the renderer binds a white texel)
+    ModelBlend blend = ModelBlend::kOpaque;
+    ModelDepth depth = ModelDepth::kWrite;
+    ModelCull cull = ModelCull::kBack;   // upright: back faces culled, mirror pass: front faces (audit 11.7)
+    uint8_t sampler = 0;                  // bit 0: magnification linear (else nearest), bit 1: repeat (else clamp)
+    ModelVsUniform vs{};
+    ModelPsUniform ps{};
+};
+
+struct ModelPass {
+    const GpuTexture* color = nullptr;   // RGBA8 render target
+    const GpuTexture* depth = nullptr;   // D32_FLOAT depth target
+    bool clear_color = true;             // else the colour contents are kept (the backdrop is already in it)
+    bool clear_depth = true;             // else the depth contents are kept (a second pass of the same frame)
+    float clear_rgba[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    std::vector<ModelDraw> draws;        // draw order as appended (the scene chooses)
+};

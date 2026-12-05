@@ -6,6 +6,7 @@
 #include <SDL3/SDL_gpu.h>
 
 #include "render/gs_batch.h"
+#include "render/model_pass.h"
 #include "render/movie_pass.h"
 #include "render/sprite_batch.h"
 
@@ -38,8 +39,17 @@ public:
     // sprite pass keeps the output they wrote. If capture is non-null, it receives the output (RGBA8, 640x448).
     // If movie is active, the movie pass (two pictures, exact GS field copy) is drawn after the GS ops and
     // before the sprites; the sprites are drawn on top of it.
-    bool render(const SpriteBatch& batch, const GsBatch& gs, const MoviePass* movie, std::vector<uint8_t>* capture,
-                std::string& err);
+    // If models is non-null, the 3D model pass (depth-tested, into models->color / models->depth) runs first, before
+    // the GS ops, so the GS ops can present its target. models == nullptr is the 2D flow, unchanged.
+    bool render(const SpriteBatch& batch, const GsBatch& gs, const MoviePass* movie, const ModelPass* models,
+                std::vector<uint8_t>* capture, std::string& err);
+
+    // Static GPU buffer, uploaded once (usage: SDL_GPU_BUFFERUSAGE_VERTEX or _INDEX). Release with release_buffer.
+    bool create_static_buffer(const void* data, uint32_t bytes, SDL_GPUBufferUsageFlags usage, SDL_GPUBuffer*& out,
+                              std::string& err);
+    void release_buffer(SDL_GPUBuffer*& b);
+    // D32_FLOAT depth target (DEPTH_STENCIL_TARGET). Fails if the driver does not support the format.
+    bool create_depth_target(int w, int h, GpuTexture& out, std::string& err);
 
     const char* driver_name() const { return device_ ? SDL_GetGPUDeviceDriver(device_) : "none"; }
     // Human name of the API: "Direct3D 12", "Vulkan", ...
@@ -56,6 +66,10 @@ private:
     void draw_gs(SDL_GPUCommandBuffer* cmd, const GsBatch& gs, uint32_t vb_offset);
     bool ensure_vertex_capacity(uint32_t bytes, std::string& err);
     bool ensure_upload_capacity(uint32_t bytes, std::string& err);
+    SDL_GPUGraphicsPipeline* model_pipeline(const ModelDraw& d);
+    bool make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, SDL_GPUGraphicsPipeline*& out,
+                             std::string& err);
+    void draw_models(SDL_GPUCommandBuffer* cmd, const ModelPass& mp);
     void draw_batch(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const SpriteBatch& batch,
                     uint32_t base_vertex, int target_w, int target_h);
 
@@ -69,7 +83,16 @@ private:
     SDL_GPUGraphicsPipeline* pipe_movie_ = nullptr;
     SDL_GPUShader* gs_vs_ = nullptr;
     SDL_GPUShader* gs_ps_ = nullptr;
-    SDL_GPUGraphicsPipeline* pipe_gs_[3] = {nullptr, nullptr, nullptr};  // indexed by GsBlend
+    SDL_GPUGraphicsPipeline* pipe_gs_[4] = {nullptr, nullptr, nullptr, nullptr};  // indexed by GsBlend
+    SDL_GPUShader* model_vs_ = nullptr;          // model_vs.hlsl (3D model pass)
+    SDL_GPUShader* model_ps_ = nullptr;          // model_ps.hlsl
+    // Model pipelines, made on first use: [ModelBlend][ModelDepth][ModelCull].
+    SDL_GPUGraphicsPipeline* pipe_model_[4][3][3] = {};
+    SDL_GPUSampler* sampler_model_[4] = {};             // [mag linear | repeat << 1], min filter linear
+    const uint8_t* model_vs_code_ = nullptr;
+    size_t model_vs_size_ = 0;
+    const uint8_t* model_ps_code_ = nullptr;
+    size_t model_ps_size_ = 0;
     GpuTexture white_;                                   // 1x1 texture for untextured GS triangles
     GpuTexture font_;                                    // 8x8 ASCII glyph atlas (debug_font8x8.h), RGBA8
     bool overlay_on_ = false;

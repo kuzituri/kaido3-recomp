@@ -45,10 +45,17 @@ add_executable(kaido_native
     src/vfs/iso_source.cpp
     src/vfs/game_source.cpp
     src/render/renderer.cpp
+    src/render/model_gpu.cpp
     src/formats/toc.cpp
     src/formats/save_data.cpp
     src/formats/nrv2e.cpp
     src/formats/tim2.cpp
+    src/formats/model_pkg.cpp
+    src/formats/car_db.cpp
+    src/formats/car_setup.cpp
+    src/formats/car_material.cpp
+    src/formats/tyre_rewrite.cpp
+    src/formats/model_selftest.cpp
     src/formats/pss.cpp
     src/formats/mpeg2_decoder.cpp
     src/platform/audio_out.cpp
@@ -56,6 +63,7 @@ add_executable(kaido_native
     src/input/input_script.cpp
     src/input/live_input.cpp
     src/scenes/test_scene.cpp
+    src/scenes/dev_garage3d_scene.cpp
     src/scenes/main_scene.cpp
     src/scenes/movie_scene.cpp
     src/scenes/boot_timeline.cpp
@@ -67,6 +75,10 @@ add_executable(kaido_native
     src/scenes/home_scene.cpp
     src/scenes/home_state.cpp
     src/scenes/garage_scene.cpp
+    src/scenes/garage_state.cpp
+    src/scenes/garage_art.cpp
+    src/scenes/garage3d.cpp
+    src/scenes/env_layer_b.cpp
     src/scenes/load_scene.cpp
     src/ui/gs_memory.cpp
     src/ui/ui_resource.cpp

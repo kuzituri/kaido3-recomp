@@ -58,6 +58,8 @@ size_t SaveData::car_record_offset() const {
 
 int16_t SaveData::car_model() const { return s16(car_record_offset() + 8); }
 
+int8_t SaveData::car_s8(size_t off) const { return static_cast<int8_t>(u8(car_record_offset() + off)); }
+
 HeaderStrip SaveData::header_strip() const {
     HeaderStrip h;
     const int32_t d = days();

@@ -14,6 +14,7 @@ namespace {
 
 // ------------------------------------------------------------------ constants (home_scene.py)
 constexpr uint32_t kTocBackdrop = 19329, kTocCar = 19304, kTocHeader = 19301, kTocHelp = 19241;
+constexpr uint32_t kTocCarGarage = 19305;  // GARAGE stats block (UI object 4, garage_render.md 11.3): 19304 layout, own positions
 constexpr uint32_t kTocIcons8 = 19673, kTocIcons7 = 19328;
 constexpr uint32_t kTocMotion = 19297, kTocWidths = 19073, kTocMessages = 19075, kTocMessages0 = 19074;
 constexpr uint32_t kTocAtlas = 19072, kTocGlyph68 = 19068, kTocGlyph69 = 19069, kTocSmall = 19067;
@@ -101,19 +102,6 @@ uint8_t rgba_of(const uint8_t* pal_bytes, uint32_t e, uint8_t* out) {
 }  // namespace
 
 // ------------------------------------------------------------------ overrides / per-object state
-struct HomeArt::Ctx {
-    int64_t L = 0;
-    int64_t first = 0;
-    HomeState st;
-    int cursor = 0;
-    uint32_t ip = 0;                       // icon package (TOC id of the row)
-    bool n8 = true;
-    bool show = false;                     // texts and car panel: c >= 60
-    std::map<std::pair<uint32_t, uint32_t>, std::map<int, double>> ov;
-    const GpuTexture* fb = nullptr;
-    std::vector<GsDraw>* out = nullptr;
-};
-
 const UiPackage& HomeArt::pkg(uint32_t toc_id) const { return pk_.at(toc_id); }
 
 double HomeArt::node_default(uint32_t pkid, uint32_t p, int prop) const {
@@ -226,7 +214,7 @@ bool HomeArt::frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeStat
             return true;
         }
     }
-    if (pkid == kTocCar && p == 1) {
+    if ((pkid == kTocCar || pkid == kTocCarGarage) && p == 1) {
         fidx = save_.car_model() == kCarTurboModel ? 7u : 6u;      // NA / TURBO badge
         return true;
     }
@@ -418,7 +406,7 @@ const GpuTexture* HomeArt::cell_texture(int font, uint32_t code, int bank) const
 // ------------------------------------------------------------------ emitters (compose_modesel item_events, prog)
 void HomeArt::emit_quad(Ctx& cx, bool field_stage, const GpuTexture* tex, double x0, double y0, double x1, double y1,
                         const double uv[4], const int rgba[4]) const {
-    const double dy = field_stage ? -1.0 : -0.5;
+    const double dy = (field_stage ? -1.0 : -0.5) + cx.ey;
     const int32_t vx0 = kOfx + gs_q16(x0 - 0.5), vx1 = kOfx + gs_q16(x1 - 0.5);
     const int32_t vy0 = kOfyFb0 + gs_q16(y0 + dy), vy1 = kOfyFb0 + gs_q16(y1 + dy);
     const int32_t U0 = gs_q16(uv[0]), V0 = gs_q16(uv[1]), U1 = gs_q16(uv[2]), V1 = gs_q16(uv[3]);
@@ -473,7 +461,7 @@ void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, doubl
     const uint32_t nverts = u32_at(d, off);
     const uint32_t layer = u32_at(d, off + 0x40);
     const double nx = f32_at(d, off + 8), ny = f32_at(d, off + 12);
-    const double dy = layer < kLayerFb0Min ? -1.0 : -0.5;
+    const double dy = (layer < kLayerFb0Min ? -1.0 : -0.5) + cx.ey;
     std::vector<GsVtx> vs;
     for (uint32_t i = 0; i < nverts; ++i) {
         const size_t q = off + 0x4C + 12 * size_t(i);
@@ -503,7 +491,7 @@ void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, doubl
 // One glyph cell: prim 6 with the ATE test of the text pass; the field-stage offset y - 1 (prog Geom) is applied here.
 void HomeArt::emit_glyph(Ctx& cx, const GpuTexture* tex, double pen, double y_top, int a) const {
     const double X0 = pen - 0.5, X1 = pen + tex->w - 0.5;
-    const double Y0 = y_top - 1.0, Y1 = y_top + tex->h - 1.0;
+    const double Y0 = y_top - 1.0 + cx.ey, Y1 = y_top + tex->h - 1.0 + cx.ey;
     const int32_t vx0 = kOfx + gs_q16(X0), vx1 = kOfx + gs_q16(X1);
     const int32_t vy0 = kOfyFb0 + gs_q16(Y0), vy1 = kOfyFb0 + gs_q16(Y1);
     GsDraw dr;
@@ -538,7 +526,7 @@ void HomeArt::emit_black(Ctx& cx, int a128v) const {
 // home_scene._help_panel (TRACED draws 304-311): shadow gradient, grey panel, blue tab, dark line. Field stage.
 void HomeArt::help_panel(Ctx& cx) const {
     auto quad = [&](double x0, double y0, double x1, double y1, uint32_t ctop, uint32_t cbot) {
-        const double dy = -1.0;
+        const double dy = -1.0 + cx.ey;
         const struct { double x, y; uint32_t col; } V[4] = {{x1, y0, ctop}, {x1, y1, cbot}, {x0, y0, ctop}, {x0, y1, cbot}};
         std::vector<GsVtx> vs;
         for (const auto& v : V) {
@@ -616,11 +604,12 @@ void HomeArt::line(Ctx& cx, const std::vector<uint32_t>& codes, const std::vecto
     (void)ch;
     int total = 0;
     for (int a : advs) total += a;
-    int64_t pen = b.x;
-    if (static_cast<int>(b.kind) == kKindCentre) pen = b.x + floordiv(b.w - total, 2);
-    else if (static_cast<int>(b.kind) == kKindRight) pen = b.x + b.w - total;
+    const int bx = b.x, by = b.y;
+    int64_t pen = bx;
+    if (static_cast<int>(b.kind) == kKindCentre) pen = bx + floordiv(b.w - total, 2);
+    else if (static_cast<int>(b.kind) == kKindRight) pen = bx + b.w - total;
     for (size_t i = 0; i < codes.size(); ++i) {
-        emit_glyph(cx, cell_texture(font, codes[i], bank), static_cast<double>(pen), b.y + ydy, 128);
+        emit_glyph(cx, cell_texture(font, codes[i], bank), static_cast<double>(pen), by + ydy, 128);
         pen += advs[i];
     }
 }
@@ -651,7 +640,7 @@ void HomeArt::texts_icons(Ctx& cx) const {
 void HomeArt::small_row(Ctx& cx, uint32_t part, const std::vector<uint32_t>& codes, int bank) const {
     std::vector<int> advs;
     for (uint32_t c : codes) advs.push_back(c < 100 ? kPitchSmall : 24);
-    line(cx, codes, advs, box(kTocCar, part), 24, 16, 0, 3, bank);
+    line(cx, codes, advs, box(cx.car_pkid, part), 24, 16, 0, 3, bank);
 }
 
 void HomeArt::car_text(Ctx& cx) const {

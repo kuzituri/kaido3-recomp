@@ -29,6 +29,7 @@ public:
     int32_t cp_k() const { return s32(0xD70); }             // CP in units of 1,000
     uint32_t fan() const { return u32(0xD6C); }
     int16_t car_model() const;                              // car record +8 (247 in the reference save)
+    int8_t car_s8(size_t off) const;                        // signed byte of the current car record (ride / camber / toe steps)
     HeaderStrip header_strip() const;
 
     uint32_t u32(size_t o) const;
