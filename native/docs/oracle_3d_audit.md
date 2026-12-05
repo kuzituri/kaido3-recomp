@@ -577,3 +577,200 @@ GL stats for a 5 s window (about 20 game frames, `PS2X_GS_GL_STATS=1`): Readback
 **Design notes for later** (if the GS side ever matters, e.g. on a slower machine or with a faster EE): keep the depth buffer GPU-resident and download only when a CPU fallback draw or a texture read overlaps the Z pages (PCSX2 GSTextureCache model; none of its code was used). The existing lazy path (`PS2X_GS_GL_LAZY_Z`, `FlushParkedDepth`) already defers resolves to the pages that are consumed; the remaining resolves in GARAGE come from the 20 NEVER+RGB_ONLY ATE+Z CPU draws per 5 s (ReadCpuFallbackDraw, ReadDepthPrepare 40 per window) and from the target-switch parking.
 
 **Reference** (taken before any change, for future gates): `build/native_ref/frames_garage3d_cpu_fast/` = CPU rasteriser dump F2100..2220 (every frame, 135 files incl. a few beyond 2220), same script, exit vsync 2240. SAVE_OK before/after every run (gs0..gs6).
+
+## 11. Fixed-oracle GARAGE transform and lighting (2026-12-06)
+
+Source: `build/native_ref/trace_garage_gt1/` (fixed oracle, static GARAGE, V 2160..2161, `PS2X_TRACE_VU_RUNMEM=1`; 1932 complete VU1 runs, 4734 XGKICK
+packets, the same microcode image hash 0x97de35690434486e as sections 6/7). Tool: `native/tools/match_vu_gt.py` (read-only; sub-commands `passes`, `mats`, `order`,
+`match`, `light`, `refl`, `wheels`; each runs in a few seconds, no VU interpreter needed: the trace now carries vf01..04 at the end of every run and qw 0..127 at the start).
+Large outputs (order of all runs, materials, wheel ring tables, match table) are in `build/native_ref/garage_vu/` (untracked). All statements are FACT (checked
+numerically against the oracle's XGKICK packets) unless marked GUESS. Everything here supersedes the "garbage matrix" parts of garage.md 7.6..7.8.
+
+### 11.1 What the VU1 does per object (matrix facts)
+- Screen matrix of every run: `S = Obj(qw 41..44) x View(qw 17..20) x Proj(qw 21..24)` (row vectors, `[x y z 1] S`). Checked on all 1932 runs: vf01..04 at the end of the run
+  == qw 84..87 at the next run start == the product, relative error < 1e-4 (the setup program 0x000 builds it: qw 92..95 = Obj x View, qw 84..87 = that x Proj,
+  qw 88..90 = Obj-rotation x LightMatrix). The EE uploads qw 41..52 (12 qw) before every setup (MSCAL 0): qw 41..44 = Obj, qw 45..48 = Obj x qw 25..28 (view x clip
+  projection, used only for CLIP), qw 49..52 = the same with x scaled 6.25 and y scaled 8.93 (guard band for the bbox cull at 0x2FF8). Native does not need qw 45..52.
+- **View** (qw 17..20, constant): rows (1,0,0) (0,-0.993786,-0.111304) (0,0.111304,-0.993786), translation (0,0.526707,10.121516). Decomposed: eye (0, 1.65, 10.0),
+  looking along (0,-0.1113,-0.9938) (pitch 6.39 deg down), i.e. the target (0, 0.53, 0) at distance 10.063: **identical to garage preset A** (garage.md 6). View-Y points
+  down on screen (det +1 because Z is flipped as well).
+- **Projection** (qw 21..24): fx = 1080.3018 (= 320 / tan 16.5 deg, horizontal FOV 33 deg for 640 px), fy = 985.7753 (= fx x 0.9125), centre term (2048, 2048) which with the GS
+  XYOFFSET (OFX 27648, OFY 29184 = 1728, 1824 in pixels) is the screen centre (320, 224). `xs = 320 + fx x/z`, `ys = 224 + fy y/z` with (x,y,z) in view space, z = depth.
+  Depth: `Zgs = trunc(16 (Zs + Zo / z))`, upright passes **Zs = -63.0631, Zo = 32531.53**, mirror pass **Zs = -160.9023, Zo = 32580.45** (the reflection is pushed back in depth).
+  The microcode divides with Q = 1/W (W = view z), FTOI4 truncates toward zero, fog F is always 255 in this scene (all 120450 vertices).
+- **Object matrices** (frame of V 2161, car yaw theta = 11.5314 deg; Ry rows `(c,0,s) (0,1,0) (-s,0,c)`, row vectors, no scale anywhere: all rows have norm 1.0):
+  | draw | upright pass `p' = ...` | mirror pass |
+  |---|---|---|
+  | body (all body meshes, shared 2479/6, 2180) | `p Ry(theta) + (0, 0.3179, 0)` | `M_upright x diag(1,-1,1)`: Y row/column and translation y negated (world reflection about y = 0) |
+  | shadow (2479/0, 61 vertices, program 2075) | `p Ry(theta)` with the Y row = 0, translation `(0, 0.01, 0)` (flatten onto the floor) | not drawn |
+  | wheel, hub h = (hx, 0.3179, hz) in car space (before yaw) | `((p [F]) Rx(camber) Ry(toe)) Ry(theta) + h Ry(theta)` | same x diag(1,-1,1) |
+  F = diag(-1,1,-1) (180 deg about Y) is applied first for the rim 2582/0 of the z > 0 wheels (the z < 0 wheels draw the same rim mesh without F); the tyres use side specific meshes (2578/0, 2579/0 for z < 0 and 2578/1, 2579/1 for z > 0).
+  `Rx(a)` rows `(1,0,0) (0,cos a, sin a) (0,-sin a, cos a)`. Reconstruction error of all 7 distinct wheel matrices < 2.1e-6 (`match_vu_gt.py wheels`).
+  | wheel | hub in car space (x, y, z) | camber a | toe |
+  |---|---|---|---|
+  | rear, z < 0 / z > 0 (x = +1.2) | (+1.2000, 0.3179, -/+0.7350) | +2.0001 / -2.0001 deg | 0 |
+  | front, z < 0 / z > 0 (x = -1.2) | (-1.2000, 0.3179, -/+0.7550) | +3.4166 / -3.4166 deg | +0.0684 / -0.0684 deg |
+  The nose is at -x (front wheels carry the larger camber; body bbox x -2.33..2.23). There is **no wheel spin and no steering** in the static GARAGE (rotation about the axle
+  z is exactly 0, toe 0.07 deg only, constant). Hub height 0.3179 = the tyre outer radius after the EE tyre rewrite (11.5), it is the only Y translation of every object.
+- **Y offset**: still in the vertex data, not in the matrix. Body packages (2474, 2475, 2479, 2180) arrive with `y_disc - 0.17556345` (float32, same for all matched body batches);
+  wheel rim / small wheel parts of 2582/0 with `z_disc - 0.0635` (exactly 0.0635f); 2576 parts 0. Net world height of the body: `y_disc + 0.3179 - 0.17556345 = y_disc + 0.14233655`.
+  Neither +/- 0.17556345f nor +/- 0.3179f, 0.0635f, 0.735f, 0.755f occurs as a float32 literal in the game ELF, and 0.3179f occurs only 7 times in BUILD.DAT, never next to 0.735f / 0.755f (so the per-car wheel record was not located; open, 11.5). Matrix translation 0.3179 is the same number as the tyre radius.
+- **Turntable**: theta is the same for all passes of one frame and changes every frame: 11.2305 deg (frame ending in V 2160), 11.5314 deg (V 2161), 11.8299 deg (next):
+  step +0.3010, +0.2984 deg per frame (about 0.30 deg; the step is not an exact constant: the game's sin/cos routine is a polynomial, theta here is atan2 of its output). The
+  0.5 deg per FUN_003658D0 call of garage.md 11 therefore does NOT equal the per-frame step seen here (one frame per vsync, 11.6), GUESS: the call count per frame is 0.6 on average or the step is scaled.
+
+### 11.2 Passes, order, LOD (Q2, Q5)
+One car frame = 966 VU1 runs = three passes in this order (runs 928..1383, 1384..1387, 1388..1893 of the trace):
+1. **Reflection pass** (mirror matrices, qw 10 Y row of the light matrix negated, winding sign qw 32.y = -1, depth constants of 11.1): 24 setups. Draws the **LOD1** package
+   2475 for the lit parts (mesh 0 lit/textured/alpha subs, 11, 13, 14, 15) and the wheels/tyres (same packages as upright), plus **LOD0** 2474 for mesh 0 sub 0x100013 and
+   mesh 15 sub 0x100013 (program 2067, alpha, unlit), mesh 7 and mesh 8 (program 2128, textured glass). Mesh 12 (interior, programs 2049/2065) and the shadow are not drawn.
+2. **Shadow**: 1 setup, program 2075 (vi09 0x81B), prim 0x6C, mesh 2479/0, material qw54 = (1,1,1,0.8).
+3. **Upright car**: 25 setups. **LOD0** 2474 everywhere (2180/0 once), shared 2479/6, then the 4 wheels.
+So LOD is chosen **per pass** (reflection = LOD1 for the lit sub-meshes, LOD0 for the unlit alpha/glass sub-meshes that LOD1 would repeat), not per batch and not per frame;
+LOD1 has the same 11 meshes / sub flags as LOD0 (2475 vs 2474: mesh 0 4670 vs 5917 vertices).
+Per object the draw order is: body big lit sub-meshes first (program 3152 = textured lit + reflection, 3088 = untextured lit + reflection), then the unlit/alpha subs (2067, 2065),
+mesh 8/7 glass (2128), 14 (3152), 12 interior (2049/2065), 11/13 alpha (3088 prim 6C), 15, shared 2479/6 (2065, 2066), then per wheel: 2576 parts (2128), tyre 2578 (2065, 2128),
+2579 (2065, 3152, 2128), rim 2582/0 (2066/2064, 2065, 3088, 2128). Order of all 1932 runs: `build/native_ref/garage_vu/order.txt` (`match_vu_gt.py order`).
+
+### 11.3 Lighting and colour (Q3), verified on every vertex
+Constants of the scene (identical in both passes unless noted): qw 5, 6 = light colours (0.5,0.5,0.5), qw 7 = third light colour 0 (unused), qw 8 = ambient (0.53,0.53,0.53,1),
+light matrix qw 9..11 (columns = unit directions TOWARD the light, world, Y up): L0 = (0.169031, 0.845154, 0.507093), L1 = (-0.309426, 0.928279, -0.206284), L2 = (0,0,-1);
+these are the game's (-20,-100,-60), (30,-90,20), (0,0,10) normalised and negated. The mirror pass uses qw 10 (the Y row) negated, which together with the mirrored object matrix gives
+**the same light values as the upright pass**: a native renderer can light in the upright car frame and reflect afterwards. In the setup program qw 88..90 = Obj-rotation x LightMatrix, so in the
+vertex loop `d = max(n_world . L_j, 0)` with `n_world = (n_xyz / 127) x Rot(Obj)` (row vector; n = signed bytes, not renormalised, factor 0.00787402f).
+vi09 (qw 53.x, the program selector the EE sets per draw) bits used here: 0x800 table dispatch, 0x400 lit-by-normal + reflection program (0x16A8/0x1CB8: 3088, 3152), bits 0..2 = 0 or 2: lit
+and vertex-colour program (0xDA8/0xFD0: 2064, 2066, 2128), 1 or 3: unlit vertex-colour program (0x700/0x8C0/0xA30: 2049, 2065, 2067, 2075), 0x40: material scale 128.01 instead of 255,
+0x10: selects the second loop copy. The GS prim comes from the EE tag (qw 59/60/62): 0x2C untextured Gouraud + fog, 0x3C + TME, 0x6C + ABE, 0x27C reflection pass.
+Per-draw material (EE, qw 53/54/56/57/58): `m = qw54` (rgb scalar: 0, 0.0784 (20/255), 0.15, 0.4902 (125/255), 0.8627 (220/255), 1.0; alpha 1, 0.8, 0.6667, 0.8627), `qw56` ambient
+factor (1.0; 0.5 for 2576/56 and the 12 unmatched wheel vertices), reflection strength `qw53.w` (0, 0.3765, 0.3922, 0.6667), `qw57 = (1,1)`, `qw58 = (0.5,0.5)` (reflection UV offset / scale),
+`qw218 = (255,255,255,128)` or, with vi09 & 0x40, `(128.01,128.01,128.01,128)` (built by the begin program at 0x1C0 from qw 1 = (255,255,255,128)); `qw219 = qw56 x qw8` is unused by the loops listed here.
+Per vertex (A = qw8 x qw56, C0 = C1 = 0.5, MINI against qw1 = (255,255,255,128), FTOI0 = truncation toward zero, result is the GS colour byte where 128 = 1.0):
+```
+light  = A + 0.5*d0 + 0.5*d1                       (d2 term has colour 0)
+3088/3152 (0x16A8, lit by normal, no vertex colour):  rgba = min(qw1, trunc(light * qw218 * qw54))       (alpha lane: 1.0 * 128 * qw54.w)
+2064/2066/2128 (0xDA8, lit x vertex colour):          rgba = min(qw1, trunc(light * (vcol * qw218/255 * qw54)))   (vcol = V4-8 RGBA bytes of the batch)
+2049/2065/2067/2075 (0x700, unlit vertex colour):     rgba = trunc(vcol * qw218/255 * qw54)                (no clamp, no light)
+```
+RGBA is **byte exact** (0 difference, double precision math then trunc) on all 74174 vertices of all lit/vertex colour packets in the window (families 3088 19.1 k, 3152 27.2 k, 2064/2066/2128 19.4 k,
+2049/2065/2067/2075 8.5 k; mirror and upright), `match_vu_gt.py light`. The V4-8 colour lane LSB of the 0x700 family (G) and the Y LSB of the position (0x16A8, 0xDA8 families) are the
+strip flag consumed by the VU (a native decoder takes the strip structure from the decoded flags and uses vcol as is; the G LSB changes the colour by 1/255 only).
+**Reflection packet (prim 0x27C, ctx 2), programs 3088/3152 only, 0x1B48..0x1CA0** (position, Q and XYZF are copied from the lit packet):
+```
+vn = (n_xyz / 127) x Rot(Obj x View)        (qw 92..94 rows; the model-view rotation)
+e  = vn + (qw57.x, qw57.y, 1)
+ST = ( e.x * qw58.x * Q , e.y * qw58.y * Q , Q )     -> u = 0.5 (vn.x + 1), v = 0.5 (vn.y + 1) in the 256x256 reflection map (garage.md 7.4, tbp 8960)
+rgb = min(255, trunc(128.01 * (1 + 2 e.z^2)))        (128 at e.z = 0, 255 from e.z >= 0.705: grazing normals get a bright edge)
+a   = trunc(128 * qw53.w)                            (0, 48, 50, 85)
+```
+Exact: RGBA 0 difference on all 46276 reflection vertices (128 distinct rgb values, not saturated), ST error 2.1e-7 of Q. The blend (ALPHA_2 / TEST_2, prim bit ABE) is GS state
+sent by the EE in the A+D packets (qw 3 / qw 64); see garage_render.md for the GS draw analysis; the VU side only supplies the colour and alpha above.
+Conclusion for the shader: lighting is plain Lambert (2 lights), no specular, no per-vertex normal renormalisation, no fog, clamp at 255 (= 2.0 with the GS modulate), done in object/world space.
+
+### 11.4 Plain float transform vs the oracle's XGKICK vertices (Q4), `match_vu_gt.py match`
+Method: for each run with a lit packet (prim 0x2C/0x3C/0x6C) whose vertex count equals the batch count (no run needed the clipper), project the **disc** vertices (kaido_model.py, TOC
+2474/2475/2479/2180/2576..2582) plus the class offset of 11.1 with `S` from vf01..04 at the end of the run: `X = [p 1] S`, `q = 1/W`, `trunc(16 X q)`; ST = (u/4096 q, v/4096 q, q).
+**Meaningful** = not ADC, on screen (x/16-1728 in 0..640, y/16-1824 in 0..448), not at the XY clamp, Z < 16777000, W > 0. With the fixed oracle **every non-ADC vertex is meaningful**
+(22473 of 22473; before the fix 0 of 20182 in the four meshes of garage.md 7.8). Differences in GS units (1/16 pixel for XY):
+| mesh (pass) | drawn | meaningful | max dXY | max dZ | max dST / Q | max dRGBA |
+|---|---|---|---|---|---|---|
+| 2474/0 upright (body, 244 batches) | 3822 | 3822 | 1 | 1 | 1.3e-7 | 0 |
+| 2474/11, 12, 13, 14, 15 upright | 196, 474, 241, 518, 332 | all | 1 | 1 | <= 1.3e-7 | 0 |
+| 2474/8 (glass) up / mirror | 82 / 48 | all | 1 / 0 | 0 / 1 | 1.2e-7 | 0 |
+| 2475/0 mirror (192 batches) | 2176 | 2176 | 1 | 1 | 1.3e-7 | 0 |
+| 2475/11, 13, 14, 15 mirror | 96, 120, 394, 190 | all | <= 1 | <= 1 | <= 1.3e-7 | 0 |
+| 2479/0 shadow, 2479/6 shared, 2180/0 | 110, 112 + 112, 36 | all | 0 | <= 1 | 0 | 0 |
+| 2576/56 wheel part (up / mirror) | 8 / 8 | all | 0 | 0 | 6.5e-8 | 0 |
+| 2582/0 rim, class same+offset (up + mirror, 120 batches each) | 1772 + 1772 | all | 1 | 1 | 1.1e-7 | 0 |
+| 2474/7, 2474/15 mirror, 2576/13, 2576/14 | 0 | 0 | - | - | - | 0 (4-vertex batches, no triangle) |
+| **tyres 2578/0,1 and 2579/0,1, rim 2582/0 (class transformed)** with the traced (EE-rewritten) vertices | 2.0k + 6.2k | all | 1 | 1 | 1.4e-7 | 0 |
+Attributes: for all 938 same+offset batches the disc UV (int16), normals (int8) and S-8 flag bytes are byte-identical to the traced UNPACK lanes (`kaido_model.py` does not decode V4-8; the vertex colour of the vcol families was therefore checked on the traced lanes only, the C++ `model_pkg` decoder carries it). For the 656 transformed tyre/rim batches UV and flags are identical but **the normals are rewritten too**: in 288 of 528 batches (2578/0,1, 2582/0) they differ from the disc by up to +-2/127 per component (e.g. (-9,-71,-104) -> (-9,-69,-106)), consistent with a recomputed normal for the new profile; their effect on the colour is below 1/64. So dST and dRGBA in the table use the traced (equal to disc) lanes.
+Result: **disc vertices + the constant offset + one 4x4 float matrix reproduce the oracle's vertices within 1 unit (1/16 pixel) in XY and Z, ST within 1.4e-7 of Q and RGBA exactly, for the
+car body (both LODs), shared parts, shadow, glass and the non-rewritten wheel parts.** `1 unit` is the rounding of FTOI4 (the microcode truncates, numpy uses double math).
+**Matrix rebuilt from the 11.1 parameters** (`match_vu_gt.py match --matrix param`: float32 `Obj(theta, hub, camber, toe, flip, mirror) x View(preset A eye/target) x Proj(fx, fy, 2048, Zs, Zo)`, theta from the uploaded body matrix, constants rounded as in 11.1): body, shared, shadow, glass and the 2582/0 rim: dXY <= 2, dZ <= 1 .. 10; wheel parts and tyres: dXY <= 3, dZ <= 12 (camber / toe rounded to 4 decimals, so 1/5000 rad of tilt is visible as 3 units at the rim). That is 3/16 px: the parameter list of 11.8 is sufficient for the placement.
+Total 22473 compared vertices; no packet had a vertex count different from its batch count (0 of 1594 batches rebuilt by the clipper at 0x2360), every `dXY` <= 1, every `dZ` <= 1. The 56 hub-axis vertices (x = y = 0) of garage.md 7.7 project like all others (dXY 0).
+
+### 11.5 Wheels: the EE tyre rewrite is still present (Q4)
+The traced batches of the tyre packages 2578 / 2579 (mesh 0 and 1) and 23 batches of the rim 2582/0 (59 distinct batches as in garage.md 7.7) are **not** the disc vertices: `match_vu_gt.py match`
+column dXY(disc) = 91..255 (6..16 px) if the disc vertices are projected instead. With the traced vertices the same matrix matches to 1 unit, so the vertex rewrite is the only
+difference between native and oracle for wheels. What the rewrite is (all from `wheel_map.txt`, derived from game data, not tracked):
+- It is a function of the vertex position only (each distinct disc (r, z) pair has exactly one image), the angle about the axle is preserved (max 0.025 rad rounding), so it is a map `(r, z) -> (r', z')`
+  per ring. It is **not affine** (not even per sub-mesh): tread vertices (r = 0.2147) go to **r' = 0.3179 exactly** (= the hub height and the matrix translation y); inner
+  (rim seat) rings r <= 0.147 shift **r' = r + 0.0889..0.0903**; shoulder rings (r 0.195..0.209) scale by 1.530 on one side (z < 0) and 1.4805 on the other (z > 0), so the rewrite is not mirror symmetric.
+- Axially the tyre is widened symmetrically: `|z'| = |z| + 0.0635` for the inner rings, `+0.0600` for the outer rings, `+0.0844` for the inner front face (z = +0.0675 -> 0.1519); the 2582/0 rim vertices
+  with r < 0.12 only move by the constant z offset -0.0635 (class same+offset), those with r >= 0.14 get r' of roughly 1.3 r (1.23..1.31, +0.034..0.050) and z' = z - (0.0626..0.0701).
+- The size values 0.3179 (outer radius, also the hub height) and 0.0635 (rim z offset) are decimal literals, so they come from a car or wheel record (tyre / rim size data), not from code constants;
+  the body y offset -0.17556345 is not a decimal literal (derived at runtime). The EE routine that applies the ring table was not found in this task (no EE trace in this window, no Ghidra work).
+**Conclusion**: matrices, lighting, ST and colour are fully determined; for the tyres native must either (a) port the EE rewrite (needs the EE function and the car-record fields, still open) or
+(b) tabulate the ring map per car (r, z) -> (r', z') from the traced batches as a stop-gap for car 247 only (not tracked, built from the trace at dev time). The 12 vertices that matched no disc batch in chunk 0 (4 + 8 + 4 + 8 per pass, program 2128, qw56 = 0.5 / 1) are in **chunk 1 of the wheel packages** (2576 and 2577 chunk 1, meshes 13, 14, 56, 57, 58: the right-hand-side (z > 0) versions of the small wheel parts); `load_disc_batches` / `kaido_model.py` only read chunk 0. The 112 hub-axis vertices of garage.md 7.7 are no longer special (see 11.4).
+
+### 11.6 Update rate (Q6)
+The VU1 renders **one car frame per vsync** in this window: V 2160 has 972 runs, V 2161 961 runs, a frame is 966 runs, and a new frame (new theta, new matrices) starts each vsync:
+frame k uses theta 11.2305 deg, frame k+1 11.5314 deg (see 11.1). The earlier trace `vu_garage2` (V 9120..9121, 3841 runs = 4 frames in 2 vsyncs, 16..20 camera uploads per
+vsync against 8 here) therefore saw **two car frames per vsync** (GUESS: the oracle's frames per vsync depend on how fast its EE thread runs relative to the emulated vsync, so it is not a game property); the "half the work" of this window is
+one frame per vsync instead of two, not a skipped frame, and each frame is complete. For native the car should be drawn every displayed frame with theta advancing +0.30 deg per game frame.
+
+### 11.7 Back-face culling and ADC (for the native tessellator)
+The VU marks a vertex ADC (no GS triangle) when the strip-flag of that vertex is set, or its clip history is non-zero, or its screen triangle is back-facing; the sign alternates per vertex and per ADC and
+starts from `qw 32.y x batch-header winding sign (bbox min .w = +1.0 here)`; the mirror pass has qw 32.y = -1. Empirical rule on the oracle packets (non-ADC triangles (k-2,k-1,k), screen coords x right, y down):
+upright pass: even k -> cross(v1-v0, v2-v0) < 0, odd k -> > 0 (6308 / 6179 of ~6400 each, the exceptions are parity shifts at strip starts); mirror pass: the opposite. In native: expand every strip with the
+decoded strip flags, alternate the winding per vertex inside a strip and cull back faces with GPU culling, mirrored pass with the opposite cull mode (the mirror matrix has det -1, so a GPU that draws
+`p x M_mirror` must also flip the front face).
+
+### 11.8 Minimum per-frame data the native shader needs
+Constant for the scene: `ViewProj` = qw 17..20 x qw 21..24 (eye (0,1.65,10) target (0,0.53,0) FOV 33 deg, fx 1080.3018 fy 985.7753 centre (320,224)), depth constants (Zs, Zo) for the two passes, light
+directions L0, L1 (world, Y up), colours 0.5 / 0.5, ambient 0.53. Per frame: **theta** (turntable, +0.30 deg per frame). Per object (position only): `Obj` rows (rotation 3x3 + translation, 12 floats): body = Ry(theta) + (0, 0.3179, 0);
+wheels = Rx(camber) Ry(toe) Ry(theta) (rim of the z > 0 wheels with F first) + hub Ry(theta); shadow = flattened Ry(theta) at y 0.01; mirror pass = Obj x diag(1,-1,1), second depth constants,
+opposite cull (the parameter list reproduces the oracle within 3/16 px, 11.4). Per draw (material): `qw54` rgba, `qw56`, vi09 bit 0x40 (scale 255 or 128.01), reflection strength `qw53.w`, program family (lit-normal / lit x vcol / vcol only), the prim type
+(0x2C / 0x3C / 0x6C) and the GS state of the A+D packets. Per vertex: position (disc + the class offset), uv (int16 / 4096), normal (int8 / 127), V4-8 colour for the vcol families. The reflection
+needs only the model-view rotation (3x3 of Obj x View) and `qw57/qw58/qw53.w`. Not needed: qw 45..52 (clip), qw 84..95, fog (F = 255), the VU clipper (never ran), qw 219.
+Per car (open): hub positions / camber / toe (11.1, decoded from the matrices, source in the car record unknown), tyre radius 0.3179 and the tyre ring rewrite (11.5), body y offset -0.17556345.
+
+### 11.9 Reproduce
+`python -I native/tools/match_vu_gt.py match|light|refl|mats|wheels|order [--trace build/native_ref/trace_garage_gt1]` (needs `game/` for the disc batches and the trace). No oracle run is needed.
+
+## 12. Wheel/tyre rewrite, wheel placement and turntable (static, 2026-12-06)
+
+Static reverse engineering (Ghidra on a private project copy, no oracle run). Reference code: `native/tools/tyre_rewrite.py` (reads the car DB and the tyre/rim packages at run time, stores nothing). Addresses are ELF virtual addresses.
+
+### 12.1 Car record (TOC 2870, 264 records x 0x1C00; record = `FUN_00185C10(id)`)
+`FUN_00360600(desc, rec)` copies it into the car description `desc` (= layer+0xD0+0x160). Tyre records: `FUN_00185e90(rec, .., front?0:1)` = rec+0xBD4 (front) / rec+0x1360 (rear); the 8 name bytes go to desc+0x4ac/+0x508, the floats from record+8 to desc+0x4b4/+0x510.
+
+| Field (DB offset) | car 247 | Use |
+|---|---|---|
+| tyre rec +0x2C (0xC00 / 0x138C) | 0.3179 | outer radius R (= 17 in x 0.0254 / 2 + 0.255 x 0.4); hub height |
+| tyre rec +0x30 | 0.255 | tyre width W (m) |
+| tyre rec +0x50 | 17 | rim diameter (in) = P[0] |
+| tyre rec +0x54 | 0.4 | aspect = P[3] |
+| tyre rec +0x58 | 9 | rim width (in) = P[2] |
+| 0x218 | 2.4 | wheelbase |
+| 0x21C / 0x220 | 1.47 / 1.51 | track, axle 0 (x=+1.2, z=+-0.735) / axle 1 (x=-1.2, z=+-0.755) |
+| 0x60 / 0xA0 | -1.0 / -1.66667 | camber base axle 0 / 1 (deg) |
+| 0x64 / 0xA4 | 0.022529 / 0.067587 | toe base axle 0 / 1 (deg) |
+| save car record 0x58..0x59 / 0x5a..0x5b / 0x62..0x63 (int8) | 0,0 / -4,-7 / 0,0 | toe step, camber step (x0.25 deg), ride height (x0.006 m) |
+
+### 12.2 Tyre / rim vertex rewrite (`FUN_0017d2b0(ctx, mesh, P, side, variant)`)
+Callers: tyres `FUN_00177280` -> `(ctx+0x5c, side, variant 1)`; rims `FUN_00176bb0` -> first `FUN_0017dcb0((P0-13)/7, rim mesh0, mesh1)` (per-vertex lerp mesh0*(1-t)+mesh1*t, positions only), then `(ctx+0x6c, 0, variant 0)`. P = (rim in, width m, rim width in, aspect) from 12.1 (the code that fills ctx+0x5c/+0x6c was not read, values proven by the numeric match).
+Per vertex, flag u16 = sequential array in the sub-part extended header (sub flag 0x10000; data at q+0xB0, length u32 at q+0xA0; one u16 per vertex over all batches, padded). W = width in mm, rim = P0 x 2.54:
+- f19 = (W-135)/2/1000; f18 = ((P2-4)/2 x 2.54)/100; f27 = rim + W/10 x aspect x 2; f20 = f27-4; f24 = rim-8; f21 = rim-2; f22 = rim+4. (a / b = variant 0 / 1)
+- 0x02: z +-= f19; 0x04: z *= W/135; 0x08: z +-= f18; 0x10: z *= P2/4 (side 1: add, side 0: subtract).
+- x,y scale: 0x20 f27/(50.57|42.95); 0x40 f20/(46.57|38.95); 0x80 f24/(25.02|17.4); 0x100 f21/(31.02|23.4); 0x200 P0/(13|10); 0x400 f22/(37.02|29.4). Several bits multiply.
+- The strip-flag LSB of y is preserved. Normals are untouched by this function (the 2/127 normal differences of 11.5 are not explained here, open).
+Meshes of 2579 (tyres): mesh 0 = side 0, mesh 1 = side 1, variant 1. Rim (2582 mesh 0/1 lerp): side 0, variant 0.
+
+### 12.3 Verification (`build/native_ref/re/tyre/verify.py`, scratch; compared with `garage_vu/wheel_map.txt`, which holds the traced ring tables, 4-decimal rounded)
+- 2579 mesh 0, side 0, variant 1: 871 vertices, max |dr|+|dz| = 5.0e-5 (rounding of the table), mean 1.7e-5. Mesh 1 with side 1: identical. Wrong side or variant: 0.05..0.18.
+- 2582 rim: sub 0 and sub 3 (200 + 586 vertices) max 7.7e-5. Sub 1 / 2 vertices with flag 0x08 only (194 + 44) do NOT match (max 0.041 / 0.013): either the trace table lacks them (they sit in a batch not listed) or the 0x08 offset has another sign/side for rim sub-parts. Open.
+- 2578 (other tyre design) was compared with the same table and does not match (the traced tyre is 2579's design); not an error of the formula.
+
+### 12.4 Placement (`FUN_00361030(desc, out)`, from `FUN_003658D0`)
+- R_front = desc+0x4d8, R_rear = desc+0x534 (both 0.3179). h0 = (int8)desc[0x62] x 0.006 + R_front, h1 = (int8)desc[0x63] x 0.006 + R_rear. Body matrix: translation y = (h0+h1)/2 (0.3179), pitch = atan2(h0-h1, wheelbase) about Z.
+- Hubs (car space): axle 0 x = +wb/2, z = +-(trackA/2), axle 1 x = -wb/2, z = +-(trackB/2) (desc 0x378/0x37c/0x380; 0x384/0x388 only if desc[0x38] != 0), y = R of that axle. Body-local y = R after multiplying with inv(body matrix).
+- Camber (deg): axle 0 = (int8)desc[0x5a] x 0.25 + DB 0x60 = -2.0; axle 1 = (int8)desc[0x5b] x 0.25 + DB 0xA0 = -3.41667. Toe (deg): axle 0 = DB 0x64 + atan(((int8)desc[0x58]/2)/(R x 2 x 1000)) = 0.0225; axle 1 = DB 0xA4 + same with desc[0x59] = 0.0676. (11.1 measured 2.0001 / 3.4166 / 0 / 0.0684; the 0 and 0.0684 are within trace rounding of 0.0225 / 0.0676? 0.0225 is a real difference, small enough to be unnoticed.)
+- Per wheel: Rx(camber) then Ry(toe) (`FUN_00141950`, `FUN_00141870`), sign (+,+) for axle 0 z<0 side... via `iVar2 = (1-uVar7)+iVar9`: 0 = (+c0,+t0), 1 = (-c0,-t0), 2 = (+c1,+t1), 3 = (-c1,-t1); the rotation sign conventions versus the 11.1 matrices were not re-checked numerically.
+
+### 12.5 Body Y offset
+`FUN_0017ad80` (car model loader, LOD 0 only): v = -(sum of the y translations of the four hub-node meshes 2..5 of the car package, mesh +0x24) / 4, stored at layer+0x5d4 (matrix at +0x5d0), then added to every vertex of every mesh with `FUN_0017cc60` (meshes with the extended header; others multiply `FUN_00142d40` by that matrix). Car 247 package 2479: node y = 0.17557967, 0.17557967, 0.17554724, 0.17554724 -> mean 0.17556345 (= the audit's value, exact). Net body height = y_disc + 0.3179 - 0.17556345 = y_disc + 0.14233655.
+
+### 12.6 Turntable
+`FUN_003658D0`: `angle = layer+0x8dc - obj+0x54 x 0.017453292 x 0.25`, wrapped by +2pi when < -pi, then `FUN_00141870(angle)` rotates the body matrix about Y. obj+0x54 = row[3] of the table at 0x3CAB60 = 2.0 (GARAGE) -> **-0.5 deg per call**. The code angle is the opposite sign of the VU yaw (yaw 11.23 -> 11.53 rises while the code angle falls). The step has no time input: it is per call, the call is once per 3D update (`FUN_00366960` via `FUN_0020F0E0` / `FUN_003675C0`, GARAGE redraw `FUN_00273790`). Start angle 0 (layer init `FUN_00367000` clears +0x9ac; angle at +0x8dc starts from its init value, cmd 5 / s1 also reset). Real step per vsync = 0.5 deg x (calls per vsync): 0.25 deg/vsync if the game loop updates every 2nd vsync (30 Hz, matches the 1440-vsync period of the presented frames); 0.5 if every vsync.
+Unresolved: the measured VU yaw step of +0.30 deg (11.2305, 11.5314, 11.8299; not constant, 0.3009 then 0.2985) fits neither 0.5 nor 0.25 per vsync. Not time-based in code, so the 0.30 comes from the oracle's update/vsync ratio (11.6: one car frame per vsync here, two in `vu_garage2`) or from how the matrix is built from the angle. To settle: oracle run with `PS2X_TRACE_CALLS=3658D0,366960` and a watch on `layer+0x8dc` over V 2160..2170 (compare the angle value per call with the VU yaw), no change to PS2Recomp sources needed beyond existing env tracing.

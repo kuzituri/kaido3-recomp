@@ -1021,3 +1021,78 @@ real rule lives in the VU1 microcode, not yet disassembled). Skinned / animated 
   batch data with the vf01..04 of the XGKICK matches the GS vertices exactly except hub-axis vertices (x = y = 0).
 - Another vertex layout accepted by `kaido_model.parse_model`: UV as `V4-16` (4,1) at addr%4 == 3 (first two s16 are the UV).
 - Programs are labelled by (start PC, vi09) in garage.md 7.4.
+
+## 10.8 Sub-part header and materials (2026-12-06)
+
+Source: Ghidra (private copy `projects_material`) of the EE code + the fixed-oracle VU trace `trace_garage_gt1`. Reference decoder and checker: `native/tools/model_material.py`
+(`--check build/native_ref/car3d/submat_car247.txt` reproduces **27 of 27** rows: vi09, qw54, qw56, qw53.w; `--check-trace` compares the A+D packets of the trace).
+Code map: load fix-up `FUN_001A2D60`; mesh stage flags `FUN_001A26B0`; paint `FUN_0017C970` (called by `FUN_00178500`); constants reset `FUN_00178C60`; window fade `FUN_00181C00`
+(case 0x16, car draw loop); draw `FUN_0019ABD0` (mesh) -> `FUN_0019A4B0` (visibility/stage) -> `FUN_00199F50` (GS packet) -> `FUN_00199700` (VU constants qw53..58 + GIF tags) +
+`FUN_00199B50` (A+D list, texture).
+
+### 10.8.1 Sub-part header (the 0xA0 bytes at `q`; the extended part, flag 0x10000, follows at `q+0xA0` and is the tyre rewrite flag array of audit 12.2)
+| Offset | Type | Meaning | Values seen / use |
+|---|---|---|---|
+| +0x00 | u32 | flags | low 16 bits = VU program selector: `vi09 = ((flags') & 0xFFFF) | 0x800` where `flags'` = flags after the load fix-up (`if flags&0x400: flags &= ~5, elif flags&0x100: flags |= 1`; 0x11/0x12/0x13/0x1B/0x50/0x51/0x410/0x450 seen). 0x100000 or 0x4000000 (and not 0x2000000) = alpha stage, else opaque stage. 0x10000 = extended header. 0x80000000 is set by the loader (UV scale path) |
+| +0x04 | u32 | slot mask | 1,2,4,8 = body paint A..D; 0x10 / 0x20 = lamp colour/state; 0x40 / 0x80 = window tint A/B; 0x100 = tint C (mesh 13); 0x200 = clear coat (mesh 0 sub 1); 0x400 = keep rgb, 0x800 = keep reflection, 0x1000 = keep alpha |
+| +0x08 | u32 | run-time state (0 on disc) | bit 0 hidden, bits 1/2 = side restriction, 8 / 0x10 = second texture / state flags set by `FUN_00178500` |
+| +0x0C | f32 | reflection strength = **qw53.w** (after paint) | 0, 0.3922, 0.3765, 0.6667 |
+| +0x10 | f32[4] | **qw56** (ambient factor) | disc 0 / 0.2 / 1.0, but `FUN_00178C60` sets xyz = 1.0 for every sub-part of every mesh table before drawing (trace: qw56 = 1.0 everywhere); 0.5 only for the wheel part 2576/56, set by wheel code |
+| +0x20 | f32[4] | **qw54** (material rgba) | disc default (1,1,1,1) or (0,0,0,1); paint overwrites rgb (unless mask 0x400), reflection (+0x0C, unless 0x800) and alpha (+0x2C, unless 0x1000) |
+| +0x30 | f32[4] | qw55 | zeros (w = 16 for wheel rims, set by `FUN_00176BB0`) |
+| +0x40 | u32 | draw flags | 0x800000 = TEX1.MMAG linear; 0x400000 clear -> CLD of the second TEX0; 0x8000000 = FRAME FBMSK alpha byte = 0xFF; the rest 0x40 |
+| +0x44 | u8,u8,u16 | flags, **bank**, **block** | texture = block `block` of texture bank `bank`: bank 0 = shared package (2479), 1 = LOD0 package (2474), 2 = LOD1 (2475), n = LOD n-1. Block index into chunk 1 of that package (10.4); reference-only blocks (image_bytes 0) alias the pixels of another block |
+| +0x48 | u64 | GIF PRIM | 0x2C untextured Gouraud + fog, 0x3C + TME, 0x6C + ABE (+TME 0x7C); the EE builds the GIF tags (prim<<47 | 0x3000400000008000, REGS 0x412) from it; reflection variant = prim | 0x250 (0x27C) |
+| +0x50 | u64 | ALPHA_1 | 0x0A opaque (Cs), 0x44 normal blend, 0x48 additive; goes unchanged to ALPHA_1 (A+D 0x42); FOGCOL (0x3D) = scene fog (black for 0x48 / 0x42 variants) |
+| +0x58 | u64 | CLAMP_1 template | low nibble WMS/WMT: 2 = REGION_CLAMP, 3 = REPEAT-region; MINU/MAXU/MINV/MAXV are filled from the texture block width/height (`FUN_00199B50`) |
+| +0x60 | u64 | TEST_1 | 0x50000 (ZTE, ZGEQUAL), 0x51001 (ATE NEVER, AFAIL=FB_ONLY: the depth-only "shadow/silhouette" subs), 0x5080d / 0x5040d (alpha-key GREATER, AREF 0x80 / 0x40) |
+| +0x70.. | | second texture record (same layout as +0x40..+0x5F) | used when the sub-part has the 0x80 draw state (flag 0x80 in ctx+0xD4) |
+
+VU packet (`FUN_00199700`): qw53 = (vi09 | EE state bits, 0, 0, +0x0C), qw54 = +0x20, qw55 = +0x30, qw56 = +0x10, qw57 = (1,1), qw58 = (0.5,0.5) (reflection UV offset/scale), qw59..63 = GIF tags,
+qw64 = A+D list of 9: FRAME(0x4C, scene frame reg), TEX1 (0x14: texture-entry word, MMAG from +0x40, K from the scene), TEX0 (6) x2 (the second with CLD), TEXA (0x3B = 0x8000000000),
+TEST (0x47 = +0x60), CLAMP (8), ALPHA (0x42 = +0x50), FOGCOL (0x3D). TBP0 / CBP of TEX0 are **run-time VRAM allocations** (not on disc): only PSM / size / CLUT come from the block.
+Checked on the trace: ALPHA_1 matches the header on 548 of 554 draw runs, PRIM on 528, vi09 on 512, TEST on 514 (see 10.8.5 for the exceptions; the others are runs whose A+D list belongs to a state-only run).
+
+### 10.8.2 Material derivation (all rows of submat_car247.txt reproduced)
+```
+vi09  = (load_fixup(flags) & 0xFFFF) | 0x800                                  disc
+qw56  = 1.0                                                                    FUN_00178C60 (all sub-parts)
+qw54  = +0x20 (rgb), +0x2C (a)  -> paint(slot mask) -> window fade             see below
+qw53w = +0x0C -> paint reflection
+paint(mask): for the slot records of the car description (6 bytes: u16 hue*6 deg, u8 sat, u8 value, u8 reflection/255, u8 alpha/255; HSV->RGB, sat 0 = grey = value):
+    rgb  <- record (unless +0x04 & 0x400)   reflection <- record.b4/255 (unless 0x800)   alpha <- record.b5/255 (unless 0x1000)
+fade (FUN_00181C00 case 0x16, only on the mesh table being drawn in that call): mask 0x40: alpha = 1-(1-f)*0.3333333; mask 0x80: alpha = 1-(1-f)*0.1372549; f = 0 in the GARAGE
+```
+Paint values of the GARAGE car 247 (the only non-disc inputs): slot 0x1 = grey 220/255, refl 0, alpha 1 (matches car DB record 2870/247 @0x1AF4 = `00 00 00 DC`); slot 0x200 = 20/255, refl 100/255;
+slots 0x40 / 0x80 / 0x100 = rgb 0, refl 170/255, alpha 1. Where the 0x200 / 0x40 / 0x80 / 0x100 records come from (car description at ctx+0x7C..+0xBA, not just DB bytes) is open.
+Why LOD0 (2474) mesh 11 has alpha 0.6667 / 0.8627 and LOD1 (2475) mesh 11 alpha 1.0 while both have reflection 0.6667: the fade is written only into the table that `FUN_00181C00` draws in that
+call (LOD0, upright); the LOD1 table drawn for the mirror pass keeps the paint alpha (1.0).
+Run-time exception: the ground shadow quad 2479/0/0 is drawn with vi09 0x81B (disc 0x813: bit 0x8 added) and alpha 0.8 by shadow code that was not located (`RUNTIME` in the tool).
+
+### 10.8.3 Texture rule
+`(bank, block)` of +0x44: bank 0 = shared 2479, 1 = LOD0 2474, 2 = LOD1 2475; block = index in that package's chunk 1. Seen on the trace (TBP0, CBP are VRAM addresses of the oracle upload):
+2474/2475 block 0 (512x512 PSMT8 body atlas) = TBP 14528 / CBP 13062 for mesh 0 subs 0,2,5, meshes 14, 15/0 in both LODs; LOD1 bank 2 block 0 is the same VRAM atlas (the loader copies LOD0's entry
+when a LOD lacks a block, `FUN_0017AD80` end); 2474 block 4 (256x256 PSMT8) = TBP 13504 / CBP 13066 = glass mesh 8; shared bank block 2 (128x64 PSMT4) = TBP 13152 / CBP 13056 = mesh 7.
+Untextured sub-parts (prim without TME, 0x2C / 0x6C) carry bank/block 0 and use no texture. Reference-only blocks (2474 blocks 1, 2, 5) alias the real block; not used by a traced draw.
+
+### 10.8.4 Passes, stages, LOD
+- Mesh flags (+0x00 of the mesh, set by `FUN_001A26B0`): 0x20 = has an opaque-stage sub-part, 0x40 = has an alpha-stage sub-part (rule of 10.8.1). 0x70 = both (mesh 0), 0x30 = opaque only (7, 8, 12, 14), 0x50 = alpha only (1, 2, 3, 11, 13).
+  `FUN_0019ABD0` collects the sub-parts into two DMA lists (stage 0 opaque, stage 1 alpha, a draw-state byte ctx+0x91 can force one stage); the opaque list is flushed first, so inside one object
+  all opaque sub-parts precede the alpha ones (matches audit 11.2 order).
+- Per sub-part skip (`FUN_0019A4B0`): returns "not drawn" when (+0x08 & ~ctx mask) bit 0 is set, or the sub-part bbox (DD+0x10) fails the frustum test with the object matrix.
+- Car draw loop `FUN_00181C00`: fixed slot order `DAT_003D42D0` = 8,9,10,11,19,12,13,14,15,16,17,18,20,21,22,7,3,4,5,6,23..27,0,1,2 (slots 0..7 = shared package 2479 table, 8..27 = table entry slot-8 of the LOD
+  being drawn; entry n of a table is NOT mesh id n for n >= 11, e.g. mesh 11 is the entry the fade code addresses as slot 0x16). Optional slots are gated by option bits (slots 0xC, 0xD, 0xE: bits 4, 0x100, 0x200 of the layer flags; slot 9 by state bit 8).
+- Observed passes of the GARAGE car 247 (trace, geometry-unique runs): **upright** = LOD0 2474 meshes 0 (subs 0..5), 7, 8, 11, 12, 13, 14, 15 + shared 2479 mesh 0 (shadow, own setup) and 6 (subs 0, 1) + wheels;
+  **mirror (floor reflection)** = LOD1 2475 meshes 0 (subs 0..5), 11, 13, 14, 15 + the geometry-identical small parts 0/3, 7, 8, 15/1 (LOD0 and LOD1 hold identical batches for these; the audit reads them as LOD0) + shared 2479/6; **not in the mirror**: mesh 12 (interior) and the shadow.
+  Package LOD choice is therefore per pass: the pass that has the lit reflection uses LOD1 for the big lit meshes, everything else LOD0.
+- Meshes 1, 2, 3 (flags 0x100051 -> vi09 0x851, alpha stage, texture bank 1 block 3 = 128x128 PSMT8, 4 / 23 / 23 vertices: front plate and two side strips; bbox of mesh 1 = bbox of mesh 7): **no run with vi09 0x851 exists
+  in the 1932 runs of the trace**, so the oracle never emits them. The draw loop reaches slots 9, 10, 11 in normal order; a sub-part is dropped by the +0x08 hidden bit or the frustum test (not proven which; GUESS: lamp-state parts, hidden while lamps are off).
+- Mesh 7 (flags 0x50, vi09 0x850, 4 vertices, plane x = -2.056, texture bank 0 block 2 = 128x64 PSMT4, TBP 13152): **the oracle does emit it** in both the upright and the mirror pass (prim 0x3C, 4 vertices), but all four
+  vertices carry the ADC bit (w = 0x8FF0): both triangles are back-facing (or clipped), so the GS rasterises nothing. A native draw that shows this quad has no oracle counterpart because the VU back-face test (audit 11.7) culls it.
+
+### 10.8.5 Cause of the remaining native RGBA differences (63..86): vertex colour of batches without a V4-8 colour slot
+Not a material problem. The trace shows that for lit/unlit-vertex-colour programs the VU reads the **colour lane qw TOP+5 of the batch**. When the batch has an `S-8` flag slot, the UNPACK broadcasts the flag byte to all
+four lanes (observed lane values: 254 or 255 in all four lanes, 214 runs of vi09 0x811, 8 of 0x801, 360 of 0x850), and when the batch has no slot 5 at all (e.g. the 21-vertex last batch of mesh 8) the lane still holds the last
+value written (255 in every traced case). Native used 0x80 for such batches. Effects, all in the failing rows: alpha lane `trunc(va*128/255*qw54.a)` = 128 (127 for flag 254), not 64 (2474/0 sub 4, 2475/0 sub 4, 2474/12: dRGBA 63); mesh 8 (vi09 0x850, lit x vcol): rgb about
+twice as bright (163 vs 81: dRGBA 82..86). Fix: vcol = (flag, flag, flag, flag) for batches with an S-8 slot, 255 for batches with neither V4-8 nor S-8. No per-batch material exists: the header material is constant per sub-part (all runs of a sub-part agree).
+Remaining header-vs-trace exceptions: mesh 8 TEST: disc 0x5080d (AREF 0x80), oracle 0x5040d (AREF 0x40), writer not found, use the oracle value; a few state-only runs report TEST of the neighbouring draw (not a sub-part property).

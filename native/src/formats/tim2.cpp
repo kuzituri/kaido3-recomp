@@ -59,25 +59,11 @@ bool tim2_parse(const std::vector<uint8_t>& data, std::vector<Tim2Picture>& out,
     const uint16_t count = le16(data.data() + 6);
     size_t pos = kFileHeader;
     for (uint16_t n = 0; n < count; ++n) {
-        if (pos + kPictureHeader > data.size()) {
+        Tim2Picture p;
+        if (!tim2_read_picture_header(data, pos, p)) {
             err = "TIM2 picture header past the end of the file";
             return false;
         }
-        const uint8_t* h = data.data() + pos;
-        Tim2Picture p;
-        p.offset = pos;
-        p.total = le32(h);
-        p.clut_size = le32(h + 4);
-        p.img_size = le32(h + 8);
-        p.hdr_size = le16(h + 12);
-        p.clut_colors = le16(h + 14);
-        p.mips = h[17];
-        p.clut_type = h[18];
-        p.img_type = h[19];
-        p.width = le16(h + 20);
-        p.height = le16(h + 22);
-        p.tex0 = le64(h + 24);
-        p.psm = static_cast<uint8_t>((p.tex0 >> 20) & 0x3F);
         out.push_back(p);
         if (p.total == 0) {
             err = "TIM2 picture with zero size";
@@ -85,6 +71,26 @@ bool tim2_parse(const std::vector<uint8_t>& data, std::vector<Tim2Picture>& out,
         }
         pos += p.total;
     }
+    return true;
+}
+
+bool tim2_read_picture_header(const std::vector<uint8_t>& data, size_t pos, Tim2Picture& p) {
+    if (pos > data.size() || data.size() - pos < kPictureHeader) return false;
+    const uint8_t* h = data.data() + pos;
+    p = Tim2Picture();
+    p.offset = pos;
+    p.total = le32(h);
+    p.clut_size = le32(h + 4);
+    p.img_size = le32(h + 8);
+    p.hdr_size = le16(h + 12);
+    p.clut_colors = le16(h + 14);
+    p.mips = h[17];
+    p.clut_type = h[18];
+    p.img_type = h[19];
+    p.width = le16(h + 20);
+    p.height = le16(h + 22);
+    p.tex0 = le64(h + 24);
+    p.psm = static_cast<uint8_t>((p.tex0 >> 20) & 0x3F);
     return true;
 }
 

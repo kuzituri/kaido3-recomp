@@ -25,6 +25,10 @@ struct Tim2Picture {
 // Parses the picture headers of a TIM2 file (all pictures, in file order).
 bool tim2_parse(const std::vector<uint8_t>& data, std::vector<Tim2Picture>& out, std::string& err);
 
+// Reads one 48-byte picture header at `pos` (offset = pos). Does not reject total == 0 (reference-only entries)
+// and does not check the picture body. Returns false when the header runs past the end of data.
+bool tim2_read_picture_header(const std::vector<uint8_t>& data, size_t pos, Tim2Picture& out);
+
 // Decodes the image of `pic` to RGBA8 (row-major, top row first, width*height*4 bytes).
 // The CLUT is applied with CSM1 order for 256-colour palettes. GS alpha 0x80 maps to 255, as the
 // reference: A_out = min(255, A * 255 / 128).

@@ -272,3 +272,173 @@ While the 3D layer loads, GUESS: only instances 0x123/0x124 are shown until FUN_
 - Turntable speed and the car selection of the `0x3CAB60` block.
 - What GARAGE shows while loading (still GUESS: 0x123/0x124 overlay only).
 - TOC ids 18, 19, 20, 21, 35: 19/20/21/35 are not 0IVX model packages (not decodable by kaido_model.py); 18 is a 7-mesh model with no match in the window; 2576..2582 wheel/tyre; 2829 = same data as 2582/2780.
+
+## 11. Menu logic (static, 2026-12-06)
+
+Status: STATIC only (Ghidra 12.1.4 on a private copy of the project, `C:\Users\kuzit\tools\ghidra-ee\projects_gmenu`; nothing was run). FACT = read from code (function addresses given), GUESS = inferred.
+Sources (not committed): `build/native_ref/re/garage_menu/` (`garage_ctor_g1.c` = FUN_00273FF0, `garage_update_g2.c` = vtable functions + FUN_002735F0, `garage_redraw_cancel_ok_g3.c` = FUN_00273790 / 273370 / 273470, `d1.c`, dumps `k1..k5.log`; further decompiles in `build/native_ref/re/garage/g4..g8.c` (3D layer) and `home_cur/w*.c` (framework)).
+Save probe (read-only, `build/native_ref/save_snapshot/mc0`): `sys+0xCDC = 0xF`, `sys+0xD14 = 1`, `sys+0x387C = -1`, `sys+0xCD4 = 7`.
+`mgr` = `*(0x4FEB98)`, `scr` = screen object, `menu = scr + 4` (menu fields: +0x0C state, +0x1C in-anim busy, +0x20 out-anim/redraw busy, +0x28 target, +0x2C requested state), `P = *(0x4FEBB8)`, `sys = FUN_00313B20(0)`.
+
+### 11.1 Vtable and handlers (Q1, FACT: dump of 0x3E2440)
+GARAGE screen vtable **0x3E2440** (base class 0x3E1F50 for the default slots):
+| slot | function | role |
+|---|---|---|
+| +0x08 | FUN_00273F70 | dtor |
+| +0x0C | FUN_0020EEA0 | (default) |
+| +0x10 | FUN_00273EC0 | build: creates the 31 UI instances of the resource list 0x3C5350 into `scr+0xD0..` (count `scr+0x1E8`) |
+| +0x14 | FUN_0020C030 | leave hook = default no-op (GARAGE does nothing when it is left) |
+| +0x18 | FUN_00273E80 | instance count rewind |
+| +0x1C | **FUN_002735F0** | per-vsync update: `FUN_0020B820(menu)`, pad -> cursor widget, cues, CANCEL / OK dispatch |
+| +0x20 | FUN_00273E30 | redraw dispatcher: `if (menu state == 0) FUN_00273790(scr)` |
+| +0x24 | FUN_00273C70 | state-enter hook (starts the entry sequences, 3D car load) |
+| +0x28 | FUN_0020C080 | default no-op |
+| +0x2C | FUN_00273BC0 | poll: `FUN_00222720(inst 0x124, slot 0)` = entry animation still running (state 0 only) |
+| +0x30 | FUN_00273AC0 | draw/out-anim hook: if target in {0x2C, 0x19, 0x05}: step slot 1 of inst 0x124 (`FUN_00222720(inst, 1)`); always `FUN_00220CE0(highlight, 0)` (hide highlight) |
+| +0x34 | FUN_0020C060 | default |
+The screen has ONE menu state (0): nothing in GARAGE requests another state (`FUN_0020C0C0` is only called with the current state / the history state, which is 0). So all GARAGE logic is "state 0".
+Cursor widget: `FUN_00217D30` = **the same icon-row widget as HOME, vtable 0x3E1030**, `{mask by value (+0xC), pointer to the cursor byte (+0x10)}`: +0x0C UP = FUN_0023D7C0 (no-op), +0x10 DOWN = FUN_0023D7A0 (no-op), **+0x14 LEFT = FUN_00217AF0 (step -1)**, **+0x18 RIGHT = FUN_00217BF0 (step +1)**, +0x1C OK / +0x20 CANCEL = no-op widget slots (OK / CANCEL are handled in FUN_002735F0). Stepping = `FUN_001ED560(mask, cur, step)` (same as home.md 10.3: repeat `cur += step`, 0 -> 31 and 31 -> 0 wrap, until bit `cur` of the mask is set; result byte 0 moved, 1 moved with wrap, 2 blocked). Widget list `scr+0x38` has ONE page (`FUN_0023D240(list, 1)`).
+
+### 11.2 The 9 items, mask, cursor behaviour (Q2, Q8, FACT)
+Cursor byte `scr+0xC1`, enable mask `scr+0x1EC` (= `puVar[0x7B]`), set by the constructor:
+```
+mask = 0x1FF;                                   // 9 items
+if (popcount(sys[0xCDC] & 0xF) == 0) mask &= ~0x100;   // item 8 (DOLL) disabled; condition = u32 at sys+0xCDC bits 0..3 all clear
+FUN_00244880(&widget, &scr->cursor, mask);      // snaps the initial cursor to the next set bit (step 0, wraps 31 -> 0)
+```
+Oracle save: `sys+0xCDC = 0xF` -> mask 0x1FF, all 9 items enabled. (Meaning of the 4 flag bits not identified; GUESS: "doll acquired" flags.)
+| idx | item | label msg (0x3D9F20[idx] = 983 + idx) | help msg (`0xB0B + idx` = 2827 + idx) | OK -> `FUN_0020B7D0(menu, target, a2)` | fade-out |
+|---|---|---|---|---|---|
+| 0 | PLAYER'S CAR | 983 (0x3D7) | 2827 (0xB0B) | **0x19**, a2 = 0 | none (exit animation, 11.5) |
+| 1 | TUNE UP | 984 (0x3D8) | 2828 | **0x2C**, a2 = 0 | none |
+| 2 | CONNECTION NET | 985 (0x3D9) | 2829 | **0x03**, a2 = 1 | 40 frames |
+| 3 | STATE PLAYER | 986 (0x3DA) | 2830 | **0x29**, a2 = 1 | 40 frames |
+| 4 | RIVAL INFO | 987 (0x3DB) | 2831 | **0x24**, a2 = 1 | 40 frames |
+| 5 | SPONSOR INFO | 988 (0x3DC) | 2832 | **0x28**, a2 = 1 | 40 frames |
+| 6 | PRIZE INFO | 989 (0x3DD) | 2833 | **0x1B**, a2 = 1 | 40 frames |
+| 7 | COURSE INFO | 990 (0x3DE) | 2834 | **0x04**, a2 = 1 | 40 frames |
+| 8 | DOLL | 991 (0x3DF) | 2835 | **0x05**, a2 = 0 | none |
+(Item names from section 0; the label and help message ids are the code values; names were not re-decoded here.) `FUN_0020B7D0(menu, t, a2)`: `mgr+0x60 = (mgr+0x58 == 1)`, `menu+0x28 = t`, `if (a2 == 1) mgr+0x4C = 0x28`.
+Movement (FACT by the vtable, same code as HOME 10.3):
+- RIGHT: cursor -> next set bit, **wraps 8 -> 0** (7 -> 0 when DOLL is disabled). LEFT: previous set bit, **wraps 0 -> 8** (0 -> 7 when disabled). Result byte 1 on a wrap. No item is skipped when the mask is 0x1FF; a disabled DOLL is skipped both ways. A move is "blocked" (result 2) only for a single-bit mask: never.
+- **UP and DOWN do nothing** (no cursor change, no cue, no redraw difference): the menu is ONE row of 9 items. FACT: both slots are the no-op widget methods.
+- Unlike HOME, GARAGE does not re-snap a cursor that sits on a cleared bit every frame (only the ctor does, `FUN_00244880`); the mask never changes after the ctor.
+- Initial cursor (**Q8: remembered by origin, not always 0**): ctor reads `mgr+0x20` (the previous screen id) -> `scr+0xC1`:
+  | prev screen | 0x19 | 0x2C | 0x03 | 0x29 | 0x24 | 0x28 | 0x1B | 0x04 | 0x05 | anything else (HOME 0x0D, 0x0C, ...) |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | cursor | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | **0** |
+  i.e. returning from item k's target puts the cursor back on item k (inverse of the OK table). From HOME the cursor is 0 (PLAYER'S CAR). If the previous screen was 0x05 and DOLL is disabled the cursor snaps 8 -> 0.
+- `scr+0x1F0` (apply-camera enable, 11.9) = 1 for prev in {0x04, 0x1B, 0x28, 0x24, 0x03} and for "anything else" (incl. HOME); 0 for prev in {0x05, 0x29, 0x2C, 0x19}. From HOME: 1.
+
+### 11.3 Per-vsync update FUN_002735F0 (FACT)
+```
+FUN_0020B820(menu);                                   // framework: sets P[0] (input enable), fade / animation gating
+cmd = (P[5] & P[1]) == 0 ? 0x100000 : (P[1] == 0x80000 ? 0x80000 : (P[0] == 1 ? P[1] : 0x100000));
+res = FUN_0023CC30(widgets, cmd)  -> scr+0xC4 flag, scr+0xCC result byte   // dispatch table 0x3C68A8: 1 UP 2 DOWN 4 LEFT 8 RIGHT 0x10 OK 0x20 CANCEL
+if (flag != 0) { result 2 -> cue(4); result 1 -> cue(3); result 0 -> cue(3); }    // move cue n = 3 (cue id 7), wrap too
+if (cmd == 0x20) cue(2);  else if (cmd == 0x10) cue(0);                            // cue ids 6 / 5 (home.md 10.5)
+if (cmd == 0x20) FUN_00273370(scr) /*CANCEL*/;  else if (cmd == 0x10) FUN_00273470(scr) /*OK*/;
+```
+Cue helper `FUN_0020CFD0(n)`: 0 -> cue 5, 2 -> cue 6, 3 -> cue 7, 4 -> cue 8 (home.md 10.5). Cue ids are the only sound facts: GARAGE plays **n = 3 for every cursor move (including the wrap)**, n = 0 on OK, n = 2 on CANCEL (also when the press is ignored by the state: the cue is played before the handler), no cue for UP / DOWN or when input is locked.
+
+### 11.4 Input lock and timing (Q3, FACT by code; the exact frame is a rule-based GUESS, no GARAGE input trace exists)
+`FUN_0020B820` writes `P[0] = 1` each call and clears it when `menu+0x1C == 1` (in-animation), `menu+0x20 == 1`, `mgr+0x48 != 0` (fade-in) or `mgr+0x4C != 0` (fade-out); additionally for 3D kind 2 it clears `P[0]` when `mgr+0x8C != 2` (3D layer not running; the layer is already running when coming from HOME, kind 2 -> kind 2, so no wait).
+- Menu ctor `FUN_0020C100` sets `menu+0x1C = 1`. The state-enter hook FUN_00273C70 (first update) starts sequence 386 (0x182) on slot 0 and 387 (0x183) on slot 1 of instance 0x124 (`FUN_00222850(inst, slot, seq, 0)`), and the poll FUN_00273BC0 steps slot 0 once per update until the sequence is over.
+- **Sequence 386 (entry animation) has length 35** (TOC 19297 motion bank). By the established rule (home.md 8.x: HOME seq 55 of 60 frames -> unlock at enter + 61; select seq 1 of 60 -> C + 61/62) **label + highlight blink appear at U = state-enter + 35 and input is accepted from U + 1 = state-enter + 36** (GUESS, calibrated on HOME: 60-frame seq 55, unlock at enter + 61). Reason (FACT by code order): `FUN_0020B820` computes `P[0]` from the OLD `menu+0x1C` and only afterwards runs the +0x2C poll that clears it; the redraw (which starts the blink and writes the label) runs after the update in the same vsync and already sees the cleared flag. So the first vsync U where the poll returns 0 has visuals but `P[0] = 0`. In the `garage_a1` trace the state-enter (221590 from 0x273DE4) ran at V 11933 (= V0 + 53), so the predicted visuals are at V 11968 (V0 + 88) and the predicted first accepted press is at **V 11969 = V0 + 89** (also requires the 20-frame fade-in `mgr+0x48 = 0x14` armed at V0 + 39 to be over: it is). Request: PS2X_TRACE_WATCH `0xCDD5D0` (P[0]) to confirm.
+- **No lock after a cursor move** (nothing in the move path writes `P[0]` or a busy flag): any number of moves per vsync sequence is accepted, no animation to wait for (GARAGE has no art cross-fade).
+- OK / CANCEL arm the fade-out (`mgr+0x4C = 0x28`) or the out-animation and then `P[0] = 0` from the next update on, so a second press is dead.
+
+### 11.5 What one move starts (Q4, FACT: FUN_00273790, called every vsync in state 0)
+All of it is done in the SAME vsync as the press (the redraw runs after the update); there is no transition on the text.
+```
+FUN_00273790(scr):   // n = scr->cursor (0xC1)
+  if (FUN_0020B750(menu)==0 && FUN_0020B730(menu)==0)          // no fade-in, no in-anim, no fade-out/out-anim
+      FUN_00220E50(inst0x124+0x4C, n, 4);                      // highlight: hide old child, show child n, blink slot restarted with counter 0 and STEPPED in the same call -> alpha 1.0 at the move vsync, period 31 (home.md 10.4 item 3)
+  if (FUN_0020B6D0(menu) /*idle*/ || (FUN_0020B730(menu) && target not in {0x2C,0x19,0x05}))
+      FUN_002221F0(inst0x124, 0x1D, 0x3D7 + n);                // label text = message 983 + n (every vsync)
+  FUN_002217C0(inst0x124, 0x20, scr->mask);                    // item greying: children of group 0x20: bit set -> alpha 1.0, bit clear -> 0.3 (every vsync)
+  FUN_002224D0(inst0x123, -1, 0); FUN_002224D0(inst0x124, -1, 0);   // clear a text-clip / palette binding
+  // ---- 3D layer messages (11.9) ----
+  FUN_0020F230(1, car_record); FUN_0020F230(2, sys[0xD14]!=0); FUN_0020F230(3,0); FUN_0020F230(4,0); FUN_0020F230(9..0xF, 0);
+  if (scr->flag1F0 && FUN_0020F020()) FUN_0020F230(5, 1);
+  FUN_0020F0E0();                                               // 3D draw hook (turntable step, 11.9)
+  FUN_00222AF0(buf,0,0x30e); FUN_00227760(0xB0B + n);          // help bar text = message 2827 + n (every vsync)
+  FUN_00227C50();                                               // common header (day / money panel, as HOME)
+```
+- Blink restart per move: FACT (same call as HOME). Blink only runs once the in-animation is over, so the highlight first appears at c = 35 (one vsync before input is accepted); before that the highlight children are hidden (`FUN_00221590` hides all children of the object-id-0x21 list at enter; the child count is not read, probably 9). Highlight sprite geometry: instance 0x124 (TOC 19501) groups: group 2 = 9 highlight frames (592x80), group 3 = 9 item icons (576x64, motion objects 20..28), group 1 = 9 parts 568x56 (labels), group 0 = 2 parts 304x32 (title): the role mapping of these TOC groups is a GUESS from sizes and from the motion-object ids; `FUN_00220E50` selects child n.
+- Label (`0x3D7 + n`) is only written while the menu is idle: **not during the 35-frame entry animation** (`menu+0x1C == 1`); help text is written from the first redraw on.
+- **Nothing 3D or art is item-dependent**: no cursor-derived argument reaches the 3D layer (FACT: the call list above has constant arguments except the car record and the day flag). No art cross-fade (that is HOME only).
+- Entry animation seq 386 (35 frames; data for the port, `MotionBank.seq(386)`): items 0..8 are objects 20..28; item i scales (props 12 and 13) 0 -> 1 smoothstep from t_i to t_i + 10 with t = [0, 2, 4, 8, 10, 12, 14, 16, 18], prop 23 goes 0 -> 7 from t_i + 10 to t_i + 17 (obj 20: 10..17, 21: 12..19, 22: 14..21, 23: 18..25, 24: 20..27, 25: 22..29, 26: 24..31, 27: 26..33, 28: 28..35); obj 30 alpha 0 -> 0.6 (0..20), obj 31 alpha 0 -> 1 (0..20), obj 32 alpha 0 (0..28) -> 1 (35). Exit animation seq 387 (length 17, slot 1, played only for targets 0x2C / 0x19 / 0x05): scale holds 1 until 7 then -> 0 at 17, prop 23: 7 -> 0 over 0..7 (all 9 objects together).
+
+### 11.6 CANCEL (Q5, FACT: FUN_00273370; disassembly at 0x273370..0x27346F)
+```
+cue(2)                                        // before the handler (11.3)
+if (history_depth(scr+0xBC) != 0) pop {state, 0} else {state = menu.state (0), 0};   // depth is > 0 only after an OK that did not leave
+if (menu.state == 0) {                        // always true in GARAGE
+    if (sys[0xD14] == 1) FUN_0020B7D0(menu, 0x0D, a2 = 1);     // a2 = 1 is the constant `li a2,1` at 0x2733E0 -> 40-frame fade-out
+    else if (sys[0xD14] == 0) FUN_0020B7D0(menu, 0x0C, a2 = 1);
+}
+FUN_0020C0C0(menu, state, 0); FUN_0023D070(widgets, state);
+```
+- **Target = HOME 0x0D** when `sys+0xD14 == 1` (oracle save: 1), the day screen 0x0C when 0. Works from ANY item (the cursor is irrelevant), needs only `P[0] == 1` (after the 11.4 unlock). **40-frame fade-out** (A(k) = floor(128 k / 40), as home.md 10.7). `sys+0xD14` is not written by GARAGE.
+- 3D layer: target 0x0D maps (`FUN_0020F690`, kind table in g4.c) to kind 2, the same as 0x0A, so **the layer is NOT torn down or rebuilt** (kind unchanged, state stays 2). Target 0x0A itself also selects kind 2 and sets BGM request `mgr+0xAC = 0x19` (shared with 0x19, 0x2C, 0x10); 0x0D sets `mgr+0xAC = -1`. No message is sent to the 3D layer on CANCEL.
+- **HOME rebuilt: cursor = 0 (GARAGE) regardless of the GARAGE item**: HOME's constructor picks the cursor from `mgr+0x20` = previous screen = 0x0A -> `scr+0xCD/0xCE = 0` (home.md 4.2 table, row 0x0A -> 0). FACT by code (not traced in a CANCEL run). **So a script that presses OK on HOME after the HOME unlock (enter + 61) after a GARAGE CANCEL always selects GARAGE again** (item 0, target 0x0A), provided HOME comes up in state 0 without a popup (home.md 8.x: true for this save on the select -> HOME path; GARAGE changes no save field, so GUESS-consistent), the HOME mask `0xF7` bit 0 (always) and `sys+0xD14 == 1` (else the target is 0x0C, a different screen with its own flow: avoid). Teardown + load + constructor time N after the fade-out is not measured for 0x0A -> 0x0D (HOME from select: 9 vsync; to 0x0A: 12): GUESS 9..12.
+
+### 11.7 OK per item (Q6, FACT: FUN_00273470)
+```
+if (menu.state == 0) switch (cursor) { 0: B7D0(menu,0x19,0) 1: B7D0(menu,0x2C,0) 2: B7D0(menu,0x03,1) 3: B7D0(menu,0x29,1) 4: B7D0(menu,0x24,1) 5: B7D0(menu,0x28,1) 6: B7D0(menu,0x1B,1) 7: B7D0(menu,0x04,1) 8: B7D0(menu,0x05,0) }
+FUN_0020C0C0(menu, state, 0); FUN_0023D070(widgets, state); history[depth++] = {state, 0};   // state stays 0
+```
+- **GARAGE itself writes NO save data on any item** and opens no sub-dialog: the only writes are the menu target word, `mgr+0x4C` (fade), `mgr+0x60`, the local history stack and the cue. No item changes the menu state (no YES/NO popup in GARAGE). There is no leave hook (+0x14 = FUN_0020C030, disassembled: `jr ra`) and the destructor FUN_00273F70 only calls FUN_0020C0F0 (`jr ra`, disassembled) and frees the object: no save writes. The other default slots (+0x0C FUN_0020EEA0, +0x28 FUN_0020C080, +0x34 FUN_0020C060, +0x38 FUN_0023EDF0) are `jr ra` stubs too. What the target screens (0x19, 0x2C, 0x03, 0x29, 0x24, 0x28, 0x1B, 0x04, 0x05) do on their own (e.g. TUNE UP 0x2C, DOLL 0x05, CONNECTION NET 0x03) is NOT analysed here: do not press OK in a script on items 0..8 without a separate check of the target (item 0 PLAYER'S CAR 0x19 is the likeliest harmless view, GUESS).
+- a2 = 0 items (0, 1, 8) have no 40-frame black fade: the screen plays the exit animation (seq 387, length 17, slot 1 of inst 0x124, stepped by FUN_00273AC0 for targets 0x2C / 0x19 / 0x05 only) while the highlight is hidden, then switches (menu busy flag `menu+0x20` clears when the slot ends; GUESS for the exact switch frame). The label stops updating once the out-animation starts (11.5 condition).
+
+### 11.8 State variables and state machine (Q7)
+Screen object (FACT, ctor FUN_00273FF0): `+0x00` vtable 0x3E2440; `+0x04..` menu (`+0x10` state, `+0x20` in-anim busy = 1 at ctor, `+0x24` out-anim/redraw busy, `+0x2C` target, `+0x30` requested state); `+0x38` widget list (1 page); `+0x3C + 8k` history entries {state, 0}, `+0xBC` history depth; `+0xC0` byte 0; **`+0xC1` cursor byte (0..8)**; `+0xC4 / +0xC8 / +0xCC` widget result {flag, pad, result byte}; `+0xD0 + 4i` instance pointers (`+0x1E8` count; ids 0x123 and 0x124 found by search); **`+0x1EC` enable mask (0x1FF / 0xFF)**; `+0x1F0` apply-camera flag (11.2).
+States: only 0. Timeline (c = vsyncs since the state-enter hook E, trace E = V 11933):
+| c | event |
+|---|---|
+| E | `FUN_00273C70`: if prev screen in {0x0C, 0x0D}: `FUN_0020F230(0, car_record)` (load room + car); entry seq 386 (slot 0) and 387 (slot 1) started on inst 0x124; group-0x21 highlight list initialised with the cursor, all children of the highlight list hidden (object id 0x21 of the instance; child count from `FUN_002016F0`, probably 9) |
+| E .. E+34 | poll steps seq 386 once per update (c = 0..); `P[0] = 0`; label not written, highlight hidden; help text and the 3D messages run every vsync; fade-in `mgr+0x48` (20 frames, 1 per vsync, home.md 10.7: measured ramp F 11923..11942) |
+| E+35 (= U) | last poll step (c = 35) returns 0: in-anim flag clears; the redraw of this vsync writes label `983 + n`, shows the highlight and starts the blink (alpha 1.0, period 31); `P[0]` is still 0 |
+| E+36 | **input accepted** (`P[0] = 1`) |
+| later | LEFT / RIGHT move (11.2, 11.5); CANCEL (11.6) or OK (11.7) -> fade-out 40 (or exit anim 17) -> `mgr+0x1C` target switch 40 vsync after the press |
+- Fade-in length on entry: **20 frames** (`mgr+0x48 = 0x14` is armed when the previous screen's fade-out counter reaches 0; decrement site not located in the decompiles, measured by frames in home.md 10.7).
+- Initial cursor: 11.2.
+
+### 11.9 The 3D layer while in GARAGE (Q9)
+3D layer = manager object at `mgr+0x88` (kind 2, vtable 0x3E31B0, 0xA40 bytes; see section 1). Message entry `FUN_0020F230(cmd, arg)` = `(*(vtable + 8))(obj, cmd, arg)` only if `mgr+0x8C == 2` (running). Handler FUN_00366520 jump table 0x3DEEC0 (disassembly in `garage/s1.s`, `s3.s`), **cmd table (FACT)**:
+| cmd | effect |
+|---|---|
+| 0 / 1 | `FUN_00365CA0(obj, car_record 0xD8 bytes, a2 = (cmd == 0))`: 0 = load (full), 1 = update: reload only if the description differs from the loaded one. Car record = `sys+0x3880` when `sys+0x387C == -1`, else the record `sys+0xE48 + 0xD8 * idx` found through the garage list chain (`sys+0x387C` = list position, `sys+0xE40` = list head; same chain as section 4). A changed car sets `s1`, which also zeroes the turntable angle (below) |
+| 2 | environment: `obj+0x74` = table 0x3CAAC0 `[arg]` = (env id arg+1, 0.5, 1.0 -> `obj+0xC0 / +0xC4`); arg 0 = day (env 1, TOC 2857), arg 1 = night (env 2, TOC 2858). GARAGE sends `arg = (sys[0xD14] != 0)` every vsync; a change sets `s1` (room reload). Oracle save D14 = 1 -> night (TOC 2858: matches the trace) |
+| 3 | `obj+0x6C` = camera preset index (0 = A at 0x3CAB00, 1 = B at 0x3CAB30) |
+| 4 | `obj+0x70` = turntable/camera row index (row = 0x3CAB60 + 0x20 * idx) |
+| 5 | apply camera: preset `obj+0x6C` (eye/target/fov, sections 6 / 7) and row `obj+0x70` via `FUN_003674B0` (`obj+0x54 = row[3]`, `obj+0x58 = row[7]`, `obj+0x40/0x44/0x50 = row[4..6]`); sets s0, which **zeroes the turntable angle** (`obj+0x9AC = 0`) |
+| 6, 7, 9..0xF | clear/set bits 0, 1, 2..8 of `obj+0x64` (arg 0 = clear); GARAGE sends arg 0 for 9..0xF (clears bits 2..8) every vsync |
+| 8 | manual camera nudge (+-1.2 degree = 0.020944 rad steps on `obj+0x40/0x44` (the code uses `a0 = obj+0x20` and `0x20(a0)/0x24(a0)`), clamp 0..pi/8): **not sent by GARAGE** |
+Rows 1 and 2 (0x3CAB80 / 0x3CABA0) have `row[3] = 0`: they do NOT spin; their +-pi/2 are fixed angles in `row[1]` / `row[5]` used by other screens (this corrects the section 6 guess about the 0x3CAB60 block: the spin speed is `row[3]` of row 0 = 2.0).
+**GARAGE sends: cmd 3 = 0 and cmd 4 = 0 every vsync, never 8, never a preset B.** Therefore (FACT): camera preset **A** (0x3CAB00: eye (0, 1.65, 10), target (0, 0.53, 0), 33 degrees), turntable row 0 (0x3CAB60: `row[3] = 2.0`, others 0, `row[7] = 1.0`); **no camera move between A and B in GARAGE** (B is for other screens), nothing item-dependent. Cmd 5 is sent once when the layer becomes ready again after a load: `FUN_0020F020`: if `mgr+0x90 == 0` and the layer is not ready -> `mgr+0x90 = 1`; if `mgr+0x90 == 1` and ready -> `mgr+0x90 = 0`, returns `mgr+0x18 != 0x31`; only when `scr+0x1F0 != 0` (from HOME: yes). Ready = room and car resources loaded (`FUN_00366D10(obj, 2)`). So after the car/room load completes the angle is reset to 0 once.
+**Turntable (FACT: FUN_003658D0, called once per 3D update FUN_00366960 = vtable +0x24, reached from `FUN_0020F0E0` -> `FUN_003675C0`, which GARAGE's redraw calls once per vsync):**
+```
+if (obj[0x54] != 0) {                       // 2.0 from row 0
+    angle = obj_car[0x8DC /*obj+0x9AC*/] - obj[0x54] * 0.017453292 * 0.25;   // -0.0087266 rad = -0.5 degree per call
+    if (angle < -pi) angle += 2*pi;
+    store; rotate the car matrix by angle (FUN_00141870(angle, m, m), Y axis: GUESS)
+}
+```
+= 720 calls per revolution (12 s at one call per vsync), rotation in the NEGATIVE angle direction, speed constant (constant 2.0 = `0x3CAB60 + 12`), independent of the cursor. Initial angle 0 (the 0x9E0 byte state is cleared by FUN_00367000; reset to 0 by any `s1` / cmd 5). One 3D update per GARAGE redraw is FACT by code: the only callers of `FUN_0020F0E0` reachable here are GARAGE's FUN_00273790 (once) and the helper FUN_0020EEC0 (cmd 0/1 car-model switch helper used by other screens, not by GARAGE); the manager's own per-frame hook calls only `FUN_00367550` (cleanup, vtable +0x20), not the draw. So the step is 0.5 degree per vsync assuming one update per vsync (HOME doc 10.1); a trace of `obj+0x9AC` (= layer + 0xD0 + 0x8DC) over 10 vsync would confirm.
+BGM: target 0x0A requests `mgr+0xAC = 0x19` (`FUN_0020AD10(mgr+0x94, 1)`; meaning of 0x19 not identified).
+
+### 11.10 Summary for the native port
+```
+ctor(prev): cursor = MAP[prev] (11.2, HOME -> 0); mask = 0x1FF minus bit 8 if (sys[0xCDC] & 0xF) == 0; E = state-enter vsync
+c = vsync - E:  c < 36: locked; c == 35: label 983 + cursor, highlight shown + blink (alpha 1.0); c >= 36: input accepted; help 2827 + cursor from c = 0
+input (c >= 36, no fade-out): LEFT/RIGHT step with wrap over mask (cue 3, label/help = new item, blink reset); UP/DOWN nothing; OK -> 11.7 (cue 0); CANCEL -> HOME 0x0D (D14 == 1) with 40-frame fade (cue 2), from any item
+HOME after CANCEL: cursor 0 = GARAGE; OK there re-enters GARAGE (cursor 0 again)
+3D: preset A, spin 0.5 deg/update (angle -= 0.0087266, wrap at -pi), restart at 0 when the car / room finishes loading; night room if D14 != 0
+```
+### 11.11 Open points / trace requests
+- Exact unlock frame (visuals E + 35, input E + 36 by the HOME calibration) and highlight / label first-draw frame: a GARAGE run with `PS2X_TRACE_WATCH` on `0xCDD5D0` (P[0]) and `PS2X_TRACE_CALLS=220E50,2221F0,20F230` for V 11930..11975.
+- Turntable angle word (layer + 0x9AC) over time and its reset on cmd 5 (confirmation only).
+- Exit animation / switch frame of items 0, 1, 8 (a2 = 0), and the targets' own saves (not analysed, see 11.7). CANCEL timing N (0x0A -> 0x0D teardown + load).
+- Meaning of `sys+0xCDC` bits 0..3; `FUN_00222AF0(buf, 0, 0x30e)` (text builder, message 0x30E) and `FUN_00227C50` (header: day / money panel) were not read in detail.
