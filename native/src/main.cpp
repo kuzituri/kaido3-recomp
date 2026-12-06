@@ -25,6 +25,7 @@
 #include "input/live_input.h"
 #include "input/pad_state.h"
 #include "scenes/dev_garage3d_scene.h"
+#include "scenes/env_layer_b.h"
 #include "scenes/main_scene.h"
 #include "scenes/mode_select_scene.h"
 #include "scenes/test_scene.h"
@@ -261,6 +262,22 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         auto game = game_path.empty() ? nullptr : open_game_source(game_path, err);
         if (!game || app->opt.dump_out.empty() || !run_ui_check(*game, app->opt.dump_out, err)) {
             log_error("ui-check: %s", err.empty() ? "no game folder found, or --out missing" : err.c_str());
+            return SDL_APP_FAILURE;
+        }
+        return SDL_APP_SUCCESS;
+    }
+    if (app->opt.dump_env_b) {
+        std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
+        auto game = game_path.empty() ? nullptr : open_game_source(game_path, err);
+        std::vector<uint8_t> px;
+        if (!game || app->opt.dump_out.empty() || !garage::make_env_layer_b(*game, px, err)) {
+            log_error("dump-env-b: %s", err.empty() ? "no game folder found, or --out missing" : err.c_str());
+            return SDL_APP_FAILURE;
+        }
+        std::ofstream f(app->opt.dump_out, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(px.data()), static_cast<std::streamsize>(px.size()));
+        if (!f) {
+            log_error("dump-env-b: cannot write %s", app->opt.dump_out.c_str());
             return SDL_APP_FAILURE;
         }
         return SDL_APP_SUCCESS;

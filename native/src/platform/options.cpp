@@ -61,6 +61,8 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             (a == "--dump-entry" ? out.dump_entry : out.dump_tim2) = n;
         } else if (a == "--ui-check") {
             out.ui_check = true;
+        } else if (a == "--dump-env-b") {
+            out.dump_env_b = true;
         } else if (a == "--out") {
             if (!next(out.dump_out)) return false;
         } else if (a == "--audio") {

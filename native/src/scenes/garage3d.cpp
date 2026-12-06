@@ -197,7 +197,7 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
     // Environment layer B: the Phong sphere map (FUN_001a22e0), 128 x 128 RGBA.
     {
         std::vector<uint8_t> px;
-        make_env_layer_b(px);
+        if (!make_env_layer_b(game, px, err)) return false;
         if (!r.create_texture(kEnvBSize, kEnvBSize, px.data(), env_b_, err)) return false;
     }
     // Floor sheet: TOC 19614 holds a 128 x 128 CT32 word stream (dbw 2) the game samples as 256 x 256 PSMT8 (tbw 4) with a

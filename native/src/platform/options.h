@@ -23,6 +23,7 @@ struct Options {
     int64_t dump_tim2 = -1;
     std::string dump_out;
     bool ui_check = false;    // write the UI package check (counts, decoded picture hashes) to dump_out
+    bool dump_env_b = false;  // --dump-env-b: write the 128 x 128 RGBA8 of GARAGE environment layer B to dump_out
     // Movie audio: live runs play it; fixed-step runs do not unless --audio. --no-audio turns it off always.
     bool audio = false;       // --audio: open the playback device in fixed-step runs
     bool no_audio = false;    // --no-audio
