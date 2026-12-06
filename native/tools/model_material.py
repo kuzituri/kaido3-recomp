@@ -30,16 +30,74 @@ import kaido_model as km  # noqa: E402
 F_MASK_PAINT = {0x1: 'body A', 0x2: 'body B', 0x4: 'body C', 0x8: 'body D', 0x10: 'lamp A', 0x20: 'lamp B',
                 0x40: 'window tint A', 0x80: 'window tint B', 0x100: 'tint C', 0x200: 'body clear coat'}
 
-# Paint records (6 bytes in the car description: u16 hue (x6 = degrees), u8 sat, u8 value, u8 reflection, u8 alpha;
-# FUN_001CB1F0 does HSV -> RGB, sat 0 = grey = value). Values of the GARAGE car 247 state, read from the trace key
-# (these are run-time inputs from the car description / save, not disc data). slot -> (rgb scalar, reflection, alpha)
-PAINT = {
-    0x1: (220 / 255.0, 0.0, 1.0),        # DB record 0x1AF4 of car 247 = 00 00 00 DC (hue 0, sat 0, value 220): verified
-    0x200: (20 / 255.0, 100 / 255.0, 1.0),
-    0x40: (0.0, 170 / 255.0, 1.0),
-    0x80: (0.0, 170 / 255.0, 1.0),
-    0x100: (0.0, 170 / 255.0, 1.0),
-}
+# Paint records of the car appearance struct S (layer+0x6C0; 9 records of 6 bytes at S+0x8A: u16 hue (x6 = degrees), u8 sat,
+# u8 value, u8 reflection, u8 alpha).  FUN_0017E8B0 resets S, FUN_003617C0 fills it from the car description D (a copy of the
+# SAVE car record, D = layer+0x230), FUN_00185EB0 builds record i (0..8):
+#   i 0..3 (slot masks 1, 2, 4, 8): colour DB record (TOC 2870, car id = save car record +8) at 0x1AF4 + 16*c + 4*i = hue u16, sat, value;
+#          refl 0, alpha 255.  c = save car record s16 +0 (colour index).  c == -1: no paint, S keeps the reset values
+#          (value 0x80, refl 0, alpha 255);  c == -2: c := s16 +2, then slots 1 and 4 (i 0 and 2) are overwritten with the custom
+#          colour hue s16 +4, sat u8 +6, value u8 +7.
+#   i 4 (lamp 0x10/0x20): 0,0,0 refl 0 alpha 255     i 5 (0x40 window tint A): value 0 refl 0xAA alpha 0xAA
+#   i 6 (0x80 tint B): value 0 refl 0xAA alpha 0xDC  i 7 (0x100 tint C): value 0 refl 0xAA alpha 0xFF
+#   i 8 (0x200 clear coat): value 0x14 refl 100 alpha 255
+# FACT, from code; all window / clear coat values are code constants, the body colours come from the car DB + save.
+SLOT_OF_RECORD = (0x1, 0x2, 0x4, 0x8, 0x10, 0x40, 0x80, 0x100, 0x200)
+FIXED_RECORDS = {4: (0, 0, 0, 0, 255), 5: (0, 0, 0, 0xAA, 0xAA), 6: (0, 0, 0, 0xAA, 0xDC), 7: (0, 0, 0, 0xAA, 0xFF),
+                 8: (0, 0, 0x14, 100, 255)}      # i -> (hue, sat, value, refl, alpha)
+
+
+def hsv_rgb(hue, sat, val):
+    """FUN_001CB1F0 (byte exact): hue in 1/6 degrees as stored (x6 = degrees), returns 0..255 ints."""
+    if sat == 0:
+        return (val, val, val)
+    h6 = ((hue * 6 + 0x8000) & 0xFFFF) - 0x8000                  # int16 wrap
+    sec = int(h6 / 360)
+    r = h6 - 360 * sec                                           # C remainder
+    b4 = (val * (255 - sat)) // 255
+    b5 = (val * (255 - (sat * r) // 360)) // 255
+    b1 = (val * (255 - (sat * (360 - r)) // 360)) // 255
+    return {4: (b1, b4, val), 3: (b4, b5, val), 2: (b4, val, b1), 1: (b5, val, b4), 0: (val, b1, b4)}.get(sec, (val, b4, b5))
+
+
+def build_paint(game='game', mc=None, car=None):
+    """slot mask -> (rgb scalar, reflection, alpha) of the GARAGE car: car DB 2870 + save car record (reads both at run time)."""
+    import kaido_save as ks
+    sv = ks.Save(mc=mc)
+    o = sv.car_record_offset
+    car = sv.s16(o + 8) if car is None else car
+    d, _ = km.load(2870, game)
+    rec = d[car * 0x1C00:(car + 1) * 0x1C00]
+    c = sv.s16(o)
+    recs = []
+    for i in range(9):
+        if i in FIXED_RECORDS:
+            recs.append(FIXED_RECORDS[i])
+        elif c == -1:
+            recs.append((0, 0, 0x80, 0, 255))
+        else:
+            base = sv.s16(o + 2) if c == -2 else c
+            p = 0x1AF4 + 16 * base + 4 * i
+            recs.append((struct.unpack_from('<H', rec, p)[0], rec[p + 2], rec[p + 3], 0, 255))
+    if c == -2:
+        for i in (0, 2):
+            recs[i] = (sv.s16(o + 4) & 0xFFFF, sv.u8(o + 6), sv.u8(o + 7), 0, 255)
+    paint = {}
+    for i, (h, sa, va, rf, al) in enumerate(recs):
+        rgb = hsv_rgb(h, sa, va)
+        # c970 uses the byte rgb[0] only through /255; all GARAGE records are grey (sat 0), keep the 3 channels
+        paint[SLOT_OF_RECORD[i]] = (rgb[0] / 255.0, rf / 255.0, al / 255.0, tuple(x / 255.0 for x in rgb))
+    return paint
+
+
+PAINT = None          # filled by load_paint()
+
+
+def load_paint(game='game', mc=None, car=None):
+    global PAINT
+    PAINT = build_paint(game, mc, car)
+    return PAINT
+
+
 # Translucency fade of the window tints written by FUN_00181C00 (case 0x16) into the table that is DRAWN: with fade f
 FADE_A = lambda f: 1.0 - (1.0 - f) * 0.3333333    # slot mask 0x40
 FADE_B = lambda f: 1.0 - (1.0 - f) * 0.1372549    # slot mask 0x80
@@ -100,16 +158,22 @@ def decode_sub(mesh, si, sp, toc, fade=0.0, mirror_lod_alpha=False):
     rgb = [f32(h, 0x20), f32(h, 0x24), f32(h, 0x28)]
     alpha = f32(h, 0x2C)
     refl = f32(h, 0x0C)
-    for bit, (pv, pr, pa) in PAINT.items():
+    if PAINT is None:
+        load_paint()
+    paint = dict(PAINT)
+    paint[0x20] = paint[0x10]                                   # lamp record is used for both lamp masks
+    for bit, (pv, pr, pa, prgb) in paint.items():
         if s.mask & bit:
             if not s.mask & 0x400:
-                rgb = [pv] * 3
+                rgb = list(prgb)
             if not s.mask & 0x1000:
                 alpha = pa
             if not s.mask & 0x800:
                 refl = pr
             break
-    if not mirror_lod_alpha:
+    if mirror_lod_alpha:
+        fade = 1.0          # FUN_00181C00: f = 1.0 unless the upright-pass camera test applies (alpha = 1.0 for both tints)
+    if True:
         if s.mask & 0x40:
             alpha = FADE_A(fade)
         elif s.mask & 0x80:
@@ -126,6 +190,18 @@ def decode_sub(mesh, si, sp, toc, fade=0.0, mirror_lod_alpha=False):
     s.prim = u32(h, 0x48) & 0x7FF
     s.alpha_reg = u64(h, 0x50)
     s.test_reg = u64(h, 0x60)
+    # FUN_001A2D60 (load fix-up of the GS words, runs once per sub-part at load):
+    #   draw flags (+0x40) & 0x200000: TEST_1 low halfword = (TEST & 0xF00F) | 0x400  (AREF forced to 0x40, ATE/ATST kept)
+    #     and flag 0x1000000 of +0x00 is cleared (mesh 8 glass: 0x5080d -> 0x5040d, the 'oracle override' of open point 3)
+    #   flags & 0x1000000 (after that): ALPHA_1 (+0x50) := 0x18 (+0x54 = 0)
+    if u32(h, 0x40) & 0x200000:
+        s.test_reg = (s.test_reg & ~0xFFFF) | ((s.test_reg & 0xF00F) | 0x400)
+    if u32(h, 0x40) & 0x200000:
+        lf2 = s.flags & 0xFEFFFFFF
+    else:
+        lf2 = s.flags
+    if lf2 & 0x1000000:
+        s.alpha_reg = 0x18
     s.clamp_tmpl = u64(h, 0x58)
     d40 = u32(h, 0x40)
     s.mmag = bool(d40 & 0x800000)
