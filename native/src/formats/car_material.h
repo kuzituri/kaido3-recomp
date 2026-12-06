@@ -27,17 +27,18 @@ struct SubMat {
     bool fbmsk_alpha = false;      // +0x40 bit 0x8000000: the alpha byte of the frame is not written
 };
 
-// Paint slots of the car (slot mask bit -> record). Slots 0x1/2/4/8 come from the car record (CarSetup); the others are
-// constants of the traced GARAGE car. TODO(oracle_3d_audit 13): the source of slots 0x200 / 0x40 / 0x80 / 0x100 (car
-// description at ctx+0x7C..+0xBA) is not decoded; values of FORMATS 10.8.2.
+// Paint slots of the car: slot mask -> paint record (FUN_0017C970 looks up the first matching entry). Order and rule of
+// native/tools/model_material.py PAINT (dict order: records 0..8, then the 0x20 alias of the lamp record).
 struct PaintTable {
-    carsetup::Paint slot[10];   // index: 0 = 0x1, 1 = 0x2, 2 = 0x4, 3 = 0x8, 4 = 0x200, 5 = 0x40, 6 = 0x80, 7 = 0x100
+    static constexpr int kN = 10;
+    uint32_t bit[kN] = {};
+    carsetup::Paint rec[kN];
     static PaintTable from_setup(const carsetup::CarSetup& s);
 };
 
 struct Runtime {
-    float fade = 0.0f;              // FUN_00181C00 window fade f (0 in the GARAGE)
-    bool mirror_lod_alpha = false;  // the table drawn without the fade (LOD1 package of the mirror pass)
+    float fade = 0.0f;              // FUN_00181C00 window fade f (0 in the GARAGE upright pass)
+    bool mirror_lod_alpha = false;  // the LOD1 table of the mirror pass: its FUN_00181C00 f is 1.0 (window alpha 1.0)
     uint32_t toc = 0;               // for the shadow override (2479 mesh 0 sub 0)
 };
 

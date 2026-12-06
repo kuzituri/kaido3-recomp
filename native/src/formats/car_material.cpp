@@ -29,17 +29,19 @@ bool is_transparent(uint32_t flags) {
     return (flags & 0x4000000) != 0 || (flags & 0x100000) != 0;
 }
 
-constexpr uint32_t kSlotBits[8] = {0x1, 0x2, 0x4, 0x8, 0x200, 0x40, 0x80, 0x100};
-
 }  // namespace
 
+// Paint slot masks of the records (FUN_00185EB0 order, model_material.py SLOT_OF_RECORD).
 PaintTable PaintTable::from_setup(const carsetup::CarSetup& s) {
+    static constexpr uint32_t kRecordSlot[9] = {0x1, 0x2, 0x4, 0x8, 0x10, 0x40, 0x80, 0x100, 0x200};
     PaintTable t;
-    // Only slot 0x1 is verified against the trace (model_material.py PAINT); B, C, D stay unused until a sub-part needs them.
-    t.slot[0] = s.body_paint[0];
-    // TODO(oracle_3d_audit 13): slots 0x200 (clear coat), 0x40 / 0x80 (window tints) and 0x100 (tint) come from car
-    // records not located yet. They stay invalid, so those sub-parts keep their disc header values. Values read from the
-    // oracle trace must not be put here (project rule: no data derived from the reference output).
+    for (int i = 0; i < 9; ++i) {
+        t.bit[i] = kRecordSlot[i];
+        t.rec[i] = s.paint[i];
+    }
+    // The lamp record also answers the 0x20 mask (model_material.py: paint[0x20] = paint[0x10]).
+    t.bit[9] = 0x20;
+    t.rec[9] = s.paint[4];
     return t;
 }
 
@@ -55,17 +57,23 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     float rgb[3] = {f32(h, 0x20), f32(h, 0x24), f32(h, 0x28)};
     float alpha = f32(h, 0x2C);
     float refl = f32(h, 0x0C);
-    for (int i = 0; i < 8; ++i) {
-        if (!(s.mask & kSlotBits[i]) || !paint.slot[i].valid) continue;
-        const carsetup::Paint& pv = paint.slot[i];
-        if (!(s.mask & 0x400)) rgb[0] = rgb[1] = rgb[2] = pv.rgb[0];
+    for (int i = 0; i < PaintTable::kN; ++i) {
+        if (!(s.mask & paint.bit[i])) continue;
+        const carsetup::Paint& pv = paint.rec[i];
+        if (!(s.mask & 0x400)) {
+            for (int k = 0; k < 3; ++k) rgb[k] = pv.rgb[k];
+        }
         if (!(s.mask & 0x1000)) alpha = pv.alpha;
         if (!(s.mask & 0x800)) refl = pv.refl;
         break;
     }
-    if (!rt.mirror_lod_alpha) {
-        if (s.mask & 0x40) alpha = 1.0f - (1.0f - rt.fade) * 0.3333333f;
-        else if (s.mask & 0x80) alpha = 1.0f - (1.0f - rt.fade) * 0.1372549f;
+    // Window tints (FUN_00181C00 case 0x16): alpha = 1 - (1 - f) * k with f = 0 in the upright pass and f = 1 in the
+    // mirror pass (LOD1 table). model_material.py FADE_A / FADE_B.
+    const float fade = rt.mirror_lod_alpha ? 1.0f : rt.fade;
+    if (s.mask & 0x40) {
+        alpha = 1.0f - (1.0f - fade) * 0.3333333f;
+    } else if (s.mask & 0x80) {
+        alpha = 1.0f - (1.0f - fade) * 0.1372549f;
     }
     // Run-time override of code that is not decoded: the ground shadow quad 2479 / 0 / 0 (vi09 bit 0x8, alpha 0.8).
     // TODO(oracle_3d_audit 13): shadow override 0x81B / alpha 0.8.
@@ -80,9 +88,9 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     s.alpha_reg = u64(h, 0x50);
     s.clamp_tmpl = u64(h, 0x58);
     s.test_reg = u64(h, 0x60);
-    // Oracle value of the glass mesh (disc AREF 0x80, writer not found): FORMATS 10.8.5.
-    // TODO(oracle_3d_audit 13): mesh 8 TEST.
-    if (mesh.index == 8 && s.test_reg == 0x5080d) s.test_reg = 0x5040d;
+    // FUN_001A2D60 (load fix-up): draw flags & 0x200000 -> TEST_1 low halfword = (TEST & 0xF00F) | 0x400, i.e. AREF is
+    // forced to 0x40 (mesh 8 glass: 0x5080d -> 0x5040d). model_material.py decode_sub.
+    if (u32(h, 0x40) & 0x200000) s.test_reg = (s.test_reg & ~0xFFFFull) | ((s.test_reg & 0xF00Full) | 0x400ull);
     s.draw_flags = u32(h, 0x40);
     s.mmag_linear = (s.draw_flags & 0x800000) != 0;
     s.fbmsk_alpha = (s.draw_flags & 0x8000000) != 0;

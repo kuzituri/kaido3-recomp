@@ -29,6 +29,9 @@ bool model_id_of_car(const IFileSource& game, uint32_t car_id, uint32_t flag, ui
 // TOC ids of a car MODEL id (FUN_00177E00). Pure arithmetic, no file access.
 CarTocIds toc_ids_of_model(uint32_t model_id);
 
+// Reads n bytes at virtual address `va` of SLPM_660.22 (read-only, through the PT_LOAD segments).
+bool elf_read(const IFileSource& game, uint32_t va, uint8_t* out, size_t n, std::string& err);
+
 // Room TOC index for an environment id 0..10.
 uint32_t room_toc(uint32_t env_id);
 

@@ -24,13 +24,14 @@ struct TyreParams {
 struct Wheel {
     float hub[3] = {0, 0, 0};   // hub in car space (x, y, z)
     float camber_deg = 0;       // signed, as applied: Rx(camber)
-    float toe_deg = 0;          // signed, as applied: Ry(toe)
+    float toe_deg = 0;          // signed, as applied: Ry(toe) (degrees, for the log)
+    float toe_sin = 0, toe_cos = 1;   // sin / cos of the applied toe from the game's own float32 sin/cos (audit 13.6)
     bool right = false;         // z > 0 (the rim is drawn with F = diag(-1,1,-1), tyre meshes 1 instead of 0)
     bool front = false;
 };
 
-// Paint record of one slot (6 bytes in the car description: hue, sat, value, reflection, alpha). rgb is the grey / colour
-// scalar the VU multiplies in (qw54), refl = qw53.w, alpha = qw54.w.
+// Paint record (6 bytes in the car appearance: hue u16 (x6 = degrees), sat, value, reflection, alpha). rgb is the colour
+// the VU multiplies in (qw54.rgb, FUN_001CB1F0 HSV->RGB), refl = qw53.w, alpha = qw54.w (all 0..1).
 struct Paint {
     float rgb[3] = {1, 1, 1};
     float refl = 0.0f;
@@ -45,10 +46,12 @@ struct CarSetup {
     float body_y = 0;           // body matrix translation y = (h0 + h1) / 2
     float body_pitch_deg = 0;   // atan2(h0 - h1, wheelbase); 0 with the default ride height
     Wheel wheel[4];             // axle 0 z<0, axle 0 z>0, axle 1 z<0, axle 1 z>0
-    Paint body_paint[4];        // slots 0x1, 0x2, 0x4, 0x8 (car record +0x1AF4, 4 bytes each: hue u16, sat, value)
+    // The 9 paint records of the GARAGE car in the order of FUN_00185EB0 (record i -> slot mask in car_material.cpp):
+    // 0..3 body (car DB 2870 at 0x1AF4 + 16*c + 4*i), 4 lamps, 5 window tint A, 6 tint B, 7 tint C, 8 clear coat.
+    Paint paint[9];
 };
 
-// Reads the car record of `car_id` and the save's ride / camber / toe steps.
+// Reads the car record of `car_id`, the save's ride / camber / toe steps and the paint records of the save's car.
 bool load_car_setup(const IFileSource& game, uint32_t car_id, const saveio::SaveData& save, CarSetup& out,
                     std::string& err);
 

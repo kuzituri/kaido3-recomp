@@ -30,6 +30,8 @@ public:
     uint32_t fan() const { return u32(0xD6C); }
     int16_t car_model() const;                              // car record +8 (247 in the reference save)
     int8_t car_s8(size_t off) const;                        // signed byte of the current car record (ride / camber / toe steps)
+    int16_t car_s16(size_t off) const;                      // s16 of the current car record (paint colour index, custom colour)
+    uint8_t car_u8(size_t off) const;                       // u8 of the current car record (custom colour sat / value)
     HeaderStrip header_strip() const;
 
     uint32_t u32(size_t o) const;

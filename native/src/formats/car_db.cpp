@@ -62,6 +62,16 @@ bool elf_file_offset(const IFileSource& game, uint32_t vaddr, uint64_t& off, std
 
 }  // namespace
 
+bool elf_read(const IFileSource& game, uint32_t va, uint8_t* out, size_t n, std::string& err) {
+    uint64_t off = 0;
+    if (!elf_file_offset(game, va, off, err)) return false;
+    if (!game.read(kElfName, off, out, n)) {
+        err = "ELF read past the end of " + std::string(kElfName);
+        return false;
+    }
+    return true;
+}
+
 bool model_id_of_car(const IFileSource& game, uint32_t car_id, uint32_t flag, uint16_t& model_id, std::string& err) {
     uint64_t base_off = 0;
     if (!elf_file_offset(game, kCarModelTable, base_off, err)) return false;

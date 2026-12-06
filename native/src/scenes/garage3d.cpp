@@ -106,6 +106,8 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
              ids.lod[1], ids.shared);
     if (!carsetup::load_car_setup(game, car_id, save, setup_, err)) return false;
     paint_ = carmat::PaintTable::from_setup(setup_);
+    log_info("garage3d: toe (game sin/cos) axle 0 %.6f deg, axle 1 %.6f deg", std::atan2(setup_.wheel[0].toe_sin, setup_.wheel[0].toe_cos) * 180.0 / kPi,
+             std::atan2(setup_.wheel[2].toe_sin, setup_.wheel[2].toe_cos) * 180.0 / kPi);
     if (std::fabs(setup_.body_pitch_deg) > 1e-4f) {
         log_info("garage3d: ride height not level (pitch %.4f deg): body pitch not applied (TODO(placement))",
                  setup_.body_pitch_deg);
@@ -311,9 +313,9 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
         const carsetup::Wheel& wh = setup_.wheel[w];
         const WheelSet& ws = *wheels_[wheel_set_of_axle_[wh.front ? 1 : 0]];
         const int side = wh.right ? 1 : 0;
-        const float cam = static_cast<float>(wh.camber_deg * kPi / 180.0), toe = static_cast<float>(wh.toe_deg * kPi / 180.0);
+        const float cam = static_cast<float>(wh.camber_deg * kPi / 180.0);
         auto spec_for = [&](bool flip) {
-            const modelxf::Mat4 up = modelxf::wheel_obj(theta, wh.hub, cam, toe, flip);
+            const modelxf::Mat4 up = modelxf::wheel_obj(theta, wh.hub, cam, wh.toe_sin, wh.toe_cos, flip);
             const modelxf::Mat4 obj = mirror ? modelxf::mirror_of(up) : up;
             ModelDrawSpec s;
             s.screen = modelxf::screen_matrix(obj, mirror);

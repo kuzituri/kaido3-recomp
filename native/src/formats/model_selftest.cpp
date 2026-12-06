@@ -4,6 +4,8 @@
 #include <vector>
 
 #include "formats/car_db.h"
+#include "formats/car_material.h"
+#include "formats/car_setup.h"
 #include "formats/model_pkg.h"
 #include "formats/save_data.h"
 #include "formats/toc.h"
@@ -220,10 +222,10 @@ bool model_selftest_json(const IFileSource& game, size_t toc_index, std::string&
 bool car_selftest_json(const IFileSource& game, bool use_arg, uint32_t car_id, const std::string& memcard,
                        const std::string& game_dir, std::string& json, std::string& err) {
     const char* source = "arg";
+    saveio::SaveData save;
     if (!use_arg) {
-        saveio::SaveData s;
-        if (!saveio::load_save(memcard, game_dir, s, err)) return false;
-        car_id = static_cast<uint32_t>(static_cast<uint16_t>(s.car_model()));
+        if (!saveio::load_save(memcard, game_dir, save, err)) return false;
+        car_id = static_cast<uint32_t>(static_cast<uint16_t>(save.car_model()));
         source = "save";
     }
     uint16_t model = 0;
@@ -235,6 +237,39 @@ bool car_selftest_json(const IFileSource& game, bool use_arg, uint32_t car_id, c
     json += ",\"lod\":[";
     for (int k = 0; k < 5; ++k) json += (k ? "," : "") + std::to_string(ids.lod[k]);
     json += "],\"room_env1\":" + std::to_string(cardb::room_toc(1));
-    json += ",\"room_env2\":" + std::to_string(cardb::room_toc(2)) + "}\n";
+    json += ",\"room_env2\":" + std::to_string(cardb::room_toc(2));
+    if (!use_arg) {
+        // Material of every sub-part of the three packages (LOD0, LOD1 = mirror pass, shared) of the save's car, one row
+        // per sub-part: "toc mesh sub vi09 r g b a qw56 qw53w TEST". Checked by model_material.py --check.
+        carsetup::CarSetup setup;
+        if (!carsetup::load_car_setup(game, car_id, save, setup, err)) return false;
+        const carmat::PaintTable paint = carmat::PaintTable::from_setup(setup);
+        BuildToc toc;
+        if (!toc.load(game, err)) return false;
+        json += ",\"submat\":[";
+        bool first = true;
+        const uint32_t tocs[3] = {ids.lod[0], ids.lod[1], ids.shared};
+        for (uint32_t t : tocs) {
+            std::vector<uint8_t> data;
+            modelpkg::Package pkg;
+            if (!toc.read_entry(game, t, data, err) || !modelpkg::parse_package(data, pkg, err)) return false;
+            carmat::Runtime rt;
+            rt.toc = t;
+            rt.mirror_lod_alpha = t == ids.lod[1];
+            for (const modelpkg::Mesh& m : pkg.model.meshes) {
+                for (size_t si = 0; si < m.subs.size(); ++si) {
+                    const carmat::SubMat s = carmat::decode_sub(m, si, paint, rt);
+                    char row[256];
+                    std::snprintf(row, sizeof row, "%s\"%u %u %zu %03x %.7g %.7g %.7g %.7g 1 %.7g %llx\"", first ? "" : ",",
+                                  t, m.index, si, s.vi09, s.qw54[0], s.qw54[1], s.qw54[2], s.qw54[3], s.qw53w,
+                                  static_cast<unsigned long long>(s.test_reg));
+                    json += row;
+                    first = false;
+                }
+            }
+        }
+        json += "]";
+    }
+    json += "}\n";
     return true;
 }
