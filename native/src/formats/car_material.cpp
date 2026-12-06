@@ -75,11 +75,13 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     } else if (s.mask & 0x80) {
         alpha = 1.0f - (1.0f - fade) * 0.1372549f;
     }
-    // Run-time override of code that is not decoded: the ground shadow quad 2479 / 0 / 0 (vi09 bit 0x8, alpha 0.8).
-    // TODO(oracle_3d_audit 13): shadow override 0x81B / alpha 0.8.
+    // Ground shadow quad 2479 / 0 / 0: FUN_00182FB0 ORs 0x18 into the flags (vi09 0x81B; FACT, audit 13.2) and sets
+    // rgb 1.0 and an alpha from a clamp formula whose inputs are not decoded yet.
+    // TODO(oracle_3d_audit 13.2): shadow alpha. The disc value is kept until then; values read from the oracle trace
+    // must not be put here (project rule: no data derived from the reference output).
     if (rt.toc == 2479 && mesh.index == 0 && si == 0) {
         s.vi09 |= 0x8;
-        alpha = 0.8f;
+        for (int k = 0; k < 3; ++k) rgb[k] = 1.0f;
     }
     for (int k = 0; k < 3; ++k) s.qw54[k] = rgb[k];
     s.qw54[3] = alpha;
