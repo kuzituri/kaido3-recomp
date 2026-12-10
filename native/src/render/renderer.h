@@ -24,7 +24,8 @@ public:
 
     // driver: SDL_GPU driver name ("direct3d12", "vulkan") or nullptr for SDL's choice.
     // Both DXIL and SPIR-V are requested; the blob used follows the driver SDL creates.
-    bool init(SDL_Window* window, bool fixed_step, const char* driver, std::string& err);
+    // prefer_low_power: SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER (the iGPU when there is one).
+    bool init(SDL_Window* window, bool fixed_step, const char* driver, bool prefer_low_power, std::string& err);
     void shutdown();
 
     bool create_texture(int w, int h, const uint8_t* rgba, GpuTexture& out, std::string& err);

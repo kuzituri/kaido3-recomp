@@ -16,6 +16,7 @@ struct Options {
     bool stats = false;       // print fps and tick rate once per second
     bool show_fps = false;    // --show-fps: FPS overlay on the window (F3 toggles it at run time)
     std::string driver;       // optional SDL_GPU driver name (e.g. "direct3d12")
+    bool prefer_low_power = false;  // --prefer-low-power: ask SDL for the low-power GPU (iGPU) if there is one
     std::string scene = "boot";  // "boot" (default) or "test"
     // Hidden developer options (unit checks against native/tools/kaido_extract.py): write the
     // unpacked bytes of TOC entry dump_entry, or the RGBA8 of its first TIM2 picture, to dump_out.

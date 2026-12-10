@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #include <SDL3/SDL.h>
@@ -95,7 +96,7 @@ void Renderer::set_overlay(bool on, const std::string& line1, const std::string&
     overlay_line2_ = line2;
 }
 
-bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std::string& err) {
+bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, bool prefer_low_power, std::string& err) {
     window_ = window;
     fixed_step_ = fixed_step;
 
@@ -103,11 +104,22 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, std
     SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
     SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
     if (driver && *driver) SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, driver);
+    if (prefer_low_power) SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, true);
     device_ = SDL_CreateGPUDeviceWithProperties(props);
     SDL_DestroyProperties(props);
     if (!device_) {
         err = std::string("SDL_CreateGPUDeviceWithProperties failed: ") + SDL_GetError();
         return false;
+    }
+    {
+        // Which adapter SDL picked (one line, both modes).
+        SDL_PropertiesID dp = SDL_GetGPUDeviceProperties(device_);
+        std::printf("renderer: adapter \"%s\" driver %s %s (prefer-low-power=%d)\n",
+                    SDL_GetStringProperty(dp, SDL_PROP_GPU_DEVICE_NAME_STRING, "?"),
+                    SDL_GetStringProperty(dp, SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING, "?"),
+                    SDL_GetStringProperty(dp, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "?"),
+                    prefer_low_power ? 1 : 0);
+        std::fflush(stdout);
     }
 
     // One blob per backend is built into the exe (see native/docs/DESIGN.md, section 4.2):

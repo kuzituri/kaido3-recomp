@@ -342,7 +342,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         return SDL_APP_FAILURE;
     }
 
-    if (!app->renderer.init(app->window, app->opt.fixed_step, app->opt.driver.c_str(), err)) {
+    if (!app->renderer.init(app->window, app->opt.fixed_step, app->opt.driver.c_str(), app->opt.prefer_low_power, err)) {
         log_error("renderer: %s", err.c_str());
         return SDL_APP_FAILURE;
     }
