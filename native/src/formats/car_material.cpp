@@ -1,5 +1,6 @@
 #include "formats/car_material.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace carmat {
@@ -75,13 +76,19 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     } else if (s.mask & 0x80) {
         alpha = 1.0f - (1.0f - fade) * 0.1372549f;
     }
-    // Ground shadow quad 2479 / 0 / 0: FUN_00182FB0 ORs 0x18 into the flags (vi09 0x81B; FACT, audit 13.2) and sets
-    // rgb 1.0 and an alpha from a clamp formula whose inputs are not decoded yet.
-    // TODO(oracle_3d_audit 13.2): shadow alpha. The disc value is kept until then; values read from the oracle trace
-    // must not be put here (project rule: no data derived from the reference output).
+    // Ground shadow quad 2479 / 0 / 0: FUN_00182FB0 (P = car draw object) ORs 0x18 into the flags (vi09 0x81B),
+    // sets rgb 1.0 and alpha = max(P+0x49C, min(P+0x4A0, 0.114*P+0x1A4 + 0.587*P+0x1A0 + 0.29*P+0x1A8)), in that
+    // float order (mula/madda/madd). Inputs (oracle_3d_audit 13.2, FACT): FUN_003658D0 stores the code constant
+    // float [0x3CADE8] = 0.8 to P+0x49C and P+0x4A0 (0x365abc / 0x365ac8, unconditional); FUN_00184980 zeroes
+    // P+0x1A0..0x1A8 when it initialises the object, and nothing writes them in the GARAGE.
     if (rt.toc == 2479 && mesh.index == 0 && si == 0) {
         s.vi09 |= 0x8;
         for (int k = 0; k < 3; ++k) rgb[k] = 1.0f;
+        constexpr float kFloor = 0.8f;  // P+0x49C
+        constexpr float kCeil = 0.8f;   // P+0x4A0
+        const float c[3] = {0.0f, 0.0f, 0.0f};  // P+0x1A0, +0x1A4, +0x1A8
+        const float luma = (0.114f * c[1] + 0.587f * c[0]) + 0.29f * c[2];
+        alpha = std::max(kFloor, std::min(kCeil, luma));
     }
     for (int k = 0; k < 3; ++k) s.qw54[k] = rgb[k];
     s.qw54[3] = alpha;

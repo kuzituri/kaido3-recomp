@@ -103,8 +103,9 @@ FADE_A = lambda f: 1.0 - (1.0 - f) * 0.3333333    # slot mask 0x40
 FADE_B = lambda f: 1.0 - (1.0 - f) * 0.1372549    # slot mask 0x80
 
 
-# Run-time overrides by draw code that is not decoded (open point): the ground shadow quad 2479/0/0 is drawn with
-# vi09 bit 0x8 and alpha 0.8 (disc: flags 0x100013, +0x2C = 1.0).
+# Run-time overrides by draw code: the ground shadow quad 2479/0/0 is drawn with vi09 bit 0x8 and alpha 0.8
+# (disc: flags 0x100013, +0x2C = 1.0). FUN_00182FB0: alpha = max(P+0x49C, min(P+0x4A0, luma(P+0x1A0..))) with
+# P+0x49C = P+0x4A0 = float [0x3CADE8] = 0.8 (FUN_003658D0) and P+0x1A0.. = 0 (FUN_00184980); oracle_3d_audit 13.2.
 RUNTIME = {(2479, 0, 0): {'vi09_or': 0x8, 'alpha': 0.8}}
 
 
