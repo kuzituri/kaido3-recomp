@@ -74,8 +74,22 @@ const ModelGpu::SubDraw* find_sub(const ModelGpu& g, uint32_t mesh, uint32_t sub
 std::vector<uint32_t> mesh_order(const ModelGpu& g) {
     std::vector<std::pair<uint32_t, uint32_t>> v;   // (mesh_pos, mesh)
     for (const ModelGpu::SubDraw& s : g.subs()) v.push_back({s.mesh_pos, s.mesh});
+    // The oracle's slot order inside one table (audit 11.2): 0, 8 (7), 14, 12 interior, 11, 13 alpha, 15; the package lists
+    // them 8, 11, 12, 13, 14, 15. Meshes without a rank keep their package position.
+    auto rank = [](uint32_t mesh) -> int {
+        switch (mesh) {
+            case 14: return 1;
+            case 12: return 2;
+            case 11: return 3;
+            case 13: return 4;
+            case 15: return 5;
+            default: return 0;
+        }
+    };
     std::sort(v.begin(), v.end());
     v.erase(std::unique(v.begin(), v.end()), v.end());
+    // Stable reorder of the ranked tail: the ranked meshes follow the unranked ones in the fixed order.
+    std::stable_sort(v.begin(), v.end(), [&](const auto& a, const auto& b) { return rank(a.second) < rank(b.second); });
     std::vector<uint32_t> out;
     for (auto& p : v) out.push_back(p.second);
     return out;
