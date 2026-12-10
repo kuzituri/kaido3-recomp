@@ -180,7 +180,16 @@ def deinterlace_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True, exclu
     field_aware_psnr (combined = both fields' squared error over the whole frame; plain = full-frame PSNR of cand).
     exclude = optional (h, w) bool mask of ORACLE full-frame pixels (rows of both fields) left out of every sum: the text
     regions of the text-exclusion acceptance rule (DESIGN.md, rect_mask); the candidate row 2r an excluded oracle row would
-    have been compared with is simply not used for it."""
+    have been compared with is simply not used for it.
+
+    GARAGE note (2026-12-10, oracle GS trace env8960.err V2158..2161 + frames_garage3d_new F2270): GARAGE uses the same field
+    geometry as the mode select screen.  Backdrop stage fb0 at XYOFFSET y 1824.0 (1824.5 on even vsyncs), field buffers fbp 140
+    (even vsyncs) / 210 (odd vsyncs) at y 1936.5 / 1936.0, i.e. the two fields differ by one full-height row exactly as above.
+    Measured: non-text 2D (y 64..120 bands) is 45 dB vs candidate row 2r for BOTH parities.  The only parity-dependent
+    error in the whole frame is small field-stage TEXT (the CP number, x 465..625 y 16..48): odd field 25.7 dB vs even 34.7
+    in the top strip, 49.4 dB for both once that rect is excluded.  The odd field's text samples a different vertical phase
+    (best match candidate row 2r + 1), which a progressive candidate cannot reproduce, so text is handled by
+    --exclude-rects (project text rule), not by a parity-specific shift."""
     o = oracle.astype(np.float64)
     if drop_last_col:
         o, cand, cand_prev = o[:, :-1], cand[:, :-1], cand_prev[:, :-1]
