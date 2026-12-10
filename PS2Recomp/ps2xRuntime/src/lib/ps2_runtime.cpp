@@ -1631,6 +1631,13 @@ namespace
         std::vector<W> watches;
         bool enabled = false;
         uint64_t allFrom = 0, allTo = 0; // PS2X_TRACE_ALLCALLS=from:to (vsync window): log every guest call
+        // PS2X_TRACE_MEMF="FN:aN[*HEX...]:OFF,OFF;FN:..." : on entry and return of FN, log the words/floats at
+        // (register aN, optionally dereferenced: each *HEX reads word(cur+HEX)) + OFF. Cap PS2X_TRACE_MEMF_MAX
+        // (lines, default 64), vsync floor PS2X_TRACE_MEMF_FROM (default 0).
+        struct MemF { uint32_t fn; uint32_t reg; std::vector<uint32_t> derefs; std::vector<uint32_t> offs; };
+        std::vector<MemF> memfs;
+        uint32_t memfMax = 64;
+        uint64_t memfFrom = 0;
     };
     const CallTraceCfg &callTraceCfg()
     {
@@ -1685,7 +1692,47 @@ namespace
                 unsigned long long a = 0, b = 0;
                 if (std::sscanf(e, "%llu:%llu", &a, &b) == 2) { c.allFrom = a; c.allTo = b; }
             }
-            c.enabled = !c.funcs.empty() || !c.watches.empty() || c.allTo != 0;
+            if (const char *e = std::getenv("PS2X_TRACE_MEMF"))
+            {
+                std::string t(e);
+                size_t i = 0;
+                while (i < t.size())
+                {
+                    size_t j = t.find(';', i);
+                    if (j == std::string::npos) j = t.size();
+                    std::string tok = t.substr(i, j - i);
+                    i = j + 1;
+                    const size_t c1 = tok.find(':');
+                    const size_t c2 = (c1 == std::string::npos) ? std::string::npos : tok.find(':', c1 + 1);
+                    if (c2 == std::string::npos) continue;
+                    const std::string base = tok.substr(c1 + 1, c2 - c1 - 1);
+                    if (base.size() < 2 || base[0] != 'a' || base[1] < '0' || base[1] > '3') continue;
+                    CallTraceCfg::MemF m{};
+                    m.fn = static_cast<uint32_t>(std::strtoul(tok.substr(0, c1).c_str(), nullptr, 16));
+                    m.reg = 4u + static_cast<uint32_t>(base[1] - '0');
+                    size_t p = 2;
+                    while (p < base.size() && base[p] == '*')
+                    {
+                        size_t q = base.find('*', p + 1);
+                        if (q == std::string::npos) q = base.size();
+                        m.derefs.push_back(static_cast<uint32_t>(std::strtoul(base.substr(p + 1, q - p - 1).c_str(), nullptr, 16)));
+                        p = q;
+                    }
+                    const std::string offs = tok.substr(c2 + 1);
+                    size_t k = 0;
+                    while (k < offs.size())
+                    {
+                        size_t q = offs.find(',', k);
+                        if (q == std::string::npos) q = offs.size();
+                        if (q > k) m.offs.push_back(static_cast<uint32_t>(std::strtoul(offs.substr(k, q - k).c_str(), nullptr, 16)));
+                        k = q + 1;
+                    }
+                    c.memfs.push_back(m);
+                }
+            }
+            if (const char *e = std::getenv("PS2X_TRACE_MEMF_MAX")) c.memfMax = static_cast<uint32_t>(std::strtoul(e, nullptr, 10));
+            if (const char *e = std::getenv("PS2X_TRACE_MEMF_FROM")) c.memfFrom = std::strtoull(e, nullptr, 10);
+            c.enabled = !c.funcs.empty() || !c.watches.empty() || c.allTo != 0 || !c.memfs.empty();
             return c;
         }();
         return cfg;
@@ -1700,6 +1747,23 @@ namespace
         }
         std::memcpy(&v, rdram + (a & 0x1FFFFFFu), 4);
         return v;
+    }
+    // One [MEMF] line per entry/return of a traced function (shared cap PS2X_TRACE_MEMF_MAX).
+    void traceMemfLine(const uint8_t *rdram, const char *when, unsigned long long vs, uint32_t fn,
+                       const CallTraceCfg::MemF &m, uint32_t base, uint32_t cap)
+    {
+        static uint32_t emitted = 0;
+        if (emitted >= cap) return;
+        ++emitted;
+        std::fprintf(stderr, "[MEMF] vsync=%llu fn=%06X when=%s base=%08X", vs, fn, when, base);
+        for (uint32_t off : m.offs)
+        {
+            const uint32_t w = traceRdWord(rdram, base + off);
+            float f;
+            std::memcpy(&f, &w, sizeof(f));
+            std::fprintf(stderr, " +%03X=%08X(%g)", off, w, static_cast<double>(f));
+        }
+        std::fprintf(stderr, "\n");
     }
 }
 
@@ -1758,6 +1822,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
     RecompiledFunction targetFn = lookupFunction(targetPc);
     const uint32_t entryPc = ctx->pc;
     bool traceRet = false;
+    std::vector<std::pair<const CallTraceCfg::MemF *, uint32_t>> memfPending;
     if (callTraceCfg().enabled) [[unlikely]]
     {
         const CallTraceCfg &tc = callTraceCfg();
@@ -1782,6 +1847,14 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                 w.last = v;
                 w.init = true;
             }
+        }
+        for (const auto &m : tc.memfs)
+        {
+            if (m.fn != targetPc || vs < tc.memfFrom) continue;
+            uint32_t cur = GPR_U32(ctx, m.reg);
+            for (uint32_t d : m.derefs) cur = traceRdWord(rdram, cur + d);
+            traceMemfLine(rdram, "entry", vs, targetPc, m, cur, tc.memfMax);
+            memfPending.push_back({&m, cur});
         }
         for (const auto &f : tc.funcs)
         {
@@ -1814,6 +1887,13 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
         }
     }
     targetFn(rdram, ctx, this);
+    if (!memfPending.empty()) [[unlikely]]
+    {
+        const auto vsr = static_cast<unsigned long long>(ps2_pad_script::currentVsync());
+        for (const auto &p : memfPending)
+            traceMemfLine(rdram, "ret", vsr, targetPc, *p.first, p.second, callTraceCfg().memfMax);
+        memfPending.clear();
+    }
     if (traceRet) [[unlikely]]
     {
         std::fprintf(stderr, "[CALLRET] vsync=%llu fn=%06X v0=%08X v1=%08X\n",
