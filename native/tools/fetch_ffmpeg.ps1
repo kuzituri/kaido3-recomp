@@ -62,7 +62,7 @@ foreach ($h in 'libavcodec','libavformat','libavutil','libswscale','libswresampl
 foreach ($l in 'avcodec.lib','avformat.lib','avutil.lib','swscale.lib') {
     if (-not (Test-Path (Join-Path $lib $l))) { throw "missing import library lib\$l" }
 }
-foreach ($d in 'avcodec-62.dll','avformat-62.dll','avutil-60.dll','swscale-9.dll') {
+foreach ($d in 'avcodec-62.dll','avformat-62.dll','avutil-60.dll','swscale-9.dll','swresample-6.dll') {
     if (-not (Test-Path (Join-Path $bin $d))) { Write-Warning "DLL name differs from expectation: bin\$d not found" }
 }
 $ff = Join-Path $bin 'ffmpeg.exe'

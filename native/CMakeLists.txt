@@ -36,7 +36,7 @@ set(KAIDO_FFMPEG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build/tools/ffmpeg/ffmpeg-n
 if(NOT EXISTS "${KAIDO_FFMPEG_DIR}/include/libavcodec/avcodec.h")
     message(FATAL_ERROR "FFmpeg not found in ${KAIDO_FFMPEG_DIR}. Run: powershell -NoProfile -File native\tools\fetch_ffmpeg.ps1")
 endif()
-set(KAIDO_FFMPEG_DLLS avcodec-62.dll avutil-60.dll swscale-9.dll)
+set(KAIDO_FFMPEG_DLLS avcodec-62.dll avutil-60.dll swscale-9.dll swresample-6.dll)   # avcodec-62 imports swresample-6
 
 add_executable(kaido_native
     src/main.cpp
