@@ -122,7 +122,9 @@ struct Package {
 bool parse_package(const std::vector<uint8_t>& data, Package& out, std::string& err);
 
 // Triangle index list of one batch (convention in the header comment). Clears `tris` first.
-void strip_to_list(const Batch& batch, std::vector<uint32_t>& tris);
+// s8_is_flag: the S-8 slot holds the strip flag (unlit vertex-colour family, vi09 bit 0). In the lit families the S-8
+// byte is vertex colour (255 on every vertex), and the strip flag is the position Y LSB (oracle_3d_audit 11.3).
+void strip_to_list(const Batch& batch, std::vector<uint32_t>& tris, bool s8_is_flag = true);
 
 // Name of a VIF UNPACK code, e.g. "V3-32" (returns "?" for unknown codes).
 const char* unpack_name(uint8_t fmt);

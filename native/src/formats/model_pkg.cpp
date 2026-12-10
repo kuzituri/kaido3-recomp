@@ -387,12 +387,12 @@ bool parse_package(const std::vector<uint8_t>& data, Package& out, std::string& 
     return true;
 }
 
-void strip_to_list(const Batch& batch, std::vector<uint32_t>& tris) {
+void strip_to_list(const Batch& batch, std::vector<uint32_t>& tris, bool s8_is_flag) {
     tris.clear();
     const size_t n = batch.verts.size();
     for (size_t i = 2; i < n; ++i) {
         // Strip flag = bit 0 of the S-8 byte (values 254 / 255) or of the position Y bits (no S-8 slot).
-        const uint32_t strip_bit = batch.flag_slot ? (batch.verts[i].flag[0] & 1u) : (batch.verts[i].pos_y_bits & 1u);
+        const uint32_t strip_bit = (batch.flag_slot && s8_is_flag) ? (batch.verts[i].flag[0] & 1u) : (batch.verts[i].pos_y_bits & 1u);
         if (strip_bit) continue;  // ADC: vertex i starts a new strip, no triangle is kicked
         uint32_t a = static_cast<uint32_t>(i - 2), b = static_cast<uint32_t>(i - 1), c = static_cast<uint32_t>(i);
         if (i & 1) std::swap(a, b);       // odd vertex: alternate winding

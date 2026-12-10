@@ -102,7 +102,7 @@ bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, fl
                     mv.spare = static_cast<float>(b.winding);
                     verts.push_back(mv);
                 }
-                modelpkg::strip_to_list(b, tris);
+                modelpkg::strip_to_list(b, tris, cur.family == modelxf::kFamUnlitVcol);
                 for (uint32_t t : tris) idx.push_back(base + t);
             }
             cur.index_count = static_cast<uint32_t>(idx.size()) - cur.first_index;
