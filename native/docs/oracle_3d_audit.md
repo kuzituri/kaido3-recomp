@@ -813,7 +813,7 @@ The 0.041 / 0.013 "errors" came from comparing against `wheel_map.txt`, which on
 
 ### 13.6 Trace-derived constants in the native GARAGE (2026-12-10, not yet derived from game code)
 Values read from the oracle trace and written into the native code as constants. Not yet derived from the game code.
-- Body slot draw order 0, 8, 14, 12, 11, 13, 15 (6a55b71, `native/src/scenes/garage3d.cpp` `mesh_order`).
+- Body slot draw order 0, 8, 14, 12, 11, 13, 15: now FROM CODE (2026-12-11). `FUN_00181C00` walks the slot table at VA 0x3D42D0 (8, 9, 0xA, 0xB, 0x13, 0xC, 0xD, 0xE, 0xF, 0x10, 0x11, 0x12, 0x14, 0x15, 0x16, 7, 3..6, 0x17..0x1B, 0, 1, 2); `FUN_00179350` maps slot to mesh id (slot 8 -> 0, 0xA -> 8, 0xB -> 14, 0x13 -> 7, 0xC/0xD/0xE -> 1/2/3 gated by P+0x190 bits 4/0x100/0x200, 0x15 -> 12, 0x16 -> 11, 0x17 -> 13, slot 0x19 -> 0xF when S[8] == 0 via `FUN_001797C0`; the others are optional ids absent from 2474). Stock car: 0, 8, 14, 7 (culled), 12, 11, 13, 15. Remaining GUESS: the stock-car values of S[6], S[8..0xB] and the P+0x190 option bits (writers not found). Native `kBodySlots` in garage3d.cpp; output bit-identical to the old order.
 - Tyre: sub-part vi09 0xc50 (lit, textured) of 2578 is not drawn (fb8e905).
 - 2576 parts: meshes 56 / 13 (rear) / 14 (front); qw 0.5 for mesh 56 (fb8e905). Chunk 1 for the z > 0 wheels (818d5ea).
 - Wheel paint record in the car DB record at +0x1BD0 (front) / +0x1BDC (rear): layout hue / sat / value, gloss at +8 (fb8e905). The axle assignment (which record is front and which is rear) is a GUESS.

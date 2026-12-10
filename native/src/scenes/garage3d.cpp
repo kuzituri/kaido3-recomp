@@ -71,28 +71,62 @@ const ModelGpu::SubDraw* find_sub(const ModelGpu& g, uint32_t mesh, uint32_t sub
     return nullptr;
 }
 
-// Mesh numbers of a package in list order (the draw loop's slot order within one table).
+// Body mesh order = the game's slot rule. FUN_00181C00 walks the 28-entry slot table at ELF VA 0x3D42D0 (only slots >= 8 are
+// body-package meshes); FUN_00179350 maps slot s to a mesh id (the Mesh::index, +0x04, which is SubDraw::mesh); FUN_001A2A30
+// finds the mesh by id and an absent id is skipped. The gate bits are P+0x190 bits tested by FUN_00181C00 for slots 0xC, 0xD,
+// 0xE, 0x18, 0x1A.
+//
+// Stock-car inputs (GUESS): the writers of the appearance bytes S and of the option bits were not found, so the stock car
+// reads them as zero / clear. S[6], S[8], S[9], S[10], S[0xB] are the appearance bytes used by FUN_00179350 and the gate
+// bits are kGateBits. Change these constants when a non-stock car (or an option) is wired in.
+constexpr uint8_t kS6 = 0, kS8 = 0, kS9 = 0, kS10 = 0, kS11 = 0;   // S[6], S[8], S[9], S[10], S[0xB]
+constexpr uint32_t kGateBits = 0;                                    // P+0x190 option bits (all clear for the stock car)
+constexpr uint32_t kGate4 = 0x4, kGate40 = 0x40, kGate100 = 0x100, kGate200 = 0x200, kGate400 = 0x400;
+
+// Mesh order of the body package (FUN_00181C00 walk, slots >= 8). mesh < 0: no mesh for this input. need: gate bits that must
+// all be set (0: ungated).
+struct BodySlot {
+    uint32_t slot;
+    uint32_t need;
+    int mesh;
+};
+constexpr int kNoMesh = -1;
+const BodySlot kBodySlots[] = {
+    {0x08, 0, 0},
+    {0x09, 0, kS6 != 0 ? 0x34 : kNoMesh},
+    {0x0A, 0, 8},
+    {0x0B, 0, 14},
+    {0x13, 0, 7},
+    {0x0C, kGate4, 1},
+    {0x0D, kGate100, 2},
+    {0x0E, kGate200, 3},
+    {0x0F, 0, 0x37},
+    {0x10, 0, 0x38},
+    {0x11, 0, kS10 != 0 ? 0x33 : kNoMesh},
+    {0x12, 0, kS9 != 0 ? kS9 + 3 : kNoMesh},
+    {0x14, 0, kS11 != 0 ? 10 : kNoMesh},
+    {0x15, 0, 12},
+    {0x16, 0, 11},
+    {0x17, 0, 13},
+    {0x18, kGate400, 9},
+    // FUN_001797C0: id 0xF for S[8] == 0, else ((S[8] - 1) / 0x18) * 5 + 0x1E.
+    {0x19, 0, kS8 == 0 ? 0xF : static_cast<int>(((kS8 - 1) / 0x18) * 5 + 0x1E)},
+    {0x1A, kGate40, kS8 == 0 ? 0x11 : kNoMesh},
+    {0x1B, 0, 0x39},
+};
+
+// Mesh numbers of a package in the game's slot order (see kBodySlots). Only meshes present in the package are returned.
 std::vector<uint32_t> mesh_order(const ModelGpu& g) {
-    std::vector<std::pair<uint32_t, uint32_t>> v;   // (mesh_pos, mesh)
-    for (const ModelGpu::SubDraw& s : g.subs()) v.push_back({s.mesh_pos, s.mesh});
-    // The oracle's slot order inside one table (audit 11.2): 0, 8 (7), 14, 12 interior, 11, 13 alpha, 15; the package lists
-    // them 8, 11, 12, 13, 14, 15. Meshes without a rank keep their package position.
-    auto rank = [](uint32_t mesh) -> int {
-        switch (mesh) {
-            case 14: return 1;
-            case 12: return 2;
-            case 11: return 3;
-            case 13: return 4;
-            case 15: return 5;
-            default: return 0;
-        }
-    };
-    std::sort(v.begin(), v.end());
-    v.erase(std::unique(v.begin(), v.end()), v.end());
-    // Stable reorder of the ranked tail: the ranked meshes follow the unranked ones in the fixed order.
-    std::stable_sort(v.begin(), v.end(), [&](const auto& a, const auto& b) { return rank(a.second) < rank(b.second); });
     std::vector<uint32_t> out;
-    for (auto& p : v) out.push_back(p.second);
+    for (const BodySlot& s : kBodySlots) {
+        if (s.mesh == kNoMesh) continue;
+        if (s.need != 0 && (kGateBits & s.need) != s.need) continue;
+        const uint32_t mesh = static_cast<uint32_t>(s.mesh);
+        bool present = false;
+        for (const ModelGpu::SubDraw& d : g.subs())
+            if (d.mesh == mesh) { present = true; break; }
+        if (present) out.push_back(mesh);
+    }
     return out;
 }
 
