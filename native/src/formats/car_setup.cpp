@@ -135,6 +135,15 @@ bool load_car_setup(const IFileSource& game, uint32_t car_id, const saveio::Save
     out = CarSetup();
     out.front = tyre_at(rec, kFrontTyre);
     out.rear = tyre_at(rec, kRearTyre);
+    for (int ax = 0; ax < 2; ++ax) {
+        const uint8_t* w = rec + 0x1BD0 + 12 * ax;
+        uint8_t rgb[3];
+        hsv_rgb(static_cast<uint16_t>(w[0] | (w[1] << 8)), w[2], w[3], rgb);
+        for (int k = 0; k < 3; ++k) out.wheel_paint[ax].rgb[k] = rgb[k] / 255.0f;
+        out.wheel_paint[ax].refl = w[8] / 255.0f;
+        out.wheel_paint[ax].alpha = 1.0f;
+        out.wheel_paint[ax].valid = true;
+    }
     out.radius_front = f32(rec, kFrontTyre + 0x2C);
     out.radius_rear = f32(rec, kRearTyre + 0x2C);
     out.wheelbase = f32(rec, 0x218);

@@ -49,6 +49,9 @@ struct CarSetup {
     // The 9 paint records of the GARAGE car in the order of FUN_00185EB0 (record i -> slot mask in car_material.cpp):
     // 0..3 body (car DB 2870 at 0x1AF4 + 16*c + 4*i), 4 lamps, 5 window tint A, 6 tint B, 7 tint C, 8 clear coat.
     Paint paint[9];
+    // Wheel paint (slot mask 1 of the tyre / rim packages): car record 0x1BD0 (front) / 0x1BDC (rear) = hue u16, sat, value
+    // (colour 0), colour 1 (+4, unused by the packages), refl u8 (+8). Alpha 255. GUESS of the layout (both sets equal for car 247).
+    Paint wheel_paint[2];
 };
 
 // Reads the car record of `car_id`, the save's ride / camber / toe steps and the paint records of the save's car.

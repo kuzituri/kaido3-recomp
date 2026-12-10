@@ -22,6 +22,7 @@ constexpr double kPi = 3.14159265358979323846;
 
 // Wheel / tyre / rim packages of the GARAGE car 247 (garage.md section 3, audit 11.2: 2576 parts, tyre 2578 and 2579, rim
 // 2582). TODO(oracle_3d_audit 13): selection from the car record (tyre / rim names at desc+0x4ac / +0x508).
+constexpr uint32_t kTocParts = 2576;   // wheel parts: mesh 56 (brake disc quads) and 13 (rear) / 14 (front) on the z < 0 wheels
 constexpr uint32_t kTocTyreA = 2578, kTocTyreB = 2579, kTocRim = 2582;
 constexpr uint32_t kTocFloor = 19614;     // floor sheet (garage_render.md 10.2): image @448, CLUT @65984
 constexpr size_t kFloorImage = 448, kFloorClut = 65984;
@@ -179,7 +180,8 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         auto ws = std::make_unique<WheelSet>();
         if (!read_package(toc, game, kTocTyreA, ws->tyre_a_pkg, nullptr, err) ||
             !read_package(toc, game, kTocTyreB, ws->tyre_b_pkg, nullptr, err) ||
-            !read_package(toc, game, kTocRim, ws->rim_pkg, nullptr, err)) {
+            !read_package(toc, game, kTocRim, ws->rim_pkg, nullptr, err) ||
+            !read_package(toc, game, kTocParts, ws->parts_pkg, nullptr, err)) {
             return false;
         }
         for (modelpkg::Package* tp : {&ws->tyre_a_pkg, &ws->tyre_b_pkg}) {
@@ -187,11 +189,16 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
             tyre::rewrite_tyre_mesh(*tp, 1, *P[ax], 1);
         }
         tyre::rewrite_rim(ws->rim_pkg, *P[ax]);
-        const carmat::PaintTable none;   // wheels carry no paint slots
+        // Wheels carry only the body slot 1: the wheel record of the car DB (car_setup.h wheel_paint), not the body colour.
+        carmat::PaintTable wp;
+        wp.bit[0] = 0x1;
+        wp.rec[0] = setup_.wheel_paint[ax];
+        const carmat::PaintTable& none = wp;
         carmat::Runtime wrt;
         if (!ws->tyre_a.build(r, ws->tyre_a_pkg, kTocTyreA, 0.0f, none, wrt, err) ||
             !ws->tyre_b.build(r, ws->tyre_b_pkg, kTocTyreB, 0.0f, none, wrt, err) ||
-            !ws->rim.build(r, ws->rim_pkg, kTocRim, 0.0f, none, wrt, err)) {
+            !ws->rim.build(r, ws->rim_pkg, kTocRim, 0.0f, none, wrt, err) ||
+            !ws->parts.build(r, ws->parts_pkg, kTocParts, 0.0f, none, wrt, err)) {
             return false;
         }
         wheels_[ax] = std::move(ws);
@@ -289,6 +296,7 @@ void Garage3D::unload(Renderer& r) {
     shared_.release(r);
     for (auto& w : wheels_) {
         if (!w) continue;
+        w->parts.release(r);
         w->tyre_a.release(r);
         w->tyre_b.release(r);
         w->rim.release(r);
@@ -347,15 +355,33 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
         };
         // Tyres use side specific meshes (0 for z < 0, 1 for z > 0); the rim draws mesh 0 with F for the z > 0 wheels.
         const ModelDrawSpec tyre_spec = spec_for(false);
+        if (!wh.right) {   // the oracle draws the 2576 parts for the z < 0 wheels only (audit order: before the tyres)
+            TextureBanks pb;
+            pb.bank[0] = pb.bank[1] = pb.bank[2] = &ws.parts;
+            for (uint32_t mesh : {wh.front ? 14u : 13u, 56u}) {
+                for (const ModelGpu::SubDraw* s : mesh_subs(ws.parts, mesh)) {
+                    ModelGpu::SubDraw sd = *s;
+                    if (mesh == 56) sd.mat.qw56 = 0.5f;   // set by the wheel code (FORMATS 10.8.3 qw56)
+                    ws.parts.append(pass, tyre_spec, sd, pb);
+                }
+            }
+        }
         for (const ModelGpu* g : {&ws.tyre_a, &ws.tyre_b}) {
             TextureBanks tb;
             tb.bank[0] = tb.bank[1] = tb.bank[2] = g;
-            for (const ModelGpu::SubDraw* s : mesh_subs(*g, static_cast<uint32_t>(side))) g->append(pass, tyre_spec, *s, tb);
+            for (const ModelGpu::SubDraw* s : mesh_subs(*g, static_cast<uint32_t>(side))) {
+                // The oracle never draws the lit textured sub of tyre 2578 (programs 2065 / 2128 only, audit orders of 2578/0, 2578/1);
+                // 2579 draws it (3152 + reflection).
+                if (g == &ws.tyre_a && s->mat.vi09 == 0xc50) continue;
+                g->append(pass, tyre_spec, *s, tb);
+            }
         }
         const ModelDrawSpec rim_spec = spec_for(wh.right);
         TextureBanks tb;
         tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.rim;
-        for (const ModelGpu::SubDraw* s : mesh_subs(ws.rim, 0)) ws.rim.append(pass, rim_spec, *s, tb);
+        for (const ModelGpu::SubDraw* s : mesh_subs(ws.rim, 0)) {
+            ws.rim.append(pass, rim_spec, *s, tb);
+        }
     }
 }
 
