@@ -185,6 +185,29 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
             !read_package(toc, game, kTocParts, ws->parts_pkg, &parts_raw, err)) {
             return false;
         }
+        // Chunk 2 of 2576 is the texture bank of the wheel parts (the brake disc, TBP 15648 in the oracle trace).
+        if (ws->parts_pkg.chunks.size() > 2) {
+            std::vector<uint8_t> d = parts_raw;
+            const uint32_t off2 = le32(d, 12);
+            d[0] = 2; d[1] = d[2] = d[3] = 0;                                              // two chunks: model + texture bank
+            for (int k = 0; k < 4; ++k) d[8 + k] = static_cast<uint8_t>(off2 >> (8 * k));   // offs[1] = offs[2]
+            // The bank is a TIM2 file of format 1 (128-byte alignment: the first picture is at +0x80); the bank parser reads
+            // the format 0 layout (picture at +0x10), so the header is closed up.
+            if (d.size() > off2 + 0x80 && std::memcmp(d.data() + off2, "TIM2", 4) == 0 && d[off2 + 5] == 1) {
+                d[off2 + 5] = 0;
+                d.erase(d.begin() + off2 + 0x10, d.begin() + off2 + 0x80);
+                // Picture 0 carries 5 palettes of 256 colours (clut_colors 1280); the decoder only de-swizzles a 256 colour CLUT.
+                const size_t ph = off2 + 0x10;
+                if (le32(d, ph + 4) == 5120 && d[ph + 14] == 0 && d[ph + 15] == 5) {
+                    d[ph + 4] = 0x00; d[ph + 5] = 0x04; d[ph + 6] = d[ph + 7] = 0;   // clut_size 1024
+                    d[ph + 14] = 0x00; d[ph + 15] = 0x01;                              // 256 colours
+                }
+            }
+            modelpkg::Package tp;
+            std::string e2;
+            if (modelpkg::parse_package(d, tp, e2)) ws->parts_pkg.textures = tp.textures;
+            else log_info("garage3d: 2576 chunk 2: %s", e2.c_str());
+        }
         // Chunk 1 of 2576 is a second model chunk (audit 12.3): re-parse the package with chunk 1 as its only (model) chunk.
         if (ws->parts_pkg.chunks.size() > 1) {
             std::vector<uint8_t> d = parts_raw;
@@ -193,6 +216,7 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
             d[0] = 1; d[1] = d[2] = d[3] = 0;                                              // one chunk
             std::string e2;
             if (!modelpkg::parse_package(d, ws->parts_r_pkg, e2)) log_info("garage3d: 2576 chunk 1: %s", e2.c_str());
+            ws->parts_r_pkg.textures = ws->parts_pkg.textures;
         }
         for (modelpkg::Package* tp : {&ws->tyre_a_pkg, &ws->tyre_b_pkg}) {
             tyre::rewrite_tyre_mesh(*tp, 0, *P[ax], 0);
@@ -394,7 +418,7 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
         }
         const ModelDrawSpec rim_spec = spec_for(wh.right);
         TextureBanks tb;
-        tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.rim;
+        tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.parts;   // the rim's block is a TEX0-only reference to the 2576 bank
         for (const ModelGpu::SubDraw* s : mesh_subs(ws.rim, 0)) {
             ws.rim.append(pass, rim_spec, *s, tb);
         }
