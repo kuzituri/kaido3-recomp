@@ -817,6 +817,10 @@ Values read from the oracle trace and written into the native code as constants.
 - Tyre: sub-part vi09 0xc50 (lit, textured) of 2578 is not drawn (fb8e905).
 - 2576 parts: meshes 56 / 13 (rear) / 14 (front); qw 0.5 for mesh 56 (fb8e905). Chunk 1 for the z > 0 wheels (818d5ea).
 - Wheel paint record in the car DB record at +0x1BD0 (front) / +0x1BDC (rear): layout hue / sat / value, gloss at +8 (fb8e905). The axle assignment (which record is front and which is rear) is a GUESS.
+- Leads (2026-12-11, not resolved):
+  - Wheel paint: `FUN_00360CF0` copies DB +0x1BC8 (8 bytes) -> desc+0x564, +0x1BD0 (2 x 12-byte records) -> desc+0x56C, +0x1BE8/EC/F0 -> desc+0x584/588/58C when desc+0x2B == 0 (else from `FUN_00185BE0()`); car id 199 zeroes rec+0x1BF0. Record layout hue u16, sat, val, a second hue/sat/val at +4, gloss +8 (FACT). The reader of desc+0x56C/0x578 (axle choice) was not found; for car 247 both records are equal.
+  - Tyre 2578 sub 1 (flags 0x10450, mask 1): oracle trace (V2093..2125) shows it never reaches the sub-part gate `FUN_0019A4B0` (590 calls from 0x19AD20, all return 1, siblings 0x10011/0x10050 pass with ctx+0xCC = ctx+0xD0 = 0). It is dropped upstream, in the `FUN_0019ABD0` loop or its caller. Next: trace `FUN_0019ABD0`'s sub-part loop.
+  - 2576 meshes: `FUN_001A2A30` lookups of ids 56 / 14 / 13 come from 0x17770C (a loop over ids 0..56) and from 0x1794E4 (`FUN_00179350`, the body slot mapper: 56 = slot 0x10, 14 = slot 0xB, 13 = slot 0x17) on four packages (and 0x17A40C for 13). GUESS: the 2576 parts are drawn through the body slot table of a package set that contains 2576. Next: map those package pointers to TOC numbers.
 
 ### 13.7 Oracle accuracy note
 - The oracle rasterises triangles with XYOFFSET >> 4: `DrawTriangle` (`PS2Recomp/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp:1578-1579`, `ofx = ctx.xyoffset.ofx >> 4`, `ofy = ctx.xyoffset.ofy >> 4`). The 3D stage's XYOFFSET is 1824.5 on even vsyncs and 1824.0 on odd ones, so the fractional half pixel is dropped and the reference has no per-vsync 3D half-pixel jitter. `DrawSprite` (line 1458) keeps the fraction; it is not used for the 3D.
