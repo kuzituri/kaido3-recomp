@@ -223,6 +223,17 @@ def deinterlace_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True, exclu
     return _db(comb), _db(_masked_mean(ea, ka)), _db(_masked_mean(eb, kb)), _db(_masked_mean((cand.astype(np.float64) - o) ** 2, keep))
 
 
+def parse_region(text):
+    """--region argument: 'x0,y0,x1,y1' (half-open, x1 > x0, y1 > y0). Returns [x0, y0, x1, y1]."""
+    try:
+        v = [int(x) for x in text.split(',')]
+    except ValueError:
+        raise argparse.ArgumentTypeError('expected x0,y0,x1,y1 (integers)')
+    if len(v) != 4 or v[2] <= v[0] or v[3] <= v[1]:
+        raise argparse.ArgumentTypeError('expected x0,y0,x1,y1 with x1 > x0 and y1 > y0')
+    return v
+
+
 def find_frame(directory, index):
     """Finds frame_NNNNNN.ppm (native) or frame_NNNNN.ppm (oracle) for index."""
     for pattern in ('frame_%06d.ppm', 'frame_%05d.ppm'):
@@ -267,6 +278,12 @@ def main(argv=None):
                     help='text-exclusion acceptance rule (DESIGN.md): JSON {frame: [[x0,y0,x1,y1],...]} (oracle frame numbers; '
                          'half-open full-frame pixel rects) or one list for all frames; pixels inside are left out of the '
                          '--field-aware / --deinterlace-aware sums (both fields alike); prints the excluded fraction')
+    ap.add_argument('--skip-missing', action='store_true',
+                    help='skip frames whose oracle frame or needed native frames (n, n-1, --native-odd) are missing, '
+                         'and count them in the summary, instead of aborting (e.g. a 1-in-10 oracle frame set)')
+    ap.add_argument('--region', metavar='x0,y0,x1,y1', type=parse_region,
+                    help='score only inside this half-open oracle rect (full-frame pixels); combined with --exclude-rects. '
+                         'Needs --field-aware or --deinterlace-aware')
     ap.add_argument('--csv', help='per-frame CSV (default: <native>/psnr_vs_oracle.csv)')
     ap.add_argument('--worst', type=int, default=10, help='how many worst frames to list (default 10)')
     args = ap.parse_args(argv)
@@ -274,6 +291,9 @@ def main(argv=None):
     csv_path = args.csv or os.path.join(args.native, 'psnr_vs_oracle.csv')
     if args.exclude_rects and not (args.field_aware or args.deinterlace_aware):
         print('--exclude-rects needs --field-aware or --deinterlace-aware', file=sys.stderr)
+        return 1
+    if args.region and not (args.field_aware or args.deinterlace_aware):
+        print('--region needs --field-aware or --deinterlace-aware', file=sys.stderr)
         return 1
     if args.native_odd and not args.deinterlace_aware:
         print('--native-odd needs --deinterlace-aware', file=sys.stderr)
@@ -284,37 +304,59 @@ def main(argv=None):
         vals = []
         rects_of = load_rects(args.exclude_rects) if args.exclude_rects else None
         fracs = []
+        skipped = []
+        region_out = None if args.region is None else ~rect_mask([args.region])
         for n in range(args.first, args.last + 1):
             nat, prev = find_frame(args.native, n), find_frame(args.native, n - 1)
             ora = find_oracle(args.oracle, n + args.offset)
             if nat is None or prev is None or ora is None:
+                if args.skip_missing:
+                    skipped.append(n)
+                    continue
                 print('missing frame %d (needs native %d and %d, oracle %d)' % (n, n, n - 1, n + args.offset), file=sys.stderr)
                 return 1
-            mask = rect_mask(rects_of(n + args.offset)) if rects_of else None
+            text_mask = rect_mask(rects_of(n + args.offset)) if rects_of else None
+            mask = text_mask
+            if region_out is not None:
+                mask = region_out if text_mask is None else (text_mask | region_out)
             kw = {}
             if args.native_odd:
                 no, nop = find_frame(args.native_odd, n), find_frame(args.native_odd, n - 1)
                 if no is None or nop is None:
+                    if args.skip_missing:
+                        skipped.append(n)
+                        continue
                     print('missing --native-odd frame %d or %d' % (n, n - 1), file=sys.stderr)
                     return 1
                 kw['odd'] = (load_ppm(no), load_ppm(nop))
             r = metric(n + args.offset, load_ppm(ora), load_ppm(nat), load_ppm(prev), exclude=mask, **kw)
             vals.append(r)
             ex = ''
-            if mask is not None:
-                fracs.append(float(mask[:, :-1].mean()))
+            if text_mask is not None:
+                fracs.append(float(text_mask[:, :-1].mean()))
                 ex = '  excluded %.2f %%' % (100 * fracs[-1])
             print('frame %d %s %.2f  fieldA %.2f  fieldB %.2f  plain %.2f%s' % ((n, tag) + r + (ex,)))
-        print('%s frames %d-%d: min %.2f mean %.2f%s' % (
+        if not vals:
+            print('no frame could be scored (%d skipped)' % len(skipped), file=sys.stderr)
+            return 1
+        region_txt = '' if args.region is None else '  region %s' % ','.join(str(x) for x in args.region)
+        print('%s frames %d-%d: min %.2f mean %.2f%s%s' % (
             tag, args.first, args.last, min(v[0] for v in vals), sum(v[0] for v in vals) / len(vals),
             '' if not fracs else '  (text rects excluded: mean %.2f %%, max %.2f %% of the pixels)' % (
-                100 * sum(fracs) / len(fracs), 100 * max(fracs))))
+                100 * sum(fracs) / len(fracs), 100 * max(fracs)), region_txt))
+        if args.skip_missing:
+            print('scored %d frames, skipped %d (missing oracle or native frames): %s' % (
+                len(vals), len(skipped), ' '.join(str(n) for n in skipped) or '-'))
         return 0
     rows = []
+    skipped = []
     for n in range(args.first, args.last + 1):
         nat = find_frame(args.native, n)
         ora = find_oracle(args.oracle, n + args.offset)
         if nat is None or ora is None:
+            if args.skip_missing:
+                skipped.append(n)
+                continue
             print('missing frame %d: native=%s oracle=%s' % (n, nat, ora), file=sys.stderr)
             return 1
         a = load_ppm(nat)
@@ -340,6 +382,9 @@ def main(argv=None):
     def stats(vals):
         return (min(vals), round(sum(vals) / len(vals), 2)) if vals else (None, None)
 
+    if args.skip_missing:
+        print('scored %d frames, skipped %d (missing oracle or native frames): %s' % (
+            len(rows), len(skipped), ' '.join(str(n) for n in skipped) or '-'))
     print('frames %d-%d, native=%s, oracle=%s, offset=%d, crop=%d, drop_last_col=%d' % (
         args.first, args.last, args.native, ' '.join(args.oracle), args.offset, args.crop,
         1 if args.drop_last_col else 0))

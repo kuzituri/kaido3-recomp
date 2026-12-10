@@ -806,3 +806,18 @@ Oracle toe values (rear 0, front 0.068528 deg, exact decomposition error 2e-8; t
 
 ### 13.7 Rim sub-parts 1, 2 of 2582 (FACT, closed: verification artifact)
 The 0.041 / 0.013 "errors" came from comparing against `wheel_map.txt`, which only holds the batches classified as transformed; the flag-0x08-only vertices of those sub-parts are not in it. Compared directly with the traced batches (distinct batches by vertex count, lerp(mesh0, mesh1, (P0-13)/7), variant 0, side 0) all four sub-parts match: max error 1.7e-8, 38 of 42 batches found (the 4 others have no traced counterpart in the window). The rule in 12.2 is correct as is.
+
+### 13.6 Trace-derived constants in the native GARAGE (2026-12-10, not yet derived from game code)
+Values read from the oracle trace and written into the native code as constants. Not yet derived from the game code.
+- Body slot draw order 0, 8, 14, 12, 11, 13, 15 (6a55b71, `native/src/scenes/garage3d.cpp` `mesh_order`).
+- Tyre: sub-part vi09 0xc50 (lit, textured) of 2578 is not drawn (fb8e905).
+- 2576 parts: meshes 56 / 13 (rear) / 14 (front); qw 0.5 for mesh 56 (fb8e905). Chunk 1 for the z > 0 wheels (818d5ea).
+- Wheel paint record in the car DB record at +0x1BD0 (front) / +0x1BDC (rear): layout hue / sat / value, gloss at +8 (fb8e905). The axle assignment (which record is front and which is rear) is a GUESS.
+
+### 13.7 Oracle accuracy note
+- The oracle rasterises triangles with XYOFFSET >> 4: `DrawTriangle` (`PS2Recomp/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp:1578-1579`, `ofx = ctx.xyoffset.ofx >> 4`, `ofy = ctx.xyoffset.ofy >> 4`). The 3D stage's XYOFFSET is 1824.5 on even vsyncs and 1824.0 on odd ones, so the fractional half pixel is dropped and the reference has no per-vsync 3D half-pixel jitter. `DrawSprite` (line 1458) keeps the fraction; it is not used for the 3D.
+- Native `kPixelCentre` 0 (f9f9d9c) matches the oracle's triangle setup. Real-hardware behaviour (whether the GS keeps the half pixel for triangles) is a GUESS, not verified.
+- Field-phase model (1e13028), for the odd field of the GARAGE 3D layer: output rows are weighted sums of target A rows.
+  - Even output rows: (7/32, 1/2, 9/32) on target rows y-1, y, y+1.
+  - Odd output rows: (15/32, 1/2, 1/32) on target rows y, y+1, y+2.
+  - `compare_native.py --deinterlace-aware --native-odd DIR` compares the oracle odd rows with a `--field-phase-odd` native capture DIR. The native stays progressive with one filter; the second capture is for comparison only.
