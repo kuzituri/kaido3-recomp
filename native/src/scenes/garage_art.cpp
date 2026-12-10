@@ -102,6 +102,9 @@ void GarageArt::ui(int64_t L, int64_t enter, const GarageState& st, const GpuTex
     kit_.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     kit_.cp_text(cx);
     kit_.help_panel(cx);
+    // SELECT / SHORT CUT MENU (part 0) in CLUT bank 2, the faded label, as the oracle (V2160 draws 54102/03, csa 2) and as
+    // mode_select_art.cpp does for the same sprite. 23 = kPropBank (home_art.cpp).
+    cx.ov[{kTocHelp, 0}][23] = 2.0;
     kit_.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     int pen = kHelpX;
     for (uint32_t code : kit_.msg(kHelpMsg0 + static_cast<uint32_t>(st.cursor))) {
