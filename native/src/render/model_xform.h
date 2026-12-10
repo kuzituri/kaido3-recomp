@@ -46,9 +46,11 @@ constexpr float kFy = 985.7753296f;
 constexpr float kCentreGs = 2048.0f;
 constexpr float kOffsetX = 1728.0f;  // pixels: GS 2048 - 320
 constexpr float kOffsetY = 1824.0f;  // pixels: GS 2048 - 224
-// GS pixel centres are at integer window coordinates, D3D centres at +0.5: the vertex shader adds this shift.
-// TODO(garage_render 11): confirm against the oracle (the 2D flow uses the XYOFFSET half-pixel instead).
-constexpr float kPixelCentre = 0.5f;
+// Pixel-centre shift added by the vertex shader. 0 = the oracle's triangle rule: it samples a pixel at (x + 0.5, y + 0.5) of the
+// GS coordinate (FORMATS 10.x, oracle triangle fill), the same as D3D's centres at +0.5 of the target pixel, so a vertex at
+// integer GS x lies on a pixel EDGE. The former 0.5 moved every 3D edge and decal by half a pixel (measured F2270: text-excluded
+// even rows 30.0 -> 37.8 dB; +/-0.25 gives 35 dB, +/-0.5 gives 30 dB, UV shifts of +/-1/1024 only lose).
+constexpr float kPixelCentre = 0.0f;
 constexpr float kTargetW = 640.0f;
 constexpr float kTargetH = 448.0f;
 
