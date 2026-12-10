@@ -168,13 +168,15 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
     d.ps.flags[1] = aref;
     pass.draws.push_back(d);
 
-    // Reflection packet (prim 0x27C, ctx 2): the lit draw's triangles again, sampling the environment map. TODO(oracle_3d_audit
-    // 13): class A (strength = destination alpha, 0x58) vs class B (source alpha, 0x48) per sub-part; here the textured
-    // lit programs (3152, the painted body) take A and the untextured ones B.
-    if (spec.env && spec.env_tex && s.family == modelxf::kFamLitNormal && !spec.force_shadow) {
+    // Reflection packet (prim 0x27C, ctx 2): the lit draw's triangles again, sampling the environment map. Only the lit-by-normal
+    // programs 3152 (textured) and 3088 (untextured) have it (oracle_3d_audit 13). Class A (ALPHA 0x58, strength = destination
+    // alpha = the paint texture's CLUT alpha) iff the sub is textured and its qw53.w is 0; every other sub is class B (0x48,
+    // strength = As = trunc(128 qw53.w)). An untextured sub with qw53.w = 0 has As = 0 and adds nothing, so it is skipped.
+    const bool env_a = m.textured && m.qw53w == 0.0f;
+    if (spec.env && spec.env_tex && s.family == modelxf::kFamLitNormal && !spec.force_shadow && (m.textured || m.qw53w != 0.0f)) {
         ModelDraw e = d;
         e.tex = spec.env_tex->tex;
-        e.blend = m.textured ? ModelBlend::kEnvDstAlpha : ModelBlend::kAdd;
+        e.blend = env_a ? ModelBlend::kEnvDstAlpha : ModelBlend::kAdd;
         e.depth = ModelDepth::kWrite;
         e.sampler = 1;  // bilinear, clamp (TEX1 0x60, CLAMP 0x5)
         fill_model_uniforms(e.vs, spec, m.qw56, m.qw54, s.family, s.scale, true, m.qw53w);
