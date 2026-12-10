@@ -33,4 +33,5 @@ bool tim2_read_picture_header(const std::vector<uint8_t>& data, size_t pos, Tim2
 // The CLUT is applied with CSM1 order for 256-colour palettes. GS alpha 0x80 maps to 255, as the
 // reference: A_out = min(255, A * 255 / 128).
 bool tim2_decode_rgba(const std::vector<uint8_t>& data, const Tim2Picture& pic, std::vector<uint8_t>& rgba,
-                      std::string& err);
+                      std::string& err, std::vector<uint8_t>* alpha_raw = nullptr);
+// alpha_raw (optional, paletted pictures): the GS alpha as stored in the CLUT (0..128 and above), one byte per texel.

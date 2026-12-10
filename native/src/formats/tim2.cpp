@@ -25,6 +25,7 @@ size_t csm1_index(size_t i) {
 
 struct Rgba {
     uint8_t r, g, b, a;
+    uint8_t a_raw;  // GS alpha as stored (CT32), 0 for CT16
 };
 
 // gs_color_to_rgba() of the reference. Alpha: min(255, a * 255 / 128).
@@ -36,6 +37,7 @@ bool gs_color(uint32_t value, uint8_t psm, Rgba& out) {
         out.b = static_cast<uint8_t>((value >> 16) & 0xFF);
         const uint32_t scaled = a * 255 / 128;
         out.a = static_cast<uint8_t>(scaled < 255 ? scaled : 255);
+        out.a_raw = static_cast<uint8_t>(a);
         return true;
     }
     if (psm == kPsmCT16) {  // 1:5:5:5, the A bit is the MSB
@@ -43,6 +45,7 @@ bool gs_color(uint32_t value, uint8_t psm, Rgba& out) {
         out.g = static_cast<uint8_t>(((value >> 5) & 0x1F) << 3);
         out.b = static_cast<uint8_t>(((value >> 10) & 0x1F) << 3);
         out.a = (value & 0x8000) ? 255 : 0;
+        out.a_raw = 0;
         return true;
     }
     return false;
@@ -95,7 +98,7 @@ bool tim2_read_picture_header(const std::vector<uint8_t>& data, size_t pos, Tim2
 }
 
 bool tim2_decode_rgba(const std::vector<uint8_t>& data, const Tim2Picture& pic, std::vector<uint8_t>& rgba,
-                      std::string& err) {
+                      std::string& err, std::vector<uint8_t>* alpha_raw) {
     // Data order (verified on TOC 1 against the GS VRAM upload): image right after the picture
     // header, CLUT as the last clut_size bytes of the picture (16x16 linear block).
     const size_t img_off = pic.offset + pic.hdr_size;
@@ -133,6 +136,7 @@ bool tim2_decode_rgba(const std::vector<uint8_t>& data, const Tim2Picture& pic, 
     }
 
     rgba.assign(npix * 4, 0);
+    if (alpha_raw) alpha_raw->assign(npix, 0);
     auto put = [&](size_t i, size_t idx) {
         if (idx < clut.size()) {
             const Rgba& c = clut[idx];
@@ -140,6 +144,7 @@ bool tim2_decode_rgba(const std::vector<uint8_t>& data, const Tim2Picture& pic, 
             rgba[4 * i + 1] = c.g;
             rgba[4 * i + 2] = c.b;
             rgba[4 * i + 3] = c.a;
+            if (alpha_raw) (*alpha_raw)[i] = c.a_raw;
         }  // else (0,0,0,0), as the reference
     };
 

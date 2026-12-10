@@ -192,7 +192,13 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
             return false;
         }
         const modelpkg::TexBlock& tb = room.textures.blocks[0];
-        if (!r.create_texture(tb.width, tb.height, tb.rgba.data(), env_a_, err)) return false;
+        // The GS reads the CLUT alpha as stored (As = A / 128, up to 178 here); the TIM2 decoder scales it to 0..255 and
+        // clamps, which doubled As for this layer.
+        std::vector<uint8_t> px = tb.rgba;
+        if (tb.alpha_raw.size() == static_cast<size_t>(tb.width) * tb.height) {
+            for (size_t i = 0; i < tb.alpha_raw.size(); ++i) px[4 * i + 3] = tb.alpha_raw[i];
+        }
+        if (!r.create_texture(tb.width, tb.height, px.data(), env_a_, err)) return false;
     }
     // Environment layer B: the Phong sphere map (FUN_001a22e0), 128 x 128 RGBA.
     {

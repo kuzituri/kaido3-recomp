@@ -318,7 +318,7 @@ bool parse_texbank(const std::vector<uint8_t>& d, size_t start, TextureBank& out
             blk.tex0 = pic.tex0;
             blk.psm = pic.psm;
             if (pic.img_size != 0) {
-                if (!tim2_decode_rgba(tim, pic, blk.rgba, err)) return false;
+                if (!tim2_decode_rgba(tim, pic, blk.rgba, err, &blk.alpha_raw)) return false;
                 blk.has_pixels = true;
             }
             out.blocks.push_back(std::move(blk));
@@ -350,7 +350,7 @@ bool parse_texbank(const std::vector<uint8_t>& d, size_t start, TextureBank& out
         blk.tex0 = pic.tex0;
         blk.psm = pic.psm;
         if (pic.img_size != 0) {  // TEX0-only blocks (img_size 0) are references, no pixels
-            if (!tim2_decode_rgba(d, pic, blk.rgba, err)) return false;
+            if (!tim2_decode_rgba(d, pic, blk.rgba, err, &blk.alpha_raw)) return false;
             blk.has_pixels = true;
         }
         out.blocks.push_back(std::move(blk));

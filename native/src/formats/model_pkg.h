@@ -97,6 +97,7 @@ struct TexBlock {
     uint64_t tex0 = 0;
     uint8_t psm = 0;           // TEX0.PSM
     bool has_pixels = false;   // img_size != 0 and decoded
+    std::vector<uint8_t> alpha_raw; // GS alpha as stored in the CLUT, one byte per texel (paletted pictures)
     std::vector<uint8_t> rgba; // RGBA8, top row first, width*height*4 (only when has_pixels)
 };
 
