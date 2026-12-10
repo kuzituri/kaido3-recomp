@@ -1,3 +1,4 @@
+#define ZGRID 16.0
 // 3D model pixel shader (GARAGE car). The colour arrives as GS colour bytes (model_vs.hlsl). Output:
 //   textured:   rgb = texel.rgb * col.rgb / 128, a = texel.a * col.a / 128   (GS MODULATE, 1.0 = 128)
 //   untextured: rgb = col.rgb / 255,              a = col.a / 128           (Gouraud colour, As / 128)
@@ -24,7 +25,7 @@ struct PSIn
     float4 col : COLOR0;
 };
 
-float4 main(PSIn i) : SV_Target0
+float4 shade(PSIn i)
 {
     float4 c;
     if (flags.x > 0.5)
@@ -46,4 +47,21 @@ float4 main(PSIn i) : SV_Target0
         if (flags.y > 0.5 && !(floor(i.col.a) > flags.y)) discard;
     }
     return saturate(c);
+}
+
+struct PSOut
+{
+    float4 col : SV_Target0;
+    float depth : SV_Depth;
+};
+
+// The GS stores an integer Z per pixel (ZBUF PSMZ16S, ZTST GEQUAL): the vertex Z (16 * zi / 2^24, exact) is interpolated and
+// truncated to the GS grid, so equal-Z pixels tie like the GS (later draw wins).
+#define Z_UNIT (ZGRID / 16777216.0)
+PSOut main(PSIn i)
+{
+    PSOut o;
+    o.depth = floor(i.pos.z * (16777216.0 / ZGRID) + 0.004) * Z_UNIT;
+    o.col = shade(i);
+    return o;
 }

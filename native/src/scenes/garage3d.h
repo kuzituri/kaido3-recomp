@@ -47,8 +47,8 @@ public:
 
 private:
     struct WheelSet {   // the GPU copies of the wheel packages of one axle
-        ModelGpu tyre_a, tyre_b, rim, parts;     // 2578, 2579, 2582 after the EE rewrite with this axle's parameters; 2576 wheel parts
-        modelpkg::Package tyre_a_pkg, tyre_b_pkg, rim_pkg, parts_pkg;
+        ModelGpu tyre_a, tyre_b, rim, parts, parts_r;   // parts_r: chunk 1 of 2576 (the z > 0 wheels' versions)     // 2578, 2579, 2582 after the EE rewrite with this axle's parameters; 2576 wheel parts
+        modelpkg::Package tyre_a_pkg, tyre_b_pkg, rim_pkg, parts_pkg, parts_r_pkg;
     };
 
     void build_passes(double yaw_deg);

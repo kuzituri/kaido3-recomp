@@ -56,12 +56,12 @@ bool read_package(const BuildToc& toc, const IFileSource& game, uint32_t id, mod
     return true;
 }
 
-// The SubDraws of mesh `mesh` in stage order (opaque sub-parts, then alpha ones; FUN_0019ABD0), sub index order inside a stage.
+// The SubDraws of mesh `mesh` in plain sub index order (the oracle trace draws the alpha shell sub 3 between subs 2 and 4).
 std::vector<const ModelGpu::SubDraw*> mesh_subs(const ModelGpu& g, uint32_t mesh) {
     std::vector<const ModelGpu::SubDraw*> out;
-    for (int stage = 0; stage < 2; ++stage)
-        for (const ModelGpu::SubDraw& s : g.subs())
-            if (s.mesh == mesh && s.mat.alpha_stage == (stage == 1)) out.push_back(&s);
+    for (const ModelGpu::SubDraw& s : g.subs())
+        if (s.mesh == mesh) out.push_back(&s);
+    std::stable_sort(out.begin(), out.end(), [](const ModelGpu::SubDraw* a, const ModelGpu::SubDraw* b) { return a->sub < b->sub; });
     return out;
 }
 
@@ -178,11 +178,21 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
             continue;
         }
         auto ws = std::make_unique<WheelSet>();
+        std::vector<uint8_t> parts_raw;
         if (!read_package(toc, game, kTocTyreA, ws->tyre_a_pkg, nullptr, err) ||
             !read_package(toc, game, kTocTyreB, ws->tyre_b_pkg, nullptr, err) ||
             !read_package(toc, game, kTocRim, ws->rim_pkg, nullptr, err) ||
-            !read_package(toc, game, kTocParts, ws->parts_pkg, nullptr, err)) {
+            !read_package(toc, game, kTocParts, ws->parts_pkg, &parts_raw, err)) {
             return false;
+        }
+        // Chunk 1 of 2576 is a second model chunk (audit 12.3): re-parse the package with chunk 1 as its only (model) chunk.
+        if (ws->parts_pkg.chunks.size() > 1) {
+            std::vector<uint8_t> d = parts_raw;
+            const uint32_t off1 = le32(d, 8);
+            for (int k = 0; k < 4; ++k) d[4 + k] = static_cast<uint8_t>(off1 >> (8 * k));   // offs[0] = offs[1]
+            d[0] = 1; d[1] = d[2] = d[3] = 0;                                              // one chunk
+            std::string e2;
+            if (!modelpkg::parse_package(d, ws->parts_r_pkg, e2)) log_info("garage3d: 2576 chunk 1: %s", e2.c_str());
         }
         for (modelpkg::Package* tp : {&ws->tyre_a_pkg, &ws->tyre_b_pkg}) {
             tyre::rewrite_tyre_mesh(*tp, 0, *P[ax], 0);
@@ -200,6 +210,10 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
             !ws->rim.build(r, ws->rim_pkg, kTocRim, 0.0f, none, wrt, err) ||
             !ws->parts.build(r, ws->parts_pkg, kTocParts, 0.0f, none, wrt, err)) {
             return false;
+        }
+        if (!ws->parts_r_pkg.model.meshes.empty()) {
+            std::string e2;
+            if (!ws->parts_r.build(r, ws->parts_r_pkg, kTocParts, 0.0f, none, wrt, e2)) log_info("garage3d: 2576 chunk 1 build: %s", e2.c_str());
         }
         wheels_[ax] = std::move(ws);
     }
@@ -297,6 +311,7 @@ void Garage3D::unload(Renderer& r) {
     for (auto& w : wheels_) {
         if (!w) continue;
         w->parts.release(r);
+        w->parts_r.release(r);
         w->tyre_a.release(r);
         w->tyre_b.release(r);
         w->rim.release(r);
@@ -355,14 +370,15 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
         };
         // Tyres use side specific meshes (0 for z < 0, 1 for z > 0); the rim draws mesh 0 with F for the z > 0 wheels.
         const ModelDrawSpec tyre_spec = spec_for(false);
-        if (!wh.right) {   // the oracle draws the 2576 parts for the z < 0 wheels only (audit order: before the tyres)
+        {   // the oracle draws the 2576 parts for all four wheels (z > 0: chunk 1; audit order: before the tyres)
+            const ModelGpu& pg = wh.right ? ws.parts_r : ws.parts;
             TextureBanks pb;
-            pb.bank[0] = pb.bank[1] = pb.bank[2] = &ws.parts;
+            pb.bank[0] = pb.bank[1] = pb.bank[2] = &pg;
             for (uint32_t mesh : {wh.front ? 14u : 13u, 56u}) {
-                for (const ModelGpu::SubDraw* s : mesh_subs(ws.parts, mesh)) {
+                for (const ModelGpu::SubDraw* s : mesh_subs(pg, mesh)) {
                     ModelGpu::SubDraw sd = *s;
                     if (mesh == 56) sd.mat.qw56 = 0.5f;   // set by the wheel code (FORMATS 10.8.3 qw56)
-                    ws.parts.append(pass, tyre_spec, sd, pb);
+                    pg.append(pass, tyre_spec, sd, pb);
                 }
             }
         }
