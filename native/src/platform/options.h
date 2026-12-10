@@ -64,6 +64,9 @@ struct Options {
     int dev_garage3d_stages = 7;
     bool dev_garage3d_ui = true;
     std::string dump_xform;
+    // --field-phase-odd: the GARAGE composite uses the oracle's odd-field recipe (shader flag 128 with 64): output row y =
+    // 15/32 A(y) + 1/2 A(y+1) + 1/32 A(y+2) of the 3D target A. Development only; default off = the even recipe.
+    bool field_phase_odd = false;
     bool help = false;
 };
 

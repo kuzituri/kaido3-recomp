@@ -170,7 +170,7 @@ def field_rows_of(cand):
     return cand.astype(np.float64)[0::2]
 
 
-def deinterlace_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True, exclude=None):
+def deinterlace_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True, exclude=None, odd=None):
     """Interlace-aware comparison of a PROGRESSIVE candidate with an interlaced oracle frame (--deinterlace-aware).
 
     Same timing rule as field_aware_psnr (rows of parity f & 1 show candidate f, the other rows candidate f - 1), but the
@@ -189,14 +189,32 @@ def deinterlace_aware_psnr(f, oracle, cand, cand_prev, drop_last_col=True, exclu
     error in the whole frame is small field-stage TEXT (the CP number, x 465..625 y 16..48): odd field 25.7 dB vs even 34.7
     in the top strip, 49.4 dB for both once that rect is excluded.  The odd field's text samples a different vertical phase
     (best match candidate row 2r + 1), which a progressive candidate cannot reproduce, so text is handled by
-    --exclude-rects (project text rule), not by a parity-specific shift."""
+    --exclude-rects (project text rule), not by a parity-specific shift.
+
+    FIELD-PHASE note (2026-12-10, same trace; --native-odd): the 3D layer of GARAGE is NOT parity independent.  Both field
+    copies sample the same 640 x 448 3D target A (the 3D triangles are rasterised identically on even and odd vsyncs: the
+    oracle drops the half pixel of XYOFFSET for triangles), as two bilinear passes 0.5 Cs + 0.5 Cs one line lower, but with
+    different start v: fbp 210 (odd vsync) v0 = 1/16, fbp 140 (even vsync) v0 = 9/16.  Field row r, as weights on A rows:
+      fbp 210: (7/32, 1/2, 9/32) on 2r-1, 2r, 2r+1          -> displayed on the EVEN output rows
+      fbp 140: (15/32, 1/2, 1/32) on 2r, 2r+1, 2r+2         -> displayed on the ODD output rows
+    The native composite implements the first (gs_ps.hlsl flag 64); the second is 0.5 of a row lower.  With odd=(cand, prev)
+    = a second native capture rendered with the second filter, the oracle ODD rows (parity 1) are compared with that capture
+    (frame f if f is odd, else f - 1) and the even rows with the normal one.  Measured F2270 car box (text excluded): odd
+    rows 27.7 -> 33.1 dB, while the normal capture stays 33.5 dB on the even rows.  Not a progressive-native behaviour:
+    the native stays progressive with one filter; the second capture only lets the comparison reproduce the odd field."""
     o = oracle.astype(np.float64)
     if drop_last_col:
         o, cand, cand_prev = o[:, :-1], cand[:, :-1], cand_prev[:, :-1]
     keep = np.ones(o.shape[:2], bool) if exclude is None else ~exclude[:, :o.shape[1]]
-    a = field_rows_of(cand)
-    b = field_rows_of(cand_prev)
     pa = f & 1
+    if odd is not None:
+        oc, ocp = odd[0][:, :-1] if drop_last_col else odd[0], odd[1][:, :-1] if drop_last_col else odd[1]
+        # rows of parity 1 come from the odd-phase capture: frame f when f is odd (field A), f - 1 otherwise (field B)
+        cand_a, cand_b = (oc, cand_prev) if pa == 1 else (cand, ocp)
+    else:
+        cand_a, cand_b = cand, cand_prev
+    a = field_rows_of(cand_a)
+    b = field_rows_of(cand_b)
     ea = (a - o[pa::2]) ** 2
     eb = (b - o[1 - pa::2]) ** 2
     ka, kb = keep[pa::2], keep[1 - pa::2]
@@ -241,6 +259,10 @@ def main(argv=None):
                     help='acceptance metric for the game-mode select screen: like --field-aware (same timing rule) but each '
                          'oracle field row r (either parity) is compared with candidate row 2r, independent of the '
                          'parity (implies --drop-last-col)')
+    ap.add_argument('--native-odd', metavar='DIR',
+                    help='with --deinterlace-aware: second native capture (frame_NNNNNN.ppm) rendered with the filter of the '
+                         'oracle ODD field (GARAGE 3D layer, see deinterlace_aware_psnr docstring FIELD-PHASE); the oracle odd '
+                         'rows are compared with it, the even rows with --native (opt-in, documented evidence only)')
     ap.add_argument('--exclude-rects', metavar='FILE',
                     help='text-exclusion acceptance rule (DESIGN.md): JSON {frame: [[x0,y0,x1,y1],...]} (oracle frame numbers; '
                          'half-open full-frame pixel rects) or one list for all frames; pixels inside are left out of the '
@@ -252,6 +274,9 @@ def main(argv=None):
     csv_path = args.csv or os.path.join(args.native, 'psnr_vs_oracle.csv')
     if args.exclude_rects and not (args.field_aware or args.deinterlace_aware):
         print('--exclude-rects needs --field-aware or --deinterlace-aware', file=sys.stderr)
+        return 1
+    if args.native_odd and not args.deinterlace_aware:
+        print('--native-odd needs --deinterlace-aware', file=sys.stderr)
         return 1
     if args.field_aware or args.deinterlace_aware:
         metric = deinterlace_aware_psnr if args.deinterlace_aware else field_aware_psnr
@@ -266,7 +291,14 @@ def main(argv=None):
                 print('missing frame %d (needs native %d and %d, oracle %d)' % (n, n, n - 1, n + args.offset), file=sys.stderr)
                 return 1
             mask = rect_mask(rects_of(n + args.offset)) if rects_of else None
-            r = metric(n + args.offset, load_ppm(ora), load_ppm(nat), load_ppm(prev), exclude=mask)
+            kw = {}
+            if args.native_odd:
+                no, nop = find_frame(args.native_odd, n), find_frame(args.native_odd, n - 1)
+                if no is None or nop is None:
+                    print('missing --native-odd frame %d or %d' % (n, n - 1), file=sys.stderr)
+                    return 1
+                kw['odd'] = (load_ppm(no), load_ppm(nop))
+            r = metric(n + args.offset, load_ppm(ora), load_ppm(nat), load_ppm(prev), exclude=mask, **kw)
             vals.append(r)
             ex = ''
             if mask is not None:

@@ -11,6 +11,8 @@
 //   bit 4  compose parity (0 = even output rows from the field passed as texture, 1 = odd rows)
 //   bit 5  opaque copy: outputs the texel colour with alpha 1 (presents a rendered frame 1:1, mode select)
 //   bit 6  GARAGE composite: vertical 3-tap filter of the 640 x 448 3D target, texel fetch at the pixel (GARAGE 3D layer)
+//   bit 7  with bit 6: odd-field phase (fbp 140 recipe, rows y, y+1, y+2 with 15/32, 1/2, 1/32); clear = even recipe.
+//          Set by --field-phase-odd (dev only); off by default.
 //
 // Texture and sampler are in space2, as SDL_GPU expects (see sprite_ps.hlsl).
 [[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
@@ -40,8 +42,17 @@ float4 main(PSIn i) : SV_Target0
         // The oracle's composite (garage_render.md 1, 8): two bilinear passes 0.5 Cs + 0.5 Cs one line lower. For the
         // sample position of a field row r (v = 2r + 1/16, bilinear centre -0.5, second pass one line lower) the weights on
         // the 3D target rows (2r - 1, 2r, 2r + 1) are (7/32, 1/2, 9/32). Derived from the recipe numbers, not fitted.
+        // Flag 128 (with 64): odd-field phase, the fbp 140 recipe (v0 = 9/16): output row y = 15/32 A(y) + 1/2 A(y+1)
+        // + 1/32 A(y+2), rows clamped to 0..447. Default (128 clear) is the even recipe above.
         const int2 p = int2(floor(i.pos.xy));
         const int ymax = 447;
+        if ((f & 128u) != 0u)
+        {
+            const float3 o0 = gsTex.Load(int3(p.x, p.y, 0)).rgb;
+            const float3 o1 = gsTex.Load(int3(p.x, min(p.y + 1, ymax), 0)).rgb;
+            const float3 o2 = gsTex.Load(int3(p.x, min(p.y + 2, ymax), 0)).rgb;
+            return float4(o0 * (15.0 / 32.0) + o1 * 0.5 + o2 * (1.0 / 32.0), 1.0);
+        }
         const float3 c0 = gsTex.Load(int3(p.x, max(p.y - 1, 0), 0)).rgb;
         const float3 c1 = gsTex.Load(int3(p.x, p.y, 0)).rgb;
         const float3 c2 = gsTex.Load(int3(p.x, min(p.y + 1, ymax), 0)).rgb;

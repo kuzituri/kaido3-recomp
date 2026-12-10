@@ -17,6 +17,12 @@
 
 namespace garage {
 
+// --field-phase-odd (dev): the composite of the 3D target uses the odd-field recipe (shader flag 128). Default false.
+inline bool& field_phase_odd() {
+    static bool v = false;
+    return v;
+}
+
 class GarageScene : public Scene {
 public:
     GarageScene(bool log_events, const IFileSource& game, saveio::SaveData save)

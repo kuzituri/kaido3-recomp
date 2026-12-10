@@ -94,10 +94,11 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     for (const GsDraw& d : bd) emit_draw(d, gs);
                 });
                 const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
-                const GsVertex c1[3] = {{0, 0, 0, 0, 128, 128, 128, 128, 64}, {W, 0, 1, 0, 128, 128, 128, 128, 64},
-                                        {0, H, 0, 1, 128, 128, 128, 128, 64}};
-                const GsVertex c2[3] = {{W, 0, 1, 0, 128, 128, 128, 128, 64}, {0, H, 0, 1, 128, 128, 128, 128, 64},
-                                        {W, H, 1, 1, 128, 128, 128, 128, 64}};
+                const float cf = field_phase_odd() ? 192.0f : 64.0f;  // 64 composite, +128 odd-field phase
+                const GsVertex c1[3] = {{0, 0, 0, 0, 128, 128, 128, 128, cf}, {W, 0, 1, 0, 128, 128, 128, 128, cf},
+                                        {0, H, 0, 1, 128, 128, 128, 128, cf}};
+                const GsVertex c2[3] = {{W, 0, 1, 0, 128, 128, 128, 128, cf}, {0, H, 0, 1, 128, 128, 128, 128, cf},
+                                        {W, H, 1, 1, 128, 128, 128, 128, cf}};
                 gs.add_triangle(fb_, &g3d_.target(), GsBlend::kNormal, c1);
                 gs.add_triangle(fb_, &g3d_.target(), GsBlend::kNormal, c2);
             } else {
