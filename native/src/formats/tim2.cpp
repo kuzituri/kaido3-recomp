@@ -116,7 +116,10 @@ bool tim2_decode_rgba(const std::vector<uint8_t>& data, const Tim2Picture& pic, 
             err = "TIM2 CLUT with zero colours";
             return false;
         }
-        const uint32_t bpp = pic.clut_size / pic.clut_colors;  // 4 = CT32, otherwise read as CT16
+        uint32_t bpp = pic.clut_size / pic.clut_colors;  // 4 = CT32, otherwise read as CT16
+        // A CLUT block padded past its colours (format 1 pictures are 128-byte aligned: 16 RGBA32 colours in a 0x80 block,
+        // TOC 2582 chunk 1): the size ratio is not an entry size, so the CLUT type gives the entry format (0x03 = 32-bit).
+        if (bpp != 2 && bpp != 4 && (pic.clut_type & 0x07) == 0x03) bpp = 4;
         const uint8_t clut_psm = bpp == 4 ? kPsmCT32 : kPsmCT16;
         const size_t step = bpp == 4 ? 4 : 2;
         clut.resize(pic.clut_colors);

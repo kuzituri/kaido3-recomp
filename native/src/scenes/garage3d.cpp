@@ -212,10 +212,10 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
             continue;
         }
         auto ws = std::make_unique<WheelSet>();
-        std::vector<uint8_t> parts_raw;
+        std::vector<uint8_t> parts_raw, rim_raw;
         if (!read_package(toc, game, kTocTyreA, ws->tyre_a_pkg, nullptr, err) ||
             !read_package(toc, game, kTocTyreB, ws->tyre_b_pkg, nullptr, err) ||
-            !read_package(toc, game, kTocRim, ws->rim_pkg, nullptr, err) ||
+            !read_package(toc, game, kTocRim, ws->rim_pkg, &rim_raw, err) ||
             !read_package(toc, game, kTocParts, ws->parts_pkg, &parts_raw, err)) {
             return false;
         }
@@ -255,6 +255,21 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         for (modelpkg::Package* tp : {&ws->tyre_a_pkg, &ws->tyre_b_pkg}) {
             tyre::rewrite_tyre_mesh(*tp, 0, *P[ax], 0);
             tyre::rewrite_tyre_mesh(*tp, 1, *P[ax], 1);
+        }
+        // The rim package's chunk 1 is its own texture bank: one 128 x 128 PSMT4 picture (16 colours, TOC 2582; the oracle
+        // draws the hub sub with TBP 15808 / CBP 15776). It is a format 1 TIM2 like the 2576 bank, so the header is closed up
+        // the same way before the bank parser reads it; without this the picture parses empty.
+        if (ws->rim_pkg.chunks.size() > 1 && rim_raw.size() > 0) {
+            std::vector<uint8_t> d = rim_raw;
+            const uint32_t offb = le32(d, 8);
+            if (d.size() > offb + 0x80 && std::memcmp(d.data() + offb, "TIM2", 4) == 0 && d[offb + 5] == 1) {
+                d[offb + 5] = 0;
+                d.erase(d.begin() + offb + 0x10, d.begin() + offb + 0x80);
+            }
+            modelpkg::Package tp;
+            std::string e2;
+            if (modelpkg::parse_package(d, tp, e2)) ws->rim_pkg.textures = tp.textures;
+            else log_info("garage3d: 2582 rim bank: %s", e2.c_str());
         }
         tyre::rewrite_rim(ws->rim_pkg, *P[ax]);
         // Wheels carry only the body slot 1: the wheel record of the car DB (car_setup.h wheel_paint), not the body colour.
@@ -464,7 +479,11 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
         }
         const ModelDrawSpec rim_spec = spec_for(wh.right);
         TextureBanks tb;
-        tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.parts;   // the rim's block is a TEX0-only reference to the 2576 bank
+        // Rule: a sub names its picture by header bank (+0x45) and block (+0x46). Bank 0 is the rim's own package (TOC 2582
+        // chunk 1); every rim sub header names bank 0 (the textured hub sub: block 0, TEST 0x5040d). Banks 1 / 2 keep the
+        // 2576 bank as before (no rim sub uses them).
+        tb.bank[0] = &ws.rim;
+        tb.bank[1] = tb.bank[2] = &ws.parts;
         for (const ModelGpu::SubDraw* s : mesh_subs(ws.rim, 0)) {
             ws.rim.append(pass, rim_spec, *s, tb);
         }
