@@ -20,10 +20,14 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// Wheel / tyre / rim packages of the GARAGE car 247 (garage.md section 3, audit 11.2: 2576 parts, tyre 2578 and 2579, rim
-// 2582). TODO(oracle_3d_audit 13): selection from the car record (tyre / rim names at desc+0x4ac / +0x508).
+// Wheel / tyre / rim packages of the GARAGE car (garage.md section 3, audit 11.2: 2576 parts, tyre 2578 and 2579).
+// TODO(oracle_3d_audit 13): selection from the car record (tyre / rim names at desc+0x4ac / +0x508).
 constexpr uint32_t kTocParts = 2576;   // wheel parts: mesh 56 (brake disc quads) and 13 (rear) / 14 (front) on the z < 0 wheels
-constexpr uint32_t kTocTyreA = 2578, kTocTyreB = 2579, kTocRim = 2582;
+constexpr uint32_t kTocTyreA = 2578, kTocTyreB = 2579;
+// Rim package by the game's rule: FUN_00176A60 requests TOC = rim id + 0xA16 (rim ids 0..0x111, TOC 2582..2855); the rim
+// loader FUN_00176F60 / FUN_00176BB0 builds it. The rim id of each axle is set by FUN_00361BC0: (desc+0x2B == 0) ? car id
+// : desc+0x58C + 0xDB (front), (desc+0x2F == 0) ? car id : desc+0x5B8 + 0xDB (rear). Stock wheels: rim id = car id.
+constexpr uint32_t kTocRimBase = 0xA16, kRimIdMax = 0x111;
 constexpr uint32_t kTocFloor = 19614;     // floor sheet (garage_render.md 10.2): image @448, CLUT @65984
 constexpr size_t kFloorImage = 448, kFloorClut = 65984;
 
@@ -204,13 +208,33 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
 
     // Wheels: one rewritten set per distinct axle parameter set (the tyre rewrite depends on the tyre record).
     const carsetup::TyreParams* P[2] = {&setup_.front, &setup_.rear};   // record "front" = axle 0, "rear" = axle 1
+    // Rim id per axle (FUN_00361BC0, see kTocRimBase). desc+0x2B / +0x2F are read from the save car record at these offsets
+    // (GUESS of the layout). Non-zero means an aftermarket rim (desc+0x58C / +0x5B8), not supported yet: fall back to the
+    // car id and log a warning.
+    uint32_t rim_toc_of_axle[2] = {0, 0};
+    for (int ax = 0; ax < 2; ++ax) {
+        const uint8_t sel = save.car_u8(ax == 0 ? 0x2B : 0x2F);
+        if (sel != 0) {
+            log_info("garage3d: WARNING axle %d rim selector %u (aftermarket rim, desc+0x%X): not supported, using the car id",
+                     ax, sel, ax == 0 ? 0x2B : 0x2F);
+        }
+        const uint32_t rim_id = car_id;
+        if (rim_id > kRimIdMax) {
+            err = "rim id outside the rim range";
+            return false;
+        }
+        rim_toc_of_axle[ax] = kTocRimBase + rim_id;
+        log_info("garage3d: axle %d rim id %u -> TOC %u", ax, rim_id, rim_toc_of_axle[ax]);
+    }
     for (int ax = 0; ax < 2; ++ax) {
         wheel_set_of_axle_[ax] = ax;
         if (ax == 1 && P[1]->rim_in == P[0]->rim_in && P[1]->width_m == P[0]->width_m &&
-            P[1]->rim_width_in == P[0]->rim_width_in && P[1]->aspect == P[0]->aspect) {
+            P[1]->rim_width_in == P[0]->rim_width_in && P[1]->aspect == P[0]->aspect &&
+            rim_toc_of_axle[1] == rim_toc_of_axle[0]) {
             wheel_set_of_axle_[1] = 0;
             continue;
         }
+        const uint32_t kTocRim = rim_toc_of_axle[ax];
         auto ws = std::make_unique<WheelSet>();
         std::vector<uint8_t> parts_raw, rim_raw;
         if (!read_package(toc, game, kTocTyreA, ws->tyre_a_pkg, nullptr, err) ||
