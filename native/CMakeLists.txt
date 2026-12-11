@@ -53,6 +53,7 @@ add_executable(kaido_native
     src/formats/model_pkg.cpp
     src/formats/car_db.cpp
     src/formats/car_setup.cpp
+    src/formats/plate.cpp
     src/formats/car_material.cpp
     src/formats/tyre_rewrite.cpp
     src/formats/model_selftest.cpp

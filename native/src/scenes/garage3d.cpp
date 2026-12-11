@@ -8,6 +8,7 @@
 
 #include "formats/car_db.h"
 #include "formats/car_material.h"
+#include "formats/plate.h"
 #include "formats/toc.h"
 #include "formats/tyre_rewrite.h"
 #include "platform/log.h"
@@ -31,8 +32,10 @@ constexpr uint32_t kTocRimBase = 0xA16, kRimIdMax = 0x111;
 constexpr uint32_t kTocFloor = 19614;     // floor sheet (garage_render.md 10.2): image @448, CLUT @65984
 constexpr size_t kFloorImage = 448, kFloorClut = 65984;
 
-// Meshes of the car packages that are never drawn: 1, 2, 3 (vi09 0x851: no oracle run) and 7 (all-ADC quad), FORMATS 10.8.4.
-bool mesh_skipped(uint32_t mesh) { return mesh == 1 || mesh == 2 || mesh == 3 || mesh == 7; }
+// Meshes of the car packages that are never drawn: 1, 2, 3 (vi09 0x851: no oracle run).
+// Mesh 7 is the rear licence plate (bank 0 block 2, plate::compose): its strip flags (Y LSB) give 2 triangles that the GPU
+// back-face cull removes in the front views and keeps in the rear view, as the VU does.
+bool mesh_skipped(uint32_t mesh) { return mesh == 1 || mesh == 2 || mesh == 3; }
 
 // Sub-part flags of the shell parts that the mirror pass takes from LOD0 (audit 11.2).
 constexpr uint32_t kSubFlagLodZero = 0x100013;
@@ -176,6 +179,13 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
     toc_lod0_ = ids.lod[0];
     toc_lod1_ = ids.lod[1];
     toc_shared_ = ids.shared;
+    // Rear licence plate (FUN_0017A720): the game rewrites car bank 0 block 2 every frame from the disc and the system save;
+    // those inputs do not change in the GARAGE, so the picture is composed once here.
+    if (shared_pkg_.textures.blocks.size() > 2) {
+        if (!plate::compose(toc, game, save, shared_pkg_.textures.blocks[2], err)) return false;
+    } else {
+        log_info("garage3d: WARNING car bank 0 has no block 2: no licence plate");
+    }
 
     // Body Y offset (FUN_0017AD80): minus the mean of the y translations (mesh +0x24) of the four hub-node meshes 2..5 of
     // the shared package; added to every vertex of the body packages.
