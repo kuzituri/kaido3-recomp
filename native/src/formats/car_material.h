@@ -15,6 +15,7 @@ struct SubMat {
     float qw54[4] = {1, 1, 1, 1};  // material rgba scalars
     float qw53w = 0.0f;            // reflection strength
     float qw56 = 1.0f;             // ambient factor (FUN_00178C60 sets 1.0 everywhere)
+    float disc_qw56 = 1.0f;        // disc header +0x10 of the sub-part (the value the 2576 wheel parts take as qw56)
     uint32_t prim = 0;             // GIF PRIM, low 11 bits (+0x48)
     uint64_t alpha_reg = 0;        // ALPHA_1 (+0x50)
     uint64_t clamp_tmpl = 0;       // CLAMP_1 template (+0x58)

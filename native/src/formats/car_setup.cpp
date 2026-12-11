@@ -182,6 +182,42 @@ bool load_car_setup(const IFileSource& game, uint32_t car_id, const saveio::Save
         }
     }
 
+    // FUN_00361530 (part records of the axles; FACT from static RE, verified on the disc for car 247). Axle a reads the
+    // car DB record B = rec + 0x108 + 0x10 * a (bytes 0xC, 0xD, 0xE) and its tyre rim (the record of the same axle).
+    // save[0x25] / save[0x26] are bytes of the save car record (both 0 for the stock car).
+    for (int a = 0; a < 2; ++a) {
+        const uint8_t* B = rec + 0x108 + 0x10 * a;
+        WheelPart& wp = out.part[a];
+        const int rim = static_cast<int>(a == 0 ? out.front.rim_in : out.rear.rim_in);
+        // Rim inch -> pb[0], pb[3] (the table of FUN_00361530; rims above 22 in use the last row).
+        if (rim < 12) {
+            wp.pb[0] = 0; wp.pb[3] = 0;
+        } else if (rim <= 14) {
+            wp.pb[0] = 0; wp.pb[3] = static_cast<uint8_t>(rim - 11);   // 12 -> 1, 13 -> 2, 14 -> 3
+        } else if (rim <= 17) {
+            wp.pb[0] = 1; wp.pb[3] = static_cast<uint8_t>(rim - 11);   // 15 -> 4, 16 -> 5, 17 -> 6
+        } else if (rim <= 20) {
+            wp.pb[0] = 2; wp.pb[3] = static_cast<uint8_t>(rim - 11);   // 18 -> 7, 19 -> 8, 20 -> 9
+        } else {
+            wp.pb[0] = 3; wp.pb[3] = static_cast<uint8_t>(rim <= 22 ? rim - 11 : 12);   // 21 -> 10, 22 -> 11, >22 -> 12
+        }
+        wp.pb[4] = B[0xC] == 0 ? 2 : static_cast<uint8_t>(B[0xC] - 1);
+        wp.pb[2] = B[0xE] == 0 ? 2 : static_cast<uint8_t>(B[0xE] - 1);
+        if (B[0xD] == 0) {
+            wp.pb[1] = 6;
+        } else if (save.car_u8(0x25) == 0) {
+            wp.pb[1] = static_cast<uint8_t>(B[0xD] - 1);
+        } else {
+            switch (save.car_u8(0x26)) {   // FUN_00361530 mapping of the save byte 0x26
+                case 3: wp.pb[1] = 2; break;
+                case 2: wp.pb[1] = 0; break;
+                case 1: wp.pb[1] = 1; break;
+                case 0: wp.pb[1] = 4; break;
+                default: wp.pb[1] = 5; break;
+            }
+        }
+    }
+
     build_paint_records(rec, save, out.paint);
 
     // Toe through the game's sin / cos (audit 13.6): rear 0, front 0.068528 deg for the traced car.

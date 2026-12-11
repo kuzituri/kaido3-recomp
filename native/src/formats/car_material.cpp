@@ -103,6 +103,7 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     s.draw_flags = u32(h, 0x40);
     s.mmag_linear = (s.draw_flags & 0x800000) != 0;
     s.fbmsk_alpha = (s.draw_flags & 0x8000000) != 0;
+    s.disc_qw56 = f32(h, 0x10);    // kept apart from qw56: the default 1.0 stays for every package but the wheel parts
     s.bank = h[0x45];
     s.block = static_cast<uint16_t>(h[0x46] | (h[0x47] << 8));
     s.textured = (s.prim & 0x10) != 0;

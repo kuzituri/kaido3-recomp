@@ -21,6 +21,13 @@ struct TyreParams {
     float rim_in = 0, width_m = 0, rim_width_in = 0, aspect = 0;
 };
 
+// FUN_00361530 part record of one axle (5 bytes pb[0..4]): pb[0] / pb[3] from the rim inch, pb[1] / pb[2] / pb[4] from
+// the car DB record (B = record + 0x108 + 0x10 * axle, bytes 0xC..0xE) and the save car record bytes 0x25 / 0x26.
+// FUN_00181290 selects the 2576 meshes from it (garage3d.cpp append_wheels).
+struct WheelPart {
+    uint8_t pb[5] = {0, 0, 0, 0, 0};
+};
+
 struct Wheel {
     float hub[3] = {0, 0, 0};   // hub in car space (x, y, z)
     float camber_deg = 0;       // signed, as applied: Rx(camber)
@@ -46,6 +53,7 @@ struct CarSetup {
     float body_y = 0;           // body matrix translation y = (h0 + h1) / 2
     float body_pitch_deg = 0;   // atan2(h0 - h1, wheelbase); 0 with the default ride height
     Wheel wheel[4];             // axle 0 z<0, axle 0 z>0, axle 1 z<0, axle 1 z>0
+    WheelPart part[2];          // FUN_00361530 record per axle (index = wheel set ax, the same as wheel[] / wheel_set_of_axle_)
     // The 9 paint records of the GARAGE car in the order of FUN_00185EB0 (record i -> slot mask in car_material.cpp):
     // 0..3 body (car DB 2870 at 0x1AF4 + 16*c + 4*i), 4 lamps, 5 window tint A, 6 tint B, 7 tint C, 8 clear coat.
     Paint paint[9];

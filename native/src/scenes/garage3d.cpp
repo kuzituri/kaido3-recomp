@@ -432,10 +432,22 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
             const ModelGpu& pg = wh.right ? ws.parts_r : ws.parts;
             TextureBanks pb;
             pb.bank[0] = pb.bank[1] = pb.bank[2] = &pg;
-            for (uint32_t mesh : {wh.front ? 14u : 13u, 56u}) {
+            // FUN_00181290 (port) with the part record pb of the axle (FUN_00361530, car_setup.cpp). The axle index a is the
+            // wheel set ax: a = 0 selects mesh 13 (rear wheels), a = 1 mesh 14 (front), as the oracle draws them.
+            const int a = wh.front ? 1 : 0;
+            const uint8_t* prt = setup_.part[a].pb;   // pb[0..4] of FUN_00361530
+            const uint32_t mesh_a = 8u * prt[0] + (prt[1] == 5 ? 4u : 0u) + 2u * static_cast<uint32_t>(a) + prt[2];
+            const uint32_t mesh_b = 0x20u + 4u * prt[3] + prt[4];
+            // Mesh C (0x23 + 4 * pb[3]) is drawn only when the per-side timer P+0x460+4s is non-zero. It is 0 in the GARAGE
+            // (the timer is set only on driving state changes), so it is not drawn here.
+            // The game also writes the sub-part flags byte +0x44 = (pb[1] == 5 ? 0 : pb[1]); native never reads +0x44 of a
+            // sub-part (draw flags are the u32 at +0x40, bank at +0x45), so that write has no effect on the output.
+            // Draw order: A (only when pb[4] != 2), then B.
+            for (uint32_t mesh : {mesh_a, mesh_b}) {
+                if (mesh == mesh_a && prt[4] == 2) continue;
                 for (const ModelGpu::SubDraw* s : mesh_subs(pg, mesh)) {
                     ModelGpu::SubDraw sd = *s;
-                    if (mesh == 56) sd.mat.qw56 = 0.5f;   // set by the wheel code (FORMATS 10.8.3 qw56)
+                    sd.mat.qw56 = sd.mat.disc_qw56;   // the disc value of the sub-part (+0x10), see car_material.cpp
                     pg.append(pass, tyre_spec, sd, pb);
                 }
             }
