@@ -44,6 +44,13 @@ struct ModelDrawSpec {
     ModelCull cull = ModelCull::kBack;   // upright: back faces culled (audit 11.7); mirror pass: front faces
     bool force_shadow = false;      // the ground shadow: 0x44 blend, depth test only (garage_render.md 2.2, G11)
     bool env = true;                // append the reflection packet draw of the reflection programs (3088 / 3152)
+    // Race lighting (race_start.md 14.3): three lights (world directions toward the light, colours) and the ambient constant.
+    struct RaceLight {
+        float dir[3][3];
+        float col[3];
+        float amb;
+    };
+    const RaceLight* race_light = nullptr;   // null = the GARAGE lighting (two lights 0.5, ambient 0.53)
     const GpuTexture* env_tex = nullptr;   // the environment map of this pass (256 x 256, garage_render.md 2.2)
 };
 

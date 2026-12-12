@@ -56,6 +56,19 @@ void fill_model_uniforms(ModelVsUniform& vs, const ModelDrawSpec& spec, float am
     vs.target[1] = modelxf::kTargetH;
     vs.target[2] = 1.0f / 16777216.0f;  // Z24 scale: the integer Z of the VU is exact in float
     vs.target[3] = modelxf::kPixelCentre;
+    vs.lrace[0] = vs.lrace[1] = vs.lrace[2] = vs.lrace[3] = 0.0f;
+    for (float& x : vs.light2) x = 0.0f;
+    if (spec.race_light) {
+        const ModelDrawSpec::RaceLight& L = *spec.race_light;
+        for (int k = 0; k < 2; ++k) {
+            for (int c = 0; c < 3; ++c) vs.light[k][c] = L.dir[k][c];
+            vs.light[k][3] = L.col[k];
+        }
+        for (int c = 0; c < 3; ++c) vs.light2[c] = L.dir[2][c];
+        vs.light2[3] = L.col[2];
+        vs.lrace[0] = 1.0f;
+        vs.lrace[1] = L.amb;
+    }
 }
 
 bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, float y_offset,

@@ -35,6 +35,11 @@ constexpr int kEntryTypes = 14192;
 // Follow-camera constants (race_start.md 12.2, trace-fitted, not found in code) and the lens (code).
 constexpr double kCarY = 0.365, kFollowBack = 6.424, kFollowUp = 1.696, kTargetUp = 0.988;
 constexpr double kFocalX = 614.714, kFocalAspect = 0.9125;
+constexpr uint32_t kEnvSize = 128;
+constexpr double kEnvPitch = 0.0605, kEnvEyeUp = 0.5, kEnvFocal = 32.0;
+constexpr uint32_t kGlowSize = 64;
+constexpr double kGlowX = 82.5, kGlowY = 45.5, kGlowRadius = 9.5, kGlowPeak = 195.0;   // fitted on the oracle map (race_start.md 14.2)
+constexpr double kEnvDarkAlpha = 96.0;   // of 128: darkening of the rear-view picture (fit: mean ratio 0.25)   // trace-derived (race_start.md 14.2)
 constexpr double kCarPitch = 0.00242;
 constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_start.md 11.2
 constexpr float kFogA = 433.35f, kFogB = -0.2288f;
@@ -304,7 +309,12 @@ RaceCamera make_start_camera(const std::vector<uint8_t>& poly) {
     for (int i = 0; i < 3; ++i) {
         cam.eye[i] = eye[i];
         cam.target[i] = tgt[i];
+        cam.car[0 + i] = f[i];
+        cam.car[4 + i] = uc[i];
+        cam.car[8 + i] = rc[i];
+        cam.car[12 + i] = P[i];
     }
+    cam.car[15] = 1.0;
     return cam;
 }
 
@@ -492,8 +502,123 @@ void RaceCourse::set_camera(const RaceCamera& cam) {
         std::memcpy(pass_.draws[i].cvs.mvp, i < sky_draws_ ? sky : course, sizeof course);
 }
 
+void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
+    if (!loaded_ || car_built_ || !g.loaded()) return;
+    g.ensure_env(gs);
+    garage::Garage3D::RaceView v;
+    const RaceCamera& c = start_cam_;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) v.car.m[i][j] = static_cast<float>(c.car[i * 4 + j]);
+    // View (world -> camera, y down, z = depth) from the course matrix: clip.x = 2048 d + fx x_c, clip.y = 2048 d + fy y_c, w = d.
+    v.fx = static_cast<float>(kFocalX);
+    v.fy = static_cast<float>(kFocalX * kFocalAspect);
+    for (int r = 0; r < 4; ++r) {
+        const double w = c.mvp[r * 4 + 3];
+        v.view.m[r][0] = static_cast<float>((c.mvp[r * 4 + 0] - 2048.0 * w) / v.fx);
+        v.view.m[r][1] = static_cast<float>((c.mvp[r * 4 + 1] - 2048.0 * w) / v.fy);
+        v.view.m[r][2] = static_cast<float>(w);
+        v.view.m[r][3] = r == 3 ? 1.0f : 0.0f;
+    }
+    v.near = kNear;
+    // Rear-view picture = the reflection map of the car (oracle: FBP 280, 128 x 128, sampled as TBP 8960 by the env passes).
+    // Camera (race_start.md 14.2): eye = car + (0, 0.5, 0) [trace fit], forward = back along the car, pitched down by 0.0605
+    // [trace constant], mirrored (right = up0 x forward), focal 32 px for both axes [trace: 31.85 / 0.9952], 128 x 128.
+    if (!env_color_.tex) {
+        std::string e;
+        if (!r.create_render_target(kEnvSize, kEnvSize, env_color_, e) ||
+            !r.create_depth_target(kEnvSize, kEnvSize, env_depth_, e)) {
+            log_info("race course: env target: %s", e.c_str());
+            return;
+        }
+    }
+    if (!glow_.tex) {
+        std::vector<uint8_t> px(kGlowSize * kGlowSize * 4);
+        for (uint32_t y = 0; y < kGlowSize; ++y)
+            for (uint32_t x = 0; x < kGlowSize; ++x) {
+                const double dx = x + 0.5 - 0.5 * kGlowSize, dy = y + 0.5 - 0.5 * kGlowSize;
+                const double g = std::exp(-(dx * dx + dy * dy) / (kGlowRadius * kGlowRadius));
+                uint8_t* p = &px[(y * kGlowSize + x) * 4];
+                p[0] = p[1] = p[2] = static_cast<uint8_t>(std::lround(255.0 * g));
+                p[3] = 255;
+            }
+        std::string e;
+        if (!r.create_texture(kGlowSize, kGlowSize, px.data(), glow_, e)) log_info("race course: glow texture: %s", e.c_str());
+    }
+    {
+        double fw[3] = {-c.car[0], -kEnvPitch, -c.car[2]};   // -(car forward) with the pitch (y) replaced
+        {
+            const double l = std::sqrt(fw[0] * fw[0] + fw[2] * fw[2]);
+            fw[0] /= l;
+            fw[2] /= l;
+            const double sy = std::sqrt(1.0 - kEnvPitch * kEnvPitch);
+            fw[0] *= sy;
+            fw[2] *= sy;
+        }
+        const double up0[3] = {0, 1, 0};
+        double rt[3], up[3];
+        cross(up0, fw, rt);
+        normalise(rt);
+        cross(fw, rt, up);
+        double eye[3] = {c.car[12], c.car[13] + kEnvEyeUp, c.car[14]};
+        double col[4][3];
+        for (int i = 0; i < 3; ++i) {
+            col[0][i] = 2048 * fw[i] + kEnvFocal * rt[i];
+            col[1][i] = 2048 * fw[i] - kEnvFocal * up[i];
+            col[2][i] = 0;
+            col[3][i] = fw[i];
+        }
+        float course[16], sky[16];
+        for (int cc = 0; cc < 4; ++cc) {
+            for (int r = 0; r < 3; ++r) course[r * 4 + cc] = static_cast<float>(col[cc][r]);
+            course[12 + cc] = static_cast<float>(-dot(col[cc], eye));
+        }
+        std::memcpy(sky, course, sizeof sky);
+        sky[12] = 0.0f;
+        sky[13] = 0.0f;
+        sky[14] = static_cast<float>(kSkyTransZ);
+        sky[15] = 0.0f;
+        env_pass_ = pass_;
+        env_pass_.color = &env_color_;
+        env_pass_.depth = &env_depth_;
+        for (size_t i = 0; i < env_pass_.draws.size(); ++i) {
+            ModelDraw& d = env_pass_.draws[i];
+            std::memcpy(d.cvs.mvp, i < sky_draws_ ? sky : course, sizeof course);
+            d.cvs.scr[0] = d.cvs.scr[1] = static_cast<float>(kEnvSize);
+        }
+        v.env = &env_color_;
+    }
+    car_pass_ = ModelPass{};
+    car_pass_.color = &color_;
+    car_pass_.depth = &depth_;
+    car_pass_.clear_color = false;
+    car_pass_.clear_depth = false;
+    g.race_draws(v, car_pass_.draws);
+    car_built_ = true;
+    log_info("race course: car drawn by the GARAGE renderer, %zu draws", car_pass_.draws.size());
+}
+
 void RaceCourse::emit(GsBatch& gs) {
-    if (loaded_) gs.add_model(pass_);
+    if (!loaded_) return;
+    if (!env_pass_.draws.empty()) {
+        gs.add_model(env_pass_);
+        // The reflection map is the rear-view picture darkened: oracle map mean 0.25 of the plain render [trace fit]; black
+        // overlay with alpha kEnvDarkAlpha / 128.
+        const float S = static_cast<float>(kEnvSize), a = static_cast<float>(kEnvDarkAlpha);
+        const GsVertex t1[3] = {{0, 0, 0, 0, 0, 0, 0, a, 0}, {S, 0, 0, 0, 0, 0, 0, a, 0}, {0, S, 0, 0, 0, 0, 0, a, 0}};
+        const GsVertex t2[3] = {{S, 0, 0, 0, 0, 0, 0, a, 0}, {0, S, 0, 0, 0, 0, 0, a, 0}, {S, S, 0, 0, 0, 0, 0, a, 0}};
+        gs.add_triangle(env_color_, nullptr, GsBlend::kNormal, t1);
+        gs.add_triangle(env_color_, nullptr, GsBlend::kNormal, t2);
+        if (glow_.tex) {   // sun glare of the rear-view picture (oracle map: gaussian, centre (82.5, 45.5), 1/e radius 9.5 px, peak ~195)
+            const float h = 0.5f * static_cast<float>(kGlowSize), cx = static_cast<float>(kGlowX), cy = static_cast<float>(kGlowY);
+            const float c = static_cast<float>(kGlowPeak / 255.0 * 128.0);
+            const GsVertex g1[3] = {{cx - h, cy - h, 0, 0, c, c, c, 128, 1}, {cx + h, cy - h, 1, 0, c, c, c, 128, 1}, {cx - h, cy + h, 0, 1, c, c, c, 128, 1}};
+            const GsVertex g2[3] = {{cx + h, cy - h, 1, 0, c, c, c, 128, 1}, {cx - h, cy + h, 0, 1, c, c, c, 128, 1}, {cx + h, cy + h, 1, 1, c, c, c, 128, 1}};
+            gs.add_triangle(env_color_, &glow_, GsBlend::kAdd, g1);
+            gs.add_triangle(env_color_, &glow_, GsBlend::kAdd, g2);
+        }
+    }
+    gs.add_model(pass_);
+    if (!car_pass_.draws.empty()) gs.add_model(car_pass_);
 }
 
 void RaceCourse::unload(Renderer& r) {
@@ -504,6 +629,12 @@ void RaceCourse::unload(Renderer& r) {
     r.release_texture(color_);
     r.release_texture(depth_);
     pass_ = ModelPass{};
+    car_pass_ = ModelPass{};
+    env_pass_ = ModelPass{};
+    r.release_texture(env_color_);
+    r.release_texture(env_depth_);
+    r.release_texture(glow_);
+    car_built_ = false;
     loaded_ = false;
 }
 

@@ -183,6 +183,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
         if (Lr >= race_first_) {
             // The course (sky, 41 sections, hills) from the start camera, composited like the GARAGE 3D layer, then the black fade-in.
             race_shown = true;
+            if (g3d_ok_) course_.attach_car(*r_, g3d_, gs);
             course_.emit(gs);
             race::composite_course(gs, course_.target(), fb_, field_phase_odd());
             const int64_t c = Lr - (race_first_ - kRaceShowAfterPress + kRaceFadeAfterPress);   // label since the fade start

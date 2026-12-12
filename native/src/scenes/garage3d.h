@@ -15,6 +15,7 @@
 #include "formats/model_pkg.h"
 #include "formats/save_data.h"
 #include "render/gs_batch.h"
+#include "render/model_xform.h"
 #include "render/model_gpu.h"
 #include "render/model_pass.h"
 #include "render/renderer.h"
@@ -42,6 +43,20 @@ public:
     // with the environment-map builds in between. `yaw_deg` = turntable yaw of the car (modelxf::turntable_yaw_deg).
     void emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop);
 
+    // Race placement of the car (TEST COURSE start view, race_start.md 14): `car` = model -> world (row vectors: rows = the
+    // car's axes, row 3 = position), `view` = world -> camera (x right, y down, z = depth, the garage convention), the
+    // projection is the course's (fx, fy, centre 2048). The depth written is near / w, the course depth law.
+    struct RaceView {
+        modelxf::Mat4 car;
+        modelxf::Mat4 view;
+        float fx = 614.714f, fy = 560.93f, near = 0.5f;
+        const GpuTexture* env = nullptr;   // the reflection map of the car (race: the rear-view picture), null = the GARAGE map
+    };
+    // Builds the environment maps once (call before the pass that holds the race draws; no-op when already built).
+    void ensure_env(GsBatch& gs);
+    // The draws of the car (ground shadow, body, wheels) for the race view, appended to `out` (model program 0).
+    void race_draws(const RaceView& v, std::vector<ModelDraw>& out);
+
     // Dump of the transformed vertices of the passes at `yaw_deg` (native/tools/check_xform_vs_oracle.py).
     bool dump_xform(const std::string& path, double yaw_deg, std::string& err) const;
 
@@ -54,7 +69,9 @@ private:
     void build_passes(double yaw_deg);
     void append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) const;
     void append_body_upright(ModelPass& pass, const ModelDrawSpec& spec) const;
-    void append_wheels(ModelPass& pass, double theta, bool mirror, ModelCull cull, const GpuTexture* env) const;
+    void append_wheels(ModelPass& pass, double theta, bool mirror, ModelCull cull, const GpuTexture* env,
+                       const modelxf::Mat4* race_car = nullptr, const modelxf::Mat4* race_view = nullptr,
+                       const modelxf::Mat4* race_proj = nullptr) const;
     void build_env(GsBatch& gs, const GpuTexture& target, bool flip_a);
     void floor_quad(ModelPass& pass) const;
 
@@ -75,6 +92,7 @@ private:
     SDL_GPUBuffer* quad_vb_ = nullptr;
     SDL_GPUBuffer* quad_ib_ = nullptr;
     bool env_built_ = false;
+    ModelDrawSpec::RaceLight race_light_{};
 
     ModelPass pass_a_, pass_b_;
     double built_yaw_ = -1e9;

@@ -386,7 +386,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
             log_error("dev-race: needs the game data (--game <folder>, or a game folder near the working directory)");
             return SDL_APP_FAILURE;
         }
-        app->scene = std::make_unique<race::RaceScene>(*app->game, app->opt.dev_race_raw);
+        app->scene = std::make_unique<race::RaceScene>(*app->game, app->opt.dev_race_raw, app->opt.memcard,
+                                                           std::filesystem::is_directory(game_path) ? game_path : std::string());
     } else if (app->opt.dev_garage3d) {
         if (!app->game) {
             log_error("dev-garage3d: needs the game data (--game <folder>, or a game folder near the working directory)");

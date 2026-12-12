@@ -37,6 +37,8 @@ struct ModelVsUniform {
                             // z = 1: reflection packet (env draw, uv / rgb / a from the normal, audit 11.3), w = qw53.w
     float xyoff[4];         // xy = GS offset in pixels (1728, 1824), zw unused
     float target[4];        // xy = target size in pixels (640, 448), z = depth scale (1 / 2^24), w = pixel centre shift
+    float lrace[4];         // x = 1: race lighting (colours in light[k][3] / light2[3], ambient lrace.y), 0: GARAGE lighting
+    float light2[4];        // race: direction toward light 2 (xyz), colour (w)
 };
 
 // Fragment uniforms (b0 space3) of model_ps.hlsl.

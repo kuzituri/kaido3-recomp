@@ -22,6 +22,8 @@ cbuffer ModelVsParams : register(b0, space1)
                                    // z = 1: reflection packet (env draw), w = qw53.w
     float4 xyoff;                  // xy = GS offset in pixels (1728, 1824)
     float4 target;                 // xy = target size (640, 448), z = depth scale, w = pixel centre shift
+    float4 lrace;                  // x = 1: race lighting (light colours in light0.w / light1.w / light2.w, ambient y)
+    float4 light2;                 // race: direction toward light 2 (xyz), colour (w)
 };
 
 // Vertex layout (40 bytes): pos float3, uv float2, normal float3, colour ubyte4 normalised, spare float.
@@ -53,7 +55,16 @@ float4 vertex_colour(float3 nrm, float4 vcolf)
     const float3 nw = mul(float4(nrm, 0.0), rot).xyz;
     const float d0 = max(0.0, dot(nw, light0.xyz));
     const float d1 = max(0.0, dot(nw, light1.xyz));
-    const float light = 0.53 * amb.x + 0.5 * d0 + 0.5 * d1;
+    float light;
+    if (lrace.x > 0.5)
+    {
+        const float d2 = max(0.0, dot(nw, light2.xyz));
+        light = lrace.y * amb.x + light0.w * d0 + light1.w * d1 + light2.w * d2;
+    }
+    else
+    {
+        light = 0.53 * amb.x + 0.5 * d0 + 0.5 * d1;
+    }
 
     float4 c;
     if (fam == 0)

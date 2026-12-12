@@ -18,6 +18,7 @@
 
 #include "formats/toc.h"
 #include "render/gs_batch.h"
+#include "scenes/garage3d.h"
 #include "render/model_gpu.h"
 #include "render/model_pass.h"
 #include "render/renderer.h"
@@ -30,6 +31,7 @@ struct RaceCamera {
     double eye[3] = {0, 0, 0};
     double target[3] = {0, 0, 0};
     double mvp[16] = {};
+    double car[16] = {};   // car model -> world (row-major, row vectors: rows f, u, r, translation P; race_start.md 12.3)
 };
 
 class RaceCourse {
@@ -47,6 +49,11 @@ public:
     ModelPass& pass() { return pass_; }
     const GpuTexture& target() const { return color_; }
     const GpuTexture& depth() const { return depth_; }
+    const GpuTexture& env_target() const { return env_color_; }
+
+    // Draws the player's car with the GARAGE car renderer into the course target / depth (after the course draws).
+    // Builds the environment maps into `gs` the first time and the draw list once; call before emit().
+    void attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs);
 
     // Adds the course pass to `gs`.
     void emit(GsBatch& gs);
@@ -58,6 +65,10 @@ private:
     bool loaded_ = false;
     RaceCamera start_cam_;
     ModelPass pass_;
+    ModelPass car_pass_;
+    ModelPass env_pass_;      // the rear-view picture (128 x 128): the car's reflection map (race_start.md 14)
+    GpuTexture env_color_, env_depth_, glow_;   // glow_: the sun glare added to the rear-view picture
+    bool car_built_ = false;
     size_t sky_draws_ = 0;      // the first sky_draws_ draws of pass_ use the camera-centred sky matrix
     size_t tri_count_ = 0;
     GpuTexture color_, depth_;

@@ -456,22 +456,25 @@ void Garage3D::append_body_upright(ModelPass& pass, const ModelDrawSpec& spec) c
     for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 6)) shared_.append(pass, spec, *s, banks_);
 }
 
-void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, ModelCull cull, const GpuTexture* env) const {
+void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, ModelCull cull, const GpuTexture* env,
+                             const modelxf::Mat4* race_car, const modelxf::Mat4* race_view, const modelxf::Mat4* race_proj) const {
     const float theta = static_cast<float>(theta_deg * kPi / 180.0);
-    const modelxf::Mat4 view = modelxf::view_matrix();
+    const modelxf::Mat4 view = race_view ? *race_view : modelxf::view_matrix();
     for (int w = 0; w < 4; ++w) {
         const carsetup::Wheel& wh = setup_.wheel[w];
         const WheelSet& ws = *wheels_[wheel_set_of_axle_[wh.front ? 1 : 0]];
         const int side = wh.right ? 1 : 0;
         const float cam = static_cast<float>(wh.camber_deg * kPi / 180.0);
         auto spec_for = [&](bool flip) {
-            const modelxf::Mat4 up = modelxf::wheel_obj(theta, wh.hub, cam, wh.toe_sin, wh.toe_cos, flip);
+            modelxf::Mat4 up = modelxf::wheel_obj(theta, wh.hub, cam, wh.toe_sin, wh.toe_cos, flip);
+            if (race_car) up = modelxf::mul(up, *race_car);
             const modelxf::Mat4 obj = mirror ? modelxf::mirror_of(up) : up;
             ModelDrawSpec s;
-            s.screen = modelxf::screen_matrix(obj, mirror);
+            s.screen = race_car ? modelxf::mul(modelxf::mul(obj, view), *race_proj) : modelxf::screen_matrix(obj, mirror);
             s.mv = modelxf::mul(obj, view);
             s.rot = up;
             s.cull = cull;
+            if (race_car) s.race_light = &race_light_;
             s.env_tex = env;
             return s;
         };
@@ -614,15 +617,75 @@ void Garage3D::build_env(GsBatch& gs, const GpuTexture& target, bool flip_a) {
     env_quad(gs, target, env_b_, !flip_a, 255.0f);
 }
 
+void Garage3D::ensure_env(GsBatch& gs) {
+    if (!loaded_ || env_built_) return;
+    // Static maps: layer A is a picture and layer B is generated once. The mirror pass takes layer A flipped, the real
+    // car layer B flipped (garage_render.md 2.1 G6 / G10).
+    build_env(gs, e_mirror_, true);
+    build_env(gs, e_real_, false);
+    env_built_ = true;
+}
+
+void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
+    if (!loaded_) return;
+    modelxf::Mat4 proj{};
+    proj.m[0][0] = v.fx;
+    proj.m[1][1] = v.fy;
+    proj.m[2][0] = modelxf::kCentreGs;
+    proj.m[2][1] = modelxf::kCentreGs;
+    proj.m[2][2] = 0.0f;
+    proj.m[2][3] = 1.0f;
+    proj.m[3][2] = v.near * 1048576.0f;   // 2^20: depth = trunc(16 * Zo / w) / 2^24 = near / w
+    const modelxf::Mat4 view = v.view;
+    // The race car matrix is the BODY matrix (garage: Ry + (0, body_y, 0)); the wheels and the shadow are placed relative
+    // to the ground, body_y below it (GUESS, fitted on the oracle frame F4580: the body at C, wheel hubs at C.y + hub.y - body_y).
+    modelxf::Mat4 drop = modelxf::identity();
+    drop.m[3][1] = -setup_.body_y;
+    const modelxf::Mat4 ground = modelxf::mul(drop, v.car);
+    {   // Race lights (VU1 data memory qw 5..11 of the car runs, race_start.md 14.3 [trace constants]): light 0 toward
+        // (0.7051, 0.6428, 0.2993) colour 1.4453, light 1 the opposite direction colour 0, light 2 straight down colour 0.1016,
+        // ambient 0.2969 x qw56.
+        const float d0[3] = {0.7051f, 0.6428f, 0.2993f};
+        const float n = std::sqrt(d0[0] * d0[0] + d0[1] * d0[1] + d0[2] * d0[2]);
+        for (int c = 0; c < 3; ++c) {
+            race_light_.dir[0][c] = d0[c] / n;
+            race_light_.dir[1][c] = -d0[c] / n;
+            race_light_.dir[2][c] = c == 1 ? -1.0f : 0.0f;
+        }
+        race_light_.col[0] = 1.0f;   // trace qw5 = 1.4453; the effective value fitted on F4580 is 1.0 (yellow / plate / bumper ratio 1.00)
+        race_light_.col[1] = 0.0f;
+        race_light_.col[2] = 0.1016f;
+        race_light_.amb = 0.2969f;
+    }
+    ModelPass pass;
+    {
+        ModelDrawSpec sh;
+        modelxf::Mat4 obj_shadow = modelxf::mul(modelxf::shadow_obj(0.0f), ground);
+        sh.screen = modelxf::mul(modelxf::mul(obj_shadow, view), proj);
+        sh.mv = modelxf::mul(obj_shadow, view);
+        sh.rot = v.car;
+        sh.cull = ModelCull::kBack;
+        sh.force_shadow = true;
+        sh.env = false;
+        for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 0)) shared_.append(pass, sh, *s, banks_);
+
+        ModelDrawSpec u;
+        const modelxf::Mat4 bodyw = v.car;
+        u.screen = modelxf::mul(modelxf::mul(bodyw, view), proj);
+        u.mv = modelxf::mul(bodyw, view);
+        u.rot = v.car;
+        u.cull = ModelCull::kBack;
+        u.race_light = &race_light_;
+        u.env_tex = v.env ? v.env : &e_real_;
+        append_body_upright(pass, u);
+        append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj);
+    }
+    for (ModelDraw& d : pass.draws) out.push_back(d);
+}
+
 void Garage3D::emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop) {
     if (!loaded_) return;
-    if (!env_built_) {
-        // Static maps: layer A is a picture and layer B is generated once. The mirror pass takes layer A flipped, the real
-        // car layer B flipped (garage_render.md 2.1 G6 / G10).
-        build_env(gs, e_mirror_, true);
-        build_env(gs, e_real_, false);
-        env_built_ = true;
-    }
+    ensure_env(gs);
     if (built_yaw_ != yaw_deg || pass_a_.draws.empty()) build_passes(yaw_deg);
 
     // G0 / G1: colour (17, 16, 15, 128), depth 0. G2..G4: the 2D backdrop (the scene's draws, into T3).

@@ -1,5 +1,6 @@
 #include "scenes/race_scene.h"
 
+#include "platform/log.h"
 #include "scenes/garage_scene.h"   // garage::field_phase_odd()
 
 namespace race {
@@ -30,18 +31,31 @@ void present_course(GsBatch& gs, const GpuTexture& src, const GpuTexture& fb, co
 }
 
 bool RaceScene::load(Renderer& r, std::string& err) {
+    r_ = &r;
     if (!course_.load(r, game_, err)) return false;
+    if (!memcard_.empty()) {
+        saveio::SaveData save;
+        std::string e;
+        if (saveio::load_save(memcard_, game_dir_, save, e)) {
+            car_ok_ = car_.load(r, game_, save, e);
+            if (!car_ok_) log_info("race: car not loaded: %s", e.c_str());
+        } else {
+            log_info("race: save not loaded (%s): no car", e.c_str());
+        }
+    }
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
     out_ = r.output_target();
     return true;
 }
 
 void RaceScene::unload(Renderer& r) {
+    if (car_ok_) car_.unload(r);
     course_.unload(r);
     r.release_texture(fb_);
 }
 
 void RaceScene::draw_gs(GsBatch& gs) {
+    if (car_ok_) course_.attach_car(*r_, car_, gs);
     course_.emit(gs);
     present_course(gs, course_.target(), fb_, out_, raw_, garage::field_phase_odd());
 }

@@ -417,3 +417,43 @@ The road (type 2, 67 000 px) is now mse 18 per pixel (35.6 dB): road grain match
 4. No visibility rule: all 41 sections are drawn (no frustum / distance cull as in the game); nothing visibly wrong in this frame, but the game's cull is unread.
 5. ALPHA 0x18 ground blending (types 0..3: (Cs - 0) * Ad + Cs) is ignored (drawn opaque); road brightness matches to 2 %, so Ad at that time is probably 0.
 6. Not read from code: the loader's atlas packing (irrelevant natively thanks to TIM2 TEX0 + CLAMP), the load fix-ups (patched values reproduced).
+
+
+## 14. The player's car in the native start view (2026-12-12)
+FACT = read from the traced VU1 data memory / GS draw list of V4590 or measured here against `oracle_f4580.ppm`; FIT = fitted on that frame; GUESS marked. Code: `Garage3D::race_draws / ensure_env` (scenes/garage3d.cpp), `RaceCourse::attach_car` (scenes/race_course.cpp).
+
+### 14.1 Placement (the GARAGE renderer reused)
+- The car matrix of 12.3 (rows f, u, r, translation P) is the **body matrix** (garage: Ry + (0, body_y, 0)): the body is drawn with exactly that matrix (FIT: +-0.02 m on the body y loses 2..5 dB). Wheels and the ground shadow are placed
+  relative to the ground, `body_y` below it (`wheel_obj(hub) x T(0, -body_y, 0) x C`, shadow `shadow_obj x T(0, -body_y, 0) x C`) (GUESS of the frame; fits visually, wheels at the sides line up).
+- Projection = the course camera (fx 614.714, fy 0.9125 fx, centre 2048) rebuilt as a garage-style view (x right, y down, z = depth) from `RaceCamera::mvp`; the depth written is the course law near / w
+  (projection row 2 = (2048, 2048, 0, 1), row 3 z = near x 2^20, so the garage vertex shader gives trunc(16 Zo / w) / 2^24 = near / w). The car pass shares the course colour and depth targets (draws appended after the course pass, depth GEQUAL).
+- `Garage3D::race_draws` only appends model-program-0 draws; the GARAGE code paths are untouched (race placement is optional parameters of `append_wheels`; `ensure_env` is the old env build split out).
+
+### 14.2 Reflection map = the rear-view picture (FACT)
+- The env passes of the race (alpha 0x8000000058 x1534 / 0x8000000048 x226 draws per frame) sample **TBP 8960 = FBP 280, 128 x 128 CT32, TEX1 0x60, CLAMP 5**: the small view that the oracle renders before the main view (10.2). It is *not* the GARAGE room map.
+  It is a render of the course from the car, looking back: VF01..04 of its runs decompose to **fx = fy = 32.0 px, eye = P + (0, 0.5, 0) [FIT of the translation row], forward = (0.0977, -0.0605, 0.9934) (= minus the car forward, pitched down 0.0605 [trace constant]),
+  mirrored (right = up0 x forward)**, centre 64 / 64. The native pass re-renders the course draw list with that matrix into a 128 x 128 target (sky and sections, no car) before the main pass.
+- The oracle map is that picture **darkened** (mean ratio 0.25; native: black overlay alpha 96/128 [FIT]) with a **sun glare** added (gaussian, centre (82.5, 45.5), 1/e radius 9.5 px, peak about 195 [FIT on the dumped map `gs_tex/vram_tbp8960...`]).
+  Geometry of the oracle map (road, hills right, trees left) matches the native render by eye. The glare is in the picture for the car's lenses / glass to reflect; the red tail lamps in the oracle are still much brighter than native (14.4 3).
+- The decoded map: `python -I` with `native/tools/gs_preswizzled_tex.addr_ct32(2, x, y)` over `trace_race/gs_tex/vram_tbp8960_psm0_*_tex.bin`.
+
+### 14.3 Lights (FACT for the values in VU memory, FIT for the effective colour)
+- Car runs (PC 0x1C0 / 0x240 / 0x190 / 0x1A8 / 0xD88) read at run start: light matrix qw 9..11 = L0 = (0.7051, 0.6428, 0.2993) (toward the light, world), L1 = -L0 with colour 0 (qw6), L2 = (0, -1, 0) with colour 0.1016 (qw7), colours qw5 = 1.4453 (1.0162 / 0.813 for other run groups), ambient qw8 = 0.2969 (times qw56).
+  The GARAGE has two lights of 0.5 and ambient 0.53 (audit 11.3); the shader got a race branch (`lrace.x`, colours in `light0/1.w`, `light2`, ambient `lrace.y`); GARAGE draws take the old code path (72 frames F2200..F2271 byte-identical, see 14.5).
+- **FIT**: with L0 colour 1.4453 the yellow paint is 1.5-1.9 x too bright; **1.0** gives ratio 1.00 (bumper, plate, lower parts) / 1.03 / 0.96 (fender): used. The reason for 1.4453 vs 1.0 is not understood (perhaps qw56 / the qw218 scale of those runs). The carbon trunk is still 1.25 x too bright and the rear glass 0.8 x too dark.
+
+### 14.4 Result (oracle F4580; native `--dev-race`, identical in the full TEST RUN path at F4594..4599)
+| area | before (no car) | with car |
+|---|---|---|
+| car box (200,222,428,402), plain / deint-aware | about 10 | **24.3 / 24.3 dB** (below 35) |
+| shadow strip (150,360,480,448) | 15.3 | 24.1 / 24.2 |
+| whole frame minus text and HUD | 17.5 | 28.2 / 28.3 |
+| whole minus text / HUD / car box | 29.7 | 29.7 (unchanged, the course) |
+Steps (car box): GARAGE env + garage lights + body offset 18.4; rear-view env (undarkened) 12.5; darkened 19.6; race lights (1.4453) 21.7; L0 = 1.0 24.1; sun glare 24.3.
+Causes of the missing 11 dB (error by 20-row band of the box: rows 282..362 carry 73 %): (1) tail-lamp lenses and the glow around them (oracle bright red, native dull: the lens reflection / additive glow draws are not reproduced), (2) carbon trunk 1.25 x too bright and rear glass 0.8 x too dark
+(material qw54 / qw56 / reflection strength of the race run groups not read; the car box SSE is spread over the whole body), (3) shadow: the oracle shadow is wider and darker than the garage shadow quad scaled to the race (the race shadow program 0xD88 / 0x00000 is not analysed), (4) body edges are 1-2 px off on the lower bumper (oracle bumper bottom about 4 px lower),
+(5) the field display filter is already applied by the composite; the remaining error is not edge aliasing only (a plain-PSNR sweep of body y +-0.02 m is worse).
+### 14.5 Checks
+- GARAGE regression: `--input-script 20:start:150,26:cross:150,31:cross:150,34:cross:150 --capture-from 2200 --frames 2272`: 72 frames, byte-identical to a build of the previous HEAD files (md5, F2200..F2271 incl. F2200 and F2270).
+- Shader (model_vs.hlsl) changed (race branch): regenerated with compile_shaders.ps1; `--driver direct3d12` vs `--driver vulkan` on the race frame: max difference 1 LSB, 0 pixels above 1.
+- Not done: the car is built once from the start camera (set_camera later does not move it); no wheel spin, no brake-light / tail-lamp effect, no sponsor decals (14192 logos), no per-run-group light colours.
