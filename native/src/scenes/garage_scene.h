@@ -14,6 +14,7 @@
 #include "scenes/garage_art.h"
 #include "scenes/garage_state.h"
 #include "scenes/scene.h"
+#include "scenes/test_run_state.h"
 #include "scenes/tune_up_state.h"
 
 namespace garage {
@@ -69,6 +70,8 @@ private:
     double turntable_yaw(int64_t L) const;
     // TUNE UP (screen 0x2C, tune_up.md): input while it is open. CANCEL returns to GARAGE (cursor on TUNE UP).
     void tick_tune_up(int64_t L, const PadFrame& in);
+    // TEST RUN (screen 0x2A, tune_up.md 9): input while it is on screen (fades refuse input).
+    void tick_test_run(int64_t L, const PadFrame& in);
 
     bool log_;
     const IFileSource* game_;
@@ -77,6 +80,8 @@ private:
     GarageTimeline tl_;
     TuneUpTimeline tune_;      // TUNE UP timeline (active while tune_on_)
     bool tune_on_ = false;     // OK on TUNE UP was accepted and TUNE UP has not been left by CANCEL
+    TestRunTimeline test_;     // TEST RUN timeline (entered by OK on TUNE UP row 4)
+    bool test_on_ = false;     // TEST RUN is shown or fading (the view of test_ decides what is drawn)
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     bool started_ = false;
     bool unlock_logged_ = false;

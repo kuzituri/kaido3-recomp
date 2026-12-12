@@ -43,7 +43,7 @@ void TuneUpArt::ui(const home::HomeArt& kit, int64_t L, int64_t build, const Tun
     }
     // Highlight: child n of group 2 carries the blink alpha (phase reset at each move), the others are hidden.
     for (uint32_t i = 0; i < static_cast<uint32_t>(kTuneItems); ++i) cx.ov[{kTocTuneUp, kHlPart0 + i}][kPropAlpha] = 0.0;
-    if (st.ui_visible && st.blink_origin >= 0) {
+    if (st.ui_visible && !st.hl_off && st.blink_origin >= 0) {
         const int64_t k = (st.blink_L - st.blink_origin) % kTuneBlinkPeriod;
         const double v = kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, k, 1.0);
         cx.ov[{kTocTuneUp, kHlPart0 + static_cast<uint32_t>(st.cursor)}][kPropAlpha] = v;

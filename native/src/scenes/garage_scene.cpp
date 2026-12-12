@@ -40,6 +40,11 @@ void GarageScene::tick() {
     if (!started_) return;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;  // press label Lp = V + 1
     const PadFrame in = pad();
+    if (test_on_ && !test_.active(L)) test_on_ = false;  // back on TUNE UP after the fade-in
+    if (test_on_) {
+        tick_test_run(L, in);
+        return;
+    }
     if (tune_on_) {
         tick_tune_up(L, in);
         return;
@@ -99,6 +104,14 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
         if ((in.triggered & b.bit) == 0) continue;
         const int before = tune_.cursor();
         const bool changed = tune_.press(L, b.cmd);
+        if (b.cmd == TuneUpTimeline::Cmd::kOk && changed) {
+            // OK on TEST RUN (row 4): 40-frame fade out of TUNE UP, then TEST RUN state 0 (tune_up.md 9.2).
+            test_on_ = true;
+            test_.enter(L);
+            if (log_) log_info("tune_up: OK on TEST RUN tick=%llu (label %lld): fade out",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+            return;
+        }
         if (b.cmd == TuneUpTimeline::Cmd::kCancel && changed) {
             // CANCEL: back to GARAGE with the cursor on TUNE UP (item 1). No fade is in the spec; OPEN (tune_up.md 10.2).
             tune_on_ = false;
@@ -115,6 +128,38 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
     }
 }
 
+void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
+    struct Button {
+        uint16_t bit;
+        TestRunTimeline::Cmd cmd;
+        const char* name;
+    };
+    static const Button kButtons[] = {{pad::kLeft, TestRunTimeline::Cmd::kLeft, "left"},
+                                      {pad::kRight, TestRunTimeline::Cmd::kRight, "right"},
+                                      {pad::kUp, TestRunTimeline::Cmd::kUp, "up"},
+                                      {pad::kDown, TestRunTimeline::Cmd::kDown, "down"},
+                                      {pad::kCross, TestRunTimeline::Cmd::kOk, "cross"},
+                                      {pad::kTriangle, TestRunTimeline::Cmd::kCancel, "cancel"}};
+    for (const Button& b : kButtons) {
+        if ((in.triggered & b.bit) == 0) continue;
+        const TestRunTimeline::Outcome o = test_.press(L, b.cmd);
+        if (o == TestRunTimeline::Outcome::kBackToTune) {
+            // CANCEL on state 0: TUNE UP is rebuilt at the fade-in label with its cursor on TEST RUN (row 4).
+            tune_.reset(test_.back_first(), kTuneItems - 1);
+            tune_build_ = test_.back_first();
+            if (log_) log_info("test_run: CANCEL tick=%llu (label %lld): back to TUNE UP at %lld", static_cast<unsigned long long>(clock_),
+                               static_cast<long long>(L), static_cast<long long>(tune_build_));
+        } else if (o == TestRunTimeline::Outcome::kRaceRequested) {
+            const TestRaceRequest r = test_.race();
+            if (log_) log_info("test_run: race start requested (label %lld): course=test/oval direction=%s weather=FINE shift_assist=%d",
+                               static_cast<long long>(L), r.dir == 0 ? "clockwise" : "anticlockwise", r.shift_assist ? 1 : 0);
+        } else if (log_ && o != TestRunTimeline::Outcome::kNone) {
+            log_info("test_run: %s tick=%llu (label %lld): %s", b.name, static_cast<unsigned long long>(clock_),
+                     static_cast<long long>(L), o == TestRunTimeline::Outcome::kMoved ? "moved" : "screen");
+        }
+    }
+}
+
 double GarageScene::turntable_yaw(int64_t L) const {
     if (pin_.on) return modelxf::turntable_yaw_deg(pin_.turntable_n);
     return modelxf::turntable_yaw_deg(static_cast<int>(L - enter_ - kTurntableResetAfterEnter));
@@ -127,14 +172,22 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                                   : static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
         if (L >= enter_) {
             std::vector<GsDraw> ui;
-            const bool draw3d = g3d_ok_ && (pin_.on || L >= enter_ + kFirst3dAfterEnter);
+            TestRunView tv;
+            if (test_on_) tv = test_.view(L);
+            const bool tdraw = test_on_ && tv.mode != TestMode::kTune;  // TEST RUN screen or black
+            const bool tblack = tdraw && tv.mode == TestMode::kBlack;
+            const bool draw3d = g3d_ok_ && !tblack && !tdraw && (pin_.on || L >= enter_ + kFirst3dAfterEnter);  // TEST RUN: no car (oracle)
             if (draw3d) {
                 // 3D target T3: clear, backdrop, environment maps, mirrored car, floor, shadow, car (garage_render.md 8),
                 // then the composite of T3 into the frame target (the 2-tap of the oracle's field copy).
                 const unsigned stages = pin_.on ? pin_.stages : kStageAll;
                 g3d_.emit(gs, turntable_yaw(L), stages, [&]() {
                     std::vector<GsDraw> bd;
-                    art_.backdrop(L, g3d_.target(), bd);
+                    if (tdraw) {
+                        art_.test_backdrop(L, tv, g3d_.target(), bd);
+                    } else {
+                        art_.backdrop(L, g3d_.target(), bd);
+                    }
                     for (const GsDraw& d : bd) emit_draw(d, gs);
                 });
                 const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
@@ -150,7 +203,11 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 clear.clear = true;
                 clear.target = &fb_;
                 ui.push_back(clear);
-                art_.backdrop(L, fb_, ui);
+                if (tdraw) {
+                    if (!tblack) art_.test_backdrop(L, tv, fb_, ui);
+                } else {
+                    art_.backdrop(L, fb_, ui);
+                }
             }
             // Veil (garage_render 11.2): a copy of the backdrop over the composite, weight w = 1 - smoothstep(u),
             // u = (L - start) / 20, vertex alpha floor(a w + 0.5); w = 1 until the start, gone after 20 vsyncs.
@@ -170,8 +227,13 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 }
             }
             // TUNE UP replaces the GARAGE 2D UI from its build label on; the backdrop and 3D layer are the same.
-            if (tune_on_ && L >= tune_build_) {
-                art_.tune_ui(L, tune_build_, tune_.state(L), fb_, ui);
+            if (tdraw) {
+                art_.test_ui(L, tv, fb_, ui);
+            } else if (tune_on_ && L >= tune_build_) {
+                TuneUpState ts = tune_.state(L);
+                if (tv.pressed) ts.hl_off = true;  // OK on TEST RUN: the highlight is gone from the press (oracle F3111+, FIT: measured on the icon colour)
+                art_.tune_ui(L, tune_build_, ts, fb_, ui);
+                if (test_on_ && tv.a128 > 0) art_.black_overlay(tv.a128, fb_, ui);  // TUNE UP fading to / from TEST RUN
             } else if (!pin_.on || pin_.ui) {
                 art_.ui(L, enter_, tl_.state(L), fb_, ui);
             }

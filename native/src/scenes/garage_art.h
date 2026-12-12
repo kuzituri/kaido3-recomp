@@ -16,6 +16,8 @@
 #include "render/renderer.h"
 #include "scenes/garage_state.h"
 #include "scenes/home_art.h"
+#include "scenes/test_run_art.h"
+#include "scenes/test_run_state.h"
 #include "scenes/tune_up_art.h"
 #include "scenes/tune_up_state.h"
 #include "ui/gs_draw.h"
@@ -35,10 +37,16 @@ public:
     // 2D UI of TUNE UP (screen 0x2C) at label L; build = its first draw label (tune_up_art.h). The backdrop and the 3D
     // layer stay GARAGE's (drawn by GarageScene before this).
     void tune_ui(int64_t L, int64_t build, const TuneUpState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    // TEST RUN (screen 0x2A, tune_up.md 9): backdrop (19601, below the 3D target), 2D UI with its fades, and a black overlay
+    // (over the TUNE UP path while it fades). The 3D car layer is GARAGE's (kind 2).
+    void test_backdrop(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void test_ui(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void black_overlay(int a128, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
 private:
     home::HomeArt kit_;  // the HOME kit: owns the TOC packages, fonts and the motion bank (friend access)
     TuneUpArt tune_;     // TUNE UP 2D art (uses kit_; package 19556 is loaded here)
+    TestRunArt test_;    // TEST RUN 2D art (uses kit_; packages 19601, 19602, 19605, 19307 are loaded here)
 };
 
 }  // namespace garage

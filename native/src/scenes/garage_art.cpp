@@ -34,7 +34,7 @@ bool GarageArt::load(Renderer& r, const IFileSource& game, const saveio::SaveDat
     if (!kit_.load(r, game, save, err)) return false;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocBackdrop, kTocMenu, kTocCar, kTocTuneUp}) {
+    for (uint32_t id : {kTocBackdrop, kTocMenu, kTocCar, kTocTuneUp, 19601u, 19602u, 19605u, 19307u}) {
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !kit_.pk_[id].parse(std::move(data), err)) {
             err = "GARAGE package " + std::to_string(id) + ": " + err;
@@ -131,6 +131,21 @@ void GarageArt::ui(int64_t L, int64_t enter, const GarageState& st, const GpuTex
 void GarageArt::tune_ui(int64_t L, int64_t build, const TuneUpState& st, const GpuTexture& fb,
                         std::vector<GsDraw>& out) const {
     tune_.ui(kit_, L, build, st, fb, out);
+}
+
+void GarageArt::test_backdrop(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    test_.backdrop(kit_, L, v, fb, out);
+}
+
+void GarageArt::test_ui(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    test_.ui(kit_, L, v, fb, out);
+}
+
+void GarageArt::black_overlay(int a128, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    kit_.emit_black(cx, a128);
 }
 
 }  // namespace garage

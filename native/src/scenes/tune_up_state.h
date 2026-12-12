@@ -23,6 +23,7 @@ struct TuneUpState {
     int cursor = 0;
     bool ui_visible = false;    // highlight shown (L >= build + kTuneInputC)
     int64_t blink_origin = -1;  // label of the last blink phase reset (-1 = none)
+    bool hl_off = false;        // highlight hidden (OK on TEST RUN: the screen fades out without it)
     int64_t blink_L = 0;        // label the blink is evaluated at
 };
 

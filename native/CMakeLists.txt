@@ -80,6 +80,8 @@ add_executable(kaido_native
     src/scenes/garage_art.cpp
     src/scenes/tune_up_state.cpp
     src/scenes/tune_up_art.cpp
+    src/scenes/test_run_state.cpp
+    src/scenes/test_run_art.cpp
     src/scenes/garage3d.cpp
     src/scenes/env_layer_b.cpp
     src/scenes/load_scene.cpp
