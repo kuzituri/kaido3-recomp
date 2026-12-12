@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Software renderer prototype for the KAIDO TEST COURSE sections (see race_start.md section 9).
+Reads game/ at run time. Camera: OpenGL-style, world Y up, yaw 0 looks along -Z, +X is right.
+  python -I native/tools/course_render.py OUT.png --cam X Y Z YAW_DEG PITCH_DEG FOCAL_PX [--ref ORACLE.ppm] [--sections 14222-14233]
+"""
+import argparse, math, os, struct, sys
+import numpy as np
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import kaido_course as C   # noqa: E402
+
+W, H = 640, 448
+
+
+def load_textures(game='game'):
+    d = C.load_entry(14191, game)
+    t0 = C.decode_pics(d, 0x40, 0x4B1D0) + C.decode_pics(d, 0x4B1D0, 0x91D60)
+    d2 = C.load_entry(14192, game)
+    t1 = C.decode_pics(d2, 0x50, 0x368E0)
+    return [(w, h, np.frombuffer(b, np.uint8).reshape(h, w, 4)) for w, h, b in t0 + t1]
+
+
+def triangles(sections, tex_of_type):
+    """-> arrays P(n,3,3) UV(n,3,2) COL(n,3,3) TEX(n)"""
+    P, UV, CO, TX = [], [], [], []
+    for sec in sections:
+        descs, objs = sec
+        for dsc, o in zip(descs, objs):
+            tx = tex_of_type(dsc[0], dsc[1])
+            for b in o['batches']:
+                pos, uv, col = b['pos'], b['uv'], b['col']
+                notex = len(uv) != len(pos)          # a few batches have no UV slot: flat vertex colour
+                if notex:
+                    uv = [(0, 0)] * len(pos)
+                k = 0
+                for i in range(2, len(pos)):
+                    if col[i][3] & 1:
+                        k = 0
+                        continue          # ADC set: no triangle ends here
+                    tri = (i - 2, i - 1, i) if k % 2 == 0 else (i - 1, i - 2, i)   # strip parity keeps the winding
+                    k += 1
+                    p = [pos[k] for k in tri]
+                    P.append(p); UV.append([(uv[k][0] / 4096.0, uv[k][1] / 4096.0) for k in tri])
+                    CO.append([tuple(col[k][:3]) for k in tri]); TX.append(-1 if notex else tx)
+    return (np.array(P, np.float32), np.array(UV, np.float32), np.array(CO, np.float32) / 128.0, np.array(TX))
+
+
+def cam_basis(yaw, pitch):
+    y, p = math.radians(yaw), math.radians(pitch)
+    f = np.array([math.sin(y) * math.cos(p), math.sin(p), -math.cos(y) * math.cos(p)])
+    r = np.cross(f, [0, 1, 0]); r /= np.linalg.norm(r)
+    u = np.cross(r, f)
+    return f, r, u
+
+
+def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0):
+    P, UV, CO, TX = tri
+    x, y, z, yaw, pitch, foc = cam
+    f, r, u = cam_basis(yaw, pitch)
+    rel = P - np.array([x, y, z], np.float32)
+    cx, cy, cz = rel @ r, rel @ u, rel @ f
+    img = np.zeros((h, w, 3), np.float32); img[:] = (150, 175, 210)
+    zb = np.full((h, w), 1e9, np.float32)
+    near = 0.5
+    ok = (cz > near).all(axis=1)
+    sx = w / 2 + foc * cx / np.maximum(cz, near); sy = h / 2 - foc * cy / np.maximum(cz, near)
+    idx = np.nonzero(ok)[0]
+    # far-to-near painter order is not needed with a z buffer; keep python loop short
+    for t in idx:
+        xs, ys, zs = sx[t], sy[t], cz[t]
+        x0, x1 = max(int(xs.min()), 0), min(int(xs.max()) + 1, w - 1)
+        y0, y1 = max(int(ys.min()), 0), min(int(ys.max()) + 1, h - 1)
+        if x0 > x1 or y0 > y1 or (x1 - x0) * (y1 - y0) > 400000:
+            continue
+        den = (ys[1] - ys[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (ys[0] - ys[2])
+        if abs(den) < 1e-6 or (cull and den * cull < 0):
+            continue
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+        l0 = ((ys[1] - ys[2]) * (gx - xs[2]) + (xs[2] - xs[1]) * (gy - ys[2])) / den
+        l1 = ((ys[2] - ys[0]) * (gx - xs[2]) + (xs[0] - xs[2]) * (gy - ys[2])) / den
+        l2 = 1 - l0 - l1
+        m = (l0 >= 0) & (l1 >= 0) & (l2 >= 0)
+        if not m.any():
+            continue
+        # perspective-correct
+        iz = np.array([1 / zs[0], 1 / zs[1], 1 / zs[2]])
+        q0, q1, q2 = l0 * iz[0], l1 * iz[1], l2 * iz[2]
+        qs = q0 + q1 + q2
+        zz = 1 / qs
+        m &= zz < zb[y0:y1 + 1, x0:x1 + 1]
+        if not m.any():
+            continue
+        b0, b1, b2 = q0 / qs, q1 / qs, q2 / qs
+        col = (b0[..., None] * CO[t, 0] + b1[..., None] * CO[t, 1] + b2[..., None] * CO[t, 2]) * 128
+        col = np.clip(col, 0, 255)
+        if use_tex and 0 <= TX[t] < len(texs):
+            tw, th, ta = texs[TX[t]]
+            u_ = b0 * UV[t, 0, 0] + b1 * UV[t, 1, 0] + b2 * UV[t, 2, 0]
+            v_ = b0 * UV[t, 0, 1] + b1 * UV[t, 1, 1] + b2 * UV[t, 2, 1]
+            tc = ta[(np.floor(v_ * th).astype(int)) % th, (np.floor(u_ * tw).astype(int)) % tw, :3]
+            col = np.clip(tc * col / 128.0, 0, 255)
+        sub = img[y0:y1 + 1, x0:x1 + 1]
+        sub[m] = col[m]
+        zb[y0:y1 + 1, x0:x1 + 1][m] = zz[m]
+    return img.astype(np.uint8), zb
+
+
+def main(a=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('out')
+    ap.add_argument('--cam', nargs=6, type=float, required=True)
+    ap.add_argument('--sections', default='14222-14233')
+    ap.add_argument('--ref')
+    ap.add_argument('--notex', action='store_true')
+    ap.add_argument('--cull', type=int, default=0)
+    ns = ap.parse_args(a)
+    ids = []
+    for part in ns.sections.split(','):            # e.g. 14222-14233,14193-14194
+        lo, hi = [int(v) for v in part.split('-')]
+        ids += list(range(lo, hi + 1))
+    secs = [C.load_section(i) for i in ids]
+    texs = load_textures()
+    tri = triangles(secs, lambda t, k: t)          # type -> texture index GUESS
+    img, _ = render(tri, texs, ns.cam, use_tex=not ns.notex, cull=ns.cull)
+    from PIL import Image
+    im = Image.fromarray(img)
+    if ns.ref:
+        ref = Image.open(ns.ref).convert('RGB').resize((W, H))
+        both = Image.blend(ref, im, 0.5)
+        sb = Image.new('RGB', (W * 3, H)); sb.paste(ref, (0, 0)); sb.paste(im, (W, 0)); sb.paste(both, (2 * W, 0))
+        sb.save(ns.out)
+    else:
+        im.save(ns.out)
+
+
+if __name__ == '__main__':
+    main()
