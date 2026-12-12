@@ -351,8 +351,8 @@ const GpuTexture* HomeArt::picture_texture(uint32_t pkid, uint32_t pic, int bank
 
 // Glyph cell of a text font: 0 = 19069 (16 px, 128-byte cells), 1 = 19068 (22 px, 352-byte cells), 2 = Latin atlas
 // 19072 (32 x 16, bank as given), 3 = narrow font 19067 (24 x 16 cells, 10 per row, 6 banks).
-const GpuTexture* HomeArt::cell_texture(int font, uint32_t code, int bank) const {
-    const auto key = std::make_tuple(font, code, bank);
+const GpuTexture* HomeArt::cell_texture(int font, uint32_t code, int bank, int tint) const {
+    const auto key = std::make_tuple(font, code, bank, tint);
     auto it = cell_tex_.find(key);
     if (it != cell_tex_.end()) return &it->second;
     std::vector<uint8_t> rgba;
@@ -385,6 +385,14 @@ const GpuTexture* HomeArt::cell_texture(int font, uint32_t code, int bank) const
                 if (src >= atlas_idx_.size()) continue;
                 rgba_of(&atlas_clut_[64 * size_t(bank)], atlas_idx_[src] & 15, &rgba[(size_t(y) * 32 + x) * 4]);
             }
+        if (tint >= 0) {  // text colour of the scene (oracle: label text navy 0x0B175E, coverage kept)
+            for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
+                if (rgba[i + 3] == 0) continue;
+                rgba[i] = static_cast<uint8_t>((tint >> 16) & 0xFF);
+                rgba[i + 1] = static_cast<uint8_t>((tint >> 8) & 0xFF);
+                rgba[i + 2] = static_cast<uint8_t>(tint & 0xFF);
+            }
+        }
     } else {
         w = 24;
         h = 16;
@@ -599,7 +607,7 @@ HomeArt::Box HomeArt::box(uint32_t pkid, uint32_t p) const {
 
 // home_scene._line: pen from the alignment kind, one glyph per code, advance per code.
 void HomeArt::line(Ctx& cx, const std::vector<uint32_t>& codes, const std::vector<int>& advs, const Box& b, int cw, int ch,
-                   int ydy, int font, int bank) const {
+                   int ydy, int font, int bank, int tint) const {
     (void)cw;
     (void)ch;
     int total = 0;
@@ -609,7 +617,7 @@ void HomeArt::line(Ctx& cx, const std::vector<uint32_t>& codes, const std::vecto
     if (static_cast<int>(b.kind) == kKindCentre) pen = bx + floordiv(b.w - total, 2);
     else if (static_cast<int>(b.kind) == kKindRight) pen = bx + b.w - total;
     for (size_t i = 0; i < codes.size(); ++i) {
-        emit_glyph(cx, cell_texture(font, codes[i], bank), static_cast<double>(pen), by + ydy, 128);
+        emit_glyph(cx, cell_texture(font, codes[i], bank, tint), static_cast<double>(pen), by + ydy, 128);
         pen += advs[i];
     }
 }

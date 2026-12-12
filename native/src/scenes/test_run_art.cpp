@@ -41,6 +41,7 @@ constexpr int kLabelFont = 2;            // Latin atlas 19072
 constexpr int kHelpFont = 1;             // kanji / kana font 19068
 constexpr int kHelpX = 24, kHelpY = 394; // help text pen (as GARAGE / TUNE UP)
 constexpr int kTextDy = 1;               // glyph cell top = box y + 1
+constexpr int kCourseTextRgb = 0x0B175E; // state 1 label / value colour: navy (11, 23, 94), the kanji font bank 4 colour
 
 constexpr int kPropX = 2, kPropY = 3;
 
@@ -67,7 +68,7 @@ void TestRunArt::collect_boxes(const home::HomeArt& kit, uint32_t pkid, int gid,
 
 // One line of text in text box `part` of package pkid (box origin from collect_boxes).
 void TestRunArt::text_at(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const Boxes& boxes, uint32_t part,
-                         uint32_t msg_id, int font) {
+                         uint32_t msg_id, int font, int tint) {
     const auto it = boxes.find(part);
     if (it == boxes.end()) return;
     home::HomeArt::Box b = kit.box(pkid, part);
@@ -76,7 +77,7 @@ void TestRunArt::text_at(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint3
     const std::vector<uint32_t> codes = kit.msg(msg_id);
     std::vector<int> advs;
     for (uint32_t c : codes) advs.push_back(kit.adv(c));
-    kit.line(cx, codes, advs, b, 32, 16, kTextDy, font, 0);
+    kit.line(cx, codes, advs, b, 32, 16, kTextDy, font, 0, tint);
 }
 
 void TestRunArt::backdrop(const home::HomeArt& kit, int64_t L, const TestRunView& v, const GpuTexture& fb,
@@ -178,10 +179,11 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
         Boxes boxes;
         collect_boxes(kit, kTocCourse, -1, 0.0, 0.0, boxes);
         if (c >= kTestShowText1) {  // texts (oracle F3464)
-        text_at(kit, cx, kTocCourse, boxes, 0, kMsgStart, kLabelFont);
-        text_at(kit, cx, kTocCourse, boxes, 1, kMsgClockWise + static_cast<uint32_t>(v.dir), kLabelFont);
-        text_at(kit, cx, kTocCourse, boxes, 2, kMsgWeather, kLabelFont);
-        text_at(kit, cx, kTocCourse, boxes, 3, kMsgWeatherFine, kLabelFont);
+        // Labels and values of state 1 are navy (oracle F3600: 0x0B175E on the text coverage; black elsewhere).
+        text_at(kit, cx, kTocCourse, boxes, 0, kMsgStart, kLabelFont, kCourseTextRgb);
+        text_at(kit, cx, kTocCourse, boxes, 1, kMsgClockWise + static_cast<uint32_t>(v.dir), kLabelFont, kCourseTextRgb);
+        text_at(kit, cx, kTocCourse, boxes, 2, kMsgWeather, kLabelFont, kCourseTextRgb);
+        text_at(kit, cx, kTocCourse, boxes, 3, kMsgWeatherFine, kLabelFont, kCourseTextRgb);
         }
         cx.cursor = v.sel;
         kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);

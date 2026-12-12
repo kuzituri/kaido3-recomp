@@ -92,7 +92,7 @@ private:
     };
     Box box(uint32_t pkid, uint32_t p) const;
     void line(Ctx& cx, const std::vector<uint32_t>& codes, const std::vector<int>& advs, const Box& b, int cw, int ch,
-              int ydy, int bank_kind /*0 glyph19069 1 glyph19068 2 atlas 3 small*/, int bank) const;
+              int ydy, int bank_kind /*0 glyph19069 1 glyph19068 2 atlas 3 small*/, int bank, int tint = -1) const;
     std::vector<uint32_t> msg(uint32_t mid) const;
     int adv(uint32_t code) const;
     void texts_19329(Ctx& cx) const;
@@ -103,7 +103,7 @@ private:
     void cp_text(Ctx& cx) const;
 
     const GpuTexture* picture_texture(uint32_t pkid, uint32_t pic, int bank) const;
-    const GpuTexture* cell_texture(int font, uint32_t code, int bank) const;
+    const GpuTexture* cell_texture(int font, uint32_t code, int bank, int tint = -1) const;  // tint 0xRRGGBB: atlas font only
 
     saveio::SaveData save_;
     bool n8_ = true;
@@ -122,7 +122,7 @@ private:
 
     Renderer* r_ = nullptr;
     mutable std::map<std::tuple<uint32_t, uint32_t, int>, GpuTexture> pic_tex_;
-    mutable std::map<std::tuple<int, uint32_t, int>, GpuTexture> cell_tex_;
+    mutable std::map<std::tuple<int, uint32_t, int, int>, GpuTexture> cell_tex_;
 };
 
 }  // namespace home
