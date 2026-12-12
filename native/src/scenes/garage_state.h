@@ -29,13 +29,15 @@ constexpr int64_t kRebuildDelay = 14;
 constexpr int kBlinkPeriod = 31;          // highlight blink period (home.md 10.4, garage_render.md 6)
 constexpr uint32_t kLabelMsg0 = 983;      // item label message = 983 + cursor (garage.md 11.2)
 constexpr uint32_t kHelpMsg0 = 2827;      // item help message = 2827 + cursor
+constexpr int kTuneUpItem = 1;            // item 1 = TUNE UP: OK opens screen 0x2C (garage.md 11.7, tune_up.md 8)
 
 struct GarageState {
     int cursor = 0;
     bool ui_visible = false;    // label and highlight shown (L >= E + 35)
     int64_t blink_origin = -1;  // label of the last blink phase reset (-1 = none yet)
-    int64_t blink_L = 0;        // label the blink is evaluated at (frozen during the CANCEL fade)
+    int64_t blink_L = 0;        // label the blink is evaluated at (frozen during the CANCEL fade or the OK exit)
     int64_t fade_k = -1;        // CANCEL fade k = L - Lp (>= 0), -1 = no fade
+    int64_t ok_label = -1;      // OK on TUNE UP: label of the press once L >= it (exit seq 387 runs from here), else -1
 };
 
 class GarageTimeline {
@@ -54,6 +56,10 @@ public:
     int64_t cancel_label() const { return cancel_; }                          // -1 = no CANCEL
     int64_t exit_label() const { return cancel_ >= 0 ? cancel_ + kCancelFade + kRebuildDelay : -1; }
     int64_t enter() const { return enter_; }
+    // OK on TUNE UP: the label of the press (-1 = none). After it the timeline takes no input (the scene switches to 0x2C).
+    int64_t ok_label() const { return ok_; }
+    // Back from TUNE UP (CANCEL there): GARAGE takes input again, the cursor stays on TUNE UP.
+    void resume() { ok_ = -1; }
 
 private:
     struct Move {
@@ -67,6 +73,7 @@ private:
     uint32_t mask_ = kMaskAll;
     std::vector<Move> moves_;
     int64_t cancel_ = -1;
+    int64_t ok_ = -1;
 };
 
 }  // namespace garage

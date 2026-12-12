@@ -12,8 +12,11 @@ constexpr uint32_t kTocBackdrop = 19500;  // instance 0x123
 constexpr uint32_t kTocMenu = 19501;      // instance 0x124
 constexpr uint32_t kTocHeader = 19301;    // top info panel (shared with HOME)
 constexpr uint32_t kTocCar = 19305;       // stats block = UI object 4 (GARAGE; HOME uses 19304, garage_render.md 11.3)
+constexpr uint32_t kTocTuneUp = 19556;   // TUNE UP icon row (tune_up_art.cpp; loaded here with the GARAGE packages)
 constexpr uint32_t kTocHelp = 19241;      // help bar (shared with HOME)
 constexpr int kSeqEntry = 386;            // entry animation (35 vsyncs, slot 0 of instance 0x124)
+constexpr int64_t kTuneExitDelay = 1;     // seq 387 starts one label after the OK label (FIT, oracle F2391..2406; highlight is gone at the same label)
+constexpr int kSeqTuneExit = 387;         // exit to TUNE UP (17 vsyncs, slot 1; garage.md 11.5)
 constexpr int kSeqBlink = 0;              // highlight blink (period 31), as HOME
 constexpr int kPropAlpha = 15;
 constexpr uint32_t kHlPart0 = 11;         // group 2 (9 highlight frames): parts 11..19, item n = 11 + n
@@ -31,7 +34,7 @@ bool GarageArt::load(Renderer& r, const IFileSource& game, const saveio::SaveDat
     if (!kit_.load(r, game, save, err)) return false;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocBackdrop, kTocMenu, kTocCar}) {
+    for (uint32_t id : {kTocBackdrop, kTocMenu, kTocCar, kTocTuneUp}) {
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !kit_.pk_[id].parse(std::move(data), err)) {
             err = "GARAGE package " + std::to_string(id) + ": " + err;
@@ -68,9 +71,13 @@ void GarageArt::ui(int64_t L, int64_t enter, const GarageState& st, const GpuTex
 
     // Entry animation: item icons (objects 20..28 scale), GARAGE word, title and plates (garage.md 11.5).
     if (L >= enter) kit_.play_seq(cx, kTocMenu, kSeqEntry, L - enter, false);
+    // OK exit: the highlight is gone from the label after the OK label (measured on the oracle: blue of the TUNE UP icon box jumps
+    // at state OK+1 and the icons then fade to bank 0). Exit to TUNE UP (garage.md 11.5): from the OK label the items shrink (seq 387); the label keeps its
+    // last state (frozen blink, GarageState::blink_L).
+    if (st.ok_label >= 0 && L >= st.ok_label + kTuneExitDelay) kit_.play_seq(cx, kTocMenu, kSeqTuneExit, L - st.ok_label - kTuneExitDelay, false);
     // Highlight: child n of group 2 carries the blink alpha (phase reset at each move), the others are hidden.
     for (uint32_t i = 0; i < static_cast<uint32_t>(kItems); ++i) cx.ov[{kTocMenu, kHlPart0 + i}][kPropAlpha] = 0.0;
-    if (st.ui_visible && st.blink_origin >= 0) {
+    if (st.ui_visible && st.blink_origin >= 0 && !(st.ok_label >= 0 && L > st.ok_label)) {
         const int64_t k = (st.blink_L - st.blink_origin) % kBlinkPeriod;
         const double v = kit_.seqs_.at(kSeqBlink).value(0, kPropAlpha, k, 1.0);
         cx.ov[{kTocMenu, kHlPart0 + static_cast<uint32_t>(st.cursor)}][kPropAlpha] = v;
@@ -119,6 +126,11 @@ void GarageArt::ui(int64_t L, int64_t enter, const GarageState& st, const GpuTex
     }
     // CANCEL fade-out: A = floor(128 k / 40), black from k = 40 (garage_render.md 11.4).
     if (st.fade_k >= 1) kit_.emit_black(cx, modesel::sub_fade_alpha(std::min<int64_t>(st.fade_k, kCancelFade)));
+}
+
+void GarageArt::tune_ui(int64_t L, int64_t build, const TuneUpState& st, const GpuTexture& fb,
+                        std::vector<GsDraw>& out) const {
+    tune_.ui(kit_, L, build, st, fb, out);
 }
 
 }  // namespace garage

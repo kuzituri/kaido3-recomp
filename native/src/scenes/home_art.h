@@ -25,6 +25,7 @@ class Renderer;
 
 namespace garage {
 class GarageArt;  // reuses the HOME kit (walker, emitters, text helpers) for the GARAGE 2D art
+class TuneUpArt;  // and for the TUNE UP 2D art (tune_up_art.h)
 }
 
 namespace home {
@@ -38,6 +39,7 @@ constexpr int kInputUnlockC = 61;        // P[0] = 1 at c = 61 (home.md 8.6): pa
 
 class HomeArt {
     friend class garage::GarageArt;  // GARAGE art (garage_art.h) uses the same walker and text helpers
+    friend class garage::TuneUpArt;  // TUNE UP art (tune_up_art.h) too
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err);

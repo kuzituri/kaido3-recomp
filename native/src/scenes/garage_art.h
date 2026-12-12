@@ -16,6 +16,8 @@
 #include "render/renderer.h"
 #include "scenes/garage_state.h"
 #include "scenes/home_art.h"
+#include "scenes/tune_up_art.h"
+#include "scenes/tune_up_state.h"
 #include "ui/gs_draw.h"
 #include "vfs/file_source.h"
 
@@ -30,9 +32,13 @@ public:
     void backdrop(int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     // 2D UI of label L with the timeline state st (E = the first draw label), then the fade overlays.
     void ui(int64_t L, int64_t enter, const GarageState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    // 2D UI of TUNE UP (screen 0x2C) at label L; build = its first draw label (tune_up_art.h). The backdrop and the 3D
+    // layer stay GARAGE's (drawn by GarageScene before this).
+    void tune_ui(int64_t L, int64_t build, const TuneUpState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
 private:
     home::HomeArt kit_;  // the HOME kit: owns the TOC packages, fonts and the motion bank (friend access)
+    TuneUpArt tune_;     // TUNE UP 2D art (uses kit_; package 19556 is loaded here)
 };
 
 }  // namespace garage

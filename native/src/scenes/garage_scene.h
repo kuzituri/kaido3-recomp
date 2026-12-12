@@ -14,6 +14,7 @@
 #include "scenes/garage_art.h"
 #include "scenes/garage_state.h"
 #include "scenes/scene.h"
+#include "scenes/tune_up_state.h"
 
 namespace garage {
 
@@ -66,12 +67,17 @@ private:
     static constexpr int kVeilStartAfterEnter = 38;        // c = 39 -> L = E + 38
     static constexpr int kVeilLen = 20;
     double turntable_yaw(int64_t L) const;
+    // TUNE UP (screen 0x2C, tune_up.md): input while it is open. CANCEL returns to GARAGE (cursor on TUNE UP).
+    void tick_tune_up(int64_t L, const PadFrame& in);
 
     bool log_;
     const IFileSource* game_;
     saveio::SaveData save_;
     GarageArt art_;
     GarageTimeline tl_;
+    TuneUpTimeline tune_;      // TUNE UP timeline (active while tune_on_)
+    bool tune_on_ = false;     // OK on TUNE UP was accepted and TUNE UP has not been left by CANCEL
+    int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     bool started_ = false;
     bool unlock_logged_ = false;
     int64_t enter_ = 0;

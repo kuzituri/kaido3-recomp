@@ -40,6 +40,10 @@ void GarageScene::tick() {
     if (!started_) return;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;  // press label Lp = V + 1
     const PadFrame in = pad();
+    if (tune_on_) {
+        tick_tune_up(L, in);
+        return;
+    }
     struct Button {
         uint16_t bit;
         GarageTimeline::Cmd cmd;
@@ -47,11 +51,21 @@ void GarageScene::tick() {
     };
     static const Button kButtons[] = {{pad::kLeft, GarageTimeline::Cmd::kLeft, "left"},
                                       {pad::kRight, GarageTimeline::Cmd::kRight, "right"},
+                                      {pad::kCross, GarageTimeline::Cmd::kOk, "cross"},
                                       {pad::kTriangle, GarageTimeline::Cmd::kCancel, "cancel"}};
     for (const Button& b : kButtons) {
         if ((in.triggered & b.bit) == 0) continue;
         const int before = tl_.cursor();
         const bool changed = tl_.press(L, b.cmd);
+        if (b.cmd == GarageTimeline::Cmd::kOk && changed) {
+            // OK on TUNE UP: GARAGE exits (seq 387) and TUNE UP is built kTuneBuildAfterOk labels later (no fade).
+            tune_on_ = true;
+            tune_build_ = tl_.ok_label() + kTuneBuildAfterOk;
+            tune_.reset(tune_build_, 0);
+            if (log_) log_info("garage: OK tick=%llu (label %lld): TUNE UP build at %lld", static_cast<unsigned long long>(clock_),
+                               static_cast<long long>(L), static_cast<long long>(tune_build_));
+            break;
+        }
         if (log_ && L >= enter_ + kInputC) {
             if (b.cmd == GarageTimeline::Cmd::kCancel && changed) {
                 log_info("garage: CANCEL tick=%llu (label %lld): fade-out k = 0, HOME rebuilt at %lld",
@@ -68,6 +82,36 @@ void GarageScene::tick() {
         unlock_logged_ = true;
         log_info("garage: input open tick=%llu (label %lld)", static_cast<unsigned long long>(clock_),
                  static_cast<long long>(L));
+    }
+}
+
+void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
+    struct Button {
+        uint16_t bit;
+        TuneUpTimeline::Cmd cmd;
+        const char* name;
+    };
+    static const Button kButtons[] = {{pad::kLeft, TuneUpTimeline::Cmd::kLeft, "left"},
+                                      {pad::kRight, TuneUpTimeline::Cmd::kRight, "right"},
+                                      {pad::kCross, TuneUpTimeline::Cmd::kOk, "cross"},
+                                      {pad::kTriangle, TuneUpTimeline::Cmd::kCancel, "cancel"}};
+    for (const Button& b : kButtons) {
+        if ((in.triggered & b.bit) == 0) continue;
+        const int before = tune_.cursor();
+        const bool changed = tune_.press(L, b.cmd);
+        if (b.cmd == TuneUpTimeline::Cmd::kCancel && changed) {
+            // CANCEL: back to GARAGE with the cursor on TUNE UP (item 1). No fade is in the spec; OPEN (tune_up.md 10.2).
+            tune_on_ = false;
+            tl_.resume();
+            if (log_) log_info("tune_up: CANCEL tick=%llu (label %lld): back to GARAGE",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+            return;
+        }
+        if (log_) {
+            log_info("tune_up: %s tick=%llu (label %lld): %s cursor %d -> %d", b.name,
+                     static_cast<unsigned long long>(clock_), static_cast<long long>(L), changed ? "moved" : "no change",
+                     before, tune_.cursor());
+        }
     }
 }
 
@@ -125,7 +169,12 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     }
                 }
             }
-            if (!pin_.on || pin_.ui) art_.ui(L, enter_, tl_.state(L), fb_, ui);
+            // TUNE UP replaces the GARAGE 2D UI from its build label on; the backdrop and 3D layer are the same.
+            if (tune_on_ && L >= tune_build_) {
+                art_.tune_ui(L, tune_build_, tune_.state(L), fb_, ui);
+            } else if (!pin_.on || pin_.ui) {
+                art_.ui(L, enter_, tl_.state(L), fb_, ui);
+            }
             for (const GsDraw& d : ui) emit_draw(d, gs);
         } else {
             gs.clear_target(fb_);

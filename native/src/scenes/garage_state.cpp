@@ -21,7 +21,7 @@ int GarageTimeline::step(int cur, int d) const {
 }
 
 bool GarageTimeline::press(int64_t Lp, Cmd cmd) {
-    if (Lp < enter_ + kInputC || cancel_ >= 0) return false;
+    if (Lp < enter_ + kInputC || cancel_ >= 0 || ok_ >= 0) return false;
     const int cur = cursor();
     switch (cmd) {
     case Cmd::kLeft:
@@ -34,10 +34,14 @@ bool GarageTimeline::press(int64_t Lp, Cmd cmd) {
     case Cmd::kCancel:
         cancel_ = Lp;
         return true;
+    case Cmd::kOk:
+        // OK on item 1 (TUNE UP) opens screen 0x2C (garage.md 11.7); the other items are not ported yet (no-op).
+        if (cursor() != kTuneUpItem) return false;
+        ok_ = Lp;
+        return true;
     case Cmd::kUp:
     case Cmd::kDown:
-    case Cmd::kOk:
-        return false;  // no-op for now (garage.md 11.3, 11.7: OK is not ported yet)
+        return false;  // no-op for now (garage.md 11.3)
     }
     return false;
 }
@@ -51,7 +55,9 @@ GarageState GarageTimeline::state(int64_t L) const {
     }
     s.ui_visible = L >= enter_ + kVisualC;
     // Blink origins: the first visible vsync, then every move. Frozen at the CANCEL press (as HOME, home_state.cpp).
-    s.blink_L = (cancel_ >= 0 && L >= cancel_) ? cancel_ - 1 : L;
+    const int64_t freeze = ok_ >= 0 ? ok_ : cancel_;  // the OK exit freezes the highlight as CANCEL does (garage.md 11.5)
+    s.blink_L = (freeze >= 0 && L >= freeze) ? freeze - 1 : L;
+    s.ok_label = (ok_ >= 0 && L >= ok_) ? ok_ : -1;
     if (s.ui_visible) s.blink_origin = enter_ + kVisualC;
     for (const Move& m : moves_) {
         if (m.Lp <= s.blink_L && s.ui_visible && m.Lp > s.blink_origin) s.blink_origin = m.Lp;
