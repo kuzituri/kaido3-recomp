@@ -1,0 +1,69 @@
+#pragma once
+// Race course layer: the TEST COURSE start view (native/docs/scenes/race_start.md 9..13), a port of the prototype
+// native/tools/course_render.py --rules --sky --fog. The disc is read at run time: BUILD.TOC entries 14190 (polyline: start
+// slot), 14191 (course texture package: pictures, sky / mountain / hill chains) and 14192 (pictures + the per-type GS state
+// table at 0x36DB0), and the 41 geometry sections 14193..14233 (VIF1 chains: positions, UV, vertex colour bytes).
+//
+// GPU path: one static vertex / index buffer for the whole course, one draw per run of triangles that share a texture rule,
+// drawn by the race-course program (ModelDraw::program 1, shaders/course_vs.hlsl + course_ps.hlsl) in one ModelPass into a
+// 640 x 448 RGBA8 target with a D32 depth buffer: the sky objects first (no depth test, clamp sampling, no fog), then the
+// 41 sections and the hills (strict GREATER, region-clamp texture taps, alpha test, fog). The view is a VU1-form matrix
+// (RaceCamera) that the scene may replace each frame (set_camera).
+//
+// HOOKS for the next tasks: the car is drawn by the GARAGE car renderer into pass() (append its draws after the course draws;
+// the depth buffer of pass() is shared; course depth = near / w, larger = nearer, test GREATER); the HUD and the countdown draw on top of frame() with the 2D flow.
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "formats/toc.h"
+#include "render/gs_batch.h"
+#include "render/model_gpu.h"
+#include "render/model_pass.h"
+#include "render/renderer.h"
+#include "vfs/file_source.h"
+
+namespace race {
+
+// View of the course: eye, look-at target and the VU1 matrix [x y z 1] * mvp = (clip.x, clip.y, 0, clip.w) (row-major).
+struct RaceCamera {
+    double eye[3] = {0, 0, 0};
+    double target[3] = {0, 0, 0};
+    double mvp[16] = {};
+};
+
+class RaceCourse {
+public:
+    bool load(Renderer& r, const IFileSource& game, std::string& err);
+    void unload(Renderer& r);
+    bool loaded() const { return loaded_; }
+
+    // The start camera (14190 polyline start slot + follow constants, race_start.md 12.2 / 13.1).
+    const RaceCamera& start_camera() const { return start_cam_; }
+    // Replaces the view of the pass (all draws).
+    void set_camera(const RaceCamera& cam);
+
+    // The course pass (colour target(), depth depth()). Car draws of the next task are appended to pass().draws.
+    ModelPass& pass() { return pass_; }
+    const GpuTexture& target() const { return color_; }
+    const GpuTexture& depth() const { return depth_; }
+
+    // Adds the course pass to `gs`.
+    void emit(GsBatch& gs);
+
+    // Statistics of the load (log).
+    size_t triangle_count() const { return tri_count_; }
+
+private:
+    bool loaded_ = false;
+    RaceCamera start_cam_;
+    ModelPass pass_;
+    size_t sky_draws_ = 0;      // the first sky_draws_ draws of pass_ use the camera-centred sky matrix
+    size_t tri_count_ = 0;
+    GpuTexture color_, depth_;
+    SDL_GPUBuffer* vb_ = nullptr;
+    SDL_GPUBuffer* ib_ = nullptr;
+    std::vector<GpuTexture> pics_;
+};
+
+}  // namespace race

@@ -1,0 +1,510 @@
+#include "scenes/race_course.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <memory>
+
+#include "formats/tim2.h"
+#include "platform/log.h"
+
+namespace race {
+namespace {
+
+uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+uint32_t le32(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+uint64_t le64(const uint8_t* p) { return le32(p) | (static_cast<uint64_t>(le32(p + 4)) << 32); }
+float lef(const uint8_t* p) {
+    const uint32_t v = le32(p);
+    float f;
+    std::memcpy(&f, &v, 4);
+    return f;
+}
+
+constexpr int kCourseBase = 14188;       // TEST COURSE (oval) group; sections 14193..14233
+constexpr int kFirstSection = kCourseBase + 5;
+constexpr int kLastSection = kCourseBase + 45;
+constexpr int kEntryPolyline = 14190;
+constexpr int kEntryTextures = 14191;
+constexpr int kEntryTypes = 14192;
+
+// Follow-camera constants (race_start.md 12.2, trace-fitted, not found in code) and the lens (code).
+constexpr double kCarY = 0.365, kFollowBack = 6.424, kFollowUp = 1.696, kTargetUp = 0.988;
+constexpr double kFocalX = 614.714, kFocalAspect = 0.9125;
+constexpr double kCarPitch = 0.00242;
+constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_start.md 11.2
+constexpr float kFogA = 433.35f, kFogB = -0.2288f;
+constexpr float kFogCol[3] = {192.0f, 216.0f, 230.0f};
+constexpr float kNear = 0.5f;
+constexpr float kBackground[3] = {150.0f / 255.0f, 175.0f / 255.0f, 210.0f / 255.0f};
+
+struct Pic {
+    int w = 0, h = 0;
+    uint64_t tex0 = 0;
+    std::vector<uint8_t> rgba;   // alpha = min(255, 2 * raw): the prototype's 0x80 = 1.0 scaling, threshold > 128
+};
+
+// TIM2 of the course packages: format 1 (byte 5) = pictures at +0x80, each aligned to 0x80; format 0 = +0x10.
+bool decode_tim2_blob(const std::vector<uint8_t>& blob, std::vector<Pic>& out, std::string& err) {
+    if (blob.size() < 16 || std::memcmp(blob.data(), "TIM2", 4) != 0) {
+        err = "course TIM2: bad magic";
+        return false;
+    }
+    const uint16_t count = le16(blob.data() + 6);
+    size_t pos = blob[5] == 1 ? 0x80 : 0x10;
+    for (uint16_t n = 0; n < count; ++n) {
+        Tim2Picture p;
+        if (!tim2_read_picture_header(blob, pos, p) || p.total == 0) {
+            err = "course TIM2: bad picture header";
+            return false;
+        }
+        // The TEX0 PSM field of these pictures is not reliable (kaido_course.tim2_pics): the image type gives the format.
+        p.psm = p.img_type == 4 ? 0x14 : (p.img_type == 5 ? 0x13 : 0x00);
+        Pic pic;
+        std::vector<uint8_t> raw;
+        if (!tim2_decode_rgba(blob, p, pic.rgba, err, &raw)) {
+            err += " (picture " + std::to_string(n) + " of " + std::to_string(count) + ", off " + std::to_string(pos) + ", " +
+                   std::to_string(p.width) + "x" + std::to_string(p.height) + " img_type " + std::to_string(p.img_type) + " psm " +
+                   std::to_string(p.psm) + " total " + std::to_string(p.total) + " img " + std::to_string(p.img_size) + " clut " +
+                   std::to_string(p.clut_size) + " hdr " + std::to_string(p.hdr_size) + " blob " + std::to_string(blob.size()) + ")";
+            return false;
+        }
+        pic.w = p.width;
+        pic.h = p.height;
+        pic.tex0 = p.tex0;
+        if (raw.size() == static_cast<size_t>(pic.w) * pic.h) {
+            for (size_t i = 0; i < raw.size(); ++i) pic.rgba[4 * i + 3] = static_cast<uint8_t>(std::min(255, raw[i] * 2));
+        }
+        out.push_back(std::move(pic));
+        pos += p.total;
+        if (blob[5] == 1) pos = (pos + 0x7F) & ~static_cast<size_t>(0x7F);
+    }
+    return true;
+}
+
+std::vector<uint8_t> slice(const std::vector<uint8_t>& d, size_t a, size_t b) {
+    a = std::min(a, d.size());
+    b = std::min(b, d.size());
+    return std::vector<uint8_t>(d.begin() + a, d.begin() + b);
+}
+
+// Texture rule of one descriptor type (race_start.md 12.1: sub-part header of TOC 14192 at 0x36DB0, 0xA0 bytes each).
+struct Rule {
+    int pic = -1;                    // global picture index
+    int tw = 1, th = 1;              // atlas size from the TIM2 TEX0
+    int ws = 0, wt = 0, minu = 0, maxu = 0, minv = 0, maxv = 0;
+    bool ate = false;
+};
+
+struct VBatch {
+    std::vector<float> pos;          // 3 per vertex
+    std::vector<int16_t> uv;         // 2 per vertex (s16 / 4096)
+    std::vector<uint8_t> col;        // 4 per vertex; byte 3 bit 0 = strip restart (ADC)
+};
+
+struct Object {
+    uint32_t type = 0;               // descriptor type (texture rule), 0 for sky chains
+    std::vector<VBatch> batches;
+};
+
+// Port of kaido_course.find_chains: DMA chains whose first payload is STCYCL(2,2) + UNPACK V4-32 x2 @ 0x8000.
+std::vector<std::pair<size_t, size_t>> find_chains(const std::vector<uint8_t>& d) {
+    std::vector<std::pair<size_t, size_t>> out;
+    const size_t n = d.size();
+    size_t j = 0;
+    auto is_head = [&](size_t o) {
+        const uint64_t tag = le64(d.data() + o);
+        return ((tag >> 28) & 7) == 1 && (tag & 0xFFFF) && le32(d.data() + o + 16) == 0x01000202u &&
+               le32(d.data() + o + 20) == 0x6C028000u;
+    };
+    while (j + 32 <= n) {
+        if (is_head(j)) {
+            const size_t s = j;
+            size_t o = j;
+            while (o + 32 <= n) {
+                const uint64_t t = le64(d.data() + o);
+                const uint64_t q = t & 0xFFFF;
+                if (((t >> 28) & 7) == 1 && q && le32(d.data() + o + 16) == 0x01000202u &&
+                    le32(d.data() + o + 20) == 0x6C028000u) {
+                    o += 16 + 16 * q;
+                } else {
+                    break;
+                }
+            }
+            const size_t end = o + 16;
+            out.emplace_back(s, end);
+            j = end;
+        } else {
+            j += 16;
+        }
+    }
+    return out;
+}
+
+// Port of kaido_course.decode_chain2: one DMA CNT packet = one batch. Slots: +2 position V3-32, +3 UV V2-16, +5 V4-8.
+std::vector<VBatch> decode_chain(const std::vector<uint8_t>& d, size_t s, size_t e) {
+    std::vector<VBatch> out;
+    size_t o = s;
+    while (o + 16 <= e) {
+        const uint64_t tag = le64(d.data() + o);
+        const size_t qwc = tag & 0xFFFF;
+        const size_t po = o + 16, pe = o + 16 + qwc * 16;
+        if (pe > d.size()) break;
+        VBatch b;
+        size_t cur = po;
+        while (cur + 4 <= pe) {
+            const uint32_t v = le32(d.data() + cur);
+            cur += 4;
+            const uint32_t cmd = (v >> 24) & 0x7F, num = (v >> 16) & 0xFF, imm = v & 0xFFFF;
+            if ((cmd & 0x60) == 0x60) {
+                static const uint32_t kBits[4] = {32, 16, 8, 5};
+                const uint32_t comps = ((cmd >> 2) & 3) + 1, bits = kBits[cmd & 3];
+                const size_t nb = (static_cast<size_t>(num) * comps * bits + 31) / 32 * 4;
+                const uint32_t addr = imm & 0x3FF;
+                if ((cmd & 15) == 8 && addr % 4 == 2 && cur + 12ull * num <= d.size()) {
+                    b.pos.resize(3ull * num);
+                    for (uint32_t i = 0; i < num; ++i)
+                        for (int k = 0; k < 3; ++k) b.pos[3 * i + k] = lef(d.data() + cur + 12 * i + 4 * k);
+                } else if ((cmd & 15) == 5 && addr % 4 == 3 && cur + 4ull * num <= d.size()) {
+                    b.uv.resize(2ull * num);
+                    for (uint32_t i = 0; i < num; ++i)
+                        for (int k = 0; k < 2; ++k) b.uv[2 * i + k] = static_cast<int16_t>(le16(d.data() + cur + 4 * i + 2 * k));
+                } else if ((cmd & 15) == 14 && addr % 4 == 1 && cur + 4ull * num <= d.size()) {
+                    b.col.assign(d.begin() + cur, d.begin() + cur + 4ull * num);
+                }
+                cur = (cur + nb + 3) & ~static_cast<size_t>(3);
+            }
+        }
+        if (!b.pos.empty()) out.push_back(std::move(b));
+        o = pe;
+    }
+    return out;
+}
+
+// One draw state of a run of triangles.
+struct Key {
+    int kind = 0;        // 0 flat vertex colour, 1 texture rule of a type, 2 legacy picture (sky / hills)
+    int id = 0;          // kind 1: type, kind 2: picture index
+    int mode = 0;        // kind 2: CLAMP mode of both axes (0 repeat, 1 clamp)
+    bool ate = false;    // kind 2
+    bool operator==(const Key& o) const { return kind == o.kind && id == o.id && mode == o.mode && ate == o.ate; }
+};
+
+struct Run {
+    Key key;
+    uint32_t first = 0, count = 0;   // index range
+};
+
+struct Builder {
+    std::vector<ModelVertex> verts;
+    std::vector<uint32_t> idx;
+    std::vector<Run>* runs = nullptr;
+
+    // Triangle assembly of course_render.triangles: strip of the batch, restart on ADC (col[i][3] & 1).
+    void add(const VBatch& b, const Key& key, bool drop_textured = false) {
+        const size_t n = b.pos.size() / 3;
+        if (n < 3 || b.col.size() < 4 * n) return;
+        const bool notex = b.uv.size() != 2 * n;
+        if (!notex && drop_textured) return;   // an object without a picture mapping: only its flat batches are drawn
+        const uint32_t base = static_cast<uint32_t>(verts.size());
+        for (size_t i = 0; i < n; ++i) {
+            ModelVertex v{};
+            v.pos[0] = b.pos[3 * i];
+            v.pos[1] = b.pos[3 * i + 1];
+            v.pos[2] = b.pos[3 * i + 2];
+            if (!notex) {
+                v.uv[0] = b.uv[2 * i] / 4096.0f;
+                v.uv[1] = b.uv[2 * i + 1] / 4096.0f;
+            }
+            v.col[0] = b.col[4 * i];
+            v.col[1] = b.col[4 * i + 1];
+            v.col[2] = b.col[4 * i + 2];
+            v.col[3] = 255;
+            v.spare = 1.0f;
+            verts.push_back(v);
+        }
+        const Key k = notex ? Key{} : key;
+        const uint32_t first = static_cast<uint32_t>(idx.size());
+        int kk = 0;
+        for (size_t i = 2; i < n; ++i) {
+            if (b.col[4 * i + 3] & 1) {
+                kk = 0;
+                continue;
+            }
+            const uint32_t a = kk % 2 == 0 ? static_cast<uint32_t>(i - 2) : static_cast<uint32_t>(i - 1);
+            const uint32_t c = kk % 2 == 0 ? static_cast<uint32_t>(i - 1) : static_cast<uint32_t>(i - 2);
+            ++kk;
+            idx.push_back(base + a);
+            idx.push_back(base + c);
+            idx.push_back(base + static_cast<uint32_t>(i));
+        }
+        const uint32_t cnt = static_cast<uint32_t>(idx.size()) - first;
+        if (!cnt) return;
+        if (!runs->empty() && runs->back().key == k && runs->back().first + runs->back().count == first) {
+            runs->back().count += cnt;
+        } else {
+            runs->push_back(Run{k, first, cnt});
+        }
+    }
+};
+
+void cross(const double a[3], const double b[3], double o[3]) {
+    o[0] = a[1] * b[2] - a[2] * b[1];
+    o[1] = a[2] * b[0] - a[0] * b[2];
+    o[2] = a[0] * b[1] - a[1] * b[0];
+}
+void normalise(double v[3]) {
+    const double l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    for (int i = 0; i < 3; ++i) v[i] /= l;
+}
+double dot(const double a[3], const double b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+// course_render.rules_camera.
+RaceCamera make_start_camera(const std::vector<uint8_t>& poly) {
+    RaceCamera cam;
+    double P[3] = {lef(poly.data() + 0x1868), lef(poly.data() + 0x186C), lef(poly.data() + 0x1870)};
+    const double N[3] = {lef(poly.data() + 0x1874), lef(poly.data() + 0x1878), lef(poly.data() + 0x187C)};
+    P[1] = kCarY;
+    double f[3] = {P[0] - N[0], 0.0, P[2] - N[2]};
+    normalise(f);
+    const double up0[3] = {0, 1, 0};
+    f[1] += kCarPitch;
+    normalise(f);
+    double rc[3], uc[3];
+    cross(f, up0, rc);
+    normalise(rc);
+    cross(rc, f, uc);
+    double eye[3], tgt[3];
+    for (int i = 0; i < 3; ++i) {
+        eye[i] = P[i] - kFollowBack * f[i] + kFollowUp * uc[i];
+        tgt[i] = P[i] + kTargetUp * uc[i];
+    }
+    double fw[3] = {tgt[0] - eye[0], tgt[1] - eye[1], tgt[2] - eye[2]};
+    normalise(fw);
+    double rt[3], up[3];
+    cross(fw, up0, rt);
+    normalise(rt);
+    cross(rt, fw, up);
+    const double fx = kFocalX, fy = kFocalX * kFocalAspect;
+    double col[4][3];   // columns of the matrix: x, y, (0), w
+    for (int i = 0; i < 3; ++i) {
+        col[0][i] = 2048 * fw[i] + fx * rt[i];
+        col[1][i] = 2048 * fw[i] - fy * up[i];
+        col[2][i] = 0;
+        col[3][i] = fw[i];
+    }
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 3; ++r) cam.mvp[r * 4 + c] = col[c][r];
+        cam.mvp[12 + c] = -dot(col[c], eye);
+    }
+    for (int i = 0; i < 3; ++i) {
+        cam.eye[i] = eye[i];
+        cam.target[i] = tgt[i];
+    }
+    return cam;
+}
+
+}  // namespace
+
+bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    std::vector<uint8_t> poly, d1, d2;
+    if (!toc.read_entry(game, kEntryPolyline, poly, err) || !toc.read_entry(game, kEntryTextures, d1, err) ||
+        !toc.read_entry(game, kEntryTypes, d2, err))
+        return false;
+    if (poly.size() < 0x1880 || d1.size() < 0x98B60 || d2.size() < 0x36DB0 + 0xA0 * 0x4B) {
+        err = "course packages: unexpected size";
+        return false;
+    }
+    start_cam_ = make_start_camera(poly);
+
+    // Pictures: texs = TIM2 14191 [0x40, 0x4B1D0) + [0x4B1D0, 0x91D60) + TIM2 14192 [0x50, 0x368E0) (legacy sky / hill indices).
+    std::vector<Pic> pa, pb, pc;
+    if (!decode_tim2_blob(slice(d1, 0x40, 0x4B1D0), pa, err) || !decode_tim2_blob(slice(d1, 0x4B1D0, 0x91D60), pb, err) ||
+        !decode_tim2_blob(slice(d2, 0x50, 0x368E0), pc, err))
+        return false;
+    const int n_a = static_cast<int>(pa.size()), n_b = static_cast<int>(pb.size()), n_c = static_cast<int>(pc.size());
+    std::vector<Pic> texs;
+    for (auto* v : {&pa, &pb, &pc})
+        for (Pic& p : *v) texs.push_back(std::move(p));
+
+    // Texture rule per descriptor type from the 14192 sub-part header table (race_start.md 12.1 / 13.1).
+    std::map<int, Rule> rules;
+    for (int ty = 0; ty < 0x4B; ++ty) {
+        const uint8_t* h = d2.data() + 0x36DB0 + 0xA0 * ty;
+        const int bank = h[0x45], blk = le16(h + 0x46);
+        int gi = -1;
+        if (bank == 0 && blk < n_a) gi = blk;
+        else if (bank == 3 && blk < n_c) gi = n_a + n_b + blk;
+        if (gi < 0) continue;
+        const uint64_t cl = le64(h + 0x58), test = le64(h + 0x60), t0 = texs[gi].tex0;
+        Rule ru;
+        ru.pic = gi;
+        ru.tw = 1 << ((t0 >> 26) & 15);
+        ru.th = 1 << ((t0 >> 30) & 15);
+        ru.ws = static_cast<int>(cl & 3);
+        ru.wt = static_cast<int>((cl >> 2) & 3);
+        ru.minu = static_cast<int>((cl >> 4) & 0x3FF);
+        ru.maxu = static_cast<int>((cl >> 14) & 0x3FF);
+        ru.minv = static_cast<int>((cl >> 24) & 0x3FF);
+        ru.maxv = static_cast<int>((cl >> 34) & 0x3FF);
+        ru.ate = (test & 1) != 0;
+        rules[ty] = ru;
+    }
+
+    // Geometry: sky chains (14191 chunk 2), the sections, the hills (chunk 3, world-space).
+    Builder bld;
+    std::vector<Run> sky_runs, course_runs;
+    {   // sky / mountains: picture per chain from the prototype's --skytex default (race_start.md 11, 13.5 item 3)
+        const std::vector<uint8_t> c2 = slice(d1, 0x91D60, 0x96D30);
+        const auto chains = find_chains(c2);
+        static const std::map<int, int> kSkyTex = {{2, 48}, {3, 47}, {4, 1051}};
+        bld.runs = &sky_runs;
+        for (size_t oi = 0; oi < chains.size(); ++oi) {
+            const auto it = kSkyTex.find(static_cast<int>(oi));
+            Key key;
+            if (it != kSkyTex.end()) key = Key{2, it->second % 1000, 1, it->second >= 1000};
+            for (const VBatch& b : decode_chain(c2, chains[oi].first, chains[oi].second))
+                bld.add(b, key, it == kSkyTex.end());
+        }
+    }
+    bld.runs = &course_runs;
+    int sections = 0;
+    for (int si = kFirstSection; si <= kLastSection; ++si) {
+        std::vector<uint8_t> d;
+        if (!toc.read_entry(game, static_cast<size_t>(si), d, err)) return false;
+        if (d.size() < 16) continue;
+        const uint32_t n = le32(d.data());
+        const auto chains = find_chains(d);
+        const size_t cnt = std::min<size_t>(n, chains.size());
+        for (size_t k = 0; k < cnt; ++k) {
+            const uint32_t ty = 16 * (k + 1) + 4 <= d.size() ? le32(d.data() + 16 * (k + 1)) : 0xFFFF;
+            const auto it = rules.find(static_cast<int>(ty));
+            const Key key = it != rules.end() ? Key{1, static_cast<int>(ty), 0, false} : Key{};
+            for (const VBatch& b : decode_chain(d, chains[k].first, chains[k].second)) bld.add(b, key);
+        }
+        ++sections;
+    }
+    {   // hills: c3 chain 0 = picture 1024 (24, alpha test), wrap sampling, drawn with the course matrix and fog
+        const std::vector<uint8_t> c3 = slice(d1, 0x96D30, 0x98B60);
+        const auto chains = find_chains(c3);
+        for (size_t oi = 0; oi < chains.size(); ++oi) {
+            const bool mapped = oi == 0;
+            const Key key = mapped ? Key{2, 24, 0, true} : Key{};
+            for (const VBatch& b : decode_chain(c3, chains[oi].first, chains[oi].second)) bld.add(b, key, !mapped);
+        }
+    }
+    tri_count_ = bld.idx.size() / 3;
+
+    // GPU resources.
+    if (!r.create_static_buffer(bld.verts.data(), static_cast<uint32_t>(bld.verts.size() * sizeof(ModelVertex)),
+                                SDL_GPU_BUFFERUSAGE_VERTEX, vb_, err) ||
+        !r.create_static_buffer(bld.idx.data(), static_cast<uint32_t>(bld.idx.size() * 4), SDL_GPU_BUFFERUSAGE_INDEX, ib_, err))
+        return false;
+    pics_.resize(texs.size());
+    for (size_t i = 0; i < texs.size(); ++i)
+        if (!r.create_texture(texs[i].w, texs[i].h, texs[i].rgba.data(), pics_[i], err)) return false;
+    if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, color_, err) ||
+        !r.create_depth_target(Renderer::kTargetW, Renderer::kTargetH, depth_, err))
+        return false;
+
+    pass_ = ModelPass{};
+    pass_.color = &color_;
+    pass_.depth = &depth_;
+    pass_.clear_color = true;
+    pass_.clear_depth = true;
+    for (int i = 0; i < 3; ++i) pass_.clear_rgba[i] = kBackground[i];
+    pass_.clear_rgba[3] = 1.0f;
+    auto add_runs = [&](const std::vector<Run>& runs, bool sky) {
+        for (const Run& run : runs) {
+            ModelDraw d;
+            d.vb = vb_;
+            d.ib = ib_;
+            d.first_index = run.first;
+            d.index_count = run.count;
+            d.program = 1;
+            d.depth = sky ? ModelDepth::kAlwaysWrite : ModelDepth::kWrite;
+            d.sampler = 0;
+            d.cvs.scr[0] = static_cast<float>(Renderer::kTargetW);
+            d.cvs.scr[1] = static_cast<float>(Renderer::kTargetH);
+            d.cvs.scr[2] = 0.0f;
+            d.cvs.scr[3] = kNear;
+            CoursePsUniform& ps = d.cps;
+            ps.flags[2] = sky ? 0.0f : 1.0f;
+            ps.fogp[0] = kFogA;
+            ps.fogp[1] = kFogB;
+            for (int i = 0; i < 3; ++i) ps.fogc[i] = kFogCol[i];
+            int gi = -1;
+            if (run.key.kind == 1) {
+                const Rule& ru = rules.at(run.key.id);
+                gi = ru.pic;
+                ps.flags[0] = 1.0f;
+                ps.flags[1] = ru.ate ? 1.0f : 0.0f;
+                ps.pic[0] = static_cast<float>(ru.tw);
+                ps.pic[1] = static_cast<float>(ru.th);
+                ps.wrap[0] = static_cast<float>(ru.ws);
+                ps.wrap[1] = static_cast<float>(ru.wt);
+                ps.wrap[2] = static_cast<float>(ru.ws == 2 ? ru.minu : (ru.ws == 3 ? ru.maxu : 0));
+                ps.wrap[3] = static_cast<float>(ru.wt == 2 ? ru.minv : (ru.wt == 3 ? ru.maxv : 0));
+                ps.clmp[0] = static_cast<float>(ru.minu);
+                ps.clmp[1] = static_cast<float>(ru.maxu);
+                ps.clmp[2] = static_cast<float>(ru.minv);
+                ps.clmp[3] = static_cast<float>(ru.maxv);
+            } else if (run.key.kind == 2) {
+                gi = run.key.id;
+                ps.flags[0] = 1.0f;
+                ps.flags[1] = run.key.ate ? 1.0f : 0.0f;
+                ps.pic[0] = static_cast<float>(texs[gi].w);
+                ps.pic[1] = static_cast<float>(texs[gi].h);
+                ps.wrap[0] = ps.wrap[1] = static_cast<float>(run.key.mode);
+            }
+            if (gi >= 0) {
+                ps.pic[2] = static_cast<float>(texs[gi].w);
+                ps.pic[3] = static_cast<float>(texs[gi].h);
+                d.tex = pics_[gi].tex;
+            }
+            pass_.draws.push_back(d);
+        }
+    };
+    add_runs(sky_runs, true);
+    sky_draws_ = pass_.draws.size();
+    add_runs(course_runs, false);
+    set_camera(start_cam_);
+    loaded_ = true;
+    log_info("race course: %d sections, %zu triangles, %zu vertices, %zu draws (%zu sky), %zu pictures, %zu rules", sections,
+             tri_count_, bld.verts.size(), pass_.draws.size(), sky_draws_, texs.size(), rules.size());
+    return true;
+}
+
+void RaceCourse::set_camera(const RaceCamera& cam) {
+    float course[16], sky[16];
+    for (int i = 0; i < 16; ++i) course[i] = sky[i] = static_cast<float>(cam.mvp[i]);
+    sky[12] = 0.0f;
+    sky[13] = 0.0f;
+    sky[14] = static_cast<float>(kSkyTransZ);
+    sky[15] = 0.0f;
+    for (size_t i = 0; i < pass_.draws.size(); ++i)
+        std::memcpy(pass_.draws[i].cvs.mvp, i < sky_draws_ ? sky : course, sizeof course);
+}
+
+void RaceCourse::emit(GsBatch& gs) {
+    if (loaded_) gs.add_model(pass_);
+}
+
+void RaceCourse::unload(Renderer& r) {
+    r.release_buffer(vb_);
+    r.release_buffer(ib_);
+    for (GpuTexture& t : pics_) r.release_texture(t);
+    pics_.clear();
+    r.release_texture(color_);
+    r.release_texture(depth_);
+    pass_ = ModelPass{};
+    loaded_ = false;
+}
+
+}  // namespace race

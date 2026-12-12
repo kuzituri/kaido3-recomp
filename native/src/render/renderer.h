@@ -68,8 +68,8 @@ private:
     bool ensure_vertex_capacity(uint32_t bytes, std::string& err);
     bool ensure_upload_capacity(uint32_t bytes, std::string& err);
     SDL_GPUGraphicsPipeline* model_pipeline(const ModelDraw& d);
-    bool make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, SDL_GPUGraphicsPipeline*& out,
-                             std::string& err);
+    bool make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program,
+                             SDL_GPUGraphicsPipeline*& out, std::string& err);
     void draw_models(SDL_GPUCommandBuffer* cmd, const ModelPass& mp);
     void draw_batch(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const SpriteBatch& batch,
                     uint32_t base_vertex, int target_w, int target_h);
@@ -89,6 +89,13 @@ private:
     SDL_GPUShader* model_ps_ = nullptr;          // model_ps.hlsl
     // Model pipelines, made on first use: [ModelBlend][ModelDepth][ModelCull].
     SDL_GPUGraphicsPipeline* pipe_model_[4][3][3] = {};
+    SDL_GPUShader* course_vs_ = nullptr;         // course_vs.hlsl / course_ps.hlsl (race course program, ModelDraw::program 1)
+    SDL_GPUShader* course_ps_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_course_[3] = {};   // [ModelDepth]
+    const uint8_t* course_vs_code_ = nullptr;
+    size_t course_vs_size_ = 0;
+    const uint8_t* course_ps_code_ = nullptr;
+    size_t course_ps_size_ = 0;
     SDL_GPUSampler* sampler_model_[4] = {};             // [mag linear | repeat << 1], min filter linear
     const uint8_t* model_vs_code_ = nullptr;
     size_t model_vs_size_ = 0;

@@ -8,11 +8,13 @@
 #include "platform/log.h"
 #include "render/model_xform.h"
 #include "scenes/mode_select_scene.h"
+#include "scenes/race_scene.h"
 #include "ui/gs_draw.h"
 
 namespace garage {
 
 bool GarageScene::load(Renderer& r, std::string& err) {
+    r_ = &r;
     if (!art_.load(r, *game_, save_, err)) return false;
     // The 3D layer: when it cannot load (no car data) the GARAGE still shows the 2D screen.
     std::string e3;
@@ -25,6 +27,7 @@ bool GarageScene::load(Renderer& r, std::string& err) {
 
 void GarageScene::unload(Renderer& r) {
     if (g3d_ok_) g3d_.unload(r);
+    if (course_.loaded()) course_.unload(r);
     art_.unload(r);
     r.release_texture(fb_);
 }
@@ -151,6 +154,14 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                                static_cast<long long>(L), static_cast<long long>(tune_build_));
         } else if (o == TestRunTimeline::Outcome::kRaceRequested) {
             const TestRaceRequest r = test_.race();
+            if (r_ && !course_.loaded()) {
+                std::string e;
+                race_ready_ = course_.load(*r_, *game_, e);
+                if (!race_ready_) log_info("race: course not loaded: %s", e.c_str());
+            } else {
+                race_ready_ = course_.loaded();
+            }
+            race_first_ = L + kRaceShowAfterPress;
             if (log_) log_info("test_run: race start requested (label %lld): course=test/oval direction=%s weather=FINE shift_assist=%d",
                                static_cast<long long>(L), r.dir == 0 ? "clockwise" : "anticlockwise", r.shift_assist ? 1 : 0);
         } else if (log_ && o != TestRunTimeline::Outcome::kNone) {
@@ -166,7 +177,25 @@ double GarageScene::turntable_yaw(int64_t L) const {
 }
 
 void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
-    if (started_) {
+    bool race_shown = false;
+    if (started_ && race_ready_) {
+        const int64_t Lr = static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
+        if (Lr >= race_first_) {
+            // The course (sky, 41 sections, hills) from the start camera, composited like the GARAGE 3D layer, then the black fade-in.
+            race_shown = true;
+            course_.emit(gs);
+            race::composite_course(gs, course_.target(), fb_, field_phase_odd());
+            const int64_t c = Lr - (race_first_ - kRaceShowAfterPress + kRaceFadeAfterPress);   // label since the fade start
+            const int a128 = c < 0 ? 128 : (c >= kRaceFadeLen ? 0 : static_cast<int>(128 * (kRaceFadeLen - c) / kRaceFadeLen));
+            if (a128 > 0) {
+                std::vector<GsDraw> ov;
+                art_.black_overlay(a128, fb_, ov);
+                for (const GsDraw& d : ov) emit_draw(d, gs);
+            }
+        }
+    }
+    if (race_shown) {
+    } else if (started_) {
         // Frame F shows the reference label F - kDisplayLag + kLabelOfTick (progressive, one state per frame).
         const int64_t L = pin_.on ? enter_ + pin_.label_after_enter
                                   : static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;

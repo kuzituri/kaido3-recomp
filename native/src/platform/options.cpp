@@ -120,6 +120,11 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             if (a == "--dev-garage3d-n") out.dev_garage3d_n = static_cast<int>(n);
             else if (a == "--dev-garage3d-stages") out.dev_garage3d_stages = static_cast<int>(n);
             else out.dev_garage3d_ui = n != 0;
+        } else if (a == "--dev-race") {
+            out.dev_race = true;
+        } else if (a == "--dev-race-raw") {
+            out.dev_race = true;
+            out.dev_race_raw = true;
         } else if (a == "--dump-xform") {
             if (!next(out.dump_xform)) return false;
         } else if (a == "--field-phase-odd") {
@@ -141,5 +146,5 @@ const char* usage_text() {
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"
            "                    [--selftest-model TOC | --selftest-car [--car-id N]] [--memcard DIR] [--out FILE]\n"
-           "                    [--field-phase-odd] [--dev-garage3d [--dev-garage3d-n N] [--dev-garage3d-stages MASK] [--dev-garage3d-ui 0|1] [--dump-xform FILE]]\n";
+           "                    [--field-phase-odd] [--dev-garage3d [--dev-garage3d-n N] [--dev-garage3d-stages MASK] [--dev-garage3d-ui 0|1] [--dump-xform FILE]]\n                    [--dev-race | --dev-race-raw]\n";
 }

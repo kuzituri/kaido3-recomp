@@ -44,6 +44,20 @@ struct ModelPsUniform {
     float flags[4];         // x = textured (sample the texture), y = alpha-key AREF (0 = no test; GS alpha > AREF passes)
 };
 
+// Race course program (shaders/course_vs.hlsl, course_ps.hlsl; ModelDraw::program == 1). Same 40-byte vertex buffers.
+struct CourseVsUniform {
+    float mvp[16];          // row-major, [x y z 1] * mvp = clip (x, y, 0, w)
+    float scr[4];           // x, y = target size, z = oy, w = near plane (depth = near / w)
+};
+struct CoursePsUniform {
+    float flags[4];         // x = textured, y = alpha test (filtered alpha > 128 / 255), z = fog
+    float pic[4];           // atlas tw, th, picture pw, ph
+    float wrap[4];          // CLAMP_1 ws, wt (0 repeat, 1 clamp, 2 region clamp, 3 region repeat), atlas offset u, v
+    float clmp[4];          // MINU, MAXU, MINV, MAXV
+    float fogp[4];          // fog F = clamp(A + B w, 0, 255) / 255: A, B
+    float fogc[4];          // FOGCOL rgb (0..255)
+};
+
 // One draw: a triangle-list range of a vertex / index buffer pair, with its own texture and GS state.
 struct ModelDraw {
     SDL_GPUBuffer* vb = nullptr;      // vertex buffer (40-byte vertices)
@@ -57,6 +71,11 @@ struct ModelDraw {
     uint8_t sampler = 0;                  // bit 0: magnification linear (else nearest), bit 1: repeat (else clamp)
     ModelVsUniform vs{};
     ModelPsUniform ps{};
+    // program 1 = race course: no blend, no cull; kWrite = depth GREATER + write, kAlwaysWrite = no depth test and no write
+    // (the sky). blend / cull are ignored. The uniforms are cvs / cps instead of vs / ps.
+    uint8_t program = 0;
+    CourseVsUniform cvs{};
+    CoursePsUniform cps{};
 };
 
 struct ModelPass {

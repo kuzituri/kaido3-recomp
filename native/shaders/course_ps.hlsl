@@ -1,0 +1,74 @@
+// Race course pixel shader: the GS texture path of the course objects, as native/tools/course_render.py (--rules) does it.
+//   texel taps: GS bilinear (TEX1 linear, no mipmaps) in the TEX0 atlas of size tw x th. Each of the 4 neighbours is
+//   wrapped by CLAMP_1 (0 repeat, 1 clamp, 2 region clamp [min, max], 3 region repeat (x & min) | max), then the atlas texel
+//   is moved to the picture by the atlas offset (offu, offv) and clamped to the picture. The picture is a plain RGBA8 texture.
+//   colour: texel * col / 128 (col = vertex byte / 2), fog C = F C + (1 - F) FOGCOL with F = clamp(A + B w, 0, 255) / 255.
+//   alpha test (TEST ATE): drop when the filtered alpha <= 128 / 255 (the texel alpha is min(255, raw * 2)).
+//   The result is floored to a byte (the prototype truncates to uint8).
+[[vk::binding(0, 3)]]
+cbuffer CoursePsParams : register(b0, space3)
+{
+    float4 flags;   // x = textured, y = alpha test, z = fog
+    float4 pic;     // atlas tw, th, picture pw, ph
+    float4 wrap;    // ws, wt, offu, offv
+    float4 clmp;    // minu, maxu, minv, maxv
+    float4 fogp;    // A, B
+    float4 fogc;    // FOGCOL rgb (0..255)
+};
+
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
+Texture2D<float4> courseTex : register(t0, space2);
+[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
+SamplerState courseSamp : register(s0, space2);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+    float4 col : COLOR0;
+    float  w   : TEXCOORD1;
+};
+
+int wrap_coord(int x, int mode, int size, int mn, int mx)
+{
+    if (mode == 0) return ((x % size) + size) % size;
+    if (mode == 1) return clamp(x, 0, size - 1);
+    if (mode == 2) return clamp(x, mn, mx);
+    return (x & mn) | mx;
+}
+
+float4 tap(int x, int y)
+{
+    const int tw = (int)pic.x, th = (int)pic.y, pw = (int)pic.z, ph = (int)pic.w;
+    const int xa = clamp(wrap_coord(x, (int)wrap.x, tw, (int)clmp.x, (int)clmp.y) - (int)wrap.z, 0, pw - 1);
+    const int ya = clamp(wrap_coord(y, (int)wrap.y, th, (int)clmp.z, (int)clmp.w) - (int)wrap.w, 0, ph - 1);
+    return courseTex.SampleLevel(courseSamp, (float2(xa, ya) + 0.5) / pic.zw, 0);
+}
+
+float4 main(PSIn i) : SV_Target0
+{
+    float3 c;
+    if (flags.x > 0.5)
+    {
+        const float fu = i.uv.x * pic.x - 0.5;
+        const float fv = i.uv.y * pic.y - 0.5;
+        const float flu = floor(fu), flv = floor(fv);
+        const float ax = fu - flu, ay = fv - flv;
+        const int x0 = (int)flu, y0 = (int)flv;
+        const float4 t = tap(x0, y0) * ((1.0 - ax) * (1.0 - ay)) + tap(x0 + 1, y0) * (ax * (1.0 - ay)) +
+                         tap(x0, y0 + 1) * ((1.0 - ax) * ay) + tap(x0 + 1, y0 + 1) * (ax * ay);
+        if (flags.y > 0.5 && !(t.a * 255.0 > 128.0)) discard;
+        c = saturate(t.rgb * i.col.rgb / 128.0);
+    }
+    else
+    {
+        c = saturate(i.col.rgb / 255.0);
+    }
+    if (flags.z > 0.5)
+    {
+        const float f = clamp(fogp.x + fogp.y * i.w, 0.0, 255.0) / 255.0;
+        c = c * f + (fogc.rgb / 255.0) * (1.0 - f);
+    }
+    c = floor(c * 255.0 + 1e-3) / 255.0;
+    return float4(c, 1.0);
+}

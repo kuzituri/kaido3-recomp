@@ -13,6 +13,7 @@
 #include "scenes/garage3d.h"
 #include "scenes/garage_art.h"
 #include "scenes/garage_state.h"
+#include "scenes/race_course.h"
 #include "scenes/scene.h"
 #include "scenes/test_run_state.h"
 #include "scenes/tune_up_state.h"
@@ -83,6 +84,17 @@ private:
     TestRunTimeline test_;     // TEST RUN timeline (entered by OK on TUNE UP row 4)
     bool test_on_ = false;     // TEST RUN is shown or fading (the view of test_ decides what is drawn)
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
+    // TEST RUN -> race: the course layer (scenes/race_course.h) is loaded at the race request (OK on the popup) and shown from
+    // the press label + kRaceShowAfterPress (black until then, as the oracle: black to F4260, fade-in F4272..4290). FIT: the
+    // oracle press is at F4067 (label 4081); the labels below are the oracle frames minus 14. Car, HUD and the START YOUR
+    // ENGINE overlay are not drawn yet (hooks: race::RaceCourse::pass(), frame fb_).
+    static constexpr int64_t kRaceShowAfterPress = 193;   // F4260
+    static constexpr int64_t kRaceFadeAfterPress = 205;   // F4272: fade-in overlay starts
+    static constexpr int64_t kRaceFadeLen = 18;           // F4290
+    Renderer* r_ = nullptr;
+    race::RaceCourse course_;
+    bool race_ready_ = false;
+    int64_t race_first_ = -1;
     bool started_ = false;
     bool unlock_logged_ = false;
     int64_t enter_ = 0;

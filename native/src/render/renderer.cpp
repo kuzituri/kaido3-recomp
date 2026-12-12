@@ -15,6 +15,10 @@
 #include "render/shaders_gen/model_ps_spirv.h"
 #include "render/shaders_gen/model_vs_dxil.h"
 #include "render/shaders_gen/model_vs_spirv.h"
+#include "render/shaders_gen/course_ps_dxil.h"
+#include "render/shaders_gen/course_ps_spirv.h"
+#include "render/shaders_gen/course_vs_dxil.h"
+#include "render/shaders_gen/course_vs_spirv.h"
 #include "render/shaders_gen/gs_ps_spirv.h"
 #include "render/shaders_gen/gs_vs_dxil.h"
 #include "render/shaders_gen/gs_vs_spirv.h"
@@ -141,6 +145,10 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, boo
         model_vs_size_ = sizeof(model_vs_dxil);
         model_ps_code_ = model_ps_dxil;
         model_ps_size_ = sizeof(model_ps_dxil);
+        course_vs_code_ = course_vs_dxil;
+        course_vs_size_ = sizeof(course_vs_dxil);
+        course_ps_code_ = course_ps_dxil;
+        course_ps_size_ = sizeof(course_ps_dxil);
     } else if (std::strcmp(name, "vulkan") == 0) {
         shader_format_ = SDL_GPU_SHADERFORMAT_SPIRV;
         vs_code_ = sprite_vs_spirv;
@@ -157,6 +165,10 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, boo
         model_vs_size_ = sizeof(model_vs_spirv);
         model_ps_code_ = model_ps_spirv;
         model_ps_size_ = sizeof(model_ps_spirv);
+        course_vs_code_ = course_vs_spirv;
+        course_vs_size_ = sizeof(course_vs_spirv);
+        course_ps_code_ = course_ps_spirv;
+        course_ps_size_ = sizeof(course_ps_spirv);
     } else {
         err = std::string("no built-in shaders for the GPU driver '") + name + "'";
         return false;
@@ -257,6 +269,23 @@ bool Renderer::init(SDL_Window* window, bool fixed_step, const char* driver, boo
     model_ps_ = SDL_CreateGPUShader(device_, &sci);
     if (!model_vs_ || !model_ps_) {
         err = std::string("model shaders: ") + SDL_GetError();
+        return false;
+    }
+    // Race course program (course_vs / course_ps): same bindings as the model shaders.
+    sci.code = course_vs_code_;
+    sci.code_size = course_vs_size_;
+    sci.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+    sci.num_uniform_buffers = 1;
+    sci.num_samplers = 0;
+    course_vs_ = SDL_CreateGPUShader(device_, &sci);
+    sci.code = course_ps_code_;
+    sci.code_size = course_ps_size_;
+    sci.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    sci.num_uniform_buffers = 1;
+    sci.num_samplers = 1;
+    course_ps_ = SDL_CreateGPUShader(device_, &sci);
+    if (!course_vs_ || !course_ps_) {
+        err = std::string("course shaders: ") + SDL_GetError();
         return false;
     }
 
@@ -623,10 +652,11 @@ void Renderer::draw_gs(SDL_GPUCommandBuffer* cmd, const GsBatch& gs, uint32_t vb
 
 SDL_GPUGraphicsPipeline* Renderer::model_pipeline(const ModelDraw& d) {
     SDL_GPUGraphicsPipeline*& slot =
-        pipe_model_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)];
+        d.program == 1 ? pipe_course_[static_cast<int>(d.depth)]
+                       : pipe_model_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)];
     if (!slot) {
         std::string err;
-        if (!make_model_pipeline(d.blend, d.depth, d.cull, slot, err)) {
+        if (!make_model_pipeline(d.blend, d.depth, d.cull, d.program, slot, err)) {
             SDL_Log("model pipeline: %s", err.c_str());
             return nullptr;
         }
@@ -634,8 +664,12 @@ SDL_GPUGraphicsPipeline* Renderer::model_pipeline(const ModelDraw& d) {
     return slot;
 }
 
-bool Renderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, SDL_GPUGraphicsPipeline*& out,
-                                   std::string& err) {
+bool Renderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program,
+                                   SDL_GPUGraphicsPipeline*& out, std::string& err) {
+    if (program == 1) {   // race course: opaque, no cull; kWrite GREATER + write, kAlwaysWrite no test and no write
+        blend = ModelBlend::kOpaque;
+        cull = ModelCull::kNone;
+    }
     SDL_GPUVertexBufferDescription vb{};
     vb.slot = 0;
     vb.pitch = 40;  // ModelVertex (render/model_gpu.h)
@@ -677,8 +711,8 @@ bool Renderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull
 
     // GS convention: a larger Z is nearer, so the test is GREATER_OR_EQUAL against a clear of 0 (see model_vs.hlsl).
     SDL_GPUGraphicsPipelineCreateInfo pci{};
-    pci.vertex_shader = model_vs_;
-    pci.fragment_shader = model_ps_;
+    pci.vertex_shader = program == 1 ? course_vs_ : model_vs_;
+    pci.fragment_shader = program == 1 ? course_ps_ : model_ps_;
     pci.vertex_input_state.vertex_buffer_descriptions = &vb;
     pci.vertex_input_state.num_vertex_buffers = 1;
     pci.vertex_input_state.vertex_attributes = attrs;
@@ -692,9 +726,10 @@ bool Renderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull
                                                                 : SDL_GPU_CULLMODE_NONE;
     pci.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     pci.depth_stencil_state.compare_op =
-        depth == ModelDepth::kAlwaysWrite ? SDL_GPU_COMPAREOP_ALWAYS : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+        depth == ModelDepth::kAlwaysWrite ? SDL_GPU_COMPAREOP_ALWAYS
+                                          : (program == 1 ? SDL_GPU_COMPAREOP_GREATER : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL);
     pci.depth_stencil_state.enable_depth_test = true;
-    pci.depth_stencil_state.enable_depth_write = depth != ModelDepth::kTestOnly;
+    pci.depth_stencil_state.enable_depth_write = program == 1 ? depth == ModelDepth::kWrite : depth != ModelDepth::kTestOnly;
     pci.depth_stencil_state.enable_stencil_test = false;
     pci.target_info.color_target_descriptions = &ctd;
     pci.target_info.num_color_targets = 1;
@@ -811,8 +846,13 @@ void Renderer::draw_models(SDL_GPUCommandBuffer* cmd, const ModelPass& mp) {
         SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
         SDL_GPUBufferBinding ib{d.ib, 0};
         SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        SDL_PushGPUVertexUniformData(cmd, 0, &d.vs, sizeof d.vs);
-        SDL_PushGPUFragmentUniformData(cmd, 0, &d.ps, sizeof d.ps);
+        if (d.program == 1) {
+            SDL_PushGPUVertexUniformData(cmd, 0, &d.cvs, sizeof d.cvs);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &d.cps, sizeof d.cps);
+        } else {
+            SDL_PushGPUVertexUniformData(cmd, 0, &d.vs, sizeof d.vs);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &d.ps, sizeof d.ps);
+        }
         SDL_GPUTextureSamplerBinding tsb{d.tex ? d.tex : white_.tex, sampler_model_[d.sampler & 3]};
         SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
         SDL_DrawGPUIndexedPrimitives(pass, d.index_count, 1, d.first_index, 0, 0);
@@ -1008,6 +1048,13 @@ void Renderer::shutdown() {
             }
         }
     }
+    for (SDL_GPUGraphicsPipeline*& p : pipe_course_) {
+        SDL_ReleaseGPUGraphicsPipeline(device_, p);
+        p = nullptr;
+    }
+    SDL_ReleaseGPUShader(device_, course_ps_);
+    SDL_ReleaseGPUShader(device_, course_vs_);
+    course_ps_ = course_vs_ = nullptr;
     for (SDL_GPUSampler*& sm : sampler_model_) {
         SDL_ReleaseGPUSampler(device_, sm);
         sm = nullptr;
