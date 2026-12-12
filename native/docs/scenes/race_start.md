@@ -191,3 +191,103 @@ Next: confirm the fit with textures fixed, then replace it by the real matrix (9
    program start PC; plus with PS2X_TRACE_MEMF on the function that builds the view matrix (find it with KaidoRefs on FUN_001B3E40's callees; GUESS: reads the car matrix at race+0x20+n*0x6B0)
    the 4x4 float matrix (64 bytes at the matrix argument) and the car position / yaw (race object +0x20.. first 0x40 bytes).
 3. Load order check: 14187 (p0 of the course table, 200 KB) is not in the trace window; log its read time to learn what it is.
+
+
+## 10. Trace results (oracle run race1, 2026-12-12, vsync 4590)
+Run: `run2.sh race1 <script of 9.8 header> 4596` with `PS2X_TRACE_VU=1 FROM=4590 TO=4590 MEMSNAP=4 RUNMEM=1 FILE/DIR=build/native_ref/trace_race`, `PS2X_TRACE_GS=1 FROM=TO=4590 DUMPTEX=.../gs_tex`,
+`PS2X_TRACE_DMASRC=1`, `PS2X_DUMP_RDRAM_VSYNC=4589,4590` (32 MB each, `trace_race/ram`). SAVE_OK before and after. No PS2Recomp code added (existing env vars only).
+The frame dump started at F4580 (FROM was too late for V4590: the oracle frame used for comparison is `frame_04580.ppm`, same static scene) .
+Offline tools (read the logs / RAM dump / game files at run time, nothing stored): `native/tools/race_trace_walk.py` (walks the traced VIF1 chain in the RDRAM dump, matches each batch to the file object by position payload),
+`native/tools/race_tex_match.py` (GS VRAM texture dumps -> TIM2 picture of 14191 / 14192 by index data), results in `build/native_ref/re/race/{walk,texmatch,traced}.json`.
+
+### 10.1 Draw path (FACT)
+- One VU1 code image (hash 0x97de35690434486e, same as GARAGE, 8 MPG chunks, 0x3850 bytes). Course batches run at **start PC 0x008C0** (2005 runs, MSCNT resume with TOPS double buffer 239/631);
+  other PCs in the frame: 0x00A30, 0x00D88 (more course / sky), 0x001C0 / 0x00240 / 0x00190 / 0x001A8 / 0x00000 (car), 0x00AB0, 0x014A8, 0x01CB8 (HUD / mirror / shadow, not analysed).
+- Output GIF packet per batch: PRE prim 0x03C (TRISTRIP, IIP, TME, FGE), NREG 3 = ST, RGBAQ, XYZF2; ADC bit from the alpha byte (9.3).
+- **Colour: out_rgb = in_byte x 0.499 (fit, rms 1.5 over 79k vertices)**, i.e. byte/2 into GS MODULATE (x tex / 128): no per-vertex lighting on course batches at this point.
+- Per-object GS state is NOT in the object chain. The game sends before every object a **21-qword UNPACK V4-32 to VU1 address 0x35** (flg 0): matrix qwords then a GIF tag (NLOOP 9, A+D) with
+  FRAME_1, TEX1_1, TEX0_1 (psm 19, CLD=1 = CLUT load), TEX0_1 (psm 20 / the real format), TEXA, TEST_1, CLAMP_1, ALPHA_1, FOGCOL. The VU program copies it to the GIF stream. Chain: `next` tag (id 2, qwc 22) -> `call` (id 5) -> object chain (id 1 ..) -> `ret` (id 6);
+  the object chain sits at runtime addresses 0xF0xxxx..0xF7xxxx (copy of the file data; descriptor ee_addr is only the file-side relocation base).
+- GS state of all visible course objects: ALPHA_1 = 0x0A / 0x18, no ABE (no blending); TEST 0x50000 (ZTE, zgeqal) or **0x5040D (ATE, ATST=GREATER, AREF 0x40: cut-out textures: signs, billboards, trees)**;
+  TEX1 0x1A61 (LCM, MMAG linear / MMIN linear); CLAMP per object (REPEAT 0x7ff / region clamp variants); FOG on (FGE=1, fogcol 255,255,255).
+- Texture slots (tbp0) are shared and **reused within one frame** (VRAM dump taken at first use): tbp0 -> picture is not unique over the frame. Mapping used: 297+ objects of sections 14193..14199 and 14224..14233
+  (the loop wraps at the start line) got a picture from the first-use dump. Types 0x4 / 0x5 (tbp 10688) and 0x22 (tbp 12096, 14192 sponsor logo slot) are ambiguous.
+- Type -> state is mostly a function of type (the objects of one type use the same picture): table of the majority state per descriptor type (count = objects with the majority / all matched objects of that type):
+
+| type | picture | TEX0 size | CLAMP_1 | ALPHA_1 | alpha test | n |
+|---|---|---|---|---|---|---|
+| 0x0 | 14191:44 | 64x128 | 0x1003f0003ff | 0x18 | none | 14/14 |
+| 0x1 | 14191:10 | 128x128 | 0x1fc000007fb | 0x18 | none | 36/36 |
+| 0x2 | 14191:25 | 128x256 | 0xff0007ff | 0x18 | none | 15/15 |
+| 0x3 | 14191:8 | 64x128 | 0x1000f0003ff | 0x18 | none | 15/15 |
+| 0x4 | 14191:0 | 128x128 | 0x1800f0007ff | 0xa | ATE>0x40 | 15/15 |
+| 0x5 | 14191:0 | 128x128 | 0x1c00f0007ff | 0xa | ATE>0x40 | 14/14 |
+| 0x6 | 14191:44 | 128x64 | 0x3f0007ff | 0xa | ATE>0x40 | 3/3 |
+| 0x7 | 14191:42 | 128x64 | 0x3f1003ff | 0xa | ATE>0x40 | 3/3 |
+| 0x8 | 14191:45 | 128x128 | 0x7f0007ff | 0xa | none | 16/16 |
+| 0x9 | 14191:45 | 128x128 | 0x7f0007ff | 0xa | none | 4/6 |
+| 0xA | 14191:16 | 64x64 | 0xfc000fc20a | 0xa | ATE>0x40 | 4/6 |
+| 0xB | 14191:16 | 32x64 | 0x3f0001ff | 0xa | none | 3/5 |
+| 0xC | 14191:15 | 128x64 | 0x3f0007ff | 0xa | none | 15/15 |
+| 0xD | 14191:15 | 128x64 | 0x3f0007ff | 0xa | none | 7/9 |
+| 0xE | 14191:15 | 128x64 | 0x3f0007ff | 0xa | none | 1/1 |
+| 0x10 | 14191:2 | 128x128 | 0x7f0007ff | 0xa | none | 5/5 |
+| 0x11 | 14191:26 | 128x64 | 0xfc201003fb | 0xa | ATE>0x40 | 3/3 |
+| 0x12 | 14191:26 | 128x64 | 0xfc201003fb | 0xa | ATE>0x40 | 2/4 |
+| 0x13 | 14191:42 | 128x128 | 0x1003f1003ff | 0xa | none | 11/13 |
+| 0x16 | 14192:28 | 128x128 | 0x7f0007ff | 0xa | ATE>0x40 | 4/4 |
+| 0x17 | 14191:42 | 64x128 | 0x7f0003ff | 0xa | ATE>0x40 | 1/1 |
+| 0x18 | 14191:42 | 64x128 | 0x7f0003ff | 0xa | ATE>0x40 | 6/6 |
+| 0x19 | 14191:39 | 256x128 | 0x7f000fff | 0xa | ATE>0x40 | 6/6 |
+| 0x1A | 14191:39 | 256x128 | 0x7f000fff | 0xa | ATE>0x40 | 1/1 |
+| 0x1C | 14191:15 | 128x128 | 0x1001f0007ff | 0xa | ATE>0x40 | 1/1 |
+| 0x1D | 14191:15 | 128x128 | 0x1001f0007ff | 0xa | ATE>0x40 | 3/3 |
+| 0x1E | 14192:28 | 128x32 | 0x1f0007ff | 0xa | ATE>0x40 | 2/2 |
+| 0x1F | 14191:1 | 256x256 | 0x2003f000fff | 0xa | ATE>0x40 | 2/2 |
+| 0x20 | 14191:27 | 256x64 | 0x3f000fff | 0xa | ATE>0x40 | 1/1 |
+| 0x21 | 14191:1 | 256x256 | 0x2003f000fff | 0xa | ATE>0x40 | 1/1 |
+| 0x22 | 14191:12 | 128x128 | 0x7f0007ff | 0xa | none | 24/38 |
+| 0x23 | 14191:18 | 128x128 | 0x1fc000007fb | 0xa | ATE>0x40 | 23/23 |
+| 0x24 | 14191:0 | 128x128 | 0x17c200007fb | 0xa | ATE>0x40 | 16/16 |
+| 0x25 | 14191:1 | 256x256 | 0x3003f000fff | 0xa | ATE>0x40 | 3/3 |
+| 0x26 | 14191:0 | 128x32 | 0x1f0007ff | 0xa | ATE>0x40 | 1/1 |
+| 0x27 | 14191:1 | 256x64 | 0x3f000fff | 0xa | ATE>0x40 | 1/1 |
+| 0x28 | 14191:1 | 256x64 | 0x3f000fff | 0xa | ATE>0x40 | 2/2 |
+| 0x29 | 14191:27 | 256x128 | 0x1003f000fff | 0xa | ATE>0x40 | 3/3 |
+| 0x2A | 14192:28 | 256x64 | 0x3f000fff | 0xa | ATE>0x40 | 1/1 |
+| 0x2B | 14191:26 | 128x32 | 0x1f0007ff | 0xa | ATE>0x40 | 1/1 |
+| 0x2C | 14191:1 | 256x128 | 0x1003f000fff | 0xa | ATE>0x40 | 2/3 |
+| 0x30 | 14191:1 | 256x128 | 0x1003f000fff | 0xa | ATE>0x40 | 1/1 |
+| 0x46 | 14192:28 | 256x64 | 0xfc003fc00a | 0xa | ATE>0x40 | 1/1 |
+| 0x47 | 14192:28 | 128x64 | 0xfc001fc00a | 0xa | ATE>0x40 | 1/1 |
+| 0x48 | 14192:28 | 256x32 | 0x7d107c003fc00a | 0xa | ATE>0x40 | 1/1 |
+| 0x49 | 14192:28 | 256x64 | 0x3f000fff | 0xa | ATE>0x40 | 2/3 |
+| 0x4A | 14192:28 | 256x64 | 0x3f000fff | 0xa | ATE>0x40 | 2/2 |
+
+(type 0x13, previously guessed as texture 19, is 14191:42 / 14191:26 in the dump; 0x2 = asphalt 14191:25, 0x3 = 14191:8, 0xC = 14191:15 guard rail, 0x23 = 14191:18 hedge; 14191 chunk 1 sky pictures are drawn by other batches, not analysed.)
+
+### 10.2 Camera (FACT, VU1 data memory of the course runs)
+- Matrix registers at every course run start: VF01..VF04 = qwords 84..87 (rows; `clip = [x y z 1] x M`):
+  `VF01 = (412.302246, -193.568923, 2.44389629, -0.0973904952)`, `VF02 = (-219.421768, -777.11975, 2.68853664, -0.107139535)`,
+  `VF03 = (-2086.6333, -1966.61096, 24.8293647, -0.989462614)`, `VF04 = (361285.062, 219406.765, 29757.0097, 109.809532)`.
+  GS x = X/W, y = Y/W directly in pixels with the 2048 offset baked in (verified on 6 vertices to 0.01 px: out 2073.75 vs pred 2073.7499); screen = (X/W - 1728, Y/W - 1824.5) for XYOFFSET (27648, 29192).
+- Decomposition (qw 21..24): focal fx = 614.7, fy = 560.9 px, centre 2048,2048; qw 92..94 = view rotation (columns), qw 95 = view translation (221.884, -9.775, 109.810, 1).
+  View rotation rows `(0.99519, 0.01049, -0.09739) / (0, -0.99424, -0.10714) / (-0.09795, 0.10662, -0.98946)`: **camera world position (-210.02, 2.05, 131.43), forward (-0.0974, -0.1071, -0.9895)**
+  (yaw -5.6 deg about +Y from -Z, pitch 6.15 deg down), world Y up, +X right. The earlier fit (x -220.5, z 84, yaw -1.5) was 47 m off in z.
+- **Not the main camera**: the first VU1 runs of the vsync (V4590 start of the trace) use a second matrix (vf set f = 31.85 px, depth row (0.0977, -0.0605, 0.9934, -103.56)): the 128x128 rear-view mirror / small view, drawn into FBP 280 (fbw 2, scissor 127).
+  The 4590 frame has 16938 GS draws into FBP 0 (main view), 4940 into FBP 280 (128x128), 54 into FBP 140.
+- Car: its batches run at PC 0x1C0 / 0x240 / 0x190 / 0x1A8 with the same VF01..04 as the course (the car object matrix is folded into per-part qw 25..28 / 96..108, which vary per part). The car world matrix was
+  not isolated in this run (needs the EE side: PS2X_TRACE_MEMF on the race car update, not done).
+
+### 10.3 Prototype with traced state
+`python -I native/tools/course_render.py OUT.png --sections 14193-14233 --traced build/native_ref/re/race/traced.json --ref build/native_ref/re/race/oracle_f4580.ppm`
+(traced.json = {mvp, objtex "toc:object" -> picture index (+1000 when TEST.ATE)}; objects not in the traced chain are not drawn; near-plane clip; vertex colour byte/2).
+Overlay `build/native_ref/re/race/overlay_traced.png` (oracle | render | blend): wall, billboards, grandstand, gantry, kerbs and road line up to a few pixels.
+Measured vs oracle F4580 outside the car / HUD / text mask: **PSNR 16.3 dB, ground rows 20.0 dB, edge NCC 0.42** (earlier fit: NCC 0.35). Missing: sky + mountains (separate batches / sky pictures 47..52),
+fog (FGE with fogcol 255), motion-blur-like filtering of the oracle road, mean brightness +11 vs oracle (ours 105.7, ref 94.0).
+
+### 10.4 Next steps for the native renderer
+1. Take the sky / mountain batches (PCs 0x00A30 / 0x00D88 and the 0x0000 runs) and add the fog (FGE: the program writes the fog byte in XYZF2).
+2. Replace the first-use texture dump by an ordered upload log (DMASRC image + BITBLTBUF per chain order) to resolve the shared slots (types 0x4 / 0x5 / 0x22).
+3. Isolate the car world matrix (EE) and draw the car with `garage3d`; build the visible-object list from the per-object bbox (a frustum test), as the game does.
+4. Then port to SDL_GPU: static course geometry per section, one draw per object with the (picture, clamp, ATE) state of 10.1.
