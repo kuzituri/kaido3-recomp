@@ -52,6 +52,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             e.Lp = Lp;
             e.to = kScreenCourse;
             e.first = Lp + kTestEnter1;
+            e.exit_at = Lp + kTestExit0;
             ev_.push_back(e);
             return Outcome::kScreen;
         }
@@ -138,7 +139,7 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     int idx = -1;
     for (size_t i = 0; i < ev_.size(); ++i) {
         const Ev& e = ev_[i];
-        const int64_t t0 = e.fade ? e.fade_start : e.first;
+        const int64_t t0 = e.fade ? e.fade_start : (e.exit_at > 0 ? e.Lp : e.first);
         if (t0 <= L) idx = static_cast<int>(i);
     }
     const int prev_to = idx > 0 ? ev_[idx - 1].to : kScreenTune;
@@ -147,6 +148,7 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     if (idx < 0) return v;
     const Ev& e = ev_[idx];
     v.pressed = true;
+    v.back_first = ev_.front().first;
     int shown = prev_to;
     int64_t shown_first = prev_first;
     if (e.fade) {
@@ -167,6 +169,9 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     } else if (L >= e.first) {
         shown = e.to;
         shown_first = e.first;
+    } else if (e.exit_at > 0 && L >= e.exit_at) {
+        v.exit_c = L - e.exit_at;  // the previous screen (state 0) plays its exit sequence
+        v.help_next = L >= e.first - kTestHelpLead;
     }
     // A previous-screen frame during a fade-out must keep the previous screen's own first label.
     if (shown == kScreenRace) {
@@ -175,6 +180,12 @@ TestRunView TestRunTimeline::view(int64_t L) const {
         return v;
     }
     v.first = shown_first;
+    v.course_first = shown_first;
+    if (shown == kScreenPopup) {
+        for (int i = idx; i >= 0; --i) {
+            if (ev_[i].to == kScreenCourse) { v.course_first = ev_[i].first; break; }
+        }
+    }
     if (shown == kScreenTune) {
         v.mode = TestMode::kTune;
         return v;
@@ -186,7 +197,7 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     v.sel = field(kFieldSel, L);
     v.popup = field(kFieldPopup, L);
     // Blink phase: last cursor move on this screen, else the screen's input opening.
-    v.blink_origin = shown_first + kTestInputAfter;
+    v.blink_origin = shown_first + (shown == kScreenTiles ? kTestInputAfter : shown == kScreenPopup ? kTestInputAfterPopup : kTestInputAfter1);
     for (const Move& m : mv_) {
         if (m.Lp <= L && m.Lp > v.blink_origin) v.blink_origin = m.Lp;
     }

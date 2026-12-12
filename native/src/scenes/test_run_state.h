@@ -14,8 +14,14 @@ constexpr int kTestTiles = 4;               // tiles 0..3 (only tile 0 leads any
 constexpr int64_t kTestFadeLen = 40;        // black fade length (oracle F3110..F3150 for a press at F3107)
 constexpr int64_t kTestBlack = 10;          // FIT: black hold after the fade (oracle F3150..F3159), then the fade-in
 constexpr int64_t kTestFadeInLen = 20;      // fade-in overlay, as GARAGE: A = 128 (20 - c) / 20, c = L - first + 1
-constexpr int64_t kTestEnter1 = 56;         // FIT: tile 0 OK -> state 1 drawn from press + 56 (oracle F3411..F3465)
-constexpr int64_t kTestPopupDelay = 10;     // FIT: state 1 OK -> popup drawn from press + 10 (oracle F3777..F3786)
+constexpr int64_t kTestEnter1 = 19;         // FIT: tile 0 OK -> state 1 drawn from press + 19 (its entry 0x272 starts at oracle F3426)
+constexpr int64_t kTestShow1 = 41;          // FIT: state 1 selection markers and cursor frame shown from first + 41 (oracle F3467; the labels fade in from F3464)
+constexpr int64_t kTestShowText1 = 38;      // FIT: state 1 texts from first + 38
+constexpr int64_t kTestInputAfter1 = 44;    // FIT: state 1 markers / gold frame blink / texts at first + 44 (oracle gold frame first seen F3470; 0x272 is 35 f long)
+constexpr int64_t kTestHelpLead = 0;        // the state 1 help text replaces state 0's when state 1 is first drawn (oracle F3426..3429)
+constexpr int64_t kTestExit0 = 0;           // FIT: state 0 exit sequence 0x26D (17 f) starts at the press label (best of -3..8 on F3414..3426)
+constexpr int64_t kTestPopupDelay = 2;      // FIT: state 1 OK -> popup drawn from press + 2 (opening seq 0xa: box small at F3777, full by F3786)
+constexpr int64_t kTestInputAfterPopup = 26; // FIT: popup cursor blink origin = popup first + 26 (oracle F3798, then every 30)
 constexpr int64_t kTestInputAfter = 40;     // input / caption / highlight at the first draw label + 40 (= length of 0x26A, slot 0 of the screen; FIT on F3199..3201)
 
 // Screen ids of the state machine (the oracle's state numbers, tune_up.md 9.2).
@@ -35,6 +41,10 @@ struct TestRunView {
     int dir = 0;                   // state 1: START POSITION direction, 0 CLOCK WISE, 1 ANTI CLOCK WISE
     int sel = 0;                   // state 1 row: 0 START POSITION, 1 WEATHER
     int popup = 1;                 // popup cursor: 0 YES, 1 NO (default NO with shift assist off, tune_up.md 9.3)
+    int64_t course_first = 0;      // popup: first draw label of the state 1 screen under it
+    int64_t back_first = 0;        // first draw label of the TEST RUN visit: the backdrop (19601) animations run from here across states
+    int64_t exit_c = -1;           // state 0 leaving: counter of its exit sequence 0x26D (-1 = not leaving)
+    bool help_next = false;        // exit gap: the next screen's help text already replaced the old one
     int64_t blink_origin = -1;     // label of the last cursor move (blink phase reset)
 };
 
@@ -72,6 +82,7 @@ private:
         bool fadein = false;  // fade-in overlay of the new screen from first
         int64_t fade_start = 0;
         int64_t first = 0;    // first draw label of the new screen
+        int64_t exit_at = 0;  // label where the previous screen's exit sequence starts (0 = none, the screen changes at first)
     };
     struct Move {
         int64_t Lp;
