@@ -191,6 +191,7 @@ TestRunView TestRunTimeline::view(int64_t L) const {
         return v;
     }
     v.mode = TestMode::kTest;
+    v.confirmed = e.fade && e.to == kScreenRace;
     v.screen = shown;
     v.tile = field(kFieldTile, L);
     v.dir = field(kFieldDir, L);

@@ -171,7 +171,8 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
         if (started && c >= gate) {  // the cursor frame holds the blink's first value until the input opens
             const int64_t k = L >= v.blink_origin ? (L - v.blink_origin) % kBlinkPeriodCourse : 0;
             const uint32_t part = v.sel == 0 ? 16 + static_cast<uint32_t>(v.dir) : 18;
-            cx.ov[{kTocCourse, part}][kPropAlpha] = kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, k, 1.0);
+            // Under the popup the cursor frame is off (F: oracle holds the bare cell from popup first; before it the blink runs).
+            cx.ov[{kTocCourse, part}][kPropAlpha] = v.screen == kScreenPopup ? 0.0 : kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, k, 1.0);
         }
         kit.walk(cx, kTocCourse, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         Boxes boxes;
@@ -202,8 +203,8 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
         if (pc >= 0) {
             kit.play_seq(cx, kTocPopup, kSeqPopupOpen, pc, false);
             // Gold cursor bar: follows the white bars' alpha (object 38 of the opening seq), blinks once the input is open.
-            const int64_t bk = L >= v.blink_origin ? (L - v.blink_origin) % kBlinkPeriodCourse : 0;
-            const double gold = kit.seqs_.at(kSeqPopupOpen).value(38, kPropAlpha, pc, 1.0) *
+            const int64_t bk = L >= v.blink_origin ? (L - v.blink_origin) % kBlinkPeriod : 0;  // period 31 (F: measured 3798 / 3829 / 3860)
+            const double gold = (pc < kTestInputAfterPopup || v.confirmed) ? 0.0 : kit.seqs_.at(kSeqPopupOpen).value(38, kPropAlpha, pc, 1.0) *
                                 kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
             cx.ov[{kTocPopup, 8}][kPropAlpha] = v.popup == 0 ? gold : 0.0;
             cx.ov[{kTocPopup, 9}][kPropAlpha] = v.popup == 1 ? gold : 0.0;
@@ -222,7 +223,7 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
                     for (uint32_t code : codes) width += code < 130 ? 11 : 22;
                     int pen = static_cast<int>(bi->second.first) + (bx.w - width) / 2;
                     for (uint32_t code : codes) {
-                        kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, static_cast<int>(bi->second.second) + kTextDy, 128);
+                        kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, static_cast<int>(bi->second.second) + (96 - 22) / 2 + kTextDy, 128);  // R: 96-high box, line centred
                         pen += code < 130 ? 11 : 22;
                     }
                 }

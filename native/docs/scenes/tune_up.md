@@ -278,3 +278,10 @@ CANCEL (FUN_003523A0, pad 0x20): pops the stack: in state 0 -> `FUN_0020B7D0(men
 5. Where the shift-assist YES/NO answer is stored/applied (FUN_0034D250 or screen 0x34), and the `FUN_0021D2C0 / 0021CDA0` option cursor result path; save safety of that write was not checked (section 1 rule: run save_check.sh).
 6. What 3D kind 1 (0x3E31E0) draws in 0x2A states 2..5, 8; TUNE UP and tile-0 states keep the GARAGE layer.
 7. Message-text decoding of Latin bits only: kana/kanji messages not transcribed.
+
+### 9.6 TEST RUN popup / fade / edge-frame findings (2026-12-12, all measured against build/native_ref/frames_tuneup)
+- Popup (state 7) over state 1: popup first = press + 1 (F); the state-1 cursor frame (19605 parts 16+dir / 18) is OFF under the popup (the oracle shows the bare cell; before it the blink runs, no blink restart by the popup open); gold bar of the popup (19307 groups 8 / 9): hidden until popup first + 26, then blinks with period **31** (F; resets at oracle F3797, 3828, 3859), off again once OK is pressed (fade starts); question text (kind 0x22, 96-high box 35) is vertically centred: pen y = box y + (96 - 22) / 2 + 1 (R).
+- Fade after the popup OK: 40 frames, A = floor(128 k / 40) from the press label (offsets of +-1.5 frames measured worse); the answer bar turns white at the press.
+- State 0 exit 0x26D starts at press + 1 (F; 45 dB over F3411..3426); state 1 markers (groups 26.. / 28 and cursor frame) switch on as a hard step at first + 36 (F; the half-bright oracle F3465 is the field mix of the step).
+- 19605 part map: parts 16..23 / 26..33 option frames (cursor / selection markers), 50 / 51 0.7 plates (hidden), 56 / 57 0.4 plates (by seq 0x272), pulse seq 0x1F on the cursor-row plate.
+- Acceptance run: popup real text rects (question 147,178..493,208; YES 296,250..342,270; NO 296,282..342,302): F3108..4200 min 35.4 dB.
