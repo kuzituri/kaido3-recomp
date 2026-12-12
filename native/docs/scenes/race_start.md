@@ -291,3 +291,89 @@ fog (FGE with fogcol 255), motion-blur-like filtering of the oracle road, mean b
 2. Replace the first-use texture dump by an ordered upload log (DMASRC image + BITBLTBUF per chain order) to resolve the shared slots (types 0x4 / 0x5 / 0x22).
 3. Isolate the car world matrix (EE) and draw the car with `garage3d`; build the visible-object list from the per-object bbox (a frustum test), as the game does.
 4. Then port to SDL_GPU: static course geometry per section, one draw per object with the (picture, clamp, ATE) state of 10.1.
+
+
+## 11. Sky, mountains, hills, fog, brightness, blur (prototype study, 2026-12-12, same trace as 10)
+FACT = read from the V4590 VU1 / GS trace or the game files at run time; "fit" = least squares on trace vertices; GUESS marked. Scratch tools (not tracked): `build/native_ref/re/race/{runs,r2..r7,tr2,grid2,ablate,ev}.py`.
+
+### 11.1 Where the sky / mountain / hill data is (FACT)
+TOC 14191 chunk 2 (file offset 0x91D60, 20432 bytes) and chunk 3 (0x96D30, 7728 bytes) are small packages `{count 3, offsets 0x30, ...}`; the last sub-entry holds
+object chains in exactly the section format of 9.3 (find_chains / decode_chain work unchanged). The position payloads of the traced runs were found byte for byte there.
+| chunk / chain | verts | bbox (metres) | what | traced draw state |
+|---|---|---|---|---|
+| c2 chains 0..3 | 90 (2 batches) | ring walls, x/z in -4230..4230, y 170..590 | four sky quarter walls (one per sky picture); chains 2 and 3 are in view | PSMT8 256x256 (tbp 12096), no ATE, CLAMP region (0x3fc00000ffb), F = 255 |
+| c2 chain 4 | 63 (2 batches) | +-1534, y -73..277 | mountain ring, picture 14191:51 (256x64) | ATE>0x40 (0x5040d), PSMT8 256x64 |
+| c2 chain 5 | 408 (12 batches) | +-2400, y -386..943 | not drawn in this frame (no matching run; GUESS: cloud / second dome) | - |
+| c3 chain 0 | 324 (7 batches) | x -843..943, y 0..376, z -1088..903 | **hill / distant forest mass**, picture 14191:24 (128x128 PSMT4 foliage, exact index match with the VRAM dump) | ATE>0x40, drawn WITH the course matrix (world space) |
+Matching sky picture per chain: the 4 sky walls use 14191:47..50 (256x256). Picked by PSNR against the oracle sky pixels: chain 2 = 48 (or 49: 17.4 vs 17.5 dB, indistinguishable), chain 3 = 47 (clearly best). GUESS for chains 0, 1 (off screen); the ordered upload log would settle it.
+- Draw program: **PC 0x8C0 (same program as the course objects)**, 9 runs (6 sky, 3 mountain) at the start of the frame (run indices 310..326, before the course runs).
+- **Sky and mountain matrix**: the same VF01..VF03 as the course but **VF04 = (0, 0, 32502.252, 0)** (translation row zero; qw 87 = (0,0,32502.25,0), qw 95 = (0,0,0,1)): the objects are centred on the camera, i.e. use the view rotation and focal projection only (window offset 2048 is in rows 1..3). The z term 32502 puts them at the far end of the depth range (GS Z about 0xF1), they are drawn first and everything overwrites them. Hills (c3) use the normal matrix (qw 87 = (361285, 219407, 31238, 109.81)).
+- The unmatched "0x00A30 / 0x00D88 / 0x00000" runs are NOT sky: **0xA30 = same V4-32 pos / V2-16 uv / V4-8 colour layout as 0x8C0, 237 runs of ordinary section objects (types 0xC, 0xA, 0x9, 0xB, 0x16, 0x11 ...)**; same colour rule (byte x 0.500, slope 0.5002), F >= 247 (near objects). **0xD88 = car sub-parts** (V3-32 pos near x -205, V2-16 uv, V3-8 signed normal at slot 5; lit); **0x0000** = 85 runs of the setup program (UNPACK 5 + 12 + 24 + 12 qwords to 0..0x35, 111 cycles, no GIF output, next run 0x110 -> 0x1C0) = car matrix / light setup. So the sky does not come from those PCs.
+
+### 11.2 Fog (FACT + fit)
+- GIF stream regs ST, RGBA, XYZF2: the F byte is `(word3 >> 4) & 0xFF` of the packed XYZF2 qword; sky F = 255 (no fog), course F = 255 up to view depth w ~ 780 then falls: F = 252..234 at w 807..866, 195 at w 940, 182 at w 1090 (min seen 181). FOGCOL_1 = 0xE6D8C0 (R 192, G 216, B 230) in every per-object block. FGE = 1 on all course draws.
+- **Fit** over 10 476 vertices with 0 < F < 255: F = 433.35 - 0.2288 * w, mean error 2.5, **max error 62: F is not a pure function of w** (spread of 20 inside one 60-wide w bin; adding distance / height reduces the mean error only to 1.6-2.2). Constants in VU memory (qw 96..99: (4.383, -1.229, 399.9, 399.9), (82.2, 83.8, 84.8, 127.8), (1.115, 0.878, 1, 0), (33.26, 34.2, 505.6, 0)) were not decoded: the exact F expression needs the 0x8C0 program disassembly (native/tools/vu1_disasm.py). Visible effect is small: only vertices beyond ~780 m are fogged (<= 29 %).
+- Prototype: `F = clamp(433.35 - 0.2288 w, 0, 255)`, `C = C * F/255 + FOGCOL * (1 - F/255)`.
+
+### 11.3 Brightness (FACT)
+The +11 mean level of 10.3 was the missing sky: the prototype filled the background with a guessed (150, 175, 210); the oracle sky is darker (about 90, 130, 165). With the sky objects drawn the mean is ref 94.1 / render 96.8. Course colours are right: road regions match to 1 % (ratio ref/render 0.99..1.01 on far and mid road); `out = byte x 0.499` modulate holds. Remaining local colour errors (grass blue channel, wall) are texture-palette issues, see 11.5.
+
+### 11.4 Blur of the road (FACT)
+The oracle road is smooth because the GS samples **bilinear** (TEX1 0x...1A61: MMAG = MMIN = linear, LCM = 1, no mip levels); the prototype used nearest. Bilinear alone moves ground rows 19.04 -> 19.93 dB. The GARAGE-style display field filter adds a little: a symmetric vertical (1/4, 1/2, 1/4) blur of the render gives +1.4 dB (21.5), the field-parity versions (7/32,1/2,9/32 | 15/32,1/2,1/32) +1.1 dB: the oracle frame F4580 is a displayed (filtered) frame, so a native version compared at 35 dB must go through the same display filter or compare deinterlace-aware. No motion blur is involved.
+
+### 11.5 Prototype result and what blocks 35 dB
+Command: `python -I native/tools/course_render.py OUT.png --sections 14193-14233 --traced build/native_ref/re/race/traced2.json --ref build/native_ref/re/race/oracle_f4580.ppm --sky --fog`
+(`traced2.json` = traced.json with the object -> picture map rebuilt with the CLUT-aware key (tbp0, psm, cbp, csa) of each object's own TEX0: 22 of 297 objects changed; scratch, regenerate with tr2.py.)
+Mask (640x448, boxes excluded): text (10,10,285,62), car (200,222,428,402), HUD gauges (440,245,625,425). Ground = rows >= 180.
+| step | masked PSNR | ground | sky rows |
+|---|---|---|---|
+| 10.3 prototype (nearest, flat sky colour) | 16.35 | 19.04 | 14.75 |
+| + bilinear, sky ring, mountains, hills, fog | 20.14 | 19.93 | 20.35 |
+| + CLUT-aware picture map (traced2) | **20.38** | 19.95 | 20.84 |
+| (+ vertical 1/4,1/2,1/4 display blur, not in the tool) | about 21.5 | | |
+Overlay: `build/native_ref/re/race/overlay_sky_fog.png` (oracle | render | blend). Geometry, horizon, sky, hills, grandstand, wall, gantry all line up; remaining error:
+1. **Textures of shared slots** (largest): ablating objects by picture shows picture 0 (46 objects, types 0x4 / 0x5 / 0x24 ...) and picture 26 (8 objects) each cost 0.6 dB: the render draws a blue / white banner texture where the oracle shows hedge / kerb / pit wall. The same tbp (10688, 10944) is uploaded with several CLUT variants (csa 0, 11, 13, 14; cbp 10656 / 10660) and the picture map ignores which palette the draw uses; the oracle colours differ (grass blue channel +20 in the render, pit wall stripes). Needs: the GS-side CLUT (the `*_clut.bin` dumps are CT32 block order; my decode of csa windows did not reproduce the TIM2 palettes, address layout not solved) or the ordered upload log.
+2. Fine detail of ATE foliage / hedge, texture mip-less minification aliasing versus GS, field filter (1.4 dB), fog fit error.
+3. The car, HUD and text (masked) are not drawn (car = 0x1C0 / 0x240 / 0xD88 programs, garage3d).
+
+
+## 12. Code rules for the per-object GS block and the start camera (2026-12-12, static study + RDRAM dump of race1 V4590 as answer key)
+FACT = read in the ELF / disc data, or reproduced against the dump. GUESS is marked. Trace data was used only to check.
+
+### 12.1 Type -> GS state: the type table is on the disc (14192), not in the ELF
+- The 21-qword UNPACK to VU1 0x35 is built by `FUN_00198310(stage, n)` (UNPACK `0x6C150035`, GIF tag NLOOP 9 A+D `0x1000000000008009`/`0xE`). Callers: `FUN_00199F50` (draw
+  of a model sub-part, calls `FUN_00199700` for the matrix qwords and `FUN_00199B50` for the A+D list: FRAME 0x4C, TEX0 6 x2 (second CLD), TEX1 0x14, TEXA 0x3B = 0x8000000000,
+  TEST 0x47, CLAMP 8, ALPHA 0x42, FOGCOL 0x3D) and `FUN_0019C840` (HUD / effect objects, other header layout, not the course). The course objects use the **model sub-part path**
+  (FORMATS 10.8.1: 0xA0-byte sub-part header; list walkers `FUN_003685F0 / 003689B0 / 00368E10 / 0036B770`, stage test `FUN_0019A4B0`). Texture entry of a header = `FUN_001AC680(bank = hdr+0x45, block = u16 hdr+0x46)` = `table[bank*8+4] + block*0x70` (iRam004C3950).
+- **The course descriptor's `type` indexes a table of 0x4B sub-part headers (stride 0xA0).** At run time it sits at RDRAM 0xD31570 (the class table `{count 0x4B ..}` at 0xD310B0 points to it).
+  **Its source is TOC 14192 (the sponsor-logo package, 236688 B) at file offset 0x36DB0 (= 0x36D70 + 0x40; 75 headers, ends 0x39C90).** Compared with the dump, all 75 headers are byte-identical except:
+  +0x08 = 0x40000000 (run-time flag set by the loader, 75/75), ALPHA (+0x50 and the second record +0x80) 0x0A -> 0x18 and +0x80 0x98 -> 0x18 for the 4 headers with flag 0x01000000 (types 0..3),
+  TEST (+0x60) 0x5080D -> 0x5040D (AREF 0x80 -> 0x40) for the 63 headers that have 0x5080D. (These three patches are the load fix-up `FUN_001A2D60`/`FUN_001A26B0` of FORMATS 10.8; the exact code was not read - GUESS for the rule form, FACT for the resulting values.)
+- Header fields used (FACT, same as FORMATS 10.8.1): +0x00 flags (0x5B/0x53/0x4B/0x13, 0x01000000 = ground alpha), **+0x45 bank (0 = 14191 chunk 0 TIM2, 3 = 14192 chunk 1 TIM2, 32 pictures), +0x46 u16 block = TIM2 picture index**,
+  +0x50 ALPHA_1, **+0x58 CLAMP_1 (full 64-bit value stored on the disc: no formula needed)**, +0x60 TEST_1. TEX1 = texture-entry word (0x1A61 LCM, MMAG linear), TEXA 0x8000000000, FRAME = scene FRAME reg, FOGCOL = scene fog (0xFFFFFF), TEX0 psm/size/CLUT from the TIM2 picture (TBP0 / CBP are run-time VRAM slots: irrelevant natively).
+- Check: block = TIM2 picture index of the chunk is confirmed by the CLAMP: for WMS=3 MINU = width-1 (all 74 non-empty headers: width of picture `block` of the bank) and for region clamp MAXU = width-1. Decoder: `python -I` walk of 14192 at 0x36DB0, 0xA0 each.
+- Reproduction of the answer key (`typetable.md`, 47 types): **ALPHA_1 47/47 exact; ATE (TEST 0x5040D vs none) 44/47; CLAMP 36/47; picture 15/47.** The disagreements are in the trace table, not the rule:
+  the trace picture came from a first-use VRAM dump (shared slots), and many types are drawn from an atlas texture where the picture is the upper/lower half (CLAMP MAXV 0x40 etc. = V offset inside a merged
+  texture, e.g. type 0 = picture 4 (64x64) at V 0..63 of a 64x128 atlas; the trace "14191:44" is the neighbour picture). Types 0x4/0x5 (pictures 13/14, 128x16 strips in a 128x128 atlas with V offset 0x60/0x70) and 0x24 (picture 11, region V 0x20..0x5F) are the ambiguous ones of 10.1. **No contradiction was found, but the atlas merge itself is not read from code** (which pictures the loader packs into one TEX0 and the V offset: it is encoded in the CLAMP MAXV/MINV of the header, so a native renderer can use CLAMP + picture size directly; GUESS).
+- CLAMP of the other 11 types differing from the trace: not investigated further (the table value is what `FUN_00199F50` sends, with the TEX0 of the texture entry).
+- Remaining unknown: TEXA/TEX1 words are constants; the stage/blend choice (`FUN_0019A4B0`, alpha stage when flags 0x100000 / 0x4000000) was not decoded: all course headers have flags bit 0x8000000 clear.
+
+### 12.2 Camera (FACT for structure, GUESS for the follow constants)
+- Camera object of player 0 at RDRAM 0xB85FA0 (`*(iRam003F2710 + 4*player)`; 0x60-byte records per mode at +0x10: eye, +0x20 target, +0x30 up, +0x40 {_, focal 614.7142, 1200, 800, 1600 ..}). `FUN_001561D0(sceneCam, player, mode)` copies eye/target/up/params into the scene camera at 0x3F3080 (stride 0x5C0 per view) and `FUN_001ADEB0` / `FUN_00162EE0` build the matrices (view = look-at, fixed up = (0,1,0)).
+  The scene camera at 0x3F3080 holds exactly: eye (-210.0198, 2.0460, 131.4292), target (-210.6492, 1.3536, 125.0344), up (0,1,0), forward = normalize(target - eye) = (-0.09739, -0.10714, -0.98946) (**exact vs 10.2**),
+  view rotation rows at +0x180 = 10.2, focal 614.714 (= 320 / tan 27.5 deg, i.e. horizontal FOV 55 deg on 640 px), fy = fx * 0.9125 = 560.93 (+0x94 aspect), centre 2048 / 2048, near 2, far 65000; screen offset (1728, 1824.5) is the GS XYOFFSET.
+- The race camera update that writes eye/target into 0xB85FA0 was **not found** (the 0x3F3080 users found: `FUN_0013A7C0`, `FUN_0013AE20` race draw -> `FUN_001561D0`; `FUN_001B3E40` is the lap/lane task, not the camera).
+- Numerical rule that reproduces the dump (chase camera at the start; the follow constants are not from code): with car position P and car matrix rows f (forward), u (up):
+  `target = P + 0.988 * u`, `eye = P - 6.424 * f + 1.696 * u` (right component 0.000). Residual < 0.01 m. 6.424 / 1.696 / 0.988 are not float constants in the ELF (smoothed or table-driven value: GUESS: speed-dependent follow distance at speed 0).
+  Car: P = (-210.64923, 0.36548, 125.03197).
+
+### 12.3 Start position and car world matrix (FACT numerically, code path partly GUESS)
+- **P.x, P.z come from TOC 14190 (course line data, p1 +4): a polyline of 12-byte records (x, ~0, z) with step 2.49 m in z; the record at file offset 0x1868 = (-210.64923, 0, 125.03197) is the start slot** (exact to 6 digits vs the dump). Matching function: lane table `PTR 0x3B0A98[c*4]` with (1 - direction) * 0x10 + 4 / + 0xC, index u16 = race+8 (as read by `FUN_001B3E40`); the exact index -> 0x1868 mapping was not decoded. Another polyline (centre line, y = 1.0, step 0.4 m) is in 14187 (e.g. offset 0x930 = (-210.652, 1, 125.003)).
+- Car heading = direction of the polyline towards the start (decreasing z): tangent (0.245, 2.488) -> forward f = (-0.09798, 0.00242, -0.99519) (yaw 5.62 deg, exact vs the dump). Car matrix at RDRAM 0x7DADC0 (row-vector, translation in row 3): rows `(-0.09798, 0.00242, -0.99519)`, `(0.00002, 1, 0.00243)`, `(0.99519, 0.00022, -0.09798)`, `P`: yaw from the tangent plus tiny pitch/roll (0.0024 = ground normal / suspension settle, GUESS). Car y = 0.36548 (polyline y 0 + ride height; wheel centres 0.05 m above ground).
+- The oracle car matrix reached VU1 (`10.2`: "folded into per-part qw") is this matrix times the view.
+
+### 12.4 What remains trace-only
+1. Which atlas pictures are merged into one TEX0 (CLAMP MAXV / MAXU shows the offset; the pairing of TIM2 pictures is not read from code).
+2. The loader fix-up code for the 3 patches of 12.1 (values known), and stage selection.
+3. Follow-camera constants (6.424 / 1.696 / 0.988) and the lane index -> point mapping; yaw/pitch settle of the car at the start.
+4. Per-object visibility (frustum / bbox) as the game does it.

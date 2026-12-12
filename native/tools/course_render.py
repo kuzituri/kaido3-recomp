@@ -85,10 +85,26 @@ def clip_near(P, UV, CO, TX, M, near):
     return np.concatenate(outP), np.concatenate(outU), np.concatenate(outC), np.concatenate(outT)
 
 
-def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0):
+FOG_COL = (192.0, 216.0, 230.0)       # FOGCOL 0xe6d8c0 (BGR) of every course / sky object (trace-derived, race_start.md 11)
+FOG_A, FOG_B = 433.35, -0.2288        # F = clamp(A + B * w, 0, 255); least-squares fit on 10k traced vertices (mean err 2.5, not exact, 11.3)
+
+
+def sample(ta, tw, th, u, v, clamp=False):
+    """GS bilinear (TEX1 MMAG/MMIN = linear, no mipmaps): 4 texel average with wrap (or clamp) addressing, texel centres at +0.5."""
+    fu, fv = u * tw - 0.5, v * th - 0.5
+    x0, y0 = np.floor(fu).astype(int), np.floor(fv).astype(int)
+    ax, ay = (fu - x0)[..., None], (fv - y0)[..., None]
+    def g(yy, xx):
+        if clamp: return ta[np.clip(yy, 0, th - 1), np.clip(xx, 0, tw - 1)].astype(np.float32)
+        return ta[yy % th, xx % tw].astype(np.float32)
+    return (g(y0, x0) * (1 - ax) * (1 - ay) + g(y0, x0 + 1) * ax * (1 - ay) + g(y0 + 1, x0) * (1 - ax) * ay + g(y0 + 1, x0 + 1) * ax * ay)
+
+
+def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, ztest=True, fog=False, clamp=False, bilinear=True):
     P, UV, CO, TX = tri
-    img = np.zeros((h, w, 3), np.float32); img[:] = (150, 175, 210)
-    zb = np.full((h, w), 1e9, np.float32)
+    img = img0 if img0 is not None else np.zeros((h, w, 3), np.float32)
+    if img0 is None: img[:] = (150, 175, 210)
+    zb = zb0 if zb0 is not None else np.full((h, w), 1e9, np.float32)
     near = 0.5
     if isinstance(cam, dict):          # traced VU1 matrix: vf01..vf04 (4x4, rows = vf), screen = X/W - (2048 - w/2, 2048 - h/2)
         M = np.array(cam['mvp'], np.float64)
@@ -132,7 +148,7 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0):
         q0, q1, q2 = l0 * iz[0], l1 * iz[1], l2 * iz[2]
         qs = q0 + q1 + q2
         zz = 1 / qs
-        m &= zz < zb[y0:y1 + 1, x0:x1 + 1]
+        if ztest: m &= zz < zb[y0:y1 + 1, x0:x1 + 1]
         if not m.any():
             continue
         b0, b1, b2 = q0 / qs, q1 / qs, q2 / qs
@@ -142,15 +158,38 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0):
             tw, th, ta = texs[TX[t] % 1000]
             u_ = b0 * UV[t, 0, 0] + b1 * UV[t, 1, 0] + b2 * UV[t, 2, 0]
             v_ = b0 * UV[t, 0, 1] + b1 * UV[t, 1, 1] + b2 * UV[t, 2, 1]
-            tcA = ta[(np.floor(v_ * th).astype(int)) % th, (np.floor(u_ * tw).astype(int)) % tw]
+            if bilinear: tcA = sample(ta, tw, th, u_, v_, clamp)
+            else: tcA = ta[(np.floor(v_ * th).astype(int)) % th, (np.floor(u_ * tw).astype(int)) % tw]
             tc = tcA[..., :3]
             col = np.clip(tc * col / 128.0, 0, 255)
             if ALPHA_TEST and ate:
                 m &= tcA[..., 3] > 128                 # TEST ATE=1 ATST=GREATER AREF=0x40 (0x5040d), alpha 0x80 = 1.0
+        if fog:                                            # GS FOG: C = F*C + (1-F)*FOGCOL, F from the VU program (fit of w)
+            F = np.clip(FOG_A + FOG_B * zz, 0, 255)[..., None] / 255.0
+            col = col * F + np.array(FOG_COL, np.float32) * (1 - F)
         sub = img[y0:y1 + 1, x0:x1 + 1]
         sub[m] = col[m]
-        zb[y0:y1 + 1, x0:x1 + 1][m] = zz[m]
+        if ztest: zb[y0:y1 + 1, x0:x1 + 1][m] = zz[m]
     return img.astype(np.uint8), zb
+
+
+def sky_triangles(skytex, chunk='c2', game='game'):
+    """Sky / mountain / hill objects = TOC 14191 chunk 2 (sub-entry 2: 6 chains) and chunk 3 (1 chain), same VIF1 batch format as the sections.
+    Drawn by the same VU1 program (PC 0x8C0) with the course matrix but WITHOUT the camera translation (VF04 = (0, 0, 32502.25, 0)): the objects are
+    centred on the camera.  Returns (tri, mvp)."""
+    d = C.load_entry(14191, game)
+    tmap = {}
+    for kv in skytex.split(','):
+        k, v = kv.split('='); tmap[k] = int(v)
+    secs, ids = [], []
+    for name, (a, b) in ((chunk, {'c2': (0x91D60, 0x96D30), 'c3': (0x96D30, 0x98B60)}[chunk]),):
+        c = d[a:b]
+        objs, descs = [], []
+        for s_, e_ in C.find_chains(c):
+            objs.append(dict(batches=C.decode_chain2(c, s_, e_))); descs.append((0, 0, 0, 0))
+        secs.append((descs, objs)); ids.append(name)
+    tri = triangles(secs, lambda t, k: t, ids, lambda sec, oi: tmap.get('%s:%d' % (sec, oi)))
+    return tri
 
 
 def main(a=None):
@@ -162,6 +201,9 @@ def main(a=None):
     ap.add_argument('--notex', action='store_true')
     ap.add_argument('--cull', type=int, default=0)
     ap.add_argument('--traced', help='JSON {mvp: 4 rows of vf01..vf04, objtex: {"toc:obj": texture index}} (race_start.md section 10)')
+    ap.add_argument('--sky', action='store_true', help='draw the sky / mountain / hill objects of 14191 chunks 2,3 with the camera-relative matrix (race_start.md 11)')
+    ap.add_argument('--skytex', default='c2:2=48,c2:3=47,c2:4=1051,c3:0=1024', help='chunk:chain=texture index (47..50 sky 256x256, 51 mountains 256x64, 52 64x64)')
+    ap.add_argument('--fog', action='store_true')
     ns = ap.parse_args(a)
     ids = []
     for part in ns.sections.split(','):            # e.g. 14222-14233,14193-14194
@@ -179,7 +221,16 @@ def main(a=None):
         tri = triangles(secs, lambda t, k: t, ids, lambda sec, oi: ot.get('%d:%d' % (sec, oi)))
     else:
         tri = triangles(secs, lambda t, k: t)          # type -> texture index GUESS
-    img, _ = render(tri, texs, cam, use_tex=not ns.notex, cull=ns.cull)
+    img0 = zb0 = None
+    if ns.sky:
+        stri = sky_triangles(ns.skytex, 'c2')
+        sc = dict(cam); sc['mvp'] = [list(r) for r in cam['mvp'][:3]] + [[0.0, 0.0, 32502.252, 0.0]]
+        img0, _ = render(stri, texs, sc, use_tex=not ns.notex, ztest=False, clamp=True)
+        img0 = img0.astype(np.float32)
+    if ns.sky:                                     # hills (c3) are world-space objects drawn with the course matrix (race_start.md 11.2)
+        h_ = sky_triangles(ns.skytex, 'c3')
+        tri = tuple(np.concatenate([a_, b_]) for a_, b_ in zip(tri, h_))
+    img, _ = render(tri, texs, cam, use_tex=not ns.notex, cull=ns.cull, img0=img0, fog=ns.fog)
     from PIL import Image
     im = Image.fromarray(img)
     if ns.ref:
