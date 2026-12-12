@@ -11,6 +11,7 @@ import kaido_course as C   # noqa: E402
 
 W, H = 640, 448
 ALPHA_TEST = False
+IDBUF = None                # debug: int array (h, w) receiving the TX value of the last triangle drawn per pixel
 TRACED_COL = False          # traced GS vertex colour = byte / 2 (race_start.md 10.4); the old guess used byte x 1
 
 
@@ -100,7 +101,91 @@ def sample(ta, tw, th, u, v, clamp=False):
     return (g(y0, x0) * (1 - ax) * (1 - ay) + g(y0, x0 + 1) * ax * (1 - ay) + g(y0 + 1, x0) * (1 - ax) * ay + g(y0 + 1, x0 + 1) * ax * ay)
 
 
-def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, ztest=True, fog=False, clamp=False, bilinear=True):
+# ---- code / disc rules (race_start.md 13): type table of TOC 14192, start camera from the 14190 polyline ----
+RULE_BASE = 10000                   # TX >= RULE_BASE: texture rule of descriptor type TX - RULE_BASE (legacy values stay picture indices)
+
+
+def load_rules(game='game', no_ate_fix=False):
+    """type -> dict(pic (rgba array), w, h, tw, th (TEX0 atlas size from the TIM2 picture header), ws/wt/minu/maxu/minv/maxv (CLAMP_1), ate, alpha, bank, block).
+    Source: sub-part header table of TOC 14192 at 0x36DB0, 0xA0 bytes x 0x4B (race_start.md 12.1); the TIM2 TEX0 of the picture gives TW/TH of the atlas."""
+    d1, d2 = C.load_entry(14191, game), C.load_entry(14192, game)
+    _, pA = C.tim2_pics(d1, 0x40, 0x4B1D0)
+    _, pC = C.tim2_pics(d2, 0x50, 0x368E0)
+    texs = load_textures(game)
+    pics = {0: (pA, 0), 3: (pC, 53)}
+    out = {}
+    for ty in range(0x4B):
+        h = d2[0x36DB0 + 0xA0 * ty: 0x36DB0 + 0xA0 * (ty + 1)]
+        bank, blk = h[0x45], struct.unpack_from('<H', h, 0x46)[0]
+        if bank not in pics or blk >= len(pics[bank][0]):
+            continue
+        cl = struct.unpack_from('<Q', h, 0x58)[0]
+        test = struct.unpack_from('<Q', h, 0x60)[0]
+        alpha = struct.unpack_from('<Q', h, 0x50)[0]
+        p = pics[bank][0][blk]
+        tw, th, ta = texs[pics[bank][1] + blk]
+        t0 = p['tex0']
+        out[ty] = dict(pic=ta, w=tw, h=th, tw=1 << (t0 >> 26 & 15), th=1 << (t0 >> 30 & 15), ws=cl & 3, wt=cl >> 2 & 3,
+                       minu=cl >> 4 & 0x3FF, maxu=cl >> 14 & 0x3FF, minv=cl >> 24 & 0x3FF, maxv=cl >> 34 & 0x3FF,
+                       ate=bool(test & 1), atst=test >> 1 & 7, aref=test >> 4 & 0xFF, alpha=alpha & 0xFF, bank=bank, block=blk)
+    return out
+
+
+def _wrap(x, mode, size, mn, mx):
+    """GS CLAMP_1 addressing of one integer coordinate (0 repeat, 1 clamp, 2 region clamp [mn, mx], 3 region repeat (x & mn) | mx)."""
+    if mode == 0: return x % size
+    if mode == 1: return np.clip(x, 0, size - 1)
+    if mode == 2: return np.clip(x, mn, mx)
+    return (x & mn) | mx
+
+
+def sample_rule(r, u, v, rcl=True):
+    """GS bilinear sample of the picture of rule r placed in its TEX0 atlas (tw x th): the 4 neighbours are wrapped by CLAMP, then the
+    atlas texel is mapped to the picture by the atlas offset (region clamp: MINU/MINV, region repeat: MAXU/MAXV; 0 otherwise)."""
+    ta, w, h = r['pic'], r['w'], r['h']
+    offu = r['minu'] if r['ws'] == 2 else (r['maxu'] if r['ws'] == 3 else 0)
+    offv = r['minv'] if r['wt'] == 2 else (r['maxv'] if r['wt'] == 3 else 0)
+    fu, fv = u * r['tw'] - 0.5, v * r['th'] - 0.5
+    x0, y0 = np.floor(fu).astype(int), np.floor(fv).astype(int)
+    ax, ay = (fu - x0)[..., None], (fv - y0)[..., None]
+    def g(yy, xx):
+        xa = _wrap(xx, r['ws'], r['tw'], r['minu'], r['maxu']) - offu
+        ya = _wrap(yy, r['wt'], r['th'], r['minv'], r['maxv']) - offv
+        return ta[np.clip(ya, 0, h - 1), np.clip(xa, 0, w - 1)].astype(np.float32)
+    return g(y0, x0) * (1 - ax) * (1 - ay) + g(y0, x0 + 1) * ax * (1 - ay) + g(y0 + 1, x0) * (1 - ax) * ay + g(y0 + 1, x0 + 1) * ax * ay
+
+
+# GUESS constants of the follow camera (race_start.md 12.2): trace-fitted, not found in code
+CAR_Y, FOLLOW_BACK, FOLLOW_UP, TARGET_UP = 0.365, 6.424, 1.696, 0.988
+FOCAL_X, FOCAL_ASPECT = 614.714, 0.9125
+CAR_PITCH = 0.00242                 # forward.y of the settled car matrix at the start (dump of race1; suspension settle, GUESS: not from code)
+
+
+def rules_camera(game='game'):
+    """Start camera from the 14190 polyline start slot (file offset 0x1868; heading = direction from the next record 0x1874 to the start)."""
+    d = C.load_entry(14190, game)
+    P = np.array(struct.unpack_from('<3f', d, 0x1868), np.float64); N = np.array(struct.unpack_from('<3f', d, 0x1874), np.float64)
+    P[1] = CAR_Y
+    f = P - N; f[1] = 0; f /= np.linalg.norm(f)
+    up0 = np.array([0, 1.0, 0])
+    f = f + np.array([0, CAR_PITCH, 0]); f /= np.linalg.norm(f)          # car forward / right / up rows (row-vector matrix, race_start.md 12.3)
+    rc = np.cross(f, up0); rc /= np.linalg.norm(rc)
+    uc = np.cross(rc, f)
+    eye = P - FOLLOW_BACK * f + FOLLOW_UP * uc
+    tgt = P + TARGET_UP * uc
+    fw = tgt - eye; fw /= np.linalg.norm(fw)
+    rt = np.cross(fw, up0); rt /= np.linalg.norm(rt)
+    up = np.cross(rt, fw)
+    fx, fy = FOCAL_X, FOCAL_X * FOCAL_ASPECT
+    M = np.zeros((4, 4))
+    dep = fw; cx = 2048 * fw + fx * rt; cy = 2048 * fw - fy * up
+    for c, vec in ((0, cx), (1, cy), (2, dep * 0), (3, dep)):
+        M[:3, c] = vec
+        M[3, c] = -vec @ eye
+    return {'mvp': M.tolist(), 'k': 1.0, 'oy': 0.0, 'ox': 0.0, 'eye': eye.tolist(), 'target': tgt.tolist()}
+
+
+def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, ztest=True, fog=False, clamp=False, bilinear=True, rules=None):
     P, UV, CO, TX = tri
     img = img0 if img0 is not None else np.zeros((h, w, 3), np.float32)
     if img0 is None: img[:] = (150, 175, 210)
@@ -114,7 +199,7 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, 
         ok = (cz > near * 0.99).all(axis=1)
         den_ = np.maximum(clip[..., 3], near)
         k = cam.get('k', 1.0)
-        sx = (w / 2 + k * (clip[..., 0] / den_ - 2048)).astype(np.float32); sy = (h / 2 + k * (clip[..., 1] / den_ - 2048) + cam.get('oy', 0.5)).astype(np.float32)
+        sx = (w / 2 + cam.get('ox', 0.0) + k * (clip[..., 0] / den_ - 2048)).astype(np.float32); sy = (h / 2 + k * (clip[..., 1] / den_ - 2048) + cam.get('oy', 0.5)).astype(np.float32)
     else:
         x, y, z, yaw, pitch, foc = cam
         f, r, u = cam_basis(yaw, pitch)
@@ -154,7 +239,15 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, 
         b0, b1, b2 = q0 / qs, q1 / qs, q2 / qs
         col = (b0[..., None] * CO[t, 0] + b1[..., None] * CO[t, 1] + b2[..., None] * CO[t, 2]) * 128
         col = np.clip(col, 0, 255)
-        if use_tex and 0 <= TX[t] % 1000 < len(texs) and TX[t] >= 0:
+        if use_tex and rules is not None and TX[t] >= RULE_BASE:
+            r = rules[TX[t] - RULE_BASE]
+            u_ = b0 * UV[t, 0, 0] + b1 * UV[t, 1, 0] + b2 * UV[t, 2, 0]
+            v_ = b0 * UV[t, 0, 1] + b1 * UV[t, 1, 1] + b2 * UV[t, 2, 1]
+            tcA = sample_rule(r, u_, v_)
+            col = np.clip(tcA[..., :3] * col / 128.0, 0, 255)
+            if r['ate']:
+                m &= tcA[..., 3] > 128                 # TEST ATE, ATST GREATER, AREF 0x40 (after the loader fix-up); texel alpha 0x80 = 1.0
+        elif use_tex and 0 <= TX[t] % 1000 < len(texs) and TX[t] >= 0:
             tw, th, ta = texs[TX[t] % 1000]
             u_ = b0 * UV[t, 0, 0] + b1 * UV[t, 1, 0] + b2 * UV[t, 2, 0]
             v_ = b0 * UV[t, 0, 1] + b1 * UV[t, 1, 1] + b2 * UV[t, 2, 1]
@@ -169,6 +262,7 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, 
             col = col * F + np.array(FOG_COL, np.float32) * (1 - F)
         sub = img[y0:y1 + 1, x0:x1 + 1]
         sub[m] = col[m]
+        if IDBUF is not None: IDBUF[y0:y1 + 1, x0:x1 + 1][m] = TX[t]
         if ztest: zb[y0:y1 + 1, x0:x1 + 1][m] = zz[m]
     return img.astype(np.uint8), zb
 
@@ -204,6 +298,10 @@ def main(a=None):
     ap.add_argument('--sky', action='store_true', help='draw the sky / mountain / hill objects of 14191 chunks 2,3 with the camera-relative matrix (race_start.md 11)')
     ap.add_argument('--skytex', default='c2:2=48,c2:3=47,c2:4=1051,c3:0=1024', help='chunk:chain=texture index (47..50 sky 256x256, 51 mountains 256x64, 52 64x64)')
     ap.add_argument('--fog', action='store_true')
+    ap.add_argument('--rules', action='store_true', help='no trace-derived file: texture / GS state per type from TOC 14192, camera from the 14190 start slot (race_start.md 13)')
+    ap.add_argument('--oy', type=float, help='screen y offset in pixels added to the projection (default: 0.5 legacy / --traced, 0.0 with --rules: the GS drops the half pixel of XYOFFSET)')
+    ap.add_argument('--raw', help='also write the plain render (no reference triptych) to this PNG')
+    ap.add_argument('--no-ate', action='store_true', help='rules: ignore TEST ATE (ablation)')
     ns = ap.parse_args(a)
     ids = []
     for part in ns.sections.split(','):            # e.g. 14222-14233,14193-14194
@@ -212,15 +310,24 @@ def main(a=None):
     secs = [C.load_section(i) for i in ids]
     texs = load_textures()
     cam = ns.cam
-    if ns.traced:
-        import json
+    rules = None
+    if ns.rules:
         global ALPHA_TEST
+        ALPHA_TEST = True; globals()['TRACED_COL'] = True
+        rules = load_rules()
+        if ns.no_ate:
+            for r in rules.values(): r['ate'] = False
+        cam = rules_camera()
+        tri = triangles(secs, lambda t, k: RULE_BASE + t if t in rules else -1)
+    elif ns.traced:
+        import json
         tj = json.load(open(ns.traced)); ALPHA_TEST = True; globals()['TRACED_COL'] = True
         cam = {'mvp': tj['mvp'], 'k': 1.0}
         ot = tj['objtex']
         tri = triangles(secs, lambda t, k: t, ids, lambda sec, oi: ot.get('%d:%d' % (sec, oi)))
     else:
         tri = triangles(secs, lambda t, k: t)          # type -> texture index GUESS
+    if ns.oy is not None: cam = dict(cam, oy=ns.oy)
     img0 = zb0 = None
     if ns.sky:
         stri = sky_triangles(ns.skytex, 'c2')
@@ -230,9 +337,10 @@ def main(a=None):
     if ns.sky:                                     # hills (c3) are world-space objects drawn with the course matrix (race_start.md 11.2)
         h_ = sky_triangles(ns.skytex, 'c3')
         tri = tuple(np.concatenate([a_, b_]) for a_, b_ in zip(tri, h_))
-    img, _ = render(tri, texs, cam, use_tex=not ns.notex, cull=ns.cull, img0=img0, fog=ns.fog)
+    img, _ = render(tri, texs, cam, use_tex=not ns.notex, cull=ns.cull, img0=img0, fog=ns.fog, rules=rules)
     from PIL import Image
     im = Image.fromarray(img)
+    if ns.raw: im.save(ns.raw)
     if ns.ref:
         ref = Image.open(ns.ref).convert('RGB').resize((W, H))
         both = Image.blend(ref, im, 0.5)
