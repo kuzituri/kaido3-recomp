@@ -448,10 +448,11 @@ void Garage3D::append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) co
     for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 6)) shared_.append(pass, spec, *s, banks_);
 }
 
-void Garage3D::append_body_upright(ModelPass& pass, const ModelDrawSpec& spec) const {
+void Garage3D::append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh) const {
     for (uint32_t mesh : mesh_order(lod0_)) {
         if (mesh_skipped(mesh)) continue;
         for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, mesh)) lod0_.append(pass, spec, *s, banks_);
+        if (after_mesh) after_mesh(mesh);
     }
     for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 6)) shared_.append(pass, spec, *s, banks_);
 }
@@ -707,7 +708,23 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         u.env_tex = v.env ? v.env : &e_real_;
         static const float kWindowTint[3] = {13.0f / 255.0f, 20.0f / 255.0f, 26.0f / 255.0f};   // traced qw54.rgb of the glass subs (race_start.md 22.1)
         u.window_tint = kWindowTint;
-        append_body_upright(pass, u);
+        // Tail-lamp lens decals (race_start.md 23): TOC 2479 mesh 90 (traced runs 1278 / 1279, vi09 0x851, additive 0x48), drawn by the game
+        // between the tinted glass (mesh 11) and the black rear glass (mesh 13). Its sub header names bank 0 block 1, a TEX0-only reference;
+        // the picture the oracle samples (PSMT8 128 x 128, TBP 12256) is block 3 of the LOD0 package.
+        const std::function<void(uint32_t)> lamps = [&](uint32_t mesh) {
+            if (mesh != 11) return;
+            const GpuTexture* lamp = lod0_.block_texture(3);
+            if (!lamp) return;
+            for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 90)) {
+                const size_t first = pass.draws.size();
+                shared_.append(pass, u, *s, banks_);
+                for (size_t i = first; i < pass.draws.size(); ++i) {
+                    if (!pass.draws[i].tex) pass.draws[i].tex = lamp->tex;
+                    pass.draws[i].ps.flags[0] = 1.0f;
+                }
+            }
+        };
+        append_body_upright(pass, u, lamps);
         append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj);
     }
     for (ModelDraw& d : pass.draws) out.push_back(d);

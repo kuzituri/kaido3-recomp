@@ -68,7 +68,7 @@ private:
 
     void build_passes(double yaw_deg);
     void append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) const;
-    void append_body_upright(ModelPass& pass, const ModelDrawSpec& spec) const;
+    void append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
     void append_wheels(ModelPass& pass, double theta, bool mirror, ModelCull cull, const GpuTexture* env,
                        const modelxf::Mat4* race_car = nullptr, const modelxf::Mat4* race_view = nullptr,
                        const modelxf::Mat4* race_proj = nullptr) const;

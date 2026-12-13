@@ -47,7 +47,7 @@ constexpr double kCarPitch = 0.00242;
 // Tail-lamp glow (race_start.md 15.4): two camera-facing quads of side 0.5115 m at car-frame offsets (-2.434 f, +0.555 u, +-0.545 r) from P.
 constexpr double kLampBack = 2.434, kLampUp = 0.555, kLampSide = 0.545, kLampSize = 0.5115;
 constexpr double kLampRadius = 6.0;   // 1/e radius of the stand-in picture in texels of 64 [GUESS: the oracle picture is not identified]
-constexpr float kLampColour = 128.0f;
+constexpr float kLampColour = 64.0f;   // the traced glow vertex colour (64, 0, 0, 64) (FACT, race_start.md 15.4); 23: with the lens decal the FIT 128 is no longer needed
 constexpr float kLampWhite = 0.0f;   // green / blue vertex colour: the oracle core is pinker than pure red [FIT]  // vertex colour (64, 0, 0, 64): GS 0.5 red (FACT)
 constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_start.md 11.2
 // Stage environment record of the TEST COURSE (ELF SLPM_660.22 at 0x3ADFA0, race_start.md 16.1): FOGCOL +4, course fog window
