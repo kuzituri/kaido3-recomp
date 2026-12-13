@@ -118,10 +118,12 @@ bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, fl
                 }
                 modelpkg::strip_to_list(b, tris, cur.family == modelxf::kFamUnlitVcol);
                 if (mesh.index == 1 && cur.family == modelxf::kFamUnlitVcol && !b.flag_slot) {
-                    // Shadow layer 2 (TOC 2479 mesh 1) [GUESS, race_start.md 20.3]: its traced strip restarts (ADC) are not the position-Y bit 0 of the other
-                    // unlit meshes (traced 69 triangles against 63 by that rule, the missing ones cover the interior): every strip triangle is drawn
+                    // Shadow layer 2 (TOC 2479 mesh 1) (race_start.md 22.2, FACT from the trace of runs 1113..1120): the strip restart (ADC) is bit 0 of the
+                    // V4-8 byte of lane 0 (the S-8 flag broadcast to the colour lanes), not the position-Y bit 0 of the other unlit meshes; back faces are
+                    // then dropped by the cull (the VU back-face test), 216 of 218 traced ADC bits reproduced (the other two are zero-area triangles).
                     tris.clear();
                     for (size_t i = 2; i < b.verts.size(); ++i) {
+                        if (b.verts[i].flag[0] & 1u) continue;
                         uint32_t a = static_cast<uint32_t>(i - 2), bb = static_cast<uint32_t>(i - 1), c = static_cast<uint32_t>(i);
                         if (i & 1) std::swap(a, bb);
                         if (b.winding < 0) std::swap(bb, c);
@@ -161,6 +163,10 @@ void ModelGpu::release(Renderer& r) {
 
 void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw& s, const TextureBanks& banks) const {
     const carmat::SubMat& m = s.mat;
+    float qw54[4] = {m.qw54[0], m.qw54[1], m.qw54[2], m.qw54[3]};
+    if (spec.window_tint && (m.mask & 0xC0)) {
+        for (int k = 0; k < 3; ++k) qw54[k] = spec.window_tint[k];
+    }
     ModelDraw d;
     d.vb = vb_;
     d.ib = ib_;
@@ -190,7 +196,7 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
         d.blend = ModelBlend::kNormal;
         d.depth = ModelDepth::kTestOnly;
     }
-    fill_model_uniforms(d.vs, spec, m.qw56, m.qw54, s.family, s.scale, false, m.qw53w);
+    fill_model_uniforms(d.vs, spec, m.qw56, qw54, s.family, s.scale, false, m.qw53w);
     d.ps.flags[0] = d.tex ? 1.0f : 0.0f;
     d.ps.flags[1] = aref;
     pass.draws.push_back(d);
@@ -206,7 +212,7 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
         e.blend = env_a ? ModelBlend::kEnvDstAlpha : ModelBlend::kAdd;
         e.depth = ModelDepth::kWrite;
         e.sampler = 1;  // bilinear, clamp (TEX1 0x60, CLAMP 0x5)
-        fill_model_uniforms(e.vs, spec, m.qw56, m.qw54, s.family, s.scale, true, m.qw53w);
+        fill_model_uniforms(e.vs, spec, m.qw56, qw54, s.family, s.scale, true, m.qw53w);
         e.ps.flags[0] = 1.0f;
         e.ps.flags[1] = 0.0f;
         pass.draws.push_back(e);

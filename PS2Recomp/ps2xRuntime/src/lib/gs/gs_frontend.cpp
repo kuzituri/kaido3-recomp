@@ -140,6 +140,13 @@ namespace
         std::ostringstream key;
         key << "tbp" << tex.tbp0 << "_psm" << int(tex.psm) << "_cbp" << tex.cbp << "_cpsm" << int(tex.cpsm)
             << "_csm" << int(tex.csm) << "_csa" << int(tex.csa);
+        // PS2X_TRACE_GS_REDUMP_TBP=<tbp0> (trace only, unset = nothing): a draw whose texture sits at that tbp0 is dumped again
+        // whenever the first 16 KiB of its VRAM page changes (the key gets a content hash), so a reused texture slot keeps every picture.
+        if (const char *rt = std::getenv("PS2X_TRACE_GS_REDUMP_TBP"))
+        {
+            if (tex.tbp0 == static_cast<uint32_t>(std::strtoul(rt, nullptr, 10)) && tex.tbp0 * 256u + 16384u <= vramSize)
+                key << "_h" << std::hex << gsClutHash(vram + tex.tbp0 * 256u, 16384u) << std::dec;
+        }
         static std::set<std::string> s_dumped;
         if (!s_dumped.insert(key.str()).second)
             return;

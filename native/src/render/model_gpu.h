@@ -52,6 +52,7 @@ struct ModelDrawSpec {
     };
     const RaceLight* race_light = nullptr;   // null = the GARAGE lighting (two lights 0.5, ambient 0.53)
     const GpuTexture* env_tex = nullptr;   // the environment map of this pass (256 x 256, garage_render.md 2.2)
+    const float* window_tint = nullptr;    // race (race_start.md 22.1): rgb of the window tint records A / B (paint masks 0x40 / 0x80); null = the package value
 };
 
 class ModelGpu {

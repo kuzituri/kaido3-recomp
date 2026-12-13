@@ -686,7 +686,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
                 for (int i = 0; i < 3; ++i) o2.m[3][i] += setup_.body_y * o2.m[1][i];
             }
             ModelDrawSpec sl = sh;
-            sl.cull = ModelCull::kNone;
+            sl.cull = layer == 1 ? ModelCull::kBack : ModelCull::kNone;   // layer 2: the VU back-face test removes the walls seen from behind (race_start.md 22.2)
             sl.screen = modelxf::mul(modelxf::mul(o2, view), proj);
             sl.mv = modelxf::mul(o2, view);
             for (const ModelGpu::SubDraw* s : mesh_subs(shared_, static_cast<uint32_t>(layer))) {
@@ -705,6 +705,8 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         u.cull = ModelCull::kBack;
         u.race_light = &race_light_;
         u.env_tex = v.env ? v.env : &e_real_;
+        static const float kWindowTint[3] = {13.0f / 255.0f, 20.0f / 255.0f, 26.0f / 255.0f};   // traced qw54.rgb of the glass subs (race_start.md 22.1)
+        u.window_tint = kWindowTint;
         append_body_upright(pass, u);
         append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj);
     }
