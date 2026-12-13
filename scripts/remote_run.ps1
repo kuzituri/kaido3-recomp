@@ -26,8 +26,8 @@ param(
     [switch]$Native,                         # remote only: run kaido_native.exe (copyright = 992 frames)
     [int]$AffinityMask = 0,                  # local only: ProcessorAffinity mask (0 = unrestricted)
     [string]$Share = '\\H81M-P33\my files\kaido3-test',
-    [string]$LocalDir = 'C:\Users\kuzit\source\repos\PS2Recomp\build\ps2xRuntime\Release',
-    [string]$Elf = 'C:\Users\kuzit\source\repos\PS2Recomp\game\SLPM_660.22',
+    [string]$LocalDir = (Join-Path $PSScriptRoot '..\build\ps2xRuntime\Release'),
+    [string]$Elf = (Join-Path $PSScriptRoot '..\game\SLPM_660.22'),
     [string]$NativeExe = ''                  # -Native: source exe (default: build\native\Release\kaido_native.exe)
 )
 $ErrorActionPreference = 'Stop'
