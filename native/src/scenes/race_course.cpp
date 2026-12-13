@@ -42,7 +42,7 @@ constexpr uint32_t kGlowSize = 64;
 constexpr double kGlowX = 83.75, kGlowY = 47.25, kGlowPeak = 206.0;   // traced glare mesh: centre of the max vertex, peak (race_start.md 15.2)
 // Radial mean of the traced glare vertices (race_start.md 15.2): bin centres r = 1, 3, ... 27 -> rgb.
 constexpr double kGlowProfile[14] = {206, 189, 165, 131, 103, 65, 49, 38, 17, 11, 6, 2.5, 1.4, 0};
-constexpr double kEnvDarkAlpha = 105.0;   // of 128: black overlay = (Cd - 0) * 35 >> 7 (race_start.md 15.2, draw 5000 FIX 0x23)
+constexpr double kEnvDarkAlpha = 93.0;   // of 128: black overlay = (Cd - 0) * 35 >> 7 (race_start.md 15.2, draw 5000 FIX 0x23)
 constexpr double kCarPitch = 0.00242;
 // Tail-lamp glow (race_start.md 15.4): two camera-facing quads of side 0.5115 m at car-frame offsets (-2.434 f, +0.555 u, +-0.545 r) from P.
 constexpr double kLampBack = 2.434, kLampUp = 0.555, kLampSide = 0.545, kLampSize = 0.5115;
@@ -430,7 +430,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
 
     // Geometry: sky chains (14191 chunk 2), the sections, the hills (chunk 3, world-space).
     Builder bld;
-    std::vector<Run> sky_runs, course_runs;
+    std::vector<Run> sky_runs, course_runs, rv_sky_runs;
     {   // sky / mountains: picture / ATE per chain from the 0xA0 sub-part headers of 14191 chunk 2 (race_start.md 16.2)
         const std::vector<uint8_t> c2 = slice(d1, 0x91D60, 0x96D30);
         const auto chains = find_chains(c2);
@@ -440,6 +440,14 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
             if (oi >= sky_rules.size() || sky_rules[oi].pic < 0 || oi == 5) continue;   // chain 5: not drawn in the oracle frame
             const Key key{2, sky_rules[oi].pic, 2, sky_rules[oi].ate};
             for (const VBatch& b : decode_chain(c2, chains[oi].first, chains[oi].second)) bld.add(b, key);
+        }
+        // Chain 5 = the sky of the rear-view picture (oracle E draws 60..237: 178 strips, picture 14191:52, 64 x 64 PSMT8, repeat U / clamp V;
+        // race_start.md 20.1): drawn only into the reflection map.
+        bld.runs = &rv_sky_runs;
+        if (chains.size() > 5 && sky_rules.size() > 5) {
+            const Key key{2, sky_rules[5].pic, 2, sky_rules[5].ate};
+            log_info("race rear-view sky: chain 5 picture %d ate %d", sky_rules[5].pic, (int)sky_rules[5].ate);
+            for (const VBatch& b : decode_chain(c2, chains[5].first, chains[5].second)) bld.add(b, key);
         }
     }
     bld.runs = &course_runs;
@@ -548,6 +556,12 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
     add_runs(sky_runs, true);
     sky_draws_ = pass_.draws.size();
     add_runs(course_runs, false);
+    {   // the rear-view sky draws are kept apart (not part of the main pass)
+        const size_t n0 = pass_.draws.size();
+        add_runs(rv_sky_runs, true);
+        rv_sky_.assign(pass_.draws.begin() + static_cast<std::ptrdiff_t>(n0), pass_.draws.end());
+        pass_.draws.resize(n0);
+    }
     set_camera(start_cam_);
     loaded_ = true;
     log_info("race course: %d sections, %zu triangles, %zu vertices, %zu draws (%zu sky), %zu pictures, %zu rules", sections,
@@ -676,9 +690,12 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
         env_pass_ = pass_;
         env_pass_.color = &env_color_;
         env_pass_.depth = &env_depth_;
+        env_pass_.draws.erase(env_pass_.draws.begin(), env_pass_.draws.begin() + static_cast<std::ptrdiff_t>(sky_draws_));
+        env_pass_.draws.insert(env_pass_.draws.begin(), rv_sky_.begin(), rv_sky_.end());
+        const size_t env_sky = rv_sky_.size();
         for (size_t i = 0; i < env_pass_.draws.size(); ++i) {
             ModelDraw& d = env_pass_.draws[i];
-            std::memcpy(d.cvs.mvp, i < sky_draws_ ? sky : course, sizeof course);
+            std::memcpy(d.cvs.mvp, i < env_sky ? sky : course, sizeof course);
             d.cvs.scr[0] = d.cvs.scr[1] = static_cast<float>(kEnvSize);
         }
         v.env = &env_color_;

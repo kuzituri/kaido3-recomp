@@ -71,6 +71,7 @@ private:
     GpuTexture lamp_;                           // tail-lamp glow picture (race_start.md 17: analytic stand-in)
     float lamp_quad_[2][3] = {};                // tail-lamp glow quads: screen centre x, y, half side (pixels)
     bool car_built_ = false;
+    std::vector<ModelDraw> rv_sky_;   // sky of the rear-view picture (chain 5, picture 14191:52)
     size_t sky_draws_ = 0;      // the first sky_draws_ draws of pass_ use the camera-centred sky matrix
     size_t tri_count_ = 0;
     GpuTexture color_, depth_;

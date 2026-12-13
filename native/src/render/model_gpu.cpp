@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace {
@@ -116,6 +117,19 @@ bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, fl
                     verts.push_back(mv);
                 }
                 modelpkg::strip_to_list(b, tris, cur.family == modelxf::kFamUnlitVcol);
+                if (mesh.index == 1 && cur.family == modelxf::kFamUnlitVcol && !b.flag_slot) {
+                    // Shadow layer 2 (TOC 2479 mesh 1) [GUESS, race_start.md 20.3]: its traced strip restarts (ADC) are not the position-Y bit 0 of the other
+                    // unlit meshes (traced 69 triangles against 63 by that rule, the missing ones cover the interior): every strip triangle is drawn
+                    tris.clear();
+                    for (size_t i = 2; i < b.verts.size(); ++i) {
+                        uint32_t a = static_cast<uint32_t>(i - 2), bb = static_cast<uint32_t>(i - 1), c = static_cast<uint32_t>(i);
+                        if (i & 1) std::swap(a, bb);
+                        if (b.winding < 0) std::swap(bb, c);
+                        tris.push_back(a);
+                        tris.push_back(bb);
+                        tris.push_back(c);
+                    }
+                }
                 for (uint32_t t : tris) idx.push_back(base + t);
             }
             cur.index_count = static_cast<uint32_t>(idx.size()) - cur.first_index;

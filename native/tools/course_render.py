@@ -12,6 +12,12 @@ import kaido_course as C   # noqa: E402
 W, H = 640, 448
 ALPHA_TEST = False
 IDBUF = None                # debug: int array (h, w) receiving the TX value of the last triangle drawn per pixel
+SKIPTYPES = ()              # descriptor types not drawn (study)
+QUV = False                # quantise the sampled texel coordinate to 1/16 (GS 12.4 fixed point)
+QUV_ROUND = 0.0
+ZEPS = 0.0                 # relative depth tolerance of the depth test (race_start.md 19)
+DBGTYPE = None             # texture-choice study: descriptor type whose pixels are recorded in DBGREC instead of drawn
+DBGREC = None
 TRACED_COL = False          # traced GS vertex colour = byte / 2 (race_start.md 10.4); the old guess used byte x 1
 
 
@@ -164,7 +170,10 @@ def sample_rule(r, u, v, rcl=True):
     ta, w, h = r['pic'], r['w'], r['h']
     offu = r['minu'] if r['ws'] == 2 else (r['maxu'] if r['ws'] == 3 else 0)
     offv = r['minv'] if r['wt'] == 2 else (r['maxv'] if r['wt'] == 3 else 0)
-    fu, fv = u * r['tw'] - 0.5, v * r['th'] - 0.5
+    fu, fv = u * r['tw'], v * r['th']
+    if QUV:                                         # GS texel coordinate is 12.4 fixed point (race_start.md 19)
+        fu, fv = np.floor(fu * 16 + QUV_ROUND) / 16, np.floor(fv * 16 + QUV_ROUND) / 16
+    fu, fv = fu - 0.5, fv - 0.5
     x0, y0 = np.floor(fu).astype(int), np.floor(fv).astype(int)
     ax, ay = (fu - x0)[..., None], (fv - y0)[..., None]
     def g(yy, xx):
@@ -233,6 +242,8 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, 
     for t in idx:
         if TX[t] == -2:
             continue
+        if SKIPTYPES and TX[t] - RULE_BASE in SKIPTYPES:      # texture-choice study: leave these descriptor types out
+            continue
         ate = TX[t] >= 1000                       # +1000 = TEST.ATE set (alpha cut-out, 0x5040d); road / ground textures carry no usable alpha
         xs, ys, zs = sx[t], sy[t], cz[t]
         x0, x1 = max(int(xs.min()), 0), min(int(xs.max()) + 1, w - 1)
@@ -254,7 +265,7 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, 
         q0, q1, q2 = l0 * iz[0], l1 * iz[1], l2 * iz[2]
         qs = q0 + q1 + q2
         zz = 1 / qs
-        if ztest: m &= zz < zb[y0:y1 + 1, x0:x1 + 1]
+        if ztest: m &= zz < zb[y0:y1 + 1, x0:x1 + 1] * (1.0 + ZEPS)     # ZEPS > 0: GS ZTST GEQUAL (TEST 0x50000) - a later draw wins near-ties
         if not m.any():
             continue
         b0, b1, b2 = q0 / qs, q1 / qs, q2 / qs
@@ -264,6 +275,17 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, 
             r = rules[TX[t] - RULE_BASE]
             u_ = b0 * UV[t, 0, 0] + b1 * UV[t, 1, 0] + b2 * UV[t, 2, 0]
             v_ = b0 * UV[t, 0, 1] + b1 * UV[t, 1, 1] + b2 * UV[t, 2, 1]
+            if DBGTYPE is not None and TX[t] == RULE_BASE + DBGTYPE:      # texture-choice study (race_start.md 19): record, do not draw
+                if fog:
+                    Fv = vu_fog(zs, *(fogwin or (800.0, 1600.0))); Fq = (l0 * Fv[0] + l1 * Fv[1] + l2 * Fv[2])
+                else: Fq = np.full(l0.shape, 255.0)
+                ys_, xs_ = np.nonzero(m)
+                R_ = DBGREC
+                for yy, xx in zip(ys_, xs_):
+                    if zz[yy, xx] < R_['z'][y0 + yy, x0 + xx]:
+                        R_['z'][y0 + yy, x0 + xx] = zz[yy, xx]; R_['uv'][y0 + yy, x0 + xx] = (u_[yy, xx], v_[yy, xx])
+                        R_['col'][y0 + yy, x0 + xx] = col[yy, xx]; R_['F'][y0 + yy, x0 + xx] = Fq[yy, xx]
+                continue
             tcA = sample_rule(r, u_, v_)
             col = np.clip(tcA[..., :3] * col / 128.0, 0, 255)
             if GSROUND: col = np.floor(col)
@@ -286,7 +308,7 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, 
             else:
                 F = np.clip(FOG_A + FOG_B * zz, 0, 255)[..., None] / 255.0
             if GSROUND:                                    # GS: Cv = (F * Cs + (255 - F) * FOGCOL) >> 8
-                Fi = F * 255.0
+                Fi = np.clip(F * 255.0, 0.0, 255.0)       # F * 255 can land a hair above 255 (float): (255 - Fi) < 0 then floored a channel of 0 to -1 -> uint8 255 (green pixels on type 0xE)
                 col = np.floor((col * Fi + np.array(FOG_COL, np.float32) * (255.0 - Fi)) / 256.0)
             else:
                 col = col * F + np.array(FOG_COL, np.float32) * (1 - F)

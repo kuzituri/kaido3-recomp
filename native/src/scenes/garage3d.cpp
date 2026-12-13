@@ -626,7 +626,7 @@ void Garage3D::ensure_env(GsBatch& gs) {
     env_built_ = true;
 }
 
-constexpr float kShadow2Shift = 0.35f;   // m along the camera left (race_start.md 17)
+constexpr float kShadow2Slant = 0.6f;   // shadow projection of layer 2: row1 = -k (L0.x, 0, L0.z) (traced k 0.6087 / 0.6006)
 
 void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
     if (!loaded_) return;
@@ -652,7 +652,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         for (int c = 0; c < 3; ++c) {
             race_light_.dir[0][c] = d0[c] / n;
             race_light_.dir[1][c] = -d0[c] / n;
-            race_light_.dir[2][c] = c == 1 ? -1.0f : 0.0f;   // race_start.md 17: the traced +1 (15.1) scores 0.4 dB worse in the native light frame
+            race_light_.dir[2][c] = c == 1 ? 1.0f : 0.0f;   // race_start.md 17: the traced +1 (15.1) scores 0.4 dB worse in the native light frame
         }
         race_light_.col[0] = 1.016235f;   // qw5 of the car pass (race_start.md 15.1; the 1.4453 belongs to the unlit rear-view / HUD passes)
         race_light_.col[1] = 0.0f;
@@ -669,21 +669,31 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         sh.cull = ModelCull::kBack;
         sh.force_shadow = true;
         sh.env = false;
-        // Two shadow layers (race_start.md 15.5, 17): layer 1 centre alpha 89 = qw54.w 0.9; layer 2 (centre 57, softer, its screen
-        // extent x 178..410 against 199..440 of layer 1) is approximated by the same mesh shifted along the camera left by
-        // kShadow2Shift [FIT, GUESS: the oracle's second mesh is not identified; shared mesh 1 draws nothing visible].
+        // Two shadow layers (race_start.md 15.5, 20.3) = TOC 2479 meshes 0 and 1 (batches matched against the trace: runs 1113/1114 =
+        // mesh 0, 1117..1120 = mesh 1, both with the EE offset (0, -0.1756, 0)). Layer 1 object matrix: flattened car yaw, plane 0.06.
+        // Layer 2 (traced, FACT for this start): the Y row is the shadow projection direction (-0.42922, 0, -0.17977) = -0.6 x
+        // (L0.x, 0, L0.z) [GUESS: the light vector], translation = layer 1 + body_y x that row (traced 0.3155 / 0.3198 vs 0.3179).
         for (int layer = 0; layer < 2; ++layer) {
             modelxf::Mat4 o2 = obj_shadow;
-            if (layer == 1)
-                for (int i = 0; i < 3; ++i) o2.m[3][i] -= kShadow2Shift * view.m[i][0];
+            o2.m[0][1] = o2.m[2][1] = 0.0f;   // traced: rows 0 / 2 have no world Y component, plane y = 0.06 (qw41..44 of runs 1113 / 1117)
+            o2.m[1][1] = 0.0f;
+            o2.m[3][1] = 0.06f;
+            if (layer == 1) {
+                const float k = kShadow2Slant;
+                o2.m[1][0] = -k * race_light_.dir[0][0];
+                o2.m[1][1] = 0.0f;
+                o2.m[1][2] = -k * race_light_.dir[0][2];
+                for (int i = 0; i < 3; ++i) o2.m[3][i] += setup_.body_y * o2.m[1][i];
+            }
             ModelDrawSpec sl = sh;
+            sl.cull = ModelCull::kNone;
             sl.screen = modelxf::mul(modelxf::mul(o2, view), proj);
             sl.mv = modelxf::mul(o2, view);
-            const float qa = layer == 0 ? 0.9f : 0.9f * 57.0f / 89.0f;
-            for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 0)) {
+            for (const ModelGpu::SubDraw* s : mesh_subs(shared_, static_cast<uint32_t>(layer))) {
+                if (s->sub != 0) continue;   // the trace draws sub 0 of both meshes only
                 const size_t first = pass.draws.size();
                 shared_.append(pass, sl, *s, banks_);
-                for (size_t i = first; i < pass.draws.size(); ++i) pass.draws[i].vs.mat[3] = qa;
+                for (size_t i = first; i < pass.draws.size(); ++i) pass.draws[i].vs.mat[3] = 0.9f;
             }
         }
 
