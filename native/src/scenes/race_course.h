@@ -68,6 +68,8 @@ private:
     ModelPass car_pass_;
     ModelPass env_pass_;      // the rear-view picture (128 x 128): the car's reflection map (race_start.md 14)
     GpuTexture env_color_, env_depth_, glow_;   // glow_: the sun glare added to the rear-view picture
+    GpuTexture lamp_;                           // tail-lamp glow picture (race_start.md 17: analytic stand-in)
+    float lamp_quad_[2][3] = {};                // tail-lamp glow quads: screen centre x, y, half side (pixels)
     bool car_built_ = false;
     size_t sky_draws_ = 0;      // the first sky_draws_ draws of pass_ use the camera-centred sky matrix
     size_t tri_count_ = 0;

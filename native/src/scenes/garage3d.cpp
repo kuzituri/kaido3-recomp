@@ -626,6 +626,8 @@ void Garage3D::ensure_env(GsBatch& gs) {
     env_built_ = true;
 }
 
+constexpr float kShadow2Shift = 0.35f;   // m along the camera left (race_start.md 17)
+
 void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
     if (!loaded_) return;
     modelxf::Mat4 proj{};
@@ -650,11 +652,11 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         for (int c = 0; c < 3; ++c) {
             race_light_.dir[0][c] = d0[c] / n;
             race_light_.dir[1][c] = -d0[c] / n;
-            race_light_.dir[2][c] = c == 1 ? -1.0f : 0.0f;
+            race_light_.dir[2][c] = c == 1 ? -1.0f : 0.0f;   // race_start.md 17: the traced +1 (15.1) scores 0.4 dB worse in the native light frame
         }
-        race_light_.col[0] = 1.0f;   // trace qw5 = 1.4453; the effective value fitted on F4580 is 1.0 (yellow / plate / bumper ratio 1.00)
+        race_light_.col[0] = 1.016235f;   // qw5 of the car pass (race_start.md 15.1; the 1.4453 belongs to the unlit rear-view / HUD passes)
         race_light_.col[1] = 0.0f;
-        race_light_.col[2] = 0.1016f;
+        race_light_.col[2] = 0.101562f;
         race_light_.amb = 0.2969f;
     }
     ModelPass pass;
@@ -667,7 +669,23 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         sh.cull = ModelCull::kBack;
         sh.force_shadow = true;
         sh.env = false;
-        for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 0)) shared_.append(pass, sh, *s, banks_);
+        // Two shadow layers (race_start.md 15.5, 17): layer 1 centre alpha 89 = qw54.w 0.9; layer 2 (centre 57, softer, its screen
+        // extent x 178..410 against 199..440 of layer 1) is approximated by the same mesh shifted along the camera left by
+        // kShadow2Shift [FIT, GUESS: the oracle's second mesh is not identified; shared mesh 1 draws nothing visible].
+        for (int layer = 0; layer < 2; ++layer) {
+            modelxf::Mat4 o2 = obj_shadow;
+            if (layer == 1)
+                for (int i = 0; i < 3; ++i) o2.m[3][i] -= kShadow2Shift * view.m[i][0];
+            ModelDrawSpec sl = sh;
+            sl.screen = modelxf::mul(modelxf::mul(o2, view), proj);
+            sl.mv = modelxf::mul(o2, view);
+            const float qa = layer == 0 ? 0.9f : 0.9f * 57.0f / 89.0f;
+            for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 0)) {
+                const size_t first = pass.draws.size();
+                shared_.append(pass, sl, *s, banks_);
+                for (size_t i = first; i < pass.draws.size(); ++i) pass.draws[i].vs.mat[3] = qa;
+            }
+        }
 
         ModelDrawSpec u;
         const modelxf::Mat4 bodyw = v.car;

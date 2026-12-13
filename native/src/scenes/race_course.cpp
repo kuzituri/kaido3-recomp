@@ -38,9 +38,16 @@ constexpr double kFocalX = 614.714, kFocalAspect = 0.9125;
 constexpr uint32_t kEnvSize = 128;
 constexpr double kEnvPitch = 0.0605, kEnvEyeUp = 0.5, kEnvFocal = 32.0;
 constexpr uint32_t kGlowSize = 64;
-constexpr double kGlowX = 82.5, kGlowY = 45.5, kGlowRadius = 9.5, kGlowPeak = 195.0;   // fitted on the oracle map (race_start.md 14.2)
-constexpr double kEnvDarkAlpha = 96.0;   // of 128: darkening of the rear-view picture (fit: mean ratio 0.25)   // trace-derived (race_start.md 14.2)
+constexpr double kGlowX = 83.75, kGlowY = 47.25, kGlowPeak = 206.0;   // traced glare mesh: centre of the max vertex, peak (race_start.md 15.2)
+// Radial mean of the traced glare vertices (race_start.md 15.2): bin centres r = 1, 3, ... 27 -> rgb.
+constexpr double kGlowProfile[14] = {206, 189, 165, 131, 103, 65, 49, 38, 17, 11, 6, 2.5, 1.4, 0};
+constexpr double kEnvDarkAlpha = 105.0;   // of 128: black overlay = (Cd - 0) * 35 >> 7 (race_start.md 15.2, draw 5000 FIX 0x23)
 constexpr double kCarPitch = 0.00242;
+// Tail-lamp glow (race_start.md 15.4): two camera-facing quads of side 0.5115 m at car-frame offsets (-2.434 f, +0.555 u, +-0.545 r) from P.
+constexpr double kLampBack = 2.434, kLampUp = 0.555, kLampSide = 0.545, kLampSize = 0.5115;
+constexpr double kLampRadius = 6.0;   // 1/e radius of the stand-in picture in texels of 64 [GUESS: the oracle picture is not identified]
+constexpr float kLampColour = 128.0f;
+constexpr float kLampWhite = 0.0f;   // green / blue vertex colour: the oracle core is pinker than pure red [FIT]  // vertex colour (64, 0, 0, 64): GS 0.5 red (FACT)
 constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_start.md 11.2
 constexpr float kFogA = 433.35f, kFogB = -0.2288f;
 constexpr float kFogCol[3] = {192.0f, 216.0f, 230.0f};
@@ -536,13 +543,45 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
         for (uint32_t y = 0; y < kGlowSize; ++y)
             for (uint32_t x = 0; x < kGlowSize; ++x) {
                 const double dx = x + 0.5 - 0.5 * kGlowSize, dy = y + 0.5 - 0.5 * kGlowSize;
-                const double g = std::exp(-(dx * dx + dy * dy) / (kGlowRadius * kGlowRadius));
+                const double r = std::sqrt(dx * dx + dy * dy);
+                double v = kGlowProfile[13];
+                if (r <= 1.0) v = kGlowProfile[0];
+                else {
+                    const double f = 0.5 * (r - 1.0);
+                    const int i = static_cast<int>(f);
+                    v = i >= 13 ? kGlowProfile[13] : kGlowProfile[i] + (f - i) * (kGlowProfile[i + 1] - kGlowProfile[i]);
+                }
+                const double g = v / kGlowProfile[0];
                 uint8_t* p = &px[(y * kGlowSize + x) * 4];
                 p[0] = p[1] = p[2] = static_cast<uint8_t>(std::lround(255.0 * g));
                 p[3] = 255;
             }
         std::string e;
         if (!r.create_texture(kGlowSize, kGlowSize, px.data(), glow_, e)) log_info("race course: glow texture: %s", e.c_str());
+    }
+    if (!lamp_.tex) {
+        std::vector<uint8_t> px(64 * 64 * 4);
+        for (uint32_t y = 0; y < 64; ++y)
+            for (uint32_t x = 0; x < 64; ++x) {
+                const double dx = x + 0.5 - 32.0, dy = y + 0.5 - 32.0;
+                const double g = std::exp(-(dx * dx + dy * dy) / (kLampRadius * kLampRadius));
+                uint8_t* p = &px[(y * 64 + x) * 4];
+                p[0] = p[1] = p[2] = static_cast<uint8_t>(std::lround(255.0 * g));
+                p[3] = 255;
+            }
+        std::string e;
+        if (!r.create_texture(64, 64, px.data(), lamp_, e)) log_info("race course: lamp texture: %s", e.c_str());
+    }
+    for (int k = 0; k < 2; ++k) {
+        const double sd = k == 0 ? -kLampSide : kLampSide;
+        double p[3];
+        for (int i = 0; i < 3; ++i) p[i] = c.car[12 + i] - kLampBack * c.car[i] + kLampUp * c.car[4 + i] + sd * c.car[8 + i];
+        double clip[4];
+        for (int j = 0; j < 4; ++j) clip[j] = p[0] * c.mvp[j] + p[1] * c.mvp[4 + j] + p[2] * c.mvp[8 + j] + c.mvp[12 + j];
+        lamp_quad_[k][0] = static_cast<float>(clip[0] / clip[3] - 1728.0);
+        lamp_quad_[k][1] = static_cast<float>(clip[1] / clip[3] - 1824.5);
+        lamp_quad_[k][2] = static_cast<float>(0.5 * kLampSize * kFocalX / clip[3]);
+        log_info("race lamp %d: centre (%.1f, %.1f) half %.1f", k, (double)lamp_quad_[k][0], (double)lamp_quad_[k][1], (double)lamp_quad_[k][2]);
     }
     {
         double fw[3] = {-c.car[0], -kEnvPitch, -c.car[2]};   // -(car forward) with the pitch (y) replaced
@@ -616,9 +655,29 @@ void RaceCourse::emit(GsBatch& gs) {
             gs.add_triangle(env_color_, &glow_, GsBlend::kAdd, g1);
             gs.add_triangle(env_color_, &glow_, GsBlend::kAdd, g2);
         }
+        {   // alpha lane of the map: the GS replaces the frame alpha by the source alpha of every draw; the oracle glare mesh leaves
+            // alpha 128 (1.0) inside the disc r <= 63.5 (race_start.md 15.2): an add of black with As = 128 restores it.
+            const float cc = 0.5f * S, rr = 63.75f;
+            const int n = 48;
+            for (int i = 0; i < n; ++i) {
+                const float a0 = 6.2831853f * i / n, a1 = 6.2831853f * (i + 1) / n;
+                const GsVertex d[3] = {{cc, cc, 0, 0, 0, 0, 0, 128, 0}, {cc + rr * std::cos(a0), cc + rr * std::sin(a0), 0, 0, 0, 0, 0, 128, 0},
+                                       {cc + rr * std::cos(a1), cc + rr * std::sin(a1), 0, 0, 0, 0, 0, 128, 0}};
+                gs.add_triangle(env_color_, nullptr, GsBlend::kAdd, d);
+            }
+        }
     }
     gs.add_model(pass_);
     if (!car_pass_.draws.empty()) gs.add_model(car_pass_);
+    if (lamp_.tex && car_built_) {   // tail-lamp glow: ALPHA 0x48 (Cd + Cs * As / 128), colour (64, 0, 0, 64), no depth write, after the body
+        for (int k = 0; k < 2; ++k) {
+            const float cx = lamp_quad_[k][0], cy = lamp_quad_[k][1], h = lamp_quad_[k][2], c = kLampColour, cg = kLampWhite;
+            const GsVertex q1[3] = {{cx - h, cy - h, 0, 0, c, cg, cg, c, 1}, {cx + h, cy - h, 1, 0, c, cg, cg, c, 1}, {cx - h, cy + h, 0, 1, c, cg, cg, c, 1}};
+            const GsVertex q2[3] = {{cx + h, cy - h, 1, 0, c, cg, cg, c, 1}, {cx - h, cy + h, 0, 1, c, cg, cg, c, 1}, {cx + h, cy + h, 1, 1, c, cg, cg, c, 1}};
+            gs.add_triangle(color_, &lamp_, GsBlend::kAdd, q1);
+            gs.add_triangle(color_, &lamp_, GsBlend::kAdd, q2);
+        }
+    }
 }
 
 void RaceCourse::unload(Renderer& r) {
@@ -634,6 +693,7 @@ void RaceCourse::unload(Renderer& r) {
     r.release_texture(env_color_);
     r.release_texture(env_depth_);
     r.release_texture(glow_);
+    r.release_texture(lamp_);
     car_built_ = false;
     loaded_ = false;
 }

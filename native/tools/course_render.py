@@ -48,7 +48,11 @@ def triangles(sections, tex_of_type, sec_ids=None, tex_of_obj=None):
                     p = [pos[k] for k in tri]
                     P.append(p); UV.append([(uv[k][0] / 4096.0, uv[k][1] / 4096.0) for k in tri])
                     CO.append([tuple(col[k][:3]) for k in tri]); TX.append(-1 if notex else tx)
-    return (np.array(P, np.float32), np.array(UV, np.float32), np.array(CO, np.float32) / (256.0 if TRACED_COL else 128.0), np.array(TX))
+    CO = np.array(CO, np.float32)
+    if GSROUND:        # VU1: V = FTOI0(byte * (qw218 / 255) * qw54) with qw218 = 128 (race_start.md 16.2); out = V / 128 after the GS modulate scale
+        CO = np.floor(CO * np.float32(128.0) * np.float32(0.00392156979)) / np.float32(128.0)
+        return (np.array(P, np.float32), np.array(UV, np.float32), CO, np.array(TX))
+    return (np.array(P, np.float32), np.array(UV, np.float32), CO / (256.0 if TRACED_COL else 128.0), np.array(TX))
 
 
 def cam_basis(yaw, pitch):
@@ -90,12 +94,27 @@ FOG_COL = (192.0, 216.0, 230.0)       # FOGCOL 0xe6d8c0 (BGR) of every course / 
 FOG_A, FOG_B = 433.35, -0.2288        # F = clamp(A + B * w, 0, 255); least-squares fit on 10k traced vertices (mean err 2.5, not exact, 11.3)
 
 
+SNAP16 = False                    # experiment: snap projected vertices down to 1/16 pixel
+GSROUND = False                   # emulate the 8-bit truncations of VU1 FTOI0 / GS modulate >> 7 / fog >> 8
+COL_BIAS = 0.0                    # experiment: constant subtracted from every drawn colour (GS / VU truncation emulation)
+
+
+def vu_fog(w, near, far):
+    """F byte of the VU1 program (PC 0x748 / 0x8D8 loops): F = min(k * (c - w), 255) with c = far, k = float32(255 / (far - near)) (VU data qw 32 .z / .w), FTOI4 (trunc),
+    stored in the low 16 bits of the XYZF2 word, GS F = bits 4..11: F < 0 wraps (16-bit two's complement). Verified on 66157 / 66166 traced vertices (race_start.md 16.1)."""
+    k = np.float32(255.0 / (far - near)); c = np.float32(far)
+    f = np.minimum(k * (c - np.asarray(w, np.float32)), np.float32(255.0))
+    v = np.trunc(f * 16).astype(np.int64) & 0xFFFF
+    return ((v >> 4) & 0xFF).astype(np.float32)
+
+
 def sample(ta, tw, th, u, v, clamp=False):
     """GS bilinear (TEX1 MMAG/MMIN = linear, no mipmaps): 4 texel average with wrap (or clamp) addressing, texel centres at +0.5."""
     fu, fv = u * tw - 0.5, v * th - 0.5
     x0, y0 = np.floor(fu).astype(int), np.floor(fv).astype(int)
     ax, ay = (fu - x0)[..., None], (fv - y0)[..., None]
     def g(yy, xx):
+        if clamp == 'v': return ta[np.clip(yy, 0, th - 1), xx % tw].astype(np.float32)      # sky headers: WMS 3 (repeat U), WMT 2 (clamp V)
         if clamp: return ta[np.clip(yy, 0, th - 1), np.clip(xx, 0, tw - 1)].astype(np.float32)
         return ta[yy % th, xx % tw].astype(np.float32)
     return (g(y0, x0) * (1 - ax) * (1 - ay) + g(y0, x0 + 1) * ax * (1 - ay) + g(y0 + 1, x0) * (1 - ax) * ay + g(y0 + 1, x0 + 1) * ax * ay)
@@ -185,7 +204,7 @@ def rules_camera(game='game'):
     return {'mvp': M.tolist(), 'k': 1.0, 'oy': 0.0, 'ox': 0.0, 'eye': eye.tolist(), 'target': tgt.tolist()}
 
 
-def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, ztest=True, fog=False, clamp=False, bilinear=True, rules=None):
+def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, ztest=True, fog=False, clamp=False, bilinear=True, rules=None, fogwin=None):
     P, UV, CO, TX = tri
     img = img0 if img0 is not None else np.zeros((h, w, 3), np.float32)
     if img0 is None: img[:] = (150, 175, 210)
@@ -207,6 +226,8 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, 
         cx, cy, cz = rel @ r, rel @ u, rel @ f
         ok = (cz > near).all(axis=1)
         sx = w / 2 + foc * cx / np.maximum(cz, near); sy = h / 2 - foc * cy / np.maximum(cz, near)
+    if SNAP16:                                      # VU1 FTOI4 (truncate) of X/W: vertices sit on the GS 1/16 sub-pixel grid
+        sx = np.floor(sx * 16) / 16; sy = np.floor(sy * 16) / 16
     idx = np.nonzero(ok)[0]
     # far-to-near painter order is not needed with a z buffer; keep python loop short
     for t in idx:
@@ -238,13 +259,14 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, 
             continue
         b0, b1, b2 = q0 / qs, q1 / qs, q2 / qs
         col = (b0[..., None] * CO[t, 0] + b1[..., None] * CO[t, 1] + b2[..., None] * CO[t, 2]) * 128
-        col = np.clip(col, 0, 255)
+        col = np.clip(np.floor(col) if GSROUND else col, 0, 255)
         if use_tex and rules is not None and TX[t] >= RULE_BASE:
             r = rules[TX[t] - RULE_BASE]
             u_ = b0 * UV[t, 0, 0] + b1 * UV[t, 1, 0] + b2 * UV[t, 2, 0]
             v_ = b0 * UV[t, 0, 1] + b1 * UV[t, 1, 1] + b2 * UV[t, 2, 1]
             tcA = sample_rule(r, u_, v_)
             col = np.clip(tcA[..., :3] * col / 128.0, 0, 255)
+            if GSROUND: col = np.floor(col)
             if r['ate']:
                 m &= tcA[..., 3] > 128                 # TEST ATE, ATST GREATER, AREF 0x40 (after the loader fix-up); texel alpha 0x80 = 1.0
         elif use_tex and 0 <= TX[t] % 1000 < len(texs) and TX[t] >= 0:
@@ -258,13 +280,44 @@ def render(tri, texs, cam, w=W, h=H, use_tex=True, cull=0, img0=None, zb0=None, 
             if ALPHA_TEST and ate:
                 m &= tcA[..., 3] > 128                 # TEST ATE=1 ATST=GREATER AREF=0x40 (0x5040d), alpha 0x80 = 1.0
         if fog:                                            # GS FOG: C = F*C + (1-F)*FOGCOL, F from the VU program (fit of w)
-            F = np.clip(FOG_A + FOG_B * zz, 0, 255)[..., None] / 255.0
-            col = col * F + np.array(FOG_COL, np.float32) * (1 - F)
+            if fogwin is not None:                         # exact: per-vertex F from the VU program, linear in screen space (GS)
+                Fv = vu_fog(zs, *fogwin)
+                F = (l0 * Fv[0] + l1 * Fv[1] + l2 * Fv[2])[..., None] / 255.0
+            else:
+                F = np.clip(FOG_A + FOG_B * zz, 0, 255)[..., None] / 255.0
+            if GSROUND:                                    # GS: Cv = (F * Cs + (255 - F) * FOGCOL) >> 8
+                Fi = F * 255.0
+                col = np.floor((col * Fi + np.array(FOG_COL, np.float32) * (255.0 - Fi)) / 256.0)
+            else:
+                col = col * F + np.array(FOG_COL, np.float32) * (1 - F)
+        if COL_BIAS: col = np.maximum(col - COL_BIAS, 0)
         sub = img[y0:y1 + 1, x0:x1 + 1]
         sub[m] = col[m]
         if IDBUF is not None: IDBUF[y0:y1 + 1, x0:x1 + 1][m] = TX[t]
         if ztest: zb[y0:y1 + 1, x0:x1 + 1][m] = zz[m]
     return img.astype(np.uint8), zb
+
+
+def sky_rule_map(game='game'):
+    """chain -> picture of the sky / mountain / hill objects from the 0xA0-byte sub-part headers that 14191 chunks 2 / 3 carry in sub-entry 1 (race_start.md 16.2):
+    header k = sub-entry 1 + 0x10 * (1 + count) + 0xA0 * k (chunk 2: 0x1B0, chunk 3: 0x160), +0x45 bank (0 = 14191 chunk 0 TIM2, 1 = chunk 1 TIM2 = pictures 47..), +0x46 block, TEST bit 0 = ATE (+1000).
+    Returns the --skytex string and a list of (chunk, chain, bank, block, ate)."""
+    import struct
+    d = C.load_entry(14191, game)
+    out, info = [], []
+    for name, (a, b) in (('c2', (0x91D60, 0x96D30)), ('c3', (0x96D30, 0x98B60))):
+        c = d[a:b]
+        off1 = struct.unpack_from('<I', c, 8)[0]
+        cnt = struct.unpack_from('<I', c, off1)[0]
+        for k in range(cnt):
+            h = c[off1 + 0x10 * (1 + cnt) + 0xA0 * k:off1 + 0x10 * (1 + cnt) + 0xA0 * (k + 1)]
+            bank, block = h[0x45], struct.unpack_from('<H', h, 0x46)[0]
+            test = struct.unpack_from('<I', h, 0x60)[0]
+            pic = (47 if bank == 1 else 0) + block
+            ate = test & 1
+            out.append('%s:%d=%d' % (name, k, pic + (1000 if ate else 0)))
+            info.append((name, k, bank, block, ate))
+    return ','.join(out), info
 
 
 def sky_triangles(skytex, chunk='c2', game='game'):
@@ -296,8 +349,11 @@ def main(a=None):
     ap.add_argument('--cull', type=int, default=0)
     ap.add_argument('--traced', help='JSON {mvp: 4 rows of vf01..vf04, objtex: {"toc:obj": texture index}} (race_start.md section 10)')
     ap.add_argument('--sky', action='store_true', help='draw the sky / mountain / hill objects of 14191 chunks 2,3 with the camera-relative matrix (race_start.md 11)')
+    ap.add_argument('--skyrules', action='store_true', help='chain -> picture from the sub-part headers inside 14191 chunks 2 / 3 (race_start.md 16.2)')
     ap.add_argument('--skytex', default='c2:2=48,c2:3=47,c2:4=1051,c3:0=1024', help='chunk:chain=texture index (47..50 sky 256x256, 51 mountains 256x64, 52 64x64)')
     ap.add_argument('--fog', action='store_true')
+    ap.add_argument('--gsround', action='store_true', help='emulate the 8-bit truncations: VU1 vertex colour FTOI0, GS modulate >> 7, fog >> 8 (race_start.md 16.1)')
+    ap.add_argument('--fogexact', action='store_true', help='fog from the VU program rule per vertex (course 800/1600, hills 500/2640, sky 5000/10000; race_start.md 16.1)')
     ap.add_argument('--rules', action='store_true', help='no trace-derived file: texture / GS state per type from TOC 14192, camera from the 14190 start slot (race_start.md 13)')
     ap.add_argument('--oy', type=float, help='screen y offset in pixels added to the projection (default: 0.5 legacy / --traced, 0.0 with --rules: the GS drops the half pixel of XYOFFSET)')
     ap.add_argument('--raw', help='also write the plain render (no reference triptych) to this PNG')
@@ -307,6 +363,10 @@ def main(a=None):
     for part in ns.sections.split(','):            # e.g. 14222-14233,14193-14194
         lo, hi = [int(v) for v in part.split('-')]
         ids += list(range(lo, hi + 1))
+    if ns.gsround: globals()['GSROUND'] = True
+    if ns.skyrules:
+        ns.skytex = ','.join(t for t in sky_rule_map()[0].split(',') if t.split('=')[0] != 'c2:5')   # chain 5 (cloud dome?) has no run in the oracle frame: not drawn (reason unread)
+        print('skytex', ns.skytex)
     secs = [C.load_section(i) for i in ids]
     texs = load_textures()
     cam = ns.cam
@@ -332,12 +392,17 @@ def main(a=None):
     if ns.sky:
         stri = sky_triangles(ns.skytex, 'c2')
         sc = dict(cam); sc['mvp'] = [list(r) for r in cam['mvp'][:3]] + [[0.0, 0.0, 32502.252, 0.0]]
-        img0, _ = render(stri, texs, sc, use_tex=not ns.notex, ztest=False, clamp=True)
+        img0, _ = render(stri, texs, sc, use_tex=not ns.notex, ztest=False, clamp='v' if ns.skyrules else True, fog=ns.fog and ns.fogexact, fogwin=(5000.0, 10000.0) if ns.fogexact else None)
         img0 = img0.astype(np.float32)
+    zb0 = None
     if ns.sky:                                     # hills (c3) are world-space objects drawn with the course matrix (race_start.md 11.2)
         h_ = sky_triangles(ns.skytex, 'c3')
-        tri = tuple(np.concatenate([a_, b_]) for a_, b_ in zip(tri, h_))
-    img, _ = render(tri, texs, cam, use_tex=not ns.notex, cull=ns.cull, img0=img0, fog=ns.fog, rules=rules)
+        if ns.fogexact:                            # own fog window (500 / 2640), same depth buffer as the course
+            img0, zb0 = render(h_, texs, cam, use_tex=not ns.notex, cull=ns.cull, img0=img0, fog=ns.fog, fogwin=(500.0, 2640.0))
+            img0 = img0.astype(np.float32)
+        else:
+            tri = tuple(np.concatenate([a_, b_]) for a_, b_ in zip(tri, h_))
+    img, _ = render(tri, texs, cam, use_tex=not ns.notex, cull=ns.cull, img0=img0, zb0=zb0, fog=ns.fog, rules=rules, fogwin=(800.0, 1600.0) if ns.fogexact else None)
     from PIL import Image
     im = Image.fromarray(img)
     if ns.raw: im.save(ns.raw)
