@@ -50,6 +50,7 @@ struct ModelPsUniform {
 struct CourseVsUniform {
     float mvp[16];          // row-major, [x y z 1] * mvp = clip (x, y, 0, w)
     float scr[4];           // x, y = target size, z = oy, w = near plane (depth = near / w)
+    float fog[4];           // VU1 fog (race_start.md 16.1): x = far (c), y = k = float32(255 / (far - near)), z = 1 enables
 };
 struct CoursePsUniform {
     float flags[4];         // x = textured, y = alpha test (filtered alpha > 128 / 255), z = fog

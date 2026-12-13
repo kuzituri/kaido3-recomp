@@ -45,12 +45,39 @@ def plain(o, c, keep):          # drop last column like compare_native
     return db(e[k].mean())
 
 
+SHADOW = (120, 330, 470, 448)   # car shadow / contact strip under the car (the native course pass draws it, the prototype does not)
+
+
+def native_report(o, even, odd, frame):
+    """Native captures (progressive, GARAGE method of compare_native --native-odd): `even` = capture with the even-field recipe (shader flag 64),
+    `odd` = capture with --field-phase-odd (192). Even output rows of the oracle are scored against `even`, odd rows against `odd`
+    (deinterlace_aware_psnr odd=...); `woven` = even rows of `even` + odd rows of `odd`, used for the per-region numbers."""
+    for title, rects in (('text / car / HUD masked', MASK), ('+ shadow strip', MASK + [SHADOW])):
+        ex = mask_of(rects); keep = ~ex
+        d = cn.deinterlace_aware_psnr(frame, o, even, even, exclude=ex, odd=(odd, odd))
+        d0 = cn.deinterlace_aware_psnr(frame, o, even, even, exclude=ex)
+        print('native %-26s plain even-only %6.2f | GARAGE method (deint-aware, --native-odd) %6.2f (fieldA %.2f fieldB %.2f) | even-only deint %6.2f'
+              % (title, plain(o, even, keep), d[0], d[1], d[2], d0[0]))
+    ex = mask_of(MASK + [SHADOW]); keep = ~ex
+    print('per region, native (text / car / HUD / shadow masked): plain even-only | GARAGE method (deint-aware with --native-odd) | even-only deint:')
+    for name, rects in REGIONS.items():
+        k = mask_of(rects) & keep
+        d = cn.deinterlace_aware_psnr(frame, o, even, even, exclude=~k, odd=(odd, odd))[0]
+        d0 = cn.deinterlace_aware_psnr(frame, o, even, even, exclude=~k)[0]
+        print('  %-30s %6.2f | %6.2f | %6.2f   px %d  mean ref %s native %s' % (name, db(((o - even) ** 2).mean(axis=2)[k].mean()), d, d0, k.sum(),
+              np.round(o[k].mean(0)).astype(int), np.round(even[k].mean(0)).astype(int)))
+
+
 def main(a=None):
     ap = argparse.ArgumentParser()
+    ap.add_argument('--native-odd', metavar='PPM', help='native capture with --field-phase-odd: report the native frame the GARAGE way (render = the even-recipe capture)')
     ap.add_argument('render'); ap.add_argument('--ref', default='build/native_ref/re/race/oracle_f4580.ppm'); ap.add_argument('--frame', type=int, default=4580)
     ns = ap.parse_args(a)
     o = np.asarray(Image.open(ns.ref).convert('RGB'), np.float64)
     r = np.asarray(Image.open(ns.render).convert('RGB'), np.float64)
+    if ns.native_odd:
+        native_report(o, r, np.asarray(Image.open(ns.native_odd).convert('RGB'), np.float64), ns.frame)
+        return
     ex = mask_of(MASK); keep = ~ex
     print('%-34s %8s %8s %8s' % ('filter', 'plain', 'deint', 'ground'))
     for kind in ('none', 'sym', 'sym5', 'garage'):

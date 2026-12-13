@@ -10,6 +10,7 @@ cbuffer CourseVsParams : register(b0, space1)
 {
     row_major float4x4 mvp;    // [x y z 1] * mvp = clip (columns: x, y, 0, w)
     float4 scr;                // x, y = target size, z = oy, w = near
+    float4 fog;                // x = far (c), y = k = float32(255 / (far - near)), z = 1: fog on
 };
 
 struct VSIn
@@ -25,7 +26,7 @@ struct VSOut
     float4 pos : SV_Position;
     float2 uv  : TEXCOORD0;
     float4 col : COLOR0;       // GS colour = vertex byte / 2 (0..127.5)
-    float  w   : TEXCOORD1;    // view depth (fog, perspective-correct)
+    noperspective float fogf : TEXCOORD1;   // GS fog F byte (VU1 program 0x748: per vertex, linear in screen space)
 };
 
 VSOut main(VSIn i)
@@ -33,13 +34,17 @@ VSOut main(VSIn i)
     const float4 p = mul(float4(i.pos, 1.0), mvp);
     float w = p.w;
     if (abs(w) < 1e-6) w = 1e-6;
-    const float px = scr.x * 0.5 + (p.x / w - 2048.0);
-    const float py = scr.y * 0.5 + (p.y / w - 2048.0) + scr.z;
+    // VU1 FTOI4 truncates X/W, Y/W: the vertices sit on the GS 1/16 sub-pixel grid (floor), race_start.md 16.3
+    const float px = scr.x * 0.5 + floor((p.x / w) * 16.0) / 16.0 - 2048.0;
+    const float py = scr.y * 0.5 + floor((p.y / w) * 16.0) / 16.0 - 2048.0 + scr.z;
     const float2 ndc = float2(px * 2.0 / scr.x - 1.0, 1.0 - py * 2.0 / scr.y);
     VSOut o;
     o.pos = float4(ndc * w, scr.w, w);       // z / w = near / w
     o.uv = i.uv;
     o.col = float4(round(i.col.rgb * 255.0) * 0.5, 1.0);
-    o.w = w;
+    // F = min(k (c - w), 255), FTOI4, low 16 bits of the XYZF2 word (F < 0 wraps), GS F = bits 4..11 (race_start.md 16.1)
+    const float fv = min(fog.y * (fog.x - p.w), 255.0);
+    const int fi = ((int)(fv * 16.0)) & 0xFFFF;
+    o.fogf = fog.z > 0.5 ? (float)((fi >> 4) & 0xFF) : 255.0;
     return o;
 }

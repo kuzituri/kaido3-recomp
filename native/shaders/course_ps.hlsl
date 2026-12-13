@@ -2,7 +2,7 @@
 //   texel taps: GS bilinear (TEX1 linear, no mipmaps) in the TEX0 atlas of size tw x th. Each of the 4 neighbours is
 //   wrapped by CLAMP_1 (0 repeat, 1 clamp, 2 region clamp [min, max], 3 region repeat (x & min) | max), then the atlas texel
 //   is moved to the picture by the atlas offset (offu, offv) and clamped to the picture. The picture is a plain RGBA8 texture.
-//   colour: texel * col / 128 (col = vertex byte / 2), fog C = F C + (1 - F) FOGCOL with F = clamp(A + B w, 0, 255) / 255.
+//   colour: texel * col / 128 (col = vertex byte / 2), fog Cv = (F Cs + (255 - F) FOGCOL) / 256 with the per-vertex F byte of the VU1 program.
 //   alpha test (TEST ATE): drop when the filtered alpha <= 128 / 255 (the texel alpha is min(255, raw * 2)).
 //   The result is floored to a byte (the prototype truncates to uint8).
 [[vk::binding(0, 3)]]
@@ -26,7 +26,7 @@ struct PSIn
     float4 pos : SV_Position;
     float2 uv  : TEXCOORD0;
     float4 col : COLOR0;
-    float  w   : TEXCOORD1;
+    noperspective float fogf : TEXCOORD1;
 };
 
 int wrap_coord(int x, int mode, int size, int mn, int mx)
@@ -66,8 +66,9 @@ float4 main(PSIn i) : SV_Target0
     }
     if (flags.z > 0.5)
     {
-        const float f = clamp(fogp.x + fogp.y * i.w, 0.0, 255.0) / 255.0;
-        c = c * f + (fogc.rgb / 255.0) * (1.0 - f);
+        // GS fog: Cv = (F Cs + (255 - F) FOGCOL) / 256 (F = interpolated per-vertex byte)
+        const float f = i.fogf;
+        c = (c * 255.0 * f + fogc.rgb * (255.0 - f)) / (256.0 * 255.0);
     }
     c = floor(c * 255.0 + 1e-3) / 255.0;
     return float4(c, 1.0);

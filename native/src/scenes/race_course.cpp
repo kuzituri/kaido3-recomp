@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 
+#include "formats/car_db.h"
 #include "formats/tim2.h"
 #include "platform/log.h"
 
@@ -49,8 +50,13 @@ constexpr double kLampRadius = 6.0;   // 1/e radius of the stand-in picture in t
 constexpr float kLampColour = 128.0f;
 constexpr float kLampWhite = 0.0f;   // green / blue vertex colour: the oracle core is pinker than pure red [FIT]  // vertex colour (64, 0, 0, 64): GS 0.5 red (FACT)
 constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_start.md 11.2
-constexpr float kFogA = 433.35f, kFogB = -0.2288f;
-constexpr float kFogCol[3] = {192.0f, 216.0f, 230.0f};
+// Stage environment record of the TEST COURSE (ELF SLPM_660.22 at 0x3ADFA0, race_start.md 16.1): FOGCOL +4, course fog window
+// near / far +8 / +0xC, hill window near +0x1C and far = 1.1 x +0x10 [GUESS factor], sky window +0x80 / +0x84. The constants are
+// the fallback when the ELF cannot be read.
+constexpr uint32_t kStageRecord = 0x3ADFA0;
+struct FogWin {
+    float nearv, farv;
+};
 constexpr float kNear = 0.5f;
 constexpr float kBackground[3] = {150.0f / 255.0f, 175.0f / 255.0f, 210.0f / 255.0f};
 
@@ -201,7 +207,7 @@ std::vector<VBatch> decode_chain(const std::vector<uint8_t>& d, size_t s, size_t
 struct Key {
     int kind = 0;        // 0 flat vertex colour, 1 texture rule of a type, 2 legacy picture (sky / hills)
     int id = 0;          // kind 1: type, kind 2: picture index
-    int mode = 0;        // kind 2: CLAMP mode of both axes (0 repeat, 1 clamp)
+    int mode = 0;        // kind 2: CLAMP mode of both axes (0 repeat, 1 clamp, 2 repeat U + clamp V = the sky headers)
     bool ate = false;    // kind 2
     bool operator==(const Key& o) const { return kind == o.kind && id == o.id && mode == o.mode && ate == o.ate; }
 };
@@ -325,6 +331,32 @@ RaceCamera make_start_camera(const std::vector<uint8_t>& poly) {
     return cam;
 }
 
+// Sub-part headers inside 14191 chunks 2 / 3 (race_start.md 16.2): chunk = {count 3, off0, off1, off2}; sub-entry 1 =
+// {count n, n x 0x10 records, n x 0xA0 headers}, header k <-> chain k. +0x45 bank (1 = the second TIM2 of 14191, first picture
+// n_a), +0x46 block, +0x60 TEST (bit 0 = ATE).
+struct SubRule {
+    int pic = -1;
+    bool ate = false;
+};
+std::vector<SubRule> sub_part_rules(const std::vector<uint8_t>& c, int n_a) {
+    std::vector<SubRule> out;
+    if (c.size() < 16) return out;
+    const uint32_t off1 = le32(c.data() + 8);
+    if (off1 + 4 > c.size()) return out;
+    const uint32_t cnt = le32(c.data() + off1);
+    for (uint32_t k = 0; k < cnt; ++k) {
+        const size_t h = off1 + 0x10 * (1 + static_cast<size_t>(cnt)) + 0xA0 * static_cast<size_t>(k);
+        SubRule r;
+        if (h + 0xA0 <= c.size()) {
+            const int bank = c[h + 0x45], blk = le16(c.data() + h + 0x46);
+            r.pic = bank == 1 ? n_a + blk : (bank == 0 ? blk : -1);
+            r.ate = (le32(c.data() + h + 0x60) & 1) != 0;
+        }
+        out.push_back(r);
+    }
+    return out;
+}
+
 }  // namespace
 
 bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
@@ -374,20 +406,40 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
         rules[ty] = ru;
     }
 
+    // Fog (race_start.md 16.1): windows and FOGCOL from the stage record of the ELF.
+    FogWin fog_course{800.0f, 1600.0f}, fog_hill{500.0f, 2640.0f}, fog_sky{5000.0f, 10000.0f};
+    float fog_col[3] = {192.0f, 216.0f, 230.0f};
+    {
+        uint8_t rec[0x90];
+        std::string e;
+        if (cardb::elf_read(game, kStageRecord, rec, sizeof rec, e)) {
+            const uint32_t fc = le32(rec + 4);
+            fog_col[0] = static_cast<float>((fc >> 16) & 0xFF);
+            fog_col[1] = static_cast<float>((fc >> 8) & 0xFF);
+            fog_col[2] = static_cast<float>(fc & 0xFF);
+            fog_course = {lef(rec + 0x08), lef(rec + 0x0C)};
+            fog_hill = {lef(rec + 0x1C), 1.1f * lef(rec + 0x10)};
+            fog_sky = {lef(rec + 0x80), lef(rec + 0x84)};
+            log_info("race fog: col %.0f %.0f %.0f, course %.0f/%.0f, hills %.0f/%.0f, sky %.0f/%.0f (stage record)", (double)fog_col[0],
+                     (double)fog_col[1], (double)fog_col[2], (double)fog_course.nearv, (double)fog_course.farv, (double)fog_hill.nearv,
+                     (double)fog_hill.farv, (double)fog_sky.nearv, (double)fog_sky.farv);
+        } else {
+            log_info("race fog: stage record not readable (%s): built-in windows", e.c_str());
+        }
+    }
+
     // Geometry: sky chains (14191 chunk 2), the sections, the hills (chunk 3, world-space).
     Builder bld;
     std::vector<Run> sky_runs, course_runs;
-    {   // sky / mountains: picture per chain from the prototype's --skytex default (race_start.md 11, 13.5 item 3)
+    {   // sky / mountains: picture / ATE per chain from the 0xA0 sub-part headers of 14191 chunk 2 (race_start.md 16.2)
         const std::vector<uint8_t> c2 = slice(d1, 0x91D60, 0x96D30);
         const auto chains = find_chains(c2);
-        static const std::map<int, int> kSkyTex = {{2, 48}, {3, 47}, {4, 1051}};
+        const auto sky_rules = sub_part_rules(c2, n_a);
         bld.runs = &sky_runs;
         for (size_t oi = 0; oi < chains.size(); ++oi) {
-            const auto it = kSkyTex.find(static_cast<int>(oi));
-            Key key;
-            if (it != kSkyTex.end()) key = Key{2, it->second % 1000, 1, it->second >= 1000};
-            for (const VBatch& b : decode_chain(c2, chains[oi].first, chains[oi].second))
-                bld.add(b, key, it == kSkyTex.end());
+            if (oi >= sky_rules.size() || sky_rules[oi].pic < 0 || oi == 5) continue;   // chain 5: not drawn in the oracle frame
+            const Key key{2, sky_rules[oi].pic, 2, sky_rules[oi].ate};
+            for (const VBatch& b : decode_chain(c2, chains[oi].first, chains[oi].second)) bld.add(b, key);
         }
     }
     bld.runs = &course_runs;
@@ -410,10 +462,12 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
     {   // hills: c3 chain 0 = picture 1024 (24, alpha test), wrap sampling, drawn with the course matrix and fog
         const std::vector<uint8_t> c3 = slice(d1, 0x96D30, 0x98B60);
         const auto chains = find_chains(c3);
+        const auto hr = sub_part_rules(c3, n_a);
+        const SubRule hill_rule = hr.empty() ? SubRule{} : hr[0];
         for (size_t oi = 0; oi < chains.size(); ++oi) {
-            const bool mapped = oi == 0;
-            const Key key = mapped ? Key{2, 24, 0, true} : Key{};
-            for (const VBatch& b : decode_chain(c3, chains[oi].first, chains[oi].second)) bld.add(b, key, !mapped);
+            if (oi != 0) continue;   // c3 holds one chain; its header (bank 0 block 24, ATE) = picture 24
+            const Key key{2, hill_rule.pic >= 0 ? hill_rule.pic : 24, 0, hill_rule.pic >= 0 ? hill_rule.ate : true};
+            for (const VBatch& b : decode_chain(c3, chains[oi].first, chains[oi].second)) bld.add(b, key);
         }
     }
     tri_count_ = bld.idx.size() / 3;
@@ -452,10 +506,12 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
             d.cvs.scr[2] = 0.0f;
             d.cvs.scr[3] = kNear;
             CoursePsUniform& ps = d.cps;
-            ps.flags[2] = sky ? 0.0f : 1.0f;
-            ps.fogp[0] = kFogA;
-            ps.fogp[1] = kFogB;
-            for (int i = 0; i < 3; ++i) ps.fogc[i] = kFogCol[i];
+            ps.flags[2] = 1.0f;
+            const FogWin fw = sky ? fog_sky : (run.key.kind == 2 ? fog_hill : fog_course);
+            d.cvs.fog[0] = fw.farv;
+            d.cvs.fog[1] = static_cast<float>(255.0 / (static_cast<double>(fw.farv) - fw.nearv));   // k = float32(255 / (far - near))
+            d.cvs.fog[2] = 1.0f;
+            for (int i = 0; i < 3; ++i) ps.fogc[i] = fog_col[i];
             int gi = -1;
             if (run.key.kind == 1) {
                 const Rule& ru = rules.at(run.key.id);
@@ -478,7 +534,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
                 ps.flags[1] = run.key.ate ? 1.0f : 0.0f;
                 ps.pic[0] = static_cast<float>(texs[gi].w);
                 ps.pic[1] = static_cast<float>(texs[gi].h);
-                ps.wrap[0] = ps.wrap[1] = static_cast<float>(run.key.mode);
+                ps.wrap[0] = run.key.mode == 2 ? 0.0f : static_cast<float>(run.key.mode);   // 2: repeat U, clamp V
+                ps.wrap[1] = run.key.mode == 2 ? 1.0f : static_cast<float>(run.key.mode);
             }
             if (gi >= 0) {
                 ps.pic[2] = static_cast<float>(texs[gi].w);
