@@ -14,6 +14,7 @@
 #include "scenes/garage_art.h"
 #include "scenes/garage_state.h"
 #include "scenes/race_course.h"
+#include "scenes/race_hud.h"
 #include "scenes/scene.h"
 #include "scenes/test_run_state.h"
 #include "scenes/tune_up_state.h"
@@ -84,16 +85,18 @@ private:
     TestRunTimeline test_;     // TEST RUN timeline (entered by OK on TUNE UP row 4)
     bool test_on_ = false;     // TEST RUN is shown or fading (the view of test_ decides what is drawn)
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
-    // TEST RUN -> race: the course layer (scenes/race_course.h) is loaded at the race request (OK on the popup) and shown from
-    // the press label + kRaceShowAfterPress (black until then, as the oracle: black to F4260, fade-in F4272..4290). FIT: the
-    // oracle press is at F4067 (label 4081); the labels below are the oracle frames minus 14. Car, HUD and the START YOUR
-    // ENGINE overlay are not drawn yet (hooks: race::RaceCourse::pass(), frame fb_).
-    static constexpr int64_t kRaceShowAfterPress = 193;   // F4260
-    static constexpr int64_t kRaceFadeAfterPress = 205;   // F4272: fade-in overlay starts
-    static constexpr int64_t kRaceFadeLen = 18;           // F4290
+    // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request
+    // (OK on the popup, T0 = oracle F4067, press label L = 4081) and shown from L + kRaceShowAfterPress (black until
+    // oracle F4267 = T0+200, Lr = 4278 = L+197; fade-in linearly over 20 frames F4267..F4287 = T0+200..T0+220; race_start.md 24.1).
+    static constexpr int64_t kRaceShowAfterPress = 197;   // oracle F4267 (T0+200)
+    static constexpr int64_t kRaceFadeAfterPress = 197;   // oracle F4267 (T0+200): fade-in overlay starts
+    static constexpr int64_t kRaceFadeLen = 20;           // oracle F4287 (T0+220)
     Renderer* r_ = nullptr;
     race::RaceCourse course_;
+    race::RaceHud race_hud_;
+    race::HudState race_hud_state_;
     bool race_ready_ = false;
+    bool hud_ready_ = false;
     int64_t race_first_ = -1;
     bool started_ = false;
     bool unlock_logged_ = false;

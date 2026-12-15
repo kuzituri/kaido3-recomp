@@ -441,7 +441,9 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     if (a128(alpha) <= 0) return;
     const UiPackage& pk = pkg(pkid);
     uint32_t fidx = sp.id;
-    frame_of(pkid, p, sp.id, cx.st, fidx);
+    const auto fit = cx.frame_ov.find({pkid, p});
+    if (fit != cx.frame_ov.end()) fidx = fit->second;
+    else frame_of(pkid, p, sp.id, cx.st, fidx);
     if (fidx >= pk.frames.size()) return;
     const UiFrame& fr = pk.frames[fidx];
     auto bank_it = P.find(kPropBank);

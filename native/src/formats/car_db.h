@@ -14,6 +14,9 @@ namespace cardb {
 constexpr const char* kElfName = "SLPM_660.22";
 constexpr uint32_t kCarModelTable = 0x3C6C40;  // u16 [car id][flag] -> model id (FUN_00314D30), 264 cars
 constexpr uint32_t kRoomTocBase = 0xB28;       // room TOC = 0xB28 + env id (FUN_0017BD40); env 1 day, 2 night
+constexpr uint32_t kCarDbToc = 2870;           // car DB entry (FUN_00185C10): 264 records of kCarDbRecBytes
+constexpr size_t kCarDbRecBytes = 0x1C00;
+constexpr size_t kCarDbMakerOff = 0x2F5;       // u8 maker_id (0..21) copied to race_car + 0x165
 
 struct CarTocIds {
     uint32_t model_id = 0;
@@ -25,6 +28,9 @@ struct CarTocIds {
 // headers; it must equal 0x80 + 0x3C6C40 - 0x100000 + 4 * car + 2 * flag, as kaido_model.py assumes (checked).
 // `flag` is 0 in every caller so far (kaido_model.py uses 0).
 bool model_id_of_car(const IFileSource& game, uint32_t car_id, uint32_t flag, uint16_t& model_id, std::string& err);
+
+// Maker id (0..21) of a car DB id: reads byte +0x2F5 of the car's 0x1C00-byte record in BUILD.TOC 2870.
+bool maker_id_of_car(const IFileSource& game, uint32_t car_id, uint8_t& maker_id, std::string& err);
 
 // TOC ids of a car MODEL id (FUN_00177E00). Pure arithmetic, no file access.
 CarTocIds toc_ids_of_model(uint32_t model_id);

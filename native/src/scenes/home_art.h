@@ -29,6 +29,10 @@ class TuneUpArt;  // and for the TUNE UP 2D art (tune_up_art.h)
 class TestRunArt; // and for the TEST RUN 2D art (test_run_art.h)
 }
 
+namespace race {
+class RaceHud;
+}
+
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
@@ -42,6 +46,7 @@ class HomeArt {
     friend class garage::GarageArt;  // GARAGE art (garage_art.h) uses the same walker and text helpers
     friend class garage::TuneUpArt;  // TUNE UP art (tune_up_art.h) too
     friend class garage::TestRunArt; // TEST RUN art (test_run_art.h) too
+    friend class race::RaceHud;      // race HUD (race_hud.h) too
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err);
@@ -67,6 +72,7 @@ private:
         uint32_t car_pkid = 19304;             // car panel package of the stats texts (19304 HOME, 19305 GARAGE)
         double ey = 0.0;                       // extra vertical emitter offset in frame lines (0 for HOME and GARAGE)
         std::map<std::pair<uint32_t, uint32_t>, std::map<int, double>> ov;
+        std::map<std::pair<uint32_t, uint32_t>, uint32_t> frame_ov;
         const GpuTexture* fb = nullptr;
         std::vector<GsDraw>* out = nullptr;
     };

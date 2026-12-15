@@ -683,3 +683,69 @@ Scorer as in 22 (car box (200,222,428,402), shadow strip, whole minus text / HUD
 ### 23.4 Checks and remaining
 GARAGE F2200..F2271 (`20:start:150,26:cross:150,31:cross:150,34:cross:150`): 72 / 72 md5 identical to a capture of the build without the change (stash / rebuild / compare). D3D12 vs Vulkan race frame max 1 LSB, 0 px above 1 (no .hlsl change). Build RC 0. Code: `garage3d.{h,cpp}`, `race_course.cpp` (`kLampColour`).
 Remaining car box error (mse about 60): plate frame edges 1 px (top row 343, bottom rows 363 / 365 / 367: sub-pixel raster differences, car body y sweep +-0.003 m is worse), right lamp rim, wheels' glossy parts (not drawn natively with their own program), shadow strip 29.35.
+
+## 24. Race start 2D: entry, countdown, HUD (2026-12-15, oracle frames `frames_tuneup` / `frames_course_explore5` + package decode + static tables; no oracle / native run)
+FACT = measured on frames or read from BUILD / ELF. GUESS = inferred. Scratch and scripts: `build/native_ref/re/race/hud/` (`stat.py` frame means, `reg.py` region diffs, `atlas.py` picture sheets, `tree.py` object trees, `mb*.py` motion bank, `elf.py` ELF reader, `g1/g3.log` Ghidra decompiles). Frame numbers F = oracle dump names (frames_tuneup is every 3rd). T0 = popup OK press = F4067 (vsync 4080, task statement).
+### 24.1 Timeline (FACT, mean brightness and region diffs)
+| F | T0+ | event |
+|---|---|---|
+| 4067 | 0 | OK on the shift-assist popup (NO row highlight drops at F4074) |
+| 4070..4111 | 3..44 | whole screen (popup stays, nothing closes) fades to black, **linear, 40 frames** (mean 134.7 -> 0, 3.37 / frame = overlay A 0 -> 128 at 3.2 / frame, same fade as load_system_data 11) |
+| 4112..4266 | 45..199 | pure black (0.0 mean), 155 frames = race load; no 2D drawn (GUESS: load time, not a designed hold) |
+| 4267..4287 | 200..220 | fade-in **20 frames linear** (ratio to final 0.07 @4269, .22, .38, .52, .68, .82, .97 @4287, 1.00 @4290). Identical ratio on course, HUD label, speed, bars, dials: **the overlay covers the HUD too** (= `home::kFadeLen` 20, A = int(128 (20 - c) / 20)) |
+| 4275..4299 | 208..232 | "START YOUR ENGINE" bubble (24.2) |
+| 4284..4296 | 217..229 | first digit "2" fades in (orange px 4 / 121 / 187 / 490 / 794 / 795 at F4284 / 87 / 90 / 93 / 96 / 99) |
+| 4296..4361 | 229..294 | digit 2, ".000" held until F4296, then the ms counter runs (24.3) |
+| 4309..4318 | 242..251 | word RUN fades in (region diff 5.6 / 8.2 / 2.7) |
+| 4362 | 295 | digit 2 -> 1 (one-sample change, cut or <= 2 frames) |
+| 4369..4378 | 302..311 | word FOR fades in (4.5 / 6.9 / 2.2) |
+| 4419..4422 | 352..355 | digit 1 -> 0 (7.4 / 12.4: about 6 frames) |
+| 4428..4437 | 361..370 | word TRIAL fades in (4.9 / 7.4 / 3.3) |
+| 4479..4495 | 412..428 | digit 0 and the three words fade out, white dot-matrix **GO** (G left, O right, ghost seen at F4485) fades; nothing left by F4500 |
+| 4500.. | 433.. | static: HUD only, car waits (no input in the script; diff 0.00 F4500..4545) |
+The word / digit cadence is 59..60 frames (1 s at 60 vsync). Per-field interlace stripes seen on fading sprites at 4479 / 4485 are alpha, not geometry.
+### 24.2 Packages and objects of the start (FACT: pictures / positions read with `kaido_ui.Package`; assignment of roles by comparing frames)
+Table `0x3D6040` (FACT, 12 B rows {toc, n_frames, n_cmds}, FUN_001FBA40 reads it with bit 0x388 & 1 of the HUD manager picking the odd / even column): row 0 = 19190 (HUD) / 19206, row 2 = **19191** (countdown) / 19248, row 4 = 19192 (REVERSE), 6 = 19193 (arrows), 8 = 19212 (CLEARED / CONCLUDE / FAILURE / RETIRE), 10 = 19194, 12 = 19241 / 19242, then 14 = 19240, 15 = 19225 (RANKING / YOU WIN banners, result screens, not shown at the start), 20 = 19293 (a copy of 19191's digit set with CA KING / SP KING / READY / SPEED KING words, not used here: RUN / FOR / TRIAL are only in 19191). Second table `0x3D6140` (rows {a, toc, n}: 19199, 19198, 19195, 19197, 19200, 19196, 19202, 19201, 19292, 19291, 19204, 19203, 19205, **19272**, 19211, 19210, 19209, 19269, 19273, 19296, 19278 ...) is indexed by the HUD manager bytes +0x13C / +0x13D / +0x13E (set by FUN_001FD860 from the race type: type 9 -> +0x139 = 0xF/0x10/0x11, +0x13C = 4, +0x13D = 0xC, +0x13E = 5, 1-player layout; 19272 is the row of `+0x13D = 0xC`-class label set). Raw single textures: 19067 (256 x 192 PSMT8 font sheet), 19072 (512 x 128), 19101 (64 x 64 boost dial), 19106 (112 x 112 Km/h dial), 19122 (112 x 112 tachometer 0..11 + red needle tip), plain TIM2 (no UI header).
+**19191 (START / countdown), root draws parts 4..13 in reverse (13 first)** (all x,y are 640 x 448 screen px; sprite anchor = centre unless noted):
+- part 13 group 0 at (344, 248): ms counter = '.' (frame 16, 32 x 32) at x+0, three digits (frame 6 = '0' .. 15 = '9', italic white 32 x 32) at x+8, +22, +36 (stride 14).
+- part 12 sprite frame 0 = **START YOUR ENGINE disc**, 96 x 96, centre (320, 224).
+- parts 9 / 10 / 11 = three word slots, frames 17 / 18 / 19 in the file (template PREPARE / FOR / STRUGGLE), 104 x 16, right edge x = 288, y centres 208 / 224 / 240 (anchor -104 / -108 / -104, -8). Words are picture frames of the same package: 30 RUN, 18 FOR, 31 TRIAL (others 17 PREPARE, 19 STRUGGLE, 20 SECTION, 21 PRACTICE, 22 READY, 23 CATEGORY, 24 RACE, 25 SPONSOR, 26 TEST, 27 ATTACK, 28 CA STYLE, 29 TA STYLE, 32 GYMKHANA, 33 RECORD, 34 TOUR). The oracle shows RUN on slot 1, FOR on slot 2, TRIAL on slot 3 (screen y 205 / 222 / 238, x 250..290 right aligned). GUESS: the frame is set by the race code per mode (test run = RUN FOR TRIAL).
+- parts 6 / 7 / 8 = dot-matrix digits frames 1 / 2 / 3 = '0' / '1' / '2' (80 x 96 pictures, orange, CLUT bank 14 for frames 2 / 3), all centre (320, 224). Part 4 = **G** (frame 4, white), centre (280, 224), part 5 = **O** (frame 5), centre (360, 224). At rest alpha 1, 0, 1? (file: digit 1 alpha 0): the code sets alphas.
+Bubble F4275..F4299 (FACT frames): appears dim at F4275 while the overlay still fades, brightest F4287, scale slightly bigger at F4293..4296, gone by F4299 (region mean 114 @4287 -> 70 @4299 = no bubble). Digit "2" fades in under it (above).
+### 24.3 Countdown logic (FACT from the frames; code not located)
+- Displayed value = `floor(t)` as dot-matrix digit and `t - floor(t)` as `.%03d` in the italic digits, with t counting down 3.000 -> 0 at 1 per 60 frames: ".000" shown until F4296 (t not started), then tenths 0.9 @4302, .8 @4308, .5 @4320, .1 @4332 (-0.1 per 6 frames), digit 2 -> 1 at F4362, 1 -> 0 at F4420, t = 0 at F4479..4482 (so t = 3.0 at about F4299..4302). The hundredths / thousandths columns flicker every frame (cannot be separated in the dumps).
+- Words: RUN appears when t ~ 2.85, FOR t ~ 1.85, TRIAL t ~ 0.85 (each ~9 frames after the digit change, 9-frame fade-in), they stay until GO.
+- The ms group draws over the car's rear window (x 344..420, y 248..280); it is in front of the 3D scene and under the fade.
+- No sound / engine-rev dependency visible; the car does not move at GO in the script (no throttle).
+### 24.4 HUD (all 19190 unless noted; FACT positions from the package, state from frames F4500, speed / bars static F4290..4545)
+Draw order: parts in reverse, so the layout is shadows (group 6) < right gauge group 2 < tire / brake bars < labels; the dial face textures are drawn by the meter code (FUN_00207CC0 / FUN_002098E0, 0x4A84 = 19076 object) between the shadow and the group 2 sprites (GUESS for z, FACT that the face is visible with the sprites over it).
+| element | package / part | position | value at start |
+|---|---|---|---|
+| left label icon | 19272 part 3 (frame 11, 32 x 32 blue car icon) | (24, 24) | fixed |
+| line 1 "SPECIAL" | 19272 text box 1, (56, 24) 200 x 16, brown (151, 59, 19) | text x 58 | message 2913 SPECIAL (FACT string) |
+| line 2 "RIVAL CAR 322" | text box 0 (56, 40) | x 58..182 | rival car name from the race car record (GUESS: messages 4334..5046 are `RIVAL<35>nnn`, code 35 = space / 'No.' glyph) |
+| "RIV322" | text box 2 (64, 24), right aligned to x 264 (text x 206..260) | | short id (GUESS) |
+| speedometer shadow disc | 19190 group 6 part 28 = frame 32 112 x 112 (has the small "Km/h" print) | centre (552, 336) | |
+| small (boost) dial shadow | group 6 part 29 = frame 33 64 x 64 | (456, 248) top-left | face texture 19101 (0..2.0), needle at 0 (oracle: pointing left-down, idle) |
+| big dial face | texture 19122 (tach 0..11, 112 x 112) | centre (552, 336) | needle near 0.5 (idle rpm, GUESS from the picture); 19106 (speed face 0..250 Km/h) is the other meter mode, not seen |
+| hub | group 2 part 20 = frame 34 (black disc 48 x 48) | centre (552, 336) | |
+| gear | group 2 part 17 (frame 8 template '1'); letters: 8..15 = '1'..'8' orange, 16 = D, **17 = N grey**, 18 = R red | centre (552, 336) | **N** (neutral) |
+| transmission tag | group 2 part 13, frame 20 = **MT** (19 = AT), 32 x 16 | centre (536, 320) | **MT** (shift assist NO in the popup, GUESS link) |
+| speed digits | group 2 parts 14 / 15 / 16, frames 21..30 = '0'..'9' (white, 32 x 32), centres x 516 / 540 / 564, y 376 | | **000** (leading zeros drawn); sprite template shows '1','0','2' = runtime sets frames |
+| red dot | group 2 part 19 = frame 36, 16 x 16 | centre (488, 280) | rev / boost marker (not located in the oracle crop) |
+| "Km/h" word | part of frame 32 | | |
+| tire bar | root part 38 = frame 1 (8 x 8 tan) scaled x 13 | (504, 396) 8 px high, measured x 504..609 | **full width (104 px)** |
+| brake bar | root part 37 | (504, 408) | **full width** |
+| TIRE / BRAKE labels | root part 39 = frame 2 (160 x 32) | (456, 392) | fixed |
+| left layout (not drawn in 1P) | group 1 + group 5 (mirror at x 272..408) | | |
+| vertical gauge, 'G' marker | root parts 40..44 (frames 3..6) at x 24 | | not visible at the start (alpha 0 or not drawn) |
+Alpha of everything above under the fade-in as in 24.1.
+### 24.5 Native recipe (kit `home::HomeArt` walker + `test_run_art.cpp` pattern)
+1. Fade layer: black overlay A = 128 -> 0 over 40 frames (popup screen, T0+3..T0+44), black hold, then A = int(128 (20 - c) / 20) c = 1..20 from the first course frame (kFadeLen 20). Draw the overlay over the HUD and the countdown.
+2. HUD: static sprites from 19190 (group 6 shadow, group 2, root parts 37..39), dial textures 19122 / 19101 + needle by code, label from 19272 + messages. State: speed 0, gear N, MT, bars full.
+3. Countdown: a float t = 3.0 at about c = 80 after the first course frame (F4300), t -= 1/60. Show digit sprite floor(t) (2 / 1 / 0, orange, centre (320, 224)), ms group `.%03d` of frac(t) at (344, 248); bubble alpha 0 -> 0.6 -> 0 over F4275..F4299 (centre (320, 224)); words RUN / FOR / TRIAL in slots 1 / 2 / 3 with a 9-frame fade-in at t = 2.85 / 1.85 / 0.85; at t = 0 fade digit and words out and fade G / O in and out (about 16 frames).
+### 24.6 Open questions and reference dump
+- The code that drives the countdown (HUD manager object at `*0x4C97F8`, scene-object calls FUN_00222850(obj, id, sequence, 0) / FUN_00222260 in FUN_001FEE10, FUN_001B3780, FUN_001B2570) was not decoded; the exact motion bank (19297) sequences of the bubble / digits / words are unidentified (candidates by object count: 183, 148, 622, 648, 749 are other screens). Alpha and scale curves above are from every-3rd-frame samples (+-1 frame).
+- Bubble size curve, digit cross-fade shape (1 -> 0 is about 6 frames, 2 -> 1 at most 3), GO sprite alpha / scale, dial needle angles and the z order of dial texture vs sprites are not measured.
+- Fade-in start is tied to the end of the race load (black hold 155 frames is the load); in native pick a fixed hold.
+- Needed oracle dump: every frame F4064..F4076 and F4108..F4114 (fade edges), **F4266..F4320 step 1** (fade-in, bubble, digit, RUN), F4355..F4380 and F4414..F4440 step 1 (digit / word changes), **F4470..F4500 step 1** (GO), plus one frame at F4500 with the HUD only for the needle crop. A trace of 19191 sprite property writes (FUN_001ED860 / 1EDF90 ids 0, 2, 3, 12, 13, 15 on objects 4..13) over F4266..F4500 would give exact curves.

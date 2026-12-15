@@ -1,6 +1,9 @@
 #include "formats/car_db.h"
 
 #include <cstring>
+#include <vector>
+
+#include "formats/toc.h"
 
 namespace cardb {
 namespace {
@@ -87,6 +90,20 @@ bool model_id_of_car(const IFileSource& game, uint32_t car_id, uint32_t flag, ui
         return false;
     }
     model_id = le16(v);
+    return true;
+}
+
+bool maker_id_of_car(const IFileSource& game, uint32_t car_id, uint8_t& maker_id, std::string& err) {
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    std::vector<uint8_t> db;
+    if (!toc.read_entry(game, kCarDbToc, db, err)) return false;
+    const size_t off = static_cast<size_t>(car_id) * kCarDbRecBytes + kCarDbMakerOff;
+    if (off >= db.size()) {
+        err = "car id " + std::to_string(car_id) + " out of range in car DB";
+        return false;
+    }
+    maker_id = db[off];
     return true;
 }
 

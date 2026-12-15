@@ -43,6 +43,9 @@ public:
     void test_ui(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void black_overlay(int a128, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
+    home::HomeArt& kit() { return kit_; }
+    const home::HomeArt& kit() const { return kit_; }
+
 private:
     home::HomeArt kit_;  // the HOME kit: owns the TOC packages, fonts and the motion bank (friend access)
     TuneUpArt tune_;     // TUNE UP 2D art (uses kit_; package 19556 is loaded here)

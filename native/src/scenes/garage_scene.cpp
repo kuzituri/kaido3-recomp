@@ -27,6 +27,7 @@ bool GarageScene::load(Renderer& r, std::string& err) {
 
 void GarageScene::unload(Renderer& r) {
     if (g3d_ok_) g3d_.unload(r);
+    if (hud_ready_) race_hud_.unload(r);
     if (course_.loaded()) course_.unload(r);
     art_.unload(r);
     r.release_texture(fb_);
@@ -161,6 +162,12 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
             } else {
                 race_ready_ = course_.loaded();
             }
+            if (r_ && !hud_ready_) {
+                std::string eh;
+                hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), eh);
+                if (!hud_ready_) log_info("race: HUD not loaded: %s", eh.c_str());
+            }
+            race_hud_state_.mt = !r.shift_assist;
             race_first_ = L + kRaceShowAfterPress;
             if (log_) log_info("test_run: race start requested (label %lld): course=test/oval direction=%s weather=FINE shift_assist=%d",
                                static_cast<long long>(L), r.dir == 0 ? "clockwise" : "anticlockwise", r.shift_assist ? 1 : 0);
@@ -186,6 +193,12 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             if (g3d_ok_) course_.attach_car(*r_, g3d_, gs);
             course_.emit(gs);
             race::composite_course(gs, course_.target(), fb_, field_phase_odd());
+            if (hud_ready_) {
+                std::vector<GsDraw> hud_draws;
+                race_hud_.draw(art_.kit(), race_hud_state_, fb_, hud_draws, field_phase_odd());
+                for (const GsDraw& d : hud_draws) emit_draw(d, gs);
+            }
+            // Hook for part 2: countdown / START YOUR ENGINE bubble / GO overlay (drawn over HUD, under black fade-in).
             const int64_t c = Lr - (race_first_ - kRaceShowAfterPress + kRaceFadeAfterPress);   // label since the fade start
             const int a128 = c < 0 ? 128 : (c >= kRaceFadeLen ? 0 : static_cast<int>(128 * (kRaceFadeLen - c) / kRaceFadeLen));
             if (a128 > 0) {
