@@ -8,11 +8,13 @@
 // - 19122: tachometer dial face (112x112 TIM2)
 // - 19101: boost dial face (64x64 TIM2)
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "render/renderer.h"
 #include "scenes/home_art.h"
+#include "scenes/mode_select_art.h"
 #include "ui/gs_draw.h"
 #include "vfs/file_source.h"
 
@@ -35,12 +37,15 @@ public:
 
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out,
               bool odd_field = false) const;
+    // Race-start countdown overlay (package 19191, motion bank 19077 seq 27 at c_seq = n - 2).
+    void draw_countdown(const home::HomeArt& kit, int64_t n, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
 private:
     bool loaded_ = false;
     uint32_t car_model_ = 0;
     uint8_t maker_id_ = 0;
     GpuTexture tach_tex_, boost_tex_;
+    std::map<int, modesel::MotionSeq> hud_seqs_;
 };
 
 }  // namespace race

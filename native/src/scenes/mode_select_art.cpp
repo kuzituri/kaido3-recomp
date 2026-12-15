@@ -150,11 +150,11 @@ double MotionSeq::value(uint32_t obj, uint32_t prop, int64_t c, double current) 
     const MotionTrack* t = find(obj, prop);
     if (!t || t->keys.empty()) return current;
     const auto& keys = t->keys;
-    if (c < std::get<0>(keys.front())) return current;
+    if (c < keys.front().t) return current;
     for (size_t i = 0; i + 1 < keys.size(); ++i) {
-        const int64_t t0 = std::get<0>(keys[i]), t1 = std::get<0>(keys[i + 1]);
-        const double v0 = std::get<1>(keys[i]), v1 = std::get<1>(keys[i + 1]);
-        const uint32_t ty = std::get<2>(keys[i]);
+        const int64_t t0 = keys[i].t, t1 = keys[i + 1].t;
+        const double v0 = keys[i].v, v1 = keys[i + 1].v;
+        const uint32_t ty = keys[i].type;
         if (c < t1) {
             if (ty == 2 || t1 == t0) return v0;
             const double u = static_cast<double>(c - t0) / static_cast<double>(t1 - t0);
@@ -162,7 +162,35 @@ double MotionSeq::value(uint32_t obj, uint32_t prop, int64_t c, double current) 
             return v0 + (v1 - v0) * (u * u * (3.0 - 2.0 * u));
         }
     }
-    return std::get<1>(keys.back());
+    return keys.back().v;
+}
+
+double MotionSeq::value_bezier(uint32_t obj, uint32_t prop, int64_t c, double current) const {
+    const MotionTrack* t = find(obj, prop);
+    if (!t || t->keys.empty()) return current;
+    const auto& keys = t->keys;
+    if (c < 0) return current;
+    MotionKey prev{0, current, 0, 0.0, keys.front().tout};
+    if (keys.front().t == 0) prev = keys.front();
+    for (const MotionKey& k : keys) {
+        if (k.t <= c) {
+            prev = k;
+        } else {
+            if (k.type == 2 || k.t == prev.t) return prev.v;
+            const double v0 = prev.v, v1 = k.v;
+            if (std::abs(v0 - v1) <= 1e-5) return v0;
+            if (k.type == 0) {
+                return static_cast<double>(c - prev.t) * ((v1 - v0) / static_cast<double>(k.t - prev.t)) + v0;
+            }
+            const double dt = static_cast<double>(k.t - prev.t) / 300.0;
+            const double p1 = v0 + dt * std::tan(-prev.tout * 0.5);
+            const double p2 = v1 + dt * std::tan(k.tin);
+            const double u = static_cast<double>(c - prev.t) / static_cast<double>(k.t - prev.t);
+            const double w = 1.0 - u;
+            return v1 * u * u * u + 3.0 * p2 * u * u * w + 3.0 * p1 * u * w * w + v0 * w * w * w;
+        }
+    }
+    return keys.back().v;
 }
 
 bool parse_motion_bank(const std::vector<uint8_t>& motion, std::map<int, MotionSeq>& out) {
@@ -179,6 +207,8 @@ bool parse_motion_bank(const std::vector<uint8_t>& motion, std::map<int, MotionS
             const uint32_t obj = u32_at(motion, kp), prop = u32_at(motion, kp + 4), typ = u32_at(motion, kp + 8);
             const int64_t t = static_cast<int64_t>(u32_at(motion, kp + 12));
             const double val = f32_at(motion, kp + 16);
+            const double tin = f32_at(motion, kp + 20);
+            const double tout = f32_at(motion, kp + 24);
             MotionTrack* track = nullptr;
             for (MotionTrack& tr : s.tracks)
                 if (tr.obj == obj && tr.prop == prop) track = &tr;
@@ -186,11 +216,11 @@ bool parse_motion_bank(const std::vector<uint8_t>& motion, std::map<int, MotionS
                 s.tracks.push_back(MotionTrack{obj, prop, {}});
                 track = &s.tracks.back();
             }
-            track->keys.emplace_back(t, val, typ);
+            track->keys.push_back(MotionKey{t, val, typ, tin, tout});
         }
         for (MotionTrack& tr : s.tracks)
             std::stable_sort(tr.keys.begin(), tr.keys.end(),
-                             [](const auto& a, const auto& b) { return std::get<0>(a) < std::get<0>(b); });
+                             [](const MotionKey& a, const MotionKey& b) { return a.t < b.t; });
         out.emplace(static_cast<int>(i), std::move(s));
     }
     return true;

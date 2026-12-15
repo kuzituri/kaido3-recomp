@@ -39,9 +39,17 @@ struct Timeline {
 
 // One motion-bank sequence (TOC 19297): tracks of keys {time, value, type}, sorted by time per track, in order of
 // first appearance (the order the overrides are applied in).
+struct MotionKey {
+    int64_t t = 0;
+    double v = 0.0;
+    uint32_t type = 0;  // segment type (0 linear, 1 smooth / cubic Bezier, 2 hold)
+    double tin = 0.0;
+    double tout = 0.0;
+};
+
 struct MotionTrack {
     uint32_t obj = 0, prop = 0;
-    std::vector<std::tuple<int64_t, double, uint32_t>> keys;  // time, value, segment type (0 linear, 1 smooth, 2 hold)
+    std::vector<MotionKey> keys;
 };
 
 struct MotionSeq {
@@ -51,6 +59,9 @@ struct MotionSeq {
     // Track value at counter c (modesel_scene / kaido_ui.Sequence.value): the current value before the first key and
     // when the track is absent, the last value after the last key.
     double value(uint32_t obj, uint32_t prop, int64_t c, double current) const;
+    // Exact sequence-player interpolation (FUN_00201b90): uses the right key's segment type, starts from `current`
+    // at t=0 when the first key has t>0, and applies cubic Bezier tangents (tin/tout) for type 1. Opt-in for countdown.
+    double value_bezier(uint32_t obj, uint32_t prop, int64_t c, double current) const;
 };
 
 // Shared with the HOME screen (home_art.h): motion bank (TOC 19297) parse into sequences by id, and the RGBA8 decode

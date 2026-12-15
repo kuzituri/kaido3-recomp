@@ -198,7 +198,12 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 race_hud_.draw(art_.kit(), race_hud_state_, fb_, hud_draws, field_phase_odd());
                 for (const GsDraw& d : hud_draws) emit_draw(d, gs);
             }
-            // Hook for part 2: countdown / START YOUR ENGINE bubble / GO overlay (drawn over HUD, under black fade-in).
+            const int64_t n = Lr - race_first_;
+            if (hud_ready_) {
+                std::vector<GsDraw> cd_draws;
+                race_hud_.draw_countdown(art_.kit(), n, fb_, cd_draws);
+                for (const GsDraw& d : cd_draws) emit_draw(d, gs);
+            }
             const int64_t c = Lr - (race_first_ - kRaceShowAfterPress + kRaceFadeAfterPress);   // label since the fade start
             const int a128 = c < 0 ? 128 : (c >= kRaceFadeLen ? 0 : static_cast<int>(128 * (kRaceFadeLen - c) / kRaceFadeLen));
             if (a128 > 0) {

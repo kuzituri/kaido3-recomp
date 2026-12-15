@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "formats/car_db.h"
 #include "formats/tim2.h"
@@ -12,9 +13,12 @@ namespace race {
 namespace {
 
 constexpr uint32_t kTocHud = 19190;
+constexpr uint32_t kTocCountdown = 19191;
 constexpr uint32_t kTocLabel = 19272;
+constexpr uint32_t kTocHudMotion = 19077;
 constexpr uint32_t kTocTachFace = 19122;
 constexpr uint32_t kTocBoostFace = 19101;
+constexpr int kSeqCountdown = 27;
 
 constexpr int kPropSx = 4;
 constexpr int kPropAlpha = 15;
@@ -91,13 +95,20 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, std
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocLabel}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel}) {
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
             if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
                 err = "race HUD package " + std::to_string(id) + ": " + err;
                 return false;
             }
+        }
+    }
+    {
+        std::vector<uint8_t> mdata;
+        if (!toc.read_entry(game, kTocHudMotion, mdata, err) || !modesel::parse_motion_bank(mdata, hud_seqs_)) {
+            err = "race HUD motion bank " + std::to_string(kTocHudMotion) + ": " + err;
+            return false;
         }
     }
     if (!load_tim2_tex(r, toc, game, kTocTachFace, tach_tex_, err)) return false;
@@ -178,6 +189,54 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     draw_label(1, kit.msg(maker_id_));
     draw_label(0, kit.msg(0x16u + car_model_));
     draw_label(2, kit.msg(0x142u + car_model_));
+}
+
+void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, const GpuTexture& fb,
+                             std::vector<GsDraw>& out) const {
+    if (!loaded_ || n < 2) return;
+    const auto sit = hud_seqs_.find(kSeqCountdown);
+    if (sit == hud_seqs_.end()) return;
+    const modesel::MotionSeq& sq = sit->second;
+    const int64_t c_seq = n - 2;
+    if (c_seq > static_cast<int64_t>(sq.length)) return;
+
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+
+    // Mode 10 (test run): words RUN / FOR / TRIAL on parts 9 / 10 / 11.
+    cx.frame_ov[{kTocCountdown, 9}] = 30u;
+    cx.frame_ov[{kTocCountdown, 10}] = 18u;
+    cx.frame_ov[{kTocCountdown, 11}] = 31u;
+
+    // ms counter (part 13 children 1..3): ".000" for n < 32, countdown for 32 <= n <= 210, hold ".016" from n = 211.
+    if (n >= 32) {
+        const int m = n <= 210 ? static_cast<int>((211 - n) % 60) : 1;
+        constexpr uint32_t kScaleBits = 0x3E2AAB8Au;
+        float k_scale = 0.0f;
+        std::memcpy(&k_scale, &kScaleBits, 4);
+        float v = static_cast<float>(m) * k_scale;
+        const int d1 = static_cast<int>(v);
+        v = (v - static_cast<float>(d1)) * 10.0f;
+        const int d2 = static_cast<int>(v);
+        const int d3 = static_cast<int>((v - static_cast<float>(d2)) * 10.0f);
+        cx.frame_ov[{kTocCountdown, 1}] = 6u + static_cast<uint32_t>(d1);
+        cx.frame_ov[{kTocCountdown, 2}] = 6u + static_cast<uint32_t>(d2);
+        cx.frame_ov[{kTocCountdown, 3}] = 6u + static_cast<uint32_t>(d3);
+    }
+
+    for (const modesel::MotionTrack& tr : sq.tracks) {
+        auto& node = cx.ov[{kTocCountdown, tr.obj}];
+        auto nit = node.find(static_cast<int>(tr.prop));
+        const double cur = nit != node.end() ? nit->second
+                                             : kit.node_default(kTocCountdown, tr.obj, static_cast<int>(tr.prop));
+        double val = sq.value_bezier(tr.obj, tr.prop, c_seq, cur);
+        if (tr.prop == 23) val = std::floor(val);
+        else if (tr.prop == 15) val = std::clamp(val, 0.0, 1.0);
+        node[static_cast<int>(tr.prop)] = val;
+    }
+
+    kit.walk(cx, kTocCountdown, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 }
 
 }  // namespace race
