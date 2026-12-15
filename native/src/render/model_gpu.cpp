@@ -117,7 +117,11 @@ bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, fl
                     verts.push_back(mv);
                 }
                 modelpkg::strip_to_list(b, tris, cur.family == modelxf::kFamUnlitVcol);
-                if (mesh.index == 1 && cur.family == modelxf::kFamUnlitVcol && !b.flag_slot) {
+                // Colour-lane strip-restart rule: applies to unlit vertex-colour subs without an S-8 flag slot that carry V4-8 colour
+                // (trace: TOC 2474 mesh 15 sub 1 decal, 50/50 and 16/16 ADC bits; race_start.md 22.2), except vi09 bit 3 subs
+                // (shadow layer 1, TOC 2479 mesh 0 keeps the position-Y rule; FIT: chosen because it scores better, not from code).
+                if (cur.family == modelxf::kFamUnlitVcol && !b.flag_slot &&
+                    (mesh.index == 1 || ((b.layout & modelpkg::kSlotColour4) && !(cur.mat.vi09 & 0x8)))) {
                     // Shadow layer 2 (TOC 2479 mesh 1) (race_start.md 22.2, FACT from the trace of runs 1113..1120): the strip restart (ADC) is bit 0 of the
                     // V4-8 byte of lane 0 (the S-8 flag broadcast to the colour lanes), not the position-Y bit 0 of the other unlit meshes; back faces are
                     // then dropped by the cull (the VU back-face test), 216 of 218 traced ADC bits reproduced (the other two are zero-area triangles).
