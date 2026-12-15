@@ -33,8 +33,8 @@ constexpr int kEntryPolyline = 14190;
 constexpr int kEntryTextures = 14191;
 constexpr int kEntryTypes = 14192;
 
-// Follow-camera constants (race_start.md 12.2, trace-fitted, not found in code) and the lens (code).
-constexpr double kCarY = 0.365, kFollowBack = 6.424, kFollowUp = 1.696, kTargetUp = 0.988;
+// Follow-camera constants: kFollowBack/kFollowUp/kTargetUp read from the oracle trace / RDRAM at race start (game physics state, not a rule yet); lens in code.
+constexpr double kCarY = 0.365, kFollowBack = 6.424013730, kFollowUp = 1.696084742, kTargetUp = 0.988123561;
 constexpr double kFocalX = 614.714, kFocalAspect = 0.9125;
 constexpr uint32_t kEnvSize = 128;
 constexpr double kEnvPitch = 0.0605, kEnvEyeUp = 0.5, kEnvFocal = 32.0;
@@ -290,12 +290,38 @@ RaceCamera make_start_camera(const std::vector<uint8_t>& poly) {
     double f[3] = {P[0] - N[0], 0.0, P[2] - N[2]};
     normalise(f);
     const double up0[3] = {0, 1, 0};
-    f[1] += kCarPitch;
-    normalise(f);
-    double rc[3], uc[3];
-    cross(f, up0, rc);
-    normalise(rc);
-    cross(rc, f, uc);
+
+    // Traced car frame (F, U, R) from the clockwise OVAL test-course start (game physics state, not a general rule).
+    // Use it only when the derived horizontal forward agrees with the traced F (normalised x/z dot > 0.9999);
+    // otherwise fall back to the general derivation from the start polyline normal N and kCarPitch.
+    constexpr double kTracedF[3] = {-0.0979796648, 0.00241690851, -0.995185494};
+    constexpr double kTracedU[3] = {1.97007321e-05, 0.999997079, 0.00242665433};
+    constexpr double kTracedR[3] = {0.995188475, 0.000218156725, -0.0979794264};
+    const double traced_xz_len = std::hypot(kTracedF[0], kTracedF[2]);
+    const double horiz_dot = (f[0] * kTracedF[0] + f[2] * kTracedF[2]) / traced_xz_len;
+    const bool use_traced = horiz_dot > 0.9999;
+
+    double uc[3], rc[3];
+    if (use_traced) {
+        for (int i = 0; i < 3; ++i) {
+            f[i] = kTracedF[i];
+            uc[i] = kTracedU[i];
+            rc[i] = kTracedR[i];
+        }
+    } else {
+        f[1] += kCarPitch;
+        normalise(f);
+        cross(f, up0, rc);
+        normalise(rc);
+        cross(rc, f, uc);
+    }
+
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        log_info("race start camera: using %s car frame (horiz_dot=%.6f)",
+                 use_traced ? "traced" : "derived", horiz_dot);
+    }
     double eye[3], tgt[3];
     for (int i = 0; i < 3; ++i) {
         eye[i] = P[i] - kFollowBack * f[i] + kFollowUp * uc[i];

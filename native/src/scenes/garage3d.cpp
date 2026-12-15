@@ -209,6 +209,7 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
     rt_mirror_lod.mirror_lod_alpha = true;
     if (!lod0_.build(r, lod0_pkg_, toc_lod0_, y_offset, paint_, rt, err) ||
         !lod1_.build(r, lod1_pkg_, toc_lod1_, y_offset, paint_, rt_mirror_lod, err) ||
+        !lod1r_.build(r, lod1_pkg_, toc_lod1_, y_offset, paint_, rt, err) ||
         !shared_.build(r, shared_pkg_, toc_shared_, y_offset, paint_, rt, err)) {
         return false;
     }
@@ -289,6 +290,7 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         for (modelpkg::Package* tp : {&ws->tyre_a_pkg, &ws->tyre_b_pkg}) {
             tyre::rewrite_tyre_mesh(*tp, 0, *P[ax], 0);
             tyre::rewrite_tyre_mesh(*tp, 1, *P[ax], 1);
+            tyre::rewrite_tyre_mesh(*tp, 8, *P[ax], 0);
         }
         // The rim package's chunk 1 is its own texture bank: one 128 x 128 PSMT4 picture (16 colours, TOC 2582; the oracle
         // draws the hub sub with TBP 15808 / CBP 15776). It is a format 1 TIM2 like the 2576 bank, so the header is closed up
@@ -414,6 +416,7 @@ void Garage3D::unload(Renderer& r) {
     pass_b_ = ModelPass{};
     lod0_.release(r);
     lod1_.release(r);
+    lod1r_.release(r);
     shared_.release(r);
     for (auto& w : wheels_) {
         if (!w) continue;
@@ -444,6 +447,19 @@ void Garage3D::append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) co
                 lod0_.append(pass, spec, *s0, banks_);
             }
         }
+    }
+    for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 6)) shared_.append(pass, spec, *s, banks_);
+}
+
+void Garage3D::append_body_race(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh) const {
+    for (uint32_t mesh : mesh_order(lod0_)) {
+        if (mesh_skipped(mesh)) continue;
+        for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, mesh)) {
+            const ModelGpu::SubDraw* s1 = find_sub(lod1r_, mesh, s->sub);
+            if (s1) lod1r_.append(pass, spec, *s1, banks_);
+            else lod0_.append(pass, spec, *s, banks_);
+        }
+        if (after_mesh) after_mesh(mesh);
     }
     for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 6)) shared_.append(pass, spec, *s, banks_);
 }
@@ -505,25 +521,34 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
                 }
             }
         }
-        for (const ModelGpu* g : {&ws.tyre_a, &ws.tyre_b}) {
+        if (race_car) {
+            // GUESS (distance LOD): in the race main view, draw 2578 mesh 8 with the flipped object matrix for right wheels,
+            // instead of the GARAGE tyre/rim set (2578/2579 meshes 0/1 + 2582 rim).
             TextureBanks tb;
-            tb.bank[0] = tb.bank[1] = tb.bank[2] = g;
-            for (const ModelGpu::SubDraw* s : mesh_subs(*g, static_cast<uint32_t>(side))) {
-                // The oracle never draws the lit textured sub of tyre 2578 (programs 2065 / 2128 only, audit orders of 2578/0, 2578/1);
-                // 2579 draws it (3152 + reflection).
-                if (g == &ws.tyre_a && s->mat.vi09 == 0xc50) continue;
-                g->append(pass, tyre_spec, *s, tb);
+            tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.tyre_a;
+            const ModelDrawSpec tspec = spec_for(wh.right);
+            for (const ModelGpu::SubDraw* s : mesh_subs(ws.tyre_a, 8)) ws.tyre_a.append(pass, tspec, *s, tb);
+        } else {
+            for (const ModelGpu* g : {&ws.tyre_a, &ws.tyre_b}) {
+                TextureBanks tb;
+                tb.bank[0] = tb.bank[1] = tb.bank[2] = g;
+                for (const ModelGpu::SubDraw* s : mesh_subs(*g, static_cast<uint32_t>(side))) {
+                    // The oracle never draws the lit textured sub of tyre 2578 (programs 2065 / 2128 only, audit orders of 2578/0, 2578/1);
+                    // 2579 draws it (3152 + reflection).
+                    if (g == &ws.tyre_a && s->mat.vi09 == 0xc50) continue;
+                    g->append(pass, tyre_spec, *s, tb);
+                }
             }
-        }
-        const ModelDrawSpec rim_spec = spec_for(wh.right);
-        TextureBanks tb;
-        // Rule: a sub names its picture by header bank (+0x45) and block (+0x46). Bank 0 is the rim's own package (TOC 2582
-        // chunk 1); every rim sub header names bank 0 (the textured hub sub: block 0, TEST 0x5040d). Banks 1 / 2 keep the
-        // 2576 bank as before (no rim sub uses them).
-        tb.bank[0] = &ws.rim;
-        tb.bank[1] = tb.bank[2] = &ws.parts;
-        for (const ModelGpu::SubDraw* s : mesh_subs(ws.rim, 0)) {
-            ws.rim.append(pass, rim_spec, *s, tb);
+            const ModelDrawSpec rim_spec = spec_for(wh.right);
+            TextureBanks tb;
+            // Rule: a sub names its picture by header bank (+0x45) and block (+0x46). Bank 0 is the rim's own package (TOC 2582
+            // chunk 1); every rim sub header names bank 0 (the textured hub sub: block 0, TEST 0x5040d). Banks 1 / 2 keep the
+            // 2576 bank as before (no rim sub uses them).
+            tb.bank[0] = &ws.rim;
+            tb.bank[1] = tb.bank[2] = &ws.parts;
+            for (const ModelGpu::SubDraw* s : mesh_subs(ws.rim, 0)) {
+                ws.rim.append(pass, rim_spec, *s, tb);
+            }
         }
     }
 }
@@ -724,7 +749,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
                 }
             }
         };
-        append_body_upright(pass, u, lamps);
+        append_body_race(pass, u, lamps);
         append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj);
     }
     for (ModelDraw& d : pass.draws) out.push_back(d);

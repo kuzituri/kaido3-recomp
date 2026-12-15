@@ -758,3 +758,18 @@ Alpha of everything above under the fade-in as in 24.1.
 - Words for mode 10 (FUN_001f9700): parts 9 / 10 / 11 = frames 30 RUN / 18 FOR / 31 TRIAL. Digit changes are cuts (both digits for one frame).
 - The orange / white bars over the ms digits in the oracle (about x 336..400, y 232..276, F4299..4479) are an oracle defect: the code draws only '.' and three white digits there. That box is excluded from the comparison; the native output there was checked by eye.
 - Native (race_hud.cpp `draw_countdown`): F4262..4506 every frame >= 35.14 dB (min) with that box excluded, F4500..4704 35.60 dB. The native fade keeps 128 (20 - c) / 20 from F4267 (the code formula placed one frame later scored 33.65 dB at F4268..4287: display latency of the fader).
+
+## 25. Race car LOD1 body, start pose, and race wheels (2026-12-15)
+FACT = reproduced from traced VU1 memory / GS draw list; GUESS = inferred.
+
+### 25.1 Race body from LOD1 (FACT)
+- Every lit body run in the trace (mesh 0 subs 0, 1, 2, 4, 5; meshes 11, 12, 13, 14, 15 sub 0) matches only LOD1 (TOC 2475) batches, with window alpha 0.667 / 0.863 from the non-mirror runtime (`rt`, `mirror_lod_alpha = false`). GARAGE upright remains LOD0; the race main view uses LOD1.
+- Native (`garage3d.{h,cpp}`): added `lod1r_` built from `lod1_pkg_` with the normal `rt` (not `rt_mirror_lod`) and `append_body_race(pass, spec, after_mesh)` which uses `find_sub(lod1r_, mesh, sub)` where it exists and falls back to LOD0, keeping the mesh 90 lamps callback after mesh 11. Called only from `Garage3D::race_draws`; GARAGE paths (`append_body_upright`, `append_body_mirror`) are untouched.
+
+### 25.2 Start car frame and follow-camera constants (FACT values; not a derived rule)
+- Native (`race_course.cpp` `make_start_camera`): uses the car frame `(F, U, R)` (`F = (-0.0979796648, 0.00241690851, -0.995185494)`, `U = (1.97007321e-05, 0.999997079, 0.00242665433)`, `R = (0.995188475, 0.000218156725, -0.0979794264)`) and 9-digit follow constants (`kFollowBack = 6.424013730`, `kFollowUp = 1.696084742`, `kTargetUp = 0.988123561`) read from the oracle trace / RDRAM at race start (game physics state, not a rule yet). `kCarY = 0.365` is kept (traced `P.y` 0.36548391 is not needed).
+
+### 25.3 Race wheels: TOC 2578 mesh 8 (FACT draw, GUESS selection rule)
+- Oracle race wheels draw TOC 2578 mesh 8 (LOD1 tyre design) and TOC 2780 mesh 2 (face), with no 2582 rim draw and no 2579 draw in the main view.
+- Native (`garage3d.cpp`): in `Garage3D::load`, `tyre::rewrite_tyre_mesh(*tp, 8, *P[ax], 0)` is called alongside meshes 0 and 1. In `Garage3D::append_wheels`, the race branch (`race_car != nullptr`) draws `ws.tyre_a` mesh 8 with `spec_for(wh.right)` (flipped object matrix for right wheels, as traced) instead of the GARAGE tyre/rim set (`2578`/`2579` meshes 0/1 + `2582` rim). The non-race GARAGE branch is untouched.
+- Open: the mesh-selection rule is a GUESS (distance LOD); TOC 2780 mesh 2 face and wheel spin angle are not implemented.

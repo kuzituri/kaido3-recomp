@@ -68,6 +68,7 @@ private:
 
     void build_passes(double yaw_deg);
     void append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) const;
+    void append_body_race(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
     void append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
     void append_wheels(ModelPass& pass, double theta, bool mirror, ModelCull cull, const GpuTexture* env,
                        const modelxf::Mat4* race_car = nullptr, const modelxf::Mat4* race_view = nullptr,
@@ -80,7 +81,7 @@ private:
     carmat::PaintTable paint_;
     modelpkg::Package lod0_pkg_, lod1_pkg_, shared_pkg_;
     uint32_t toc_lod0_ = 0, toc_lod1_ = 0, toc_shared_ = 0;
-    ModelGpu lod0_, lod1_, shared_;
+    ModelGpu lod0_, lod1_, lod1r_, shared_;
     TextureBanks banks_;
     std::unique_ptr<WheelSet> wheels_[2];   // axle 0 / axle 1 parameter sets (identical parameters share set 0)
     int wheel_set_of_axle_[2] = {0, 0};
