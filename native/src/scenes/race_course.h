@@ -32,6 +32,9 @@ struct RaceCamera {
     double target[3] = {0, 0, 0};
     double mvp[16] = {};
     double car[16] = {};   // car model -> world (row-major, row vectors: rows f, u, r, translation P; race_start.md 12.3)
+    double follow_back = 6.4239845;
+    double follow_up = 1.6960847;
+    double target_up = 0.9881236;
 };
 
 class RaceCourse {
@@ -54,6 +57,9 @@ public:
     // Draws the player's car with the GARAGE car renderer into the course target / depth (after the course draws).
     // Builds the environment maps into `gs` the first time and the draw list once; call before emit().
     void attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs);
+
+    // Stage 1: updates car world position, rigid-follow chase camera, tail-lamp quads, and wheel spin angles.
+    void update_car_pose(garage::Garage3D& g, const double pos[3], const float wheel_spin[4]);
 
     // Adds the course pass to `gs`.
     void emit(GsBatch& gs);

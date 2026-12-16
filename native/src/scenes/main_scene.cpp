@@ -26,7 +26,8 @@ bool MainScene::load(Renderer& r, std::string& err) {
         log_info("home: warning: %s, HOME shows zeroed save values", save_err.c_str());
         save = saveio::SaveData::zeroed();
     }
-    garage_ = std::make_unique<garage::GarageScene>(flow_.log_events, *game_, save);
+    garage_ = std::make_unique<garage::GarageScene>(flow_.log_events, *game_, save, flow_.input_vsync_offset,
+                                                    flow_.log_phys);
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, std::move(save));
     if (!home_->load(r, err)) return false;
     return garage_->load(r, err);

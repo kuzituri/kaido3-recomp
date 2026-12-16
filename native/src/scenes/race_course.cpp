@@ -371,6 +371,9 @@ bool make_start_camera(const std::vector<uint8_t>& poly, const IFileSource& game
         cam.car[12 + i] = P[i];
     }
     cam.car[15] = 1.0;
+    cam.follow_back = follow_back;
+    cam.follow_up = follow_up;
+    cam.target_up = target_up;
     return true;
 }
 
@@ -751,6 +754,76 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     g.race_draws(v, car_pass_.draws);
     car_built_ = true;
     log_info("race course: car drawn by the GARAGE renderer, %zu draws", car_pass_.draws.size());
+}
+
+void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const float wheel_spin[4]) {
+    if (!loaded_ || !car_built_ || !g.loaded()) return;
+    RaceCamera cam = start_cam_;
+    const double up0[3] = {0, 1, 0};
+    const double* f = &cam.car[0];
+    const double* uc = &cam.car[4];
+    for (int i = 0; i < 3; ++i) cam.car[12 + i] = pos[i];
+
+    // Stage 1: rigid follow with the code formula offsets from make_start_camera.
+    // TODO(race_course): apply quaternion filter FUN_001378A0 (0.07*q_car + 0.93*q_prev).
+    double eye[3], tgt[3];
+    for (int i = 0; i < 3; ++i) {
+        eye[i] = pos[i] - cam.follow_back * f[i] + cam.follow_up * uc[i];
+        tgt[i] = pos[i] + cam.target_up * uc[i];
+    }
+    double fw[3] = {tgt[0] - eye[0], tgt[1] - eye[1], tgt[2] - eye[2]};
+    normalise(fw);
+    double rt[3], up[3];
+    cross(fw, up0, rt);
+    normalise(rt);
+    cross(rt, fw, up);
+    const double fx = kFocalX, fy = kFocalX * kFocalAspect;
+    double col[4][3];
+    for (int i = 0; i < 3; ++i) {
+        col[0][i] = 2048 * fw[i] + fx * rt[i];
+        col[1][i] = 2048 * fw[i] - fy * up[i];
+        col[2][i] = 0;
+        col[3][i] = fw[i];
+    }
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 3; ++r) cam.mvp[r * 4 + c] = col[c][r];
+        cam.mvp[12 + c] = -dot(col[c], eye);
+    }
+    for (int i = 0; i < 3; ++i) {
+        cam.eye[i] = eye[i];
+        cam.target[i] = tgt[i];
+    }
+    set_camera(cam);
+
+    for (int k = 0; k < 2; ++k) {
+        const double sd = k == 0 ? -kLampSide : kLampSide;
+        double p[3];
+        for (int i = 0; i < 3; ++i) p[i] = cam.car[12 + i] - kLampBack * cam.car[i] + kLampUp * cam.car[4 + i] + sd * cam.car[8 + i];
+        double clip[4];
+        for (int j = 0; j < 4; ++j) clip[j] = p[0] * cam.mvp[j] + p[1] * cam.mvp[4 + j] + p[2] * cam.mvp[8 + j] + cam.mvp[12 + j];
+        lamp_quad_[k][0] = static_cast<float>(clip[0] / clip[3] - 1728.0);
+        lamp_quad_[k][1] = static_cast<float>(clip[1] / clip[3] - 1824.5);
+        lamp_quad_[k][2] = static_cast<float>(0.5 * kLampSize * kFocalX / clip[3]);
+    }
+
+    garage::Garage3D::RaceView v;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) v.car.m[i][j] = static_cast<float>(cam.car[i * 4 + j]);
+    v.fx = static_cast<float>(kFocalX);
+    v.fy = static_cast<float>(kFocalX * kFocalAspect);
+    for (int r = 0; r < 4; ++r) {
+        const double w = cam.mvp[r * 4 + 3];
+        v.view.m[r][0] = static_cast<float>((cam.mvp[r * 4 + 0] - 2048.0 * w) / v.fx);
+        v.view.m[r][1] = static_cast<float>((cam.mvp[r * 4 + 1] - 2048.0 * w) / v.fy);
+        v.view.m[r][2] = static_cast<float>(w);
+        v.view.m[r][3] = r == 3 ? 1.0f : 0.0f;
+    }
+    v.near = kNear;
+    v.env = env_color_.tex ? &env_color_ : nullptr;
+    for (int w = 0; w < 4; ++w) v.wheel_spin[w] = wheel_spin[w];
+
+    car_pass_.draws.clear();
+    g.race_draws(v, car_pass_.draws);
 }
 
 void RaceCourse::emit(GsBatch& gs) {

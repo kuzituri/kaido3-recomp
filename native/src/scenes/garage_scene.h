@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "formats/save_data.h"
+#include "game/car_physics.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "scenes/garage3d.h"
@@ -29,8 +30,13 @@ inline bool& field_phase_odd() {
 
 class GarageScene : public Scene {
 public:
-    GarageScene(bool log_events, const IFileSource& game, saveio::SaveData save)
-        : log_(log_events), game_(&game), save_(std::move(save)) {}
+    GarageScene(bool log_events, const IFileSource& game, saveio::SaveData save, int input_vsync_offset = 16,
+                std::string log_phys_path = {})
+        : log_(log_events),
+          game_(&game),
+          save_(std::move(save)),
+          input_vsync_offset_(input_vsync_offset),
+          log_phys_path_(std::move(log_phys_path)) {}
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
     void tick() override;  // input: LEFT / RIGHT / CANCEL (UP, DOWN, OK are no-ops for now)
@@ -98,6 +104,13 @@ private:
     bool race_ready_ = false;
     bool hud_ready_ = false;
     int64_t race_first_ = -1;
+    game::CarPhysics car_phys_;
+    bool phys_ready_ = false;
+    bool phys_go_logged_ = false;
+    int input_vsync_offset_ = 16;
+    std::string log_phys_path_;
+    FILE* log_phys_fp_ = nullptr;
+    bool log_phys_env_ = false;
     bool started_ = false;
     bool unlock_logged_ = false;
     int64_t enter_ = 0;

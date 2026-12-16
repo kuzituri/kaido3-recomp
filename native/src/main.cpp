@@ -416,6 +416,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         flow.log_events = app->opt.log_scene;
         flow.memcard = app->opt.memcard;
         flow.game_dir = std::filesystem::is_directory(game_path) ? game_path : std::string();
+        flow.input_vsync_offset = app->opt.input_vsync_offset;
+        flow.log_phys = app->opt.log_phys;
         app->scene = std::make_unique<MainScene>(*app->game, mo, flow);
     }
     if (!app->scene->load(app->renderer, err)) {

@@ -51,6 +51,7 @@ public:
         modelxf::Mat4 view;
         float fx = 614.714f, fy = 560.93f, near = 0.5f;
         const GpuTexture* env = nullptr;   // the reflection map of the car (race: the rear-view picture), null = the GARAGE map
+        float wheel_spin[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // per-wheel spin angle (rad, FL/FR/RL/RR)
     };
     // Builds the environment maps once (call before the pass that holds the race draws; no-op when already built).
     void ensure_env(GsBatch& gs);
@@ -72,7 +73,7 @@ private:
     void append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
     void append_wheels(ModelPass& pass, double theta, bool mirror, ModelCull cull, const GpuTexture* env,
                        const modelxf::Mat4* race_car = nullptr, const modelxf::Mat4* race_view = nullptr,
-                       const modelxf::Mat4* race_proj = nullptr) const;
+                       const modelxf::Mat4* race_proj = nullptr, const float* wheel_spin = nullptr) const;
     void build_env(GsBatch& gs, const GpuTexture& target, bool flip_a);
     void floor_quad(ModelPass& pass) const;
 

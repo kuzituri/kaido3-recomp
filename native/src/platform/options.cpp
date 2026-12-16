@@ -129,6 +129,8 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             if (!next(out.dump_xform)) return false;
         } else if (a == "--field-phase-odd") {
             out.field_phase_odd = true;
+        } else if (a == "--log-phys") {
+            if (!next(out.log_phys)) return false;
         } else if (a == "--help" || a == "-h") {
             out.help = true;
         } else {
@@ -146,5 +148,5 @@ const char* usage_text() {
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"
            "                    [--selftest-model TOC | --selftest-car [--car-id N]] [--memcard DIR] [--out FILE]\n"
-           "                    [--field-phase-odd] [--dev-garage3d [--dev-garage3d-n N] [--dev-garage3d-stages MASK] [--dev-garage3d-ui 0|1] [--dump-xform FILE]]\n                    [--dev-race | --dev-race-raw]\n";
+           "                    [--field-phase-odd] [--log-phys FILE] [--dev-garage3d [--dev-garage3d-n N] [--dev-garage3d-stages MASK] [--dev-garage3d-ui 0|1] [--dump-xform FILE]]\n                    [--dev-race | --dev-race-raw]\n";
 }

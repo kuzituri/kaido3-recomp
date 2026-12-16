@@ -72,6 +72,7 @@ struct Options {
     // --field-phase-odd: the GARAGE composite uses the oracle's odd-field recipe (shader flag 128 with 64): output row y =
     // 15/32 A(y) + 1/2 A(y+1) + 1/32 A(y+2) of the 3D target A. Development only; default off = the even recipe.
     bool field_phase_odd = false;
+    std::string log_phys;     // --log-phys FILE: per-frame race physics log (or env KAIDO_LOG_PHYS=1 to stdout)
     bool help = false;
 };
 

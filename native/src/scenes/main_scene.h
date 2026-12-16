@@ -23,6 +23,8 @@ struct FlowOptions {
     bool log_events = false;  // --log-scene: print the flow and select-screen events with their ticks
     std::string memcard;      // --memcard DIR: root of the memory card for the HOME save (read-only)
     std::string game_dir;     // folder of the game data (empty for an ISO): default save locations
+    int input_vsync_offset = 16;  // tick + offset = oracle vsync equivalent
+    std::string log_phys;         // --log-phys FILE
 };
 
 class MainScene : public Scene {

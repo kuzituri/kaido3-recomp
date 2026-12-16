@@ -474,7 +474,8 @@ void Garage3D::append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, c
 }
 
 void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, ModelCull cull, const GpuTexture* env,
-                             const modelxf::Mat4* race_car, const modelxf::Mat4* race_view, const modelxf::Mat4* race_proj) const {
+                             const modelxf::Mat4* race_car, const modelxf::Mat4* race_view, const modelxf::Mat4* race_proj,
+                             const float* wheel_spin) const {
     const float theta = static_cast<float>(theta_deg * kPi / 180.0);
     const modelxf::Mat4 view = race_view ? *race_view : modelxf::view_matrix();
     for (int w = 0; w < 4; ++w) {
@@ -482,8 +483,9 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
         const WheelSet& ws = *wheels_[wheel_set_of_axle_[wh.front ? 1 : 0]];
         const int side = wh.right ? 1 : 0;
         const float cam = static_cast<float>(wh.camber_deg * kPi / 180.0);
+        const float spin = wheel_spin ? wheel_spin[w] : 0.0f;
         auto spec_for = [&](bool flip) {
-            modelxf::Mat4 up = modelxf::wheel_obj(theta, wh.hub, cam, wh.toe_sin, wh.toe_cos, flip);
+            modelxf::Mat4 up = modelxf::wheel_obj(theta, wh.hub, cam, wh.toe_sin, wh.toe_cos, flip, spin);
             if (race_car) up = modelxf::mul(up, *race_car);
             const modelxf::Mat4 obj = mirror ? modelxf::mirror_of(up) : up;
             ModelDrawSpec s;
@@ -750,7 +752,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
             }
         };
         append_body_race(pass, u, lamps);
-        append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj);
+        append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj, v.wheel_spin);
     }
     for (ModelDraw& d : pass.draws) out.push_back(d);
 }

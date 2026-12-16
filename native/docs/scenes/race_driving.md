@@ -117,3 +117,18 @@ Units: simulation fixed at dt = 1/60 with 10 substeps (+0x948). Use the same flo
 - FUN_00168970, FUN_0016CB70, FUN_0016C750, FUN_00167710 and course/surface query FUN_00157CD0 chain (not read)
 - chase camera update call site per frame
 - meaning labels of many spec fields remain GUESS
+
+## 6. Stage 1 native
+
+Implemented in `native/src/game/car_physics.{h,cpp}` and wired into `GarageScene`, `RaceCourse`, `Garage3D`, and `model_xform.h`:
+
+- **Input & GO release**: `GarageScene::tick()` zeros driving input until countdown `n = L - race_first_ >= 210` (rule-counter 210 equivalent). Reads R2 (throttle, 15-tap FIR -> `u8/255`), L2 (brake, 4-tap FIR), CROSS (shift up, edge-triggered), SQUARE (shift down, edge-triggered).
+- **Spec & Physics (`CarPhysics`)**: Loads unmodified car DB values from BUILD.TOC 2870 (`cardb::kCarDbToc`, stride `0x1C00`). Runs 10 substeps of `1/600` s per `1/60` s frame:
+  - **FACT**: 15-tap throttle filter + `u8/255` quantisation (`FUN_001BF180`/`FUN_00229700`/`FUN_001BD620`), MT gearbox with auto-engage 1st from N on throttle and 0.3 s launch clutch ramp (`FUN_00167C90`), 32-point torque curve (`FUN_00167B20`), boost (`FUN_0016B070`), engine torque + engine braking (`FUN_0016B3C0`), 4WD centre diff (`FUN_0016B5D0`), Pacejka peak grip (`FUN_0016B8B0`) and longitudinal tyre force (`FUN_00165650`), coupled drivetrain integration (`FUN_0016A190`), aero drag (`FUN_0016AA50`), semi-implicit Euler body integration (`FUN_0016E9B0`), wheel spin angle (`FUN_00168FF0`).
+  - **GUESS**: `total_mass = mass + 108` kg (car 247: 908 -> 1016 kg); flat-road static + longitudinal weight transfer (`a * 0.45 / wheelbase`) instead of full 4-corner suspension/pitch dynamics; simple brake deceleration when L2 is pressed; unmodified DB spec values.
+- **Rendering & HUD**: `RaceCourse::update_car_pose()` moves the car (`Garage3D::race_draws`) and rigid-follow chase camera using `make_start_camera` offsets, updates tail-lamp quads, and spins wheels via `modelxf::wheel_obj(..., spin_rad)`. `RaceHud` updates `speed_kmh` and `gear`.
+- **Logging**: `KAIDO_LOG_PHYS=1` (stdout) or `--log-phys FILE` prints `<vsync_eq> spd<m/s> z<z> x<x> rpm<rpm> g<gear> thr<0..1> clu<0..1>` where `vsync_eq = tick + input_vsync_offset` (default `+16`, matching `InputScript` time `vsync/60`; oracle frame `F = vsync - 13` approx).
+- **TODOs**:
+  - `car_physics.{h,cpp}`: apply save-dependent tuning and wear (`FUN_00173630`, `FUN_00174ED0`).
+  - `race_course.cpp`: apply chase-camera quaternion filter `FUN_001378A0` (`0.07*q_car + 0.93*q_prev`).
+  - `garage_scene.cpp`: map `rpm` and `boost_bar` to `RaceHud` `tach_deg` / `boost_deg` once needle angle mapping is verified.

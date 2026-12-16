@@ -108,10 +108,22 @@ inline Mat4 rx(float a) {
     return r;
 }
 
-// Wheel object (audit 11.1): p' = ((p [F]) Rx(camber) Ry(toe)) Ry(theta) + h Ry(theta), hub h in car space, F = diag(-1,1,-1)
+// Rz(a) for wheel spin about the local Z axle: (cos a, sin a, 0) (-sin a, cos a, 0) (0,0,1).
+inline Mat4 rz(float a) {
+    Mat4 r = identity();
+    const float c = std::cos(a), s = std::sin(a);
+    r.m[0][0] = c;
+    r.m[0][1] = s;
+    r.m[1][0] = -s;
+    r.m[1][1] = c;
+    return r;
+}
+
+// Wheel object (audit 11.1): p' = ((p Rz(spin) [F]) Rx(camber) Ry(toe)) Ry(theta) + h Ry(theta), hub h in car space, F = diag(-1,1,-1)
 // (180 deg about Y) applied first for the rim of the z > 0 wheels. The toe rotation is given by its sin / cos (the game's
 // own values, audit 13.6); Ry(toe) = (c,0,s) (0,1,0) (-s,0,c) as ry().
-inline Mat4 wheel_obj(float theta, const float hub[3], float camber, float toe_sin, float toe_cos, bool flip) {
+inline Mat4 wheel_obj(float theta, const float hub[3], float camber, float toe_sin, float toe_cos, bool flip,
+                      float spin_rad = 0.0f) {
     Mat4 f = identity();
     if (flip) {
         f.m[0][0] = -1.0f;
@@ -123,7 +135,8 @@ inline Mat4 wheel_obj(float theta, const float hub[3], float camber, float toe_s
     toe.m[2][0] = -toe_sin;
     toe.m[2][2] = toe_cos;
     const Mat4 yaw = ry(theta);
-    Mat4 m = mul(mul(mul(f, rx(camber)), toe), yaw);
+    const Mat4 spin = spin_rad != 0.0f ? rz(flip ? -spin_rad : spin_rad) : identity();
+    Mat4 m = mul(mul(mul(mul(spin, f), rx(camber)), toe), yaw);
     // translation = h * Ry(theta) (row vector)
     for (int j = 0; j < 3; ++j) m.m[3][j] = hub[0] * yaw.m[0][j] + hub[1] * yaw.m[1][j] + hub[2] * yaw.m[2][j];
     m.m[3][3] = 1.0f;

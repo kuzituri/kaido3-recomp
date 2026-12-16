@@ -1,6 +1,8 @@
 #include "scenes/garage_scene.h"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <utility>
 #include <vector>
 
@@ -15,6 +17,12 @@ namespace garage {
 
 bool GarageScene::load(Renderer& r, std::string& err) {
     r_ = &r;
+    const char* env_phys = std::getenv("KAIDO_LOG_PHYS");
+    log_phys_env_ = (env_phys && env_phys[0] == '1');
+    if (!log_phys_path_.empty()) {
+        log_phys_fp_ = std::fopen(log_phys_path_.c_str(), "w");
+        if (!log_phys_fp_) log_info("race: cannot open --log-phys file '%s'", log_phys_path_.c_str());
+    }
     if (!art_.load(r, *game_, save_, err)) return false;
     // The 3D layer: when it cannot load (no car data) the GARAGE still shows the 2D screen.
     std::string e3;
@@ -26,6 +34,10 @@ bool GarageScene::load(Renderer& r, std::string& err) {
 }
 
 void GarageScene::unload(Renderer& r) {
+    if (log_phys_fp_) {
+        std::fclose(log_phys_fp_);
+        log_phys_fp_ = nullptr;
+    }
     if (g3d_ok_) g3d_.unload(r);
     if (hud_ready_) race_hud_.unload(r);
     if (course_.loaded()) course_.unload(r);
@@ -44,6 +56,44 @@ void GarageScene::tick() {
     if (!started_) return;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;  // press label Lp = V + 1
     const PadFrame in = pad();
+    if (race_ready_ && race_first_ >= 0 && L >= race_first_) {
+        const int64_t n = L - race_first_;
+        const bool go = (n >= 210);  // rule-counter 210 equivalent = GO
+        if (go && !phys_go_logged_) {
+            phys_go_logged_ = true;
+            if (log_) log_info("race: GO at tick=%llu (n=%lld)", static_cast<unsigned long long>(clock_),
+                               static_cast<long long>(n));
+        }
+        if (phys_ready_) {
+            game::CarInput cin;
+            cin.r2_throttle = (in.pressed & pad::kR2) != 0;
+            cin.l2_brake = (in.pressed & pad::kL2) != 0;
+            cin.cross_up = (in.triggered & pad::kCross) != 0;
+            cin.square_down = (in.triggered & pad::kSquare) != 0;
+            car_phys_.step(cin, go);
+
+            const game::CarPhysicsState& st = car_phys_.state();
+            race_hud_state_.speed_kmh = static_cast<int>(std::lround(std::fabs(st.speed_ms) * 3.6f));
+            race_hud_state_.gear = st.gear;
+            // TODO(race_hud): map st.rpm and st.boost_bar to tach_deg/boost_deg once needle angle mapping is verified.
+
+            if (log_phys_env_ || log_phys_fp_) {
+                // Mapping: native tick t reads script at vsync V = t + input_vsync_offset_ (oracle frame = V - 13 approx).
+                const uint64_t vsync_eq = clock_ + static_cast<uint64_t>(input_vsync_offset_);
+                if (log_phys_env_) {
+                    std::printf("%llu spd%.2f z%.2f x%.2f rpm%.0f g%d thr%.2f clu%.2f\n",
+                                static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.rpm,
+                                st.gear, st.throttle, st.clutch);
+                }
+                if (log_phys_fp_) {
+                    std::fprintf(log_phys_fp_, "%llu spd%.2f z%.2f x%.2f rpm%.0f g%d thr%.2f clu%.2f\n",
+                                 static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.rpm,
+                                 st.gear, st.throttle, st.clutch);
+                }
+            }
+        }
+        return;
+    }
     if (test_on_ && !test_.active(L)) test_on_ = false;  // back on TUNE UP after the fade-in
     if (test_on_) {
         tick_test_run(L, in);
@@ -170,8 +220,25 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                 hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), eh);
                 if (!hud_ready_) log_info("race: HUD not loaded: %s", eh.c_str());
             }
+            race_hud_state_ = race::HudState{};
             race_hud_state_.mt = !r.shift_assist;
             race_first_ = L + kRaceShowAfterPress;
+            phys_go_logged_ = false;
+            if (race_ready_) {
+                std::string ep;
+                const saveio::SaveData& save = art_.kit().save();
+                const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
+                phys_ready_ = car_phys_.load_spec(*game_, car_id, ep);
+                if (phys_ready_) {
+                    const race::RaceCamera& sc = course_.start_camera();
+                    const double start_pos[3] = {sc.car[12], sc.car[13], sc.car[14]};
+                    const float start_fwd[3] = {static_cast<float>(sc.car[0]), static_cast<float>(sc.car[1]),
+                                                static_cast<float>(sc.car[2])};
+                    car_phys_.reset(start_pos, start_fwd);
+                } else {
+                    log_info("race: car_physics not loaded: %s", ep.c_str());
+                }
+            }
             if (log_) log_info("test_run: race start requested (label %lld): course=test/oval direction=%s weather=FINE shift_assist=%d",
                                static_cast<long long>(L), r.dir == 0 ? "clockwise" : "anticlockwise", r.shift_assist ? 1 : 0);
         } else if (log_ && o != TestRunTimeline::Outcome::kNone) {
@@ -193,7 +260,13 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
         if (Lr >= race_first_) {
             // The course (sky, 41 sections, hills) from the start camera, composited like the GARAGE 3D layer, then the black fade-in.
             race_shown = true;
-            if (g3d_ok_) course_.attach_car(*r_, g3d_, gs);
+            if (g3d_ok_) {
+                course_.attach_car(*r_, g3d_, gs);
+                if (phys_ready_) {
+                    const game::CarPhysicsState& st = car_phys_.state();
+                    course_.update_car_pose(g3d_, st.pos, st.wheel_spin);
+                }
+            }
             course_.emit(gs);
             race::composite_course(gs, course_.target(), fb_, field_phase_odd());
             if (hud_ready_) {
