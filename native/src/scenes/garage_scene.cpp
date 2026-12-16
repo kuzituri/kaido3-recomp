@@ -1,5 +1,6 @@
 #include "scenes/garage_scene.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -68,29 +69,47 @@ void GarageScene::tick() {
             game::CarInput cin;
             cin.r2_throttle = (in.pressed & pad::kR2) != 0;
             cin.l2_brake = (in.pressed & pad::kL2) != 0;
-            cin.cross_up = (in.triggered & pad::kCross) != 0;
-            cin.square_down = (in.triggered & pad::kSquare) != 0;
+            // Shift buttons reach the car one frame later than the analogue axes (oracle: shift step = press vsync + 2,
+            // throttle 0.07 one step after the R2 press), so the edge of the previous tick is used.
+            cin.cross_up = (shift_edges_prev_ & pad::kCross) != 0;
+            cin.square_down = (shift_edges_prev_ & pad::kSquare) != 0;
+            shift_edges_prev_ = in.triggered;
+            const float thr_before = car_phys_.state().throttle;   // filtered throttle of the previous step
             car_phys_.step(cin, go);
 
             const game::CarPhysicsState& st = car_phys_.state();
-            race_hud_state_.speed_kmh = static_cast<int>(std::lround(std::fabs(st.speed_ms) * 3.6f));
+            race_hud_state_.speed_kmh = static_cast<int>(std::fabs(st.speed_ms) * 3.6f);
             race_hud_state_.gear = st.gear;
-            // TODO(race_hud): map st.rpm and st.boost_bar to tach_deg/boost_deg once needle angle mapping is verified.
+            race_hud_state_.has_boost = car_phys_.spec().turbo;
+            race_hud_state_.throttle = st.throttle;
+            race_hud_state_.tach_deg = race::step_meter(race_hud_state_.tach_deg, st.rpm, 0.0, 11000.0, -114.0, 127.0, 10.0);
+            race_hud_state_.boost_deg =
+                race::step_meter(race_hud_state_.boost_deg, st.boost_bar - 1.0f, -1.0, 2.0, -180.0, 90.0, 10.0);
+            // Tail-lamp brake intensity (FUN_0013AE20): +0.2/frame while the brake input byte is nonzero, -0.2 when zero.
+            // The input byte is L2, or the auto-brake hold (FUN_001BDCF0: throttle 0 and speed < 3 km/h -> brake 1.0, also
+            // after GO, so the lamps stay lit at a standstill); the previous step's throttle releases it (oracle: throttle 0.07
+            // at vsync 4501, brake byte 0 at 4502). Before GO the hold brake is on.
+            // TODO(lamps): reverse (0x80 at gear == -1) and night/headlight tail-lamp bits.
+            const bool hold = thr_before <= 0.0f && std::fabs(st.speed_ms) * 3.6f < 3.0f;
+            const bool brake_on = !go || cin.l2_brake || hold;
+            brake_lamp_ = std::clamp(brake_lamp_ + (brake_on ? 0.2f : -0.2f), 0.0f, 1.0f);
+            // TODO(race_hud): feed brake_frac (car+0xCA4/100) and tire_frac (mean wheel wear) once simulated in CarPhysics.
 
             if (log_phys_env_ || log_phys_fp_) {
                 // Mapping: native tick t reads script at vsync V = t + input_vsync_offset_ (oracle frame = V - 13 approx).
-                const uint64_t vsync_eq = clock_ + static_cast<uint64_t>(input_vsync_offset_);
+                const uint64_t vsync_eq = clock_ + static_cast<uint64_t>(input_vsync_offset_) + 1;   // + 1: oracle trace row V = tick + 17 (= label)
                 if (log_phys_env_) {
-                    std::printf("%llu spd%.2f z%.2f x%.2f rpm%.0f g%d thr%.2f clu%.2f\n",
+                    std::printf("%llu spd%.2f z%.2f x%.2f rpm%.0f g%d thr%.2f clu%.2f b%.3f\n",
                                 static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.rpm,
-                                st.gear, st.throttle, st.clutch);
+                                st.gear, st.throttle, st.clutch, st.boost_bar);
                 }
                 if (log_phys_fp_) {
-                    std::fprintf(log_phys_fp_, "%llu spd%.2f z%.2f x%.2f rpm%.0f g%d thr%.2f clu%.2f\n",
+                    std::fprintf(log_phys_fp_, "%llu spd%.2f z%.2f x%.2f rpm%.0f g%d thr%.2f clu%.2f b%.3f\n",
                                  static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.rpm,
-                                 st.gear, st.throttle, st.clutch);
+                                 st.gear, st.throttle, st.clutch, st.boost_bar);
                 }
             }
+            push_history();
         }
         return;
     }
@@ -142,6 +161,23 @@ void GarageScene::tick() {
         log_info("garage: input open tick=%llu (label %lld)", static_cast<unsigned long long>(clock_),
                  static_cast<long long>(L));
     }
+}
+
+void GarageScene::push_history() {
+    RaceSnap sn;
+    sn.tick = static_cast<int64_t>(clock_);
+    sn.st = car_phys_.state();
+    sn.hud = race_hud_state_;
+    sn.lamp = brake_lamp_;
+    hist_.push_back(sn);
+    while (hist_.size() > 64) hist_.pop_front();
+}
+
+const GarageScene::RaceSnap* GarageScene::snap_at(int64_t tick) const {
+    if (hist_.empty()) return nullptr;
+    if (tick <= hist_.front().tick) return &hist_.front();
+    if (tick >= hist_.back().tick) return &hist_.back();
+    return &hist_[static_cast<size_t>(tick - hist_.front().tick)];
 }
 
 void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
@@ -222,6 +258,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
             }
             race_hud_state_ = race::HudState{};
             race_hud_state_.mt = !r.shift_assist;
+            brake_lamp_ = 1.0f;
             race_first_ = L + kRaceShowAfterPress;
             phys_go_logged_ = false;
             if (race_ready_) {
@@ -263,15 +300,29 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             if (g3d_ok_) {
                 course_.attach_car(*r_, g3d_, gs);
                 if (phys_ready_) {
-                    const game::CarPhysicsState& st = car_phys_.state();
-                    course_.update_car_pose(g3d_, st.pos, st.wheel_spin);
+                    const RaceSnap* sn = snap_at(static_cast<int64_t>(frame) - modesel::kDisplayLag);
+                    const game::CarPhysicsState& st = sn ? sn->st : car_phys_.state();
+                    course_.update_car_pose(g3d_, st.pos, st.wheel_spin, sn ? sn->lamp : brake_lamp_);
                 }
             }
             course_.emit(gs);
             race::composite_course(gs, course_.target(), fb_, field_phase_odd());
             if (hud_ready_) {
                 std::vector<GsDraw> hud_draws;
-                race_hud_.draw(art_.kit(), race_hud_state_, fb_, hud_draws, field_phase_odd());
+                // Needles and 3D car: oracle trace row F + 11 (tick F - 6). Speed digits and gear: row F + 12 (tick F - 5).
+                constexpr int hud_lag = modesel::kDisplayLag, dig_lag = modesel::kDisplayLag - 1;
+                race::HudState hs = race_hud_state_;
+                if (phys_ready_) {
+                    const RaceSnap* sh = snap_at(static_cast<int64_t>(frame) - hud_lag);
+                    const RaceSnap* sd = snap_at(static_cast<int64_t>(frame) - dig_lag);
+                    if (sh) hs = sh->hud;
+                    if (sd) {
+                        hs.speed_kmh = sd->hud.speed_kmh;
+                        hs.gear = sd->hud.gear;
+                        hs.throttle = sd->hud.throttle;
+                    }
+                }
+                race_hud_.draw(art_.kit(), hs, fb_, hud_draws, field_phase_odd());
                 for (const GsDraw& d : hud_draws) emit_draw(d, gs);
             }
             const int64_t n = Lr - race_first_;

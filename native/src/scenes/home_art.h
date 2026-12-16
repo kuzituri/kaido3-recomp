@@ -85,7 +85,8 @@ private:
     bool frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeState& st, uint32_t& fidx) const;
     void emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp, const std::map<int, double>& P, double x,
                      double y, double sx, double sy, double alpha, double gx, double gy, double gsx, double gsy) const;
-    void emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double gx, double gy, double gsx, double gsy) const;
+    void emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double nx, double ny, double rot_deg,
+                    double gx, double gy, double gsx, double gsy) const;
     void emit_quad(Ctx& cx, bool field_stage, const GpuTexture* tex, double x0, double y0, double x1, double y1,
                    const double uv[4], const int rgba[4]) const;
     void emit_glyph(Ctx& cx, const GpuTexture* tex, double pen, double y_top, int a128) const;

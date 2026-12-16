@@ -740,6 +740,8 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         // the picture the oracle samples (PSMT8 128 x 128, TBP 12256) is block 3 of the LOD0 package.
         const std::function<void(uint32_t)> lamps = [&](uint32_t mesh) {
             if (mesh != 11) return;
+            // GUESS: mesh 90 additive lens decal = FUN_00181C00 slot 7 (brake lens, alpha = intensity; TODO: reverse/night bits).
+            if (v.brake_lamp <= 0.0f) return;
             const GpuTexture* lamp = lod0_.block_texture(3);
             if (!lamp) return;
             for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 90)) {
@@ -748,6 +750,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
                 for (size_t i = first; i < pass.draws.size(); ++i) {
                     if (!pass.draws[i].tex) pass.draws[i].tex = lamp->tex;
                     pass.draws[i].ps.flags[0] = 1.0f;
+                    pass.draws[i].vs.mat[3] *= v.brake_lamp;
                 }
             }
         };

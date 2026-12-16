@@ -756,8 +756,9 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     log_info("race course: car drawn by the GARAGE renderer, %zu draws", car_pass_.draws.size());
 }
 
-void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const float wheel_spin[4]) {
+void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const float wheel_spin[4], float brake_lamp) {
     if (!loaded_ || !car_built_ || !g.loaded()) return;
+    brake_lamp_ = std::clamp(brake_lamp, 0.0f, 1.0f);
     RaceCamera cam = start_cam_;
     const double up0[3] = {0, 1, 0};
     const double* f = &cam.car[0];
@@ -821,6 +822,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     v.near = kNear;
     v.env = env_color_.tex ? &env_color_ : nullptr;
     for (int w = 0; w < 4; ++w) v.wheel_spin[w] = wheel_spin[w];
+    v.brake_lamp = brake_lamp_;
 
     car_pass_.draws.clear();
     g.race_draws(v, car_pass_.draws);
@@ -859,11 +861,12 @@ void RaceCourse::emit(GsBatch& gs) {
     }
     gs.add_model(pass_);
     if (!car_pass_.draws.empty()) gs.add_model(car_pass_);
-    if (lamp_.tex && car_built_) {   // tail-lamp glow: ALPHA 0x48 (Cd + Cs * As / 128), colour (64, 0, 0, 64), no depth write, after the body
+    if (lamp_.tex && car_built_ && brake_lamp_ > 0.0f) {   // tail-lamp glow: ALPHA 0x48, colour (0.5, 0, 0), alpha = intensity * 0.5 (= 64 at full), not drawn at 0
         for (int k = 0; k < 2; ++k) {
             const float cx = lamp_quad_[k][0], cy = lamp_quad_[k][1], h = lamp_quad_[k][2], c = kLampColour, cg = kLampWhite;
-            const GsVertex q1[3] = {{cx - h, cy - h, 0, 0, c, cg, cg, c, 1}, {cx + h, cy - h, 1, 0, c, cg, cg, c, 1}, {cx - h, cy + h, 0, 1, c, cg, cg, c, 1}};
-            const GsVertex q2[3] = {{cx + h, cy - h, 1, 0, c, cg, cg, c, 1}, {cx - h, cy + h, 0, 1, c, cg, cg, c, 1}, {cx + h, cy + h, 1, 1, c, cg, cg, c, 1}};
+            const float a = kLampColour * brake_lamp_;
+            const GsVertex q1[3] = {{cx - h, cy - h, 0, 0, c, cg, cg, a, 1}, {cx + h, cy - h, 1, 0, c, cg, cg, a, 1}, {cx - h, cy + h, 0, 1, c, cg, cg, a, 1}};
+            const GsVertex q2[3] = {{cx + h, cy - h, 1, 0, c, cg, cg, a, 1}, {cx - h, cy + h, 0, 1, c, cg, cg, a, 1}, {cx + h, cy + h, 1, 1, c, cg, cg, a, 1}};
             gs.add_triangle(color_, &lamp_, GsBlend::kAdd, q1);
             gs.add_triangle(color_, &lamp_, GsBlend::kAdd, q2);
         }

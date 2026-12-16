@@ -2,6 +2,7 @@
 // GARAGE screen (screen 0x0A) as a Scene: entered from HOME at the OK-fade end (home.md 10.7, OK label + 53), left by
 // CANCEL to HOME (garage.md 11.6). The timeline is garage_state.h, the 2D art is garage_art.h (HOME kit + 19500 / 19501).
 // The 3D car is NOT here: draw_3d_target() is the hook for the 3D task (called after the backdrop, under the 2D UI).
+#include <deque>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -101,6 +102,19 @@ private:
     race::RaceCourse course_;
     race::RaceHud race_hud_;
     race::HudState race_hud_state_;
+    float brake_lamp_ = 1.0f;  // tail-lamp brake intensity 0..1 (standstill hold brake = 1 before GO)
+    // Per-tick snapshots (physics state, HUD state, lamp): frame F shows the snapshot of tick F - kDisplayLag (= oracle trace row
+    // F + 11), like every other scene (label = frame - kDisplayLag + kLabelOfTick).
+    struct RaceSnap {
+        int64_t tick = 0;
+        game::CarPhysicsState st;
+        race::HudState hud;
+        float lamp = 1.0f;
+    };
+    std::deque<RaceSnap> hist_;
+    void push_history();
+    const RaceSnap* snap_at(int64_t tick) const;
+    uint16_t shift_edges_prev_ = 0;  // pad edges of the previous tick (shift buttons act one tick late)
     bool race_ready_ = false;
     bool hud_ready_ = false;
     int64_t race_first_ = -1;

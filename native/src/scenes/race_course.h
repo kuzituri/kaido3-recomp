@@ -59,7 +59,7 @@ public:
     void attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs);
 
     // Stage 1: updates car world position, rigid-follow chase camera, tail-lamp quads, and wheel spin angles.
-    void update_car_pose(garage::Garage3D& g, const double pos[3], const float wheel_spin[4]);
+    void update_car_pose(garage::Garage3D& g, const double pos[3], const float wheel_spin[4], float brake_lamp = 1.0f);
 
     // Adds the course pass to `gs`.
     void emit(GsBatch& gs);
@@ -76,6 +76,7 @@ private:
     GpuTexture env_color_, env_depth_, glow_;   // glow_: the sun glare added to the rear-view picture
     GpuTexture lamp_;                           // tail-lamp glow picture (race_start.md 17: analytic stand-in)
     float lamp_quad_[2][3] = {};                // tail-lamp glow quads: screen centre x, y, half side (pixels)
+    float brake_lamp_ = 1.0f;                   // brake-lamp intensity 0..1 (glow alpha = 0.5 * brake_lamp_)
     bool car_built_ = false;
     std::vector<ModelDraw> rv_sky_;   // sky of the rear-view picture (chain 5, picture 14191:52)
     size_t sky_draws_ = 0;      // the first sky_draws_ draws of pass_ use the camera-centred sky matrix

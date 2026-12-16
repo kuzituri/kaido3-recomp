@@ -142,3 +142,9 @@ Implemented in `native/src/game/car_physics.{h,cpp}` and wired into `GarageScene
   - `car_physics.{h,cpp}`: apply save-dependent tuning and wear (`FUN_00173630`, `FUN_00174ED0`).
   - `race_course.cpp`: apply chase-camera quaternion filter `FUN_001378A0` (`0.07*q_car + 0.93*q_prev`).
   - `garage_scene.cpp`: map `rpm` and `boost_bar` to `RaceHud` `tach_deg` / `boost_deg` once needle angle mapping is verified.
+
+## 7. HUD meters, tail lamps and display timing (2026-12-16)
+- Needles are 19190 group 4 shapes (parts 24 boost, 25 tach), rotated by prop 14; meter formula FUN_001DAFB0 (tach 0..11000 rpm -> -114..127 deg, boost b90-1 -1..2 -> -180..90 deg, slew 10 deg per frame). Pivot (-1,-1) px is a FIT.
+- Brake lamps: intensity +-0.2 per frame (FUN_0013AE20), on while the brake input is nonzero, including the auto hold (throttle 0 and speed < 3 km/h).
+- Timing: oracle trace row V = native tick + 17. Oracle frame F shows the car and needles at tick F-6 and the speed digits / gear at tick F-5 (native keeps a per-tick snapshot ring). Shift buttons act one tick after the press edge (press vsync + 2).
+- Pre-GO start view: F4262..4506 min 38.25 dB, F4500..4704 39.44 dB. Driving (frames_drv1) is still about 22..27 dB: near-field geometry 1-3 px off while moving (camera filter / body pitch not simulated), asphalt and field blending sensitive to sub-pixel error.

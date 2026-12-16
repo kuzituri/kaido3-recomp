@@ -21,14 +21,19 @@
 namespace race {
 
 struct HudState {
-    int speed_kmh = 0;         // 0..999
+    int speed_kmh = 0;         // 0..999 (truncated (int)(speed_ms * 3.6f))
     int gear = 0;              // 0 = N (frame 17), 1..8 = '1'..'8' (frames 8..15), -1 = R (frame 18), 9 = D (frame 16)
     bool mt = true;            // true = MT (frame 20), false = AT (frame 19)
-    double tach_deg = 176.0;   // idle angle (+X=0, +Y=90): measured ~175..176 deg on oracle F4500
-    double boost_deg = 147.0;  // idle angle (+X=0, +Y=90): measured ~147..148 deg on oracle F4500
-    double tire_frac = 1.0;    // 0..1 bar width fraction
-    double brake_frac = 1.0;   // 0..1 bar width fraction
+    bool has_boost = true;     // true when turbo car (hud+0x68 != 0)
+    float throttle = 0.0f;     // 0..1; MT tag CLUT bank 1 when == 1.0f exactly
+    double tach_deg = -96.45;  // prop 14 deg (0 up, +clockwise): idle -96.45 at start
+    double boost_deg = -126.0; // prop 14 deg (0 up, +clockwise): idle -126 at start
+    double tire_frac = 0.0;    // 0..1 consumption overlay fraction (0 = no wear, hidden)
+    double brake_frac = 0.0;   // 0..1 consumption overlay fraction (0 = no fade, hidden)
 };
+
+// FUN_001DAFB0 meter formula: linear map [lo, hi] -> [min_deg, max_deg], slew-limited to +-step_deg, clamped.
+double step_meter(double prev_deg, double in, double lo, double hi, double min_deg, double max_deg, double step_deg);
 
 class RaceHud {
 public:

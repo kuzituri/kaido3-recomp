@@ -52,6 +52,7 @@ public:
         float fx = 614.714f, fy = 560.93f, near = 0.5f;
         const GpuTexture* env = nullptr;   // the reflection map of the car (race: the rear-view picture), null = the GARAGE map
         float wheel_spin[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // per-wheel spin angle (rad, FL/FR/RL/RR)
+        float brake_lamp = 1.0f;                         // brake-lamp intensity 0..1 (FUN_0013AE20)
     };
     // Builds the environment maps once (call before the pass that holds the race draws; no-op when already built).
     void ensure_env(GsBatch& gs);

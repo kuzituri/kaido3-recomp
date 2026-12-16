@@ -19,7 +19,7 @@ constexpr uint32_t kTocIcons8 = 19673, kTocIcons7 = 19328;
 constexpr uint32_t kTocMotion = 19297, kTocWidths = 19073, kTocMessages = 19075, kTocMessages0 = 19074;
 constexpr uint32_t kTocAtlas = 19072, kTocGlyph68 = 19068, kTocGlyph69 = 19069, kTocSmall = 19067;
 constexpr int kSeqBlink = 0, kSeqBuild = 55, kSeqIdle = 56, kSeqIcons8 = 773, kSeqIcons7 = 57;
-constexpr int kPropX = 2, kPropY = 3, kPropSx = 12, kPropSy = 13, kPropAlpha = 15, kPropBank = 23;
+constexpr int kPropX = 2, kPropY = 3, kPropSx = 12, kPropSy = 13, kPropRot = 14, kPropAlpha = 15, kPropBank = 23;
 constexpr uint32_t kBackdropCursorA = 48, kBackdropCursorB = 49;   // art cross-fade parts (frame = cursor art)
 constexpr uint32_t kBackdropCurtainA = 43, kBackdropCurtainB = 44; // FUN_002461C0: CLUT bank 1
 constexpr uint32_t kBackdropMarker = 28;                           // marker sprite: hidden for the reference save
@@ -137,6 +137,9 @@ double HomeArt::node_default(uint32_t pkid, uint32_t p, int prop) const {
         switch (prop) {
         case kPropX: return f32_at(pk.data, off + 8);
         case kPropY: return f32_at(pk.data, off + 12);
+        case kPropSx: return f32_at(pk.data, off + 0x30);
+        case kPropSy: return f32_at(pk.data, off + 0x34);
+        case kPropRot: return f32_at(pk.data, off + 0x38);
         case kPropAlpha: return f32_at(pk.data, off + 0x3C);
         default: return 0.0;
         }
@@ -265,7 +268,7 @@ void HomeArt::walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double
             if (pkid == kTocBackdrop && p == kBackdropMarker) visible = false;   // flagged saves only
             if (visible) emit_sprite(cx, pkid, p, pk.sprites[idx], P, x, y, sx, sy, galpha * al, gx, gy, gsx, gsy);
         } else if (type == 2 && shapes) {
-            emit_shape(cx, pkid, pk.shapes[idx], galpha * al, gx, gy, gsx, gsy);
+            emit_shape(cx, pkid, pk.shapes[idx], galpha * al, x, y, get(kPropRot), gx, gy, gsx, gsy);
         }
     }
 }
@@ -465,20 +468,29 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     emit_quad(cx, field, tex, left, top, left + w, top + h, uv, rgba);
 }
 
-void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double gx, double gy, double gsx,
-                         double gsy) const {
+void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double nx, double ny, double rot_deg,
+                         double gx, double gy, double gsx, double gsy) const {
+    if (a128(alpha) <= 0) return;
     const auto& d = pkg(pkid).data;
     const uint32_t nverts = u32_at(d, off);
     const uint32_t layer = u32_at(d, off + 0x40);
-    const double nx = f32_at(d, off + 8), ny = f32_at(d, off + 12);
     const double dy = (layer < kLayerFb0Min ? -1.0 : -0.5) + cx.ey;
+    double c = 1.0, s = 0.0;
+    if (rot_deg != 0.0) {
+        constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+        const double rad = rot_deg * kDegToRad;
+        c = std::cos(rad);
+        s = std::sin(rad);
+    }
     std::vector<GsVtx> vs;
     for (uint32_t i = 0; i < nverts; ++i) {
         const size_t q = off + 0x4C + 12 * size_t(i);
         const double px = f32_at(d, q), py = f32_at(d, q + 4);
+        const double rx = rot_deg != 0.0 ? (px * c - py * s) : px;
+        const double ry = rot_deg != 0.0 ? (px * s + py * c) : py;
         const uint32_t col = u32_at(d, q + 8);
         const uint32_t a8 = (col >> 24) & 0xFF;
-        const double X = gx + gsx * (nx + px), Y = gy + gsy * (ny + py);
+        const double X = gx + gsx * (nx + rx), Y = gy + gsy * (ny + ry);
         const int32_t a = static_cast<int32_t>(static_cast<double>((a8 + 1) >> 1) * alpha + 0.5);
         vs.push_back(GsVtx{kOfx + gs_q16(X - 0.5), kOfyFb0 + gs_q16(Y + dy), 0, 0, static_cast<int32_t>((col >> 16) & 0xFF),
                            static_cast<int32_t>((col >> 8) & 0xFF), static_cast<int32_t>(col & 0xFF), a});
