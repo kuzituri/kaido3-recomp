@@ -36,7 +36,7 @@ struct RaceCamera {
 
 class RaceCourse {
 public:
-    bool load(Renderer& r, const IFileSource& game, std::string& err);
+    bool load(Renderer& r, const IFileSource& game, std::string& err, uint32_t car_id = 247, uint8_t cam_opt = 2);
     void unload(Renderer& r);
     bool loaded() const { return loaded_; }
 

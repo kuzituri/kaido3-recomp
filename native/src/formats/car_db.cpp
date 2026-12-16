@@ -1,5 +1,6 @@
 #include "formats/car_db.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -63,6 +64,18 @@ bool elf_file_offset(const IFileSource& game, uint32_t vaddr, uint64_t& off, std
     return false;
 }
 
+bool read_car_db(const IFileSource& game, uint32_t car_id, size_t need_end, std::vector<uint8_t>& db, size_t& base, std::string& err) {
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    if (!toc.read_entry(game, kCarDbToc, db, err)) return false;
+    base = static_cast<size_t>(car_id) * kCarDbRecBytes;
+    if (base + need_end > db.size()) {
+        err = "car id " + std::to_string(car_id) + " out of range in car DB";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 bool elf_read(const IFileSource& game, uint32_t va, uint8_t* out, size_t n, std::string& err) {
@@ -94,16 +107,20 @@ bool model_id_of_car(const IFileSource& game, uint32_t car_id, uint32_t flag, ui
 }
 
 bool maker_id_of_car(const IFileSource& game, uint32_t car_id, uint8_t& maker_id, std::string& err) {
-    BuildToc toc;
-    if (!toc.load(game, err)) return false;
     std::vector<uint8_t> db;
-    if (!toc.read_entry(game, kCarDbToc, db, err)) return false;
-    const size_t off = static_cast<size_t>(car_id) * kCarDbRecBytes + kCarDbMakerOff;
-    if (off >= db.size()) {
-        err = "car id " + std::to_string(car_id) + " out of range in car DB";
-        return false;
-    }
-    maker_id = db[off];
+    size_t base = 0;
+    if (!read_car_db(game, car_id, kCarDbMakerOff + 1, db, base, err)) return false;
+    maker_id = db[base + kCarDbMakerOff];
+    return true;
+}
+
+bool dimensions_of_car(const IFileSource& game, uint32_t car_id, uint32_t& length_mm, uint32_t& height_mm, std::string& err) {
+    std::vector<uint8_t> db;
+    size_t base = 0;
+    const size_t need_end = std::max(kCarDbLengthOff, kCarDbHeightOff) + 4;
+    if (!read_car_db(game, car_id, need_end, db, base, err)) return false;
+    length_mm = le32(db.data() + base + kCarDbLengthOff);
+    height_mm = le32(db.data() + base + kCarDbHeightOff);
     return true;
 }
 

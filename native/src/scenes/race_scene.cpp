@@ -32,16 +32,23 @@ void present_course(GsBatch& gs, const GpuTexture& src, const GpuTexture& fb, co
 
 bool RaceScene::load(Renderer& r, std::string& err) {
     r_ = &r;
-    if (!course_.load(r, game_, err)) return false;
+    saveio::SaveData save;
+    bool has_save = false;
     if (!memcard_.empty()) {
-        saveio::SaveData save;
         std::string e;
         if (saveio::load_save(memcard_, game_dir_, save, e)) {
-            car_ok_ = car_.load(r, game_, save, e);
-            if (!car_ok_) log_info("race: car not loaded: %s", e.c_str());
+            has_save = true;
         } else {
             log_info("race: save not loaded (%s): no car", e.c_str());
         }
+    }
+    const uint32_t car_id = (has_save && save.usable()) ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
+    const uint8_t cam_opt = (has_save && save.usable()) ? save.u8(0x21D69) : 2u;
+    if (!course_.load(r, game_, err, car_id, cam_opt)) return false;
+    if (has_save) {
+        std::string e;
+        car_ok_ = car_.load(r, game_, save, e);
+        if (!car_ok_) log_info("race: car not loaded: %s", e.c_str());
     }
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
     out_ = r.output_target();

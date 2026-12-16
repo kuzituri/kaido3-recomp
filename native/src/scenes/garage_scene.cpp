@@ -157,7 +157,10 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
             const TestRaceRequest r = test_.race();
             if (r_ && !course_.loaded()) {
                 std::string e;
-                race_ready_ = course_.load(*r_, *game_, e);
+                const saveio::SaveData& save = art_.kit().save();
+                const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
+                const uint8_t cam_opt = save.usable() ? save.u8(0x21D69) : 2u;
+                race_ready_ = course_.load(*r_, *game_, e, car_id, cam_opt);
                 if (!race_ready_) log_info("race: course not loaded: %s", e.c_str());
             } else {
                 race_ready_ = course_.loaded();

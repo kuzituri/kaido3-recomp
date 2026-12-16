@@ -33,8 +33,14 @@ constexpr int kEntryPolyline = 14190;
 constexpr int kEntryTextures = 14191;
 constexpr int kEntryTypes = 14192;
 
-// Follow-camera constants: kFollowBack/kFollowUp/kTargetUp read from the oracle trace / RDRAM at race start (game physics state, not a rule yet); lens in code.
-constexpr double kCarY = 0.365, kFollowBack = 6.424013730, kFollowUp = 1.696084742, kTargetUp = 0.988123561;
+// Follow-camera formula (native/docs/scenes/race_camera_wheels.md item 1); lens in code.
+constexpr double kCarY = 0.365;
+// Body origin P is 0.3118759 above W (mean of the 4 wheel hubs) along U (FACT measured from the dump).
+constexpr double kBodyAboveMeanHub = 0.3118759;
+constexpr double kCameraTargetAboveHubs = 1.3;
+constexpr double kCameraAngleDeg[5] = {6.0, 9.0, 12.0, 17.0, 22.0};
+constexpr uint8_t kDefaultCameraAngleIdx = 2;   // 12 deg (FUN_00313B20(0)+0x21D69)
+constexpr double kDegToRad = 0.017453292519943295;
 constexpr double kFocalX = 614.714, kFocalAspect = 0.9125;
 constexpr uint32_t kEnvSize = 128;
 constexpr double kEnvPitch = 0.0605, kEnvEyeUp = 0.5, kEnvFocal = 32.0;
@@ -281,9 +287,19 @@ void normalise(double v[3]) {
 }
 double dot(const double a[3], const double b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
-// course_render.rules_camera.
-RaceCamera make_start_camera(const std::vector<uint8_t>& poly) {
-    RaceCamera cam;
+// course_render.rules_camera + chase-camera formula (race_camera_wheels.md item 1).
+bool make_start_camera(const std::vector<uint8_t>& poly, const IFileSource& game, uint32_t car_id, uint8_t cam_opt,
+                       RaceCamera& cam, std::string& err) {
+    uint32_t length_mm = 0, height_mm = 0;
+    if (!cardb::dimensions_of_car(game, car_id, length_mm, height_mm, err)) return false;
+    const uint8_t angle_idx = cam_opt < 5 ? cam_opt : kDefaultCameraAngleIdx;
+    const double d = static_cast<double>(length_mm) * 0.5 / 1000.0 + 4.5;
+    const double h = static_cast<double>(height_mm) * 0.5 / 1000.0;
+    const double angle_rad = kCameraAngleDeg[angle_idx] * kDegToRad;
+    const double follow_back = d * std::cos(angle_rad);
+    const double follow_up = d * std::sin(angle_rad) + h - kBodyAboveMeanHub;
+    const double target_up = kCameraTargetAboveHubs - kBodyAboveMeanHub;
+
     double P[3] = {lef(poly.data() + 0x1868), lef(poly.data() + 0x186C), lef(poly.data() + 0x1870)};
     const double N[3] = {lef(poly.data() + 0x1874), lef(poly.data() + 0x1878), lef(poly.data() + 0x187C)};
     P[1] = kCarY;
@@ -319,13 +335,14 @@ RaceCamera make_start_camera(const std::vector<uint8_t>& poly) {
     static bool logged = false;
     if (!logged) {
         logged = true;
-        log_info("race start camera: using %s car frame (horiz_dot=%.6f)",
-                 use_traced ? "traced" : "derived", horiz_dot);
+        log_info("race start camera: using %s car frame (horiz_dot=%.6f), car=%u L=%u H=%u opt=%u -> back=%.5f up=%.6f target_up=%.6f",
+                 use_traced ? "traced" : "derived", horiz_dot, car_id, length_mm, height_mm,
+                 static_cast<unsigned>(angle_idx), follow_back, follow_up, target_up);
     }
     double eye[3], tgt[3];
     for (int i = 0; i < 3; ++i) {
-        eye[i] = P[i] - kFollowBack * f[i] + kFollowUp * uc[i];
-        tgt[i] = P[i] + kTargetUp * uc[i];
+        eye[i] = P[i] - follow_back * f[i] + follow_up * uc[i];
+        tgt[i] = P[i] + target_up * uc[i];
     }
     double fw[3] = {tgt[0] - eye[0], tgt[1] - eye[1], tgt[2] - eye[2]};
     normalise(fw);
@@ -354,7 +371,7 @@ RaceCamera make_start_camera(const std::vector<uint8_t>& poly) {
         cam.car[12 + i] = P[i];
     }
     cam.car[15] = 1.0;
-    return cam;
+    return true;
 }
 
 // Sub-part headers inside 14191 chunks 2 / 3 (race_start.md 16.2): chunk = {count 3, off0, off1, off2}; sub-entry 1 =
@@ -385,7 +402,7 @@ std::vector<SubRule> sub_part_rules(const std::vector<uint8_t>& c, int n_a) {
 
 }  // namespace
 
-bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
+bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, uint32_t car_id, uint8_t cam_opt) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
     std::vector<uint8_t> poly, d1, d2;
@@ -396,7 +413,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err) {
         err = "course packages: unexpected size";
         return false;
     }
-    start_cam_ = make_start_camera(poly);
+    if (!make_start_camera(poly, game, car_id, cam_opt, start_cam_, err)) return false;
 
     // Pictures: texs = TIM2 14191 [0x40, 0x4B1D0) + [0x4B1D0, 0x91D60) + TIM2 14192 [0x50, 0x368E0) (legacy sky / hill indices).
     std::vector<Pic> pa, pb, pc;

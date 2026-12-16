@@ -58,6 +58,7 @@ public:
     void label_draws(int64_t L, int64_t first, const HomeState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
     bool eight_icons() const { return n8_; }
+    const saveio::SaveData& save() const { return save_; }
 
 private:
     // Draw context of one label: the timeline values, the overrides of the object properties and the output list.
