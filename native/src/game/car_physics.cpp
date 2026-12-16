@@ -140,20 +140,8 @@ void CarPhysics::reset(const double start_pos[3], const float start_forward[3]) 
 void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     CarInput in = control_active ? raw_in : CarInput{};
 
-    // 1. Pad filtering (FUN_001BF180 -> 15-tap FIR throttle, 4-tap FIR brake -> u8/255 quantisation).
-    st_.thr_hist[st_.thr_idx] = in.r2_throttle ? 1.0f : 0.0f;
-    st_.thr_idx = (st_.thr_idx + 1) % 15;
-    float thr_sum = 0.0f;
-    for (float v : st_.thr_hist) thr_sum += v;
-    st_.throttle = static_cast<float>(static_cast<int>((thr_sum / 15.0f) * 255.0f)) / 255.0f;
-
-    st_.brk_hist[st_.brk_idx] = in.l2_brake ? 1.0f : 0.0f;
-    st_.brk_idx = (st_.brk_idx + 1) % 4;
-    float brk_sum = 0.0f;
-    for (float v : st_.brk_hist) brk_sum += v;
-    st_.brake = static_cast<float>(static_cast<int>((brk_sum / 4.0f) * 255.0f)) / 255.0f;
-
-    // 2. Gearbox & clutch (FUN_00167C90, MT mode).
+    // 1. Gearbox & clutch (FUN_00167C90, MT mode).
+    // Note (Fix D): pad FIR update runs at the end of step() so gearbox/torque see previous frame's filtered throttle.
     if (st_.shift_timer > 0.0f) {
         st_.shift_timer -= kDt;
         if (st_.shift_timer <= 0.0f) {
@@ -191,10 +179,10 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         st_.clutch = 0.0f;
     } else if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake == 0.0f) {
         // MT auto-engage 1st from Neutral when throttle is applied (FUN_00167C90).
+        // Fix F (FUN_00167C90): keep current clutch instead of resetting to 0.
         st_.old_gear = 0;
         st_.gear = 1;
         st_.shift_timer = 0.3f;
-        st_.clutch = 0.0f;
     }
 
     // 3. Flat-road wheel loads + longitudinal weight transfer (GUESS: static + a*h/L).
@@ -205,13 +193,15 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     load_per_wheel[0] = load_per_wheel[1] = std::max(0.0f, 0.5f * (static_axle_load - transfer + spec_.downforce_f * downforce));
     load_per_wheel[2] = load_per_wheel[3] = std::max(0.0f, 0.5f * (static_axle_load + transfer + spec_.downforce_r * downforce));
 
-    // 4. Per-wheel peak grip (FUN_0016B8B0).
+    // 4. Per-wheel peak grip (FUN_0016B8B0): Fix G (surface mu) + Fix H (alignment camber penalty).
     float grip_peak[4];
     for (int i = 0; i < 4; ++i) {
         const float g = (load_per_wheel[i] * 0.2f) / (6268.0f * 1.2f);
         const float c2 = std::max(0.0f, pacejka(g, 5.4f, 1.855f, 1.0f, -0.207f));
         const float tg = (i < 2) ? spec_.tyre_grip_f : spec_.tyre_grip_r;
-        grip_peak[i] = tg * c2 * 6268.0f * 1.2f;
+        const float cam = (i < 2) ? spec_.camber_f_rad : spec_.camber_r_rad;
+        const float align_fac = std::max(0.0f, 1.0f - std::fabs(cam) / (kPi * 0.5f));
+        grip_peak[i] = tg * c2 * 6268.0f * 1.2f * spec_.surface_mu * align_fac;
     }
 
     // 5. Centre diff split for 4WD (FUN_0016B5D0).
@@ -225,7 +215,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     }
     const float rear_share = 1.0f - front_share;
 
-    // 6. Rev limiter, boost (FUN_0016B070), and engine torque (FUN_0016B3C0 + FUN_00167B20).
+    // 6. Rev limiter, engine torque (FUN_0016B3C0 + FUN_00167B20), then boost update (FUN_0016B070).
     const float rpm_frac = clampf(st_.rpm / spec_.max_rpm, spec_.idle_frac, spec_.redline_frac);
     float thr_eff = st_.throttle;
     if (st_.rev_cut_timer > 0.0f) {
@@ -238,6 +228,13 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     if (st_.clutch != 1.0f && st_.old_gear != 0 && st_.old_gear < st_.gear) {
         thr_eff = 0.0f;
     }
+
+    // Fix E: FUN_0016B3C0 runs before FUN_0016B070, so torque uses the previous frame's boost_fac.
+    const float t_full = eval_torque_curve(spec_, rpm_frac) * spec_.peak_torque * st_.boost_fac * spec_.torque_scale;
+    const float t_eng =
+        t_full * thr_eff -
+        (t_full * spec_.engine_brake_scale * (1.0f - thr_eff) * (rpm_frac - spec_.idle_frac)) /
+            std::max(spec_.redline_frac - spec_.idle_frac, 1e-4f);
 
     if (spec_.turbo) {
         float b_thr = thr_eff;
@@ -260,18 +257,14 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         st_.boost_fac = 1.0f;
     }
 
-    const float t_full = eval_torque_curve(spec_, rpm_frac) * spec_.peak_torque * st_.boost_fac * spec_.torque_scale;
-    const float t_eng =
-        t_full * thr_eff -
-        (t_full * spec_.engine_brake_scale * (1.0f - thr_eff) * (rpm_frac - spec_.idle_frac)) /
-            std::max(spec_.redline_frac - spec_.idle_frac, 1e-4f);
-
-    // 7. 10 substeps of 1/600 s: tyre force + drivetrain integration.
+    // 7. 10 substeps of 1/600 s: tyre force + rolling resistance + drivetrain integration.
     float f_accum = 0.0f;
     const float ratio = (st_.gear > 0) ? spec_.gear_ratios[st_.gear] * spec_.final_drive : 0.0f;
     const float k_clutch = (st_.gear > 0) ? (st_.clutch * st_.clutch) : 0.0f;
     const float i_e = spec_.engine_inertia + spec_.flywheel_inertia;
-    const float i_axle = spec_.wheel_inertia * 0.5f;
+    // Fix I: per-axle inertia (half axle inertia per wheel for solve and rolling resistance).
+    const float i_axle_f = spec_.wheel_inertia_f * 0.5f;
+    const float i_axle_r = spec_.wheel_inertia_r * 0.5f;
 
     for (int s = 0; s < kSubsteps; ++s) {
         float fx[4] = {};
@@ -287,26 +280,38 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             f_accum += fx[w] * 0.1f;
         }
 
+        // Fix B: rolling resistance (FUN_0016AF40).
+        for (int w = 0; w < 4; ++w) {
+            const float rw = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
+            const float iw = (w < 2) ? i_axle_f : i_axle_r;
+            const float d = kSubDt * (std::fabs(load_per_wheel[w] * 0.015f * rw) / iw);
+            if (st_.wheel_omega[w] > 0.0f) {
+                st_.wheel_omega[w] = std::max(0.0f, st_.wheel_omega[w] - d);
+            } else if (st_.wheel_omega[w] < 0.0f) {
+                st_.wheel_omega[w] = std::min(0.0f, st_.wheel_omega[w] + d);
+            }
+        }
+
         const float t_load_f = spec_.wheel_radius_f * (-fx[0] - fx[1]);
         const float t_load_r = spec_.wheel_radius_r * (-fx[2] - fx[3]);
         const float brake_dec = st_.brake * 2500.0f;  // GUESS: simple brake torque when L2 pressed
 
         float dw_e = t_eng / i_e;
-        float dw_wf = (t_load_f / i_axle);
-        float dw_wr = (t_load_r / i_axle);
+        float dw_wf = (t_load_f / i_axle_f);
+        float dw_wr = (t_load_r / i_axle_r);
 
         if (st_.gear > 0 && k_clutch > 0.0f && ratio > 0.0f) {
             float dw_e_coupled = 0.0f;
             float dw_f_coupled = dw_wf;
             float dw_r_coupled = dw_wr;
             if (spec_.drive_layout == 0) {
-                const float denom = i_e * ratio * ratio + 2.0f * i_axle;
+                const float denom = i_e * ratio * ratio + 2.0f * i_axle_f;
                 const float w_axle = 0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]);
                 const float a_w = (ratio * t_eng + t_load_f) / denom;
                 dw_f_coupled = a_w;
                 dw_e_coupled = ratio * a_w + (ratio * w_axle - st_.omega_e) / kSubDt;
             } else if (spec_.drive_layout == 1) {
-                const float denom = i_e * ratio * ratio + 2.0f * i_axle;
+                const float denom = i_e * ratio * ratio + 2.0f * i_axle_r;
                 const float w_axle = 0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]);
                 const float a_w = (ratio * t_eng + t_load_r) / denom;
                 dw_r_coupled = a_w;
@@ -316,16 +321,16 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
                 const float wf = 0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]);
                 const float wr = 0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]);
                 const float denom =
-                    kSubDt * (i_e * ratio * ratio * (front_share / i_axle + rear_share / i_axle) + 4.0f);
+                    kSubDt * (i_e * ratio * ratio * (front_share / i_axle_f + rear_share / i_axle_r) + 4.0f);
                 const float num =
                     (ratio * (wf + wr) * 2.0f +
-                     ratio * kSubDt * ((t_eng * ratio * front_share + t_load_f) / i_axle +
-                                       (t_eng * ratio * rear_share + t_load_r) / i_axle)) -
+                     ratio * kSubDt * ((t_eng * ratio * front_share + t_load_f) / i_axle_f +
+                                       (t_eng * ratio * rear_share + t_load_r) / i_axle_r)) -
                     st_.omega_e * 4.0f;
                 dw_e_coupled = num / denom;
                 const float t_drive = ratio * (t_eng - i_e * dw_e_coupled);
-                dw_f_coupled = (front_share * t_drive + t_load_f) / i_axle;
-                dw_r_coupled = (rear_share * t_drive + t_load_r) / i_axle;
+                dw_f_coupled = (front_share * t_drive + t_load_f) / i_axle_f;
+                dw_r_coupled = (rear_share * t_drive + t_load_r) / i_axle_r;
             }
             dw_e = (1.0f - k_clutch) * dw_e + k_clutch * dw_e_coupled;
             dw_wf = (1.0f - k_clutch) * dw_wf + k_clutch * dw_f_coupled;
@@ -334,7 +339,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
 
         for (int w = 0; w < 4; ++w) {
             const float dw = (w < 2) ? dw_wf : dw_wr;
-            st_.wheel_omega[w] += dw * kSubDt;
+            // Fix A (FUN_0016A190): FIT: empirical (axle-sum torque / full axle inertia), not yet confirmed from code.
+            st_.wheel_omega[w] += dw * 0.5f * kSubDt;
             if (brake_dec > 0.0f) {
                 const float step_b = brake_dec * kSubDt;
                 if (st_.wheel_omega[w] > step_b) st_.wheel_omega[w] -= step_b;
@@ -351,9 +357,13 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     }
 
     // 8. Aero drag (FUN_0016AA50) & semi-implicit Euler body integration (FUN_0016E9B0).
+    // Fix C (FUN_0016AA50): add induced drag from downforce (dfF + dfR) * v^2 when v > 0.
     const float v_sq = st_.speed_ms * st_.speed_ms;
     float f_drag = spec_.drag_scale * v_sq * spec_.drag_coeff * 0.6f;
-    if (st_.speed_ms > 0.0f) f_drag = -f_drag;
+    if (st_.speed_ms > 0.0f) {
+        f_drag += (spec_.downforce_f + spec_.downforce_r) * v_sq;
+        f_drag = -f_drag;
+    }
 
     const float f_net = f_accum + f_drag;
     st_.accel_ms2 = f_net / spec_.total_mass;
@@ -373,6 +383,19 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         else if (a < -kPi) a += kTwoPi;
         st_.wheel_spin[w] = a;
     }
+
+    // 10. Pad filtering at end of step (Fix D: FUN_001BF180 -> 15-tap FIR throttle, 4-tap FIR brake -> u8/255).
+    st_.thr_hist[st_.thr_idx] = in.r2_throttle ? 1.0f : 0.0f;
+    st_.thr_idx = (st_.thr_idx + 1) % 15;
+    float thr_sum = 0.0f;
+    for (float v : st_.thr_hist) thr_sum += v;
+    st_.throttle = static_cast<float>(static_cast<int>((thr_sum / 15.0f) * 255.0f)) / 255.0f;
+
+    st_.brk_hist[st_.brk_idx] = in.l2_brake ? 1.0f : 0.0f;
+    st_.brk_idx = (st_.brk_idx + 1) % 4;
+    float brk_sum = 0.0f;
+    for (float v : st_.brk_hist) brk_sum += v;
+    st_.brake = static_cast<float>(static_cast<int>((brk_sum / 4.0f) * 255.0f)) / 255.0f;
 }
 
 }  // namespace game

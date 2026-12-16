@@ -52,7 +52,14 @@ struct CarSpec {
     float wheelbase = 2.4f;         // spec+0x004 (DB+0x528)
     float tyre_grip_f = 1.071f;     // T_f+0x60
     float tyre_grip_r = 1.071f;     // T_r+0x60
-    float wheel_inertia = 2.83f;    // T_f+0x6C
+    // Fix I: per-axle wheel inertia (T_f+0x6C / T_r+0x6C, FUN_0016A190 / FUN_0016AF40).
+    float wheel_inertia_f = 2.82969f;
+    float wheel_inertia_r = 2.62757f;
+    // Fix G: surface mu (asphalt surface table +0xC, FUN_0016B8B0).
+    float surface_mu = 1.28f;
+    // Fix H: alignment camber angle in rad (spec+0x21C / +0x32C, FUN_0016B8B0).
+    float camber_f_rad = 0.0349066f;
+    float camber_r_rad = 0.0596321f;
 };
 
 struct CarInput {
