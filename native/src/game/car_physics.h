@@ -89,6 +89,15 @@ struct CarPhysicsState {
     float boost_fac = 1.0f;     // phys+0xB98
     float rev_cut_timer = 0.0f; // phys+0x8D4 (s)
 
+    // Body pose (rows F, U, Right of the car matrix, phys+0x10..) and the chase-camera filter state (race_camera_model.md).
+    float rot[9] = {0, 0, -1, 0, 1, 0, 1, 0, 0};
+    float cam_q[4] = {0, 0, 0, 1};  // filtered camera quaternion (x, y, z, w): q = norm(0.07 * q_car + 0.93 * q_prev)
+    float start_rot[9] = {0, 0, -1, 0, 1, 0, 1, 0, 0};
+    double start_y = 0.0;
+    float start_yaw = 0.0f;
+    float pitch_off = 0.0f;     // body pitch above the start pitch (rad, nose up)
+    float y_off = 0.0f;         // body height above the start height (m)
+    bool launched = false;
     // Filtered inputs
     float thr_hist[15] = {};
     int thr_idx = 0;
@@ -101,7 +110,8 @@ struct CarPhysicsState {
 class CarPhysics {
 public:
     bool load_spec(const IFileSource& game, uint32_t car_id, std::string& err);
-    void reset(const double start_pos[3], const float start_forward[3]);
+    // start_rot: optional rows F, U, Right (9 floats) of the settled start car matrix.
+    void reset(const double start_pos[3], const float start_forward[3], const float* start_rot = nullptr);
 
     // Advances physics by one 1/60 s frame (10 substeps of 1/600 s).
     // Before GO (control_active == false), input is zeroed so the car stays at idle/N.
@@ -113,6 +123,7 @@ public:
 private:
     CarSpec spec_;
     CarPhysicsState st_;
+    void update_pose();
 };
 
 }  // namespace game

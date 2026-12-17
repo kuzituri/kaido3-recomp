@@ -756,21 +756,39 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     log_info("race course: car drawn by the GARAGE renderer, %zu draws", car_pass_.draws.size());
 }
 
-void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const float wheel_spin[4], float brake_lamp) {
+void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4],
+                                 const float wheel_spin[4], float brake_lamp) {
     if (!loaded_ || !car_built_ || !g.loaded()) return;
     brake_lamp_ = std::clamp(brake_lamp, 0.0f, 1.0f);
     RaceCamera cam = start_cam_;
     const double up0[3] = {0, 1, 0};
+    for (int i = 0; i < 3; ++i) {
+        cam.car[0 + i] = rot[i];
+        cam.car[4 + i] = rot[3 + i];
+        cam.car[8 + i] = rot[6 + i];
+        cam.car[12 + i] = pos[i];
+    }
+
+    // Chase camera (FUN_00138E70 / FUN_001378A0, verified against the oracle to 3e-5 m, race_camera_model.md):
+    //   W      = P - 0.3118759 * U                       (mean wheel hub)
+    //   target = W + R_car * (0, 1.3, 0)
+    //   eye    = W + R_car * pivot + R_filt * (eye_local - pivot),  pivot = (0.75, 1.8, 0), eye_local = (-back, up + 0.3118759, 0)
+    // R_car from the body rows, R_filt from the filtered quaternion cam_q (0.07 * q_car + 0.93 * q_prev).
     const double* f = &cam.car[0];
     const double* uc = &cam.car[4];
-    for (int i = 0; i < 3; ++i) cam.car[12 + i] = pos[i];
-
-    // Stage 1: rigid follow with the code formula offsets from make_start_camera.
-    // TODO(race_course): apply quaternion filter FUN_001378A0 (0.07*q_car + 0.93*q_prev).
+    const double* rc = &cam.car[8];
+    const double qx = cam_q[0], qy = cam_q[1], qz = cam_q[2], qw = cam_q[3];
+    const double Rf[3][3] = {{1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)},
+                             {2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw)},
+                             {2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)}};
+    constexpr double kPivot[3] = {0.75, 1.8, 0.0};
+    const double el[3] = {-cam.follow_back, cam.follow_up + kBodyAboveMeanHub, 0.0};
+    const double dl[3] = {el[0] - kPivot[0], el[1] - kPivot[1], el[2] - kPivot[2]};
     double eye[3], tgt[3];
     for (int i = 0; i < 3; ++i) {
-        eye[i] = pos[i] - cam.follow_back * f[i] + cam.follow_up * uc[i];
-        tgt[i] = pos[i] + cam.target_up * uc[i];
+        const double W = pos[i] - kBodyAboveMeanHub * uc[i];
+        tgt[i] = W + kCameraTargetAboveHubs * uc[i];
+        eye[i] = W + kPivot[0] * f[i] + kPivot[1] * uc[i] + kPivot[2] * rc[i] + Rf[i][0] * dl[0] + Rf[i][1] * dl[1] + Rf[i][2] * dl[2];
     }
     double fw[3] = {tgt[0] - eye[0], tgt[1] - eye[1], tgt[2] - eye[2]};
     normalise(fw);

@@ -271,7 +271,10 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                     const double start_pos[3] = {sc.car[12], sc.car[13], sc.car[14]};
                     const float start_fwd[3] = {static_cast<float>(sc.car[0]), static_cast<float>(sc.car[1]),
                                                 static_cast<float>(sc.car[2])};
-                    car_phys_.reset(start_pos, start_fwd);
+                    float start_rot[9];
+                    for (int k = 0; k < 3; ++k)
+                        for (int i = 0; i < 3; ++i) start_rot[k * 3 + i] = static_cast<float>(sc.car[k * 4 + i]);   // rows F, U, Right
+                    car_phys_.reset(start_pos, start_fwd, start_rot);
                 } else {
                     log_info("race: car_physics not loaded: %s", ep.c_str());
                 }
@@ -302,7 +305,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 if (phys_ready_) {
                     const RaceSnap* sn = snap_at(static_cast<int64_t>(frame) - modesel::kDisplayLag);
                     const game::CarPhysicsState& st = sn ? sn->st : car_phys_.state();
-                    course_.update_car_pose(g3d_, st.pos, st.wheel_spin, sn ? sn->lamp : brake_lamp_);
+                    course_.update_car_pose(g3d_, st.pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamp : brake_lamp_);
                 }
             }
             course_.emit(gs);

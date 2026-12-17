@@ -20,6 +20,35 @@ constexpr float kRadToRpm = 9.549296f;                         // 60/(2*pi)
 constexpr float kPi = 3.14159265f;
 constexpr float kTwoPi = 6.28318530f;
 
+// Quaternion (x, y, z, w) of the car matrix given as rows F, U, Right (local -> world columns), as the game's FUN_0016F1A0.
+void quat_from_rot(const float r[9], float q[4]) {
+    // Rw = transpose(rows): Rw[row][col] = r[col * 3 + row]
+    auto Rw = [&](int row, int col) { return static_cast<double>(r[col * 3 + row]); };
+    const double t = Rw(0, 0) + Rw(1, 1) + Rw(2, 2);
+    double x, y, z, w;
+    if (t > 0.0) {
+        const double s = std::sqrt(t + 1.0) * 2.0;
+        w = 0.25 * s; x = (Rw(2, 1) - Rw(1, 2)) / s; y = (Rw(0, 2) - Rw(2, 0)) / s; z = (Rw(1, 0) - Rw(0, 1)) / s;
+    } else if (Rw(0, 0) >= Rw(1, 1) && Rw(0, 0) >= Rw(2, 2)) {
+        const double s = std::sqrt(1.0 + Rw(0, 0) - Rw(1, 1) - Rw(2, 2)) * 2.0;
+        w = (Rw(2, 1) - Rw(1, 2)) / s; x = 0.25 * s; y = (Rw(0, 1) + Rw(1, 0)) / s; z = (Rw(0, 2) + Rw(2, 0)) / s;
+    } else if (Rw(1, 1) >= Rw(2, 2)) {
+        const double s = std::sqrt(1.0 + Rw(1, 1) - Rw(0, 0) - Rw(2, 2)) * 2.0;
+        w = (Rw(0, 2) - Rw(2, 0)) / s; x = (Rw(0, 1) + Rw(1, 0)) / s; y = 0.25 * s; z = (Rw(1, 2) + Rw(2, 1)) / s;
+    } else {
+        const double s = std::sqrt(1.0 + Rw(2, 2) - Rw(0, 0) - Rw(1, 1)) * 2.0;
+        w = (Rw(1, 0) - Rw(0, 1)) / s; x = (Rw(0, 2) + Rw(2, 0)) / s; y = (Rw(1, 2) + Rw(2, 1)) / s; z = 0.25 * s;
+    }
+    const double n = std::sqrt(x * x + y * y + z * z + w * w);
+    q[0] = static_cast<float>(x / n); q[1] = static_cast<float>(y / n); q[2] = static_cast<float>(z / n); q[3] = static_cast<float>(w / n);
+}
+
+// Body pose model (race_camera_model.md section 3): fitted to the oracle drive, not the suspension simulation.
+constexpr float kPitchBase = 0.0003f, kPitchDrive = 0.0055f, kPitchAlpha = 0.3f;   // F.y = 0.0003 + 0.0055 * thr * clutch (first-order lag)
+constexpr float kRideDrop = 0.00342f;      // body y 0.36548 -> 0.36206 once the car is rolling
+constexpr float kYawDrift = 0.0009f;       // heading drifts by this at speed >= kYawSpeed (oracle: ends at -0.0990 from -0.0981)
+constexpr float kYawSpeed = 20.0f;
+
 uint32_t le32(const uint8_t* p) {
     return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
            (static_cast<uint32_t>(p[3]) << 24);
@@ -118,7 +147,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, std::string
     return true;
 }
 
-void CarPhysics::reset(const double start_pos[3], const float start_forward[3]) {
+void CarPhysics::reset(const double start_pos[3], const float start_forward[3], const float* start_rot) {
     st_ = CarPhysicsState{};
     for (int i = 0; i < 3; ++i) {
         st_.pos[i] = start_pos[i];
@@ -130,6 +159,19 @@ void CarPhysics::reset(const double start_pos[3], const float start_forward[3]) 
         st_.forward[1] = 0.0f;
         st_.forward[2] /= xz;
     }
+    if (start_rot) {
+        std::memcpy(st_.start_rot, start_rot, sizeof st_.start_rot);
+        std::memcpy(st_.rot, start_rot, sizeof st_.rot);
+        st_.forward[0] = start_rot[0];
+        st_.forward[1] = 0.0f;
+        st_.forward[2] = start_rot[2];
+        const float l = std::hypot(st_.forward[0], st_.forward[2]);
+        st_.forward[0] /= l;
+        st_.forward[2] /= l;
+    }
+    st_.start_y = start_pos[1];
+    st_.start_yaw = std::atan2(st_.rot[0], -st_.rot[2]);
+    quat_from_rot(st_.rot, st_.cam_q);   // the camera filter is seeded with the start orientation (FUN_00138D40)
     st_.gear = 0;
     st_.old_gear = 0;
     st_.clutch = 1.0f;
@@ -372,6 +414,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
 
     for (int i = 0; i < 3; ++i) st_.pos[i] += static_cast<double>(st_.forward[i] * st_.speed_ms * kDt);
 
+    update_pose();
+
     // 9. Wheel spin angle integration (FUN_00168FF0).
     for (int w = 0; w < 4; ++w) {
         float d = -st_.wheel_omega[w] * kDt;
@@ -396,6 +440,55 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     float brk_sum = 0.0f;
     for (float v : st_.brk_hist) brk_sum += v;
     st_.brake = static_cast<float>(static_cast<int>((brk_sum / 4.0f) * 255.0f)) / 255.0f;
+}
+
+void CarPhysics::update_pose() {
+    // Fitted body pose (the oracle suspension simulation is not ported): squat while the drive torque reaches the road,
+    // lower ride height and a small heading drift once rolling. Standing (before launch) keeps the settled start pose.
+    if (!st_.launched && (st_.throttle > 0.0f || std::fabs(st_.speed_ms) > 0.5f)) st_.launched = true;
+    const float t_drive = st_.throttle * st_.clutch * (st_.gear > 0 ? 1.0f : 0.0f);
+    const float pitch_target = st_.launched ? (kPitchBase + kPitchDrive * t_drive - st_.start_rot[1]) : 0.0f;
+    st_.pitch_off += kPitchAlpha * (pitch_target - st_.pitch_off);
+    const float y_target = (st_.launched && std::fabs(st_.speed_ms) > 1.0f) ? -kRideDrop : 0.0f;
+    st_.y_off += kPitchAlpha * (y_target - st_.y_off);
+    st_.pos[1] = st_.start_y + st_.y_off;
+    const float dyaw = -kYawDrift * clampf(st_.speed_ms / kYawSpeed, 0.0f, 1.0f);   // atan2(Fx, -Fz) shifts by dyaw
+
+    // yaw about world Y (x' = x c + z s, z' = -x s + z c with phi = -dyaw), then pitch about the body right axis.
+    const float phi = -dyaw, cs = std::cos(phi), sn = std::sin(phi);
+    float rr[9];
+    for (int k = 0; k < 3; ++k) {
+        const float* s = st_.start_rot + k * 3;
+        rr[k * 3 + 0] = s[0] * cs + s[2] * sn;
+        rr[k * 3 + 1] = s[1];
+        rr[k * 3 + 2] = -s[0] * sn + s[2] * cs;
+    }
+    const float cp = std::cos(st_.pitch_off), sp = std::sin(st_.pitch_off);
+    for (int i = 0; i < 3; ++i) {
+        const float f = rr[i], u = rr[3 + i];
+        st_.rot[i] = f * cp + u * sp;
+        st_.rot[3 + i] = u * cp - f * sp;
+        st_.rot[6 + i] = rr[6 + i];
+    }
+    const float l = std::hypot(st_.rot[0], st_.rot[2]);
+    st_.forward[0] = st_.rot[0] / l;
+    st_.forward[1] = 0.0f;
+    st_.forward[2] = st_.rot[2] / l;
+
+    // Camera orientation filter (FUN_001378A0 with weight 0.07): q = norm(0.07 * q_car + 0.93 * q_prev), sign aligned.
+    float q[4];
+    quat_from_rot(st_.rot, q);
+    float d = 0.0f;
+    for (int i = 0; i < 4; ++i) d += q[i] * st_.cam_q[i];
+    const float sg = d < 0.0f ? -1.0f : 1.0f;
+    float n = 0.0f;
+    float o[4];
+    for (int i = 0; i < 4; ++i) {
+        o[i] = 0.07f * sg * q[i] + 0.93f * st_.cam_q[i];
+        n += o[i] * o[i];
+    }
+    n = std::sqrt(n);
+    for (int i = 0; i < 4; ++i) st_.cam_q[i] = o[i] / n;
 }
 
 }  // namespace game
