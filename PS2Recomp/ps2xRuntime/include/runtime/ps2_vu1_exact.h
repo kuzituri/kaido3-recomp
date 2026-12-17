@@ -228,16 +228,44 @@ namespace vu1x
 
     // normalizeFmacExactResult: classifies the exact (long double == double on MSVC) result. WRITE also replaces
     // the float value in the zero / underflow / overflow cases.
-    template <bool WRITE>
-    VU1X_INLINE uint8_t exactCls(float &value, long double exactResult)
+    // long double == double on MSVC (asserted below), so this works on double with a bit test for the sign (the CRT
+    // std::signbit(long double/double) is an out-of-line _dsign call).
+    static_assert(sizeof(long double) == sizeof(double), "exactCls assumes long double == double");
+
+    VU1X_INLINE bool signOf(double v)
     {
-        const bool negative = std::signbit(exactResult);
-        const long double magnitude = std::fabs(exactResult);
-        const long double maximum = static_cast<long double>(std::numeric_limits<float>::max());
-        const long double minimum = static_cast<long double>(std::numeric_limits<float>::min());
+        uint64_t b;
+        std::memcpy(&b, &v, sizeof(b));
+        return (b >> 63) != 0u;
+    }
+    VU1X_INLINE bool signOf(float v)
+    {
+        uint32_t b;
+        std::memcpy(&b, &v, sizeof(b));
+        return (b >> 31) != 0u;
+    }
+
+    template <bool WRITE>
+    VU1X_INLINE uint8_t exactCls(float &value, double exactResult)
+    {
+        {
+            // fast path: |x| in [FLT_MIN, FLT_MAX] (NaN, Inf, zero, denormal-as-float and overflow all fall outside the
+            // unsigned range test) -> only the sign flag, value untouched
+            uint64_t eb;
+            std::memcpy(&eb, &exactResult, sizeof(eb));
+            const uint64_t mb = eb & 0x7FFFFFFFFFFFFFFFull;
+            constexpr uint64_t kMinBits = 0x3810000000000000ull; // double(FLT_MIN)
+            constexpr uint64_t kMaxBits = 0x47EFFFFFE0000000ull; // double(FLT_MAX)
+            if (mb - kMinBits <= kMaxBits - kMinBits)
+                return static_cast<uint8_t>((eb >> 63) << 1);
+        }
+        const bool negative = signOf(exactResult);
+        const double magnitude = std::fabs(exactResult);
+        const double maximum = static_cast<double>(std::numeric_limits<float>::max());
+        const double minimum = static_cast<double>(std::numeric_limits<float>::min());
         uint8_t flags = negative ? 0x2u : 0u;
         uint32_t bits = negative ? 0x80000000u : 0u;
-        if (magnitude == 0.0L)
+        if (magnitude == 0.0)
         {
             flags |= 0x1u;
             if (WRITE)
@@ -309,38 +337,38 @@ namespace vu1x
             b = SRC <= S_BCW ? nrm(vt[SRC]) : SRC == S_Q ? nrm(q) : SRC == S_I ? nrm(iReg) : nrm(vt[C]);          \
         }                                                                                                          \
         float res;                                                                                                 \
-        long double ex;                                                                                            \
+        double ex;                                                                                            \
         if ((KIND == K_OPMSUB || KIND == K_OPMULA) && (C) == 3)                                                    \
         {                                                                                                          \
             res = 0.0f;                                                                                            \
-            ex = 0.0L;                                                                                             \
+            ex = 0.0;                                                                                             \
         }                                                                                                          \
         else if (KIND == K_ADD)                                                                                    \
         {                                                                                                          \
             res = a + b;                                                                                           \
-            ex = static_cast<long double>(a) + static_cast<long double>(b);                                        \
+            ex = static_cast<double>(a) + static_cast<double>(b);                                        \
         }                                                                                                          \
         else if (KIND == K_SUB)                                                                                    \
         {                                                                                                          \
             res = a - b;                                                                                           \
-            ex = static_cast<long double>(a) - static_cast<long double>(b);                                        \
+            ex = static_cast<double>(a) - static_cast<double>(b);                                        \
         }                                                                                                          \
         else if (KIND == K_MUL || KIND == K_OPMULA)                                                                \
         {                                                                                                          \
             res = a * b;                                                                                           \
-            ex = static_cast<long double>(a) * static_cast<long double>(b);                                        \
+            ex = static_cast<double>(a) * static_cast<double>(b);                                        \
         }                                                                                                          \
         else if (KIND == K_MADD)                                                                                   \
         {                                                                                                          \
             const float ac = nrm(acc[C]);                                                                          \
             res = ac + a * b;                                                                                      \
-            ex = static_cast<long double>(ac) + static_cast<long double>(a) * static_cast<long double>(b);         \
+            ex = static_cast<double>(ac) + static_cast<double>(a) * static_cast<double>(b);         \
         }                                                                                                          \
         else                                                                                                       \
         {                                                                                                          \
             const float ac = nrm(acc[C]);                                                                          \
             res = ac - a * b;                                                                                      \
-            ex = static_cast<long double>(ac) - static_cast<long double>(a) * static_cast<long double>(b);         \
+            ex = static_cast<double>(ac) - static_cast<double>(a) * static_cast<double>(b);         \
         }                                                                                                          \
         if (KIND == K_MADD || KIND == K_MSUB || KIND == K_OPMSUB)                                                  \
         {                                                                                                          \
@@ -351,18 +379,12 @@ namespace vu1x
                 pa = nrm(vs[3]);                                                                                   \
                 pb = nrm(vt[3]);                                                                                   \
             }                                                                                                      \
-            sticky |= exactCls<false>(unused, static_cast<long double>(pa) * static_cast<long double>(pb)) & 0xFu; \
+            sticky |= exactCls<false>(unused, static_cast<double>(pa) * static_cast<double>(pb)) & 0xFu; \
         }                                                                                                          \
         const uint8_t fl = exactCls<true>(res, ex);                                                                \
         out[C] = res;                                                                                              \
-        if (fl & 0x1u)                                                                                             \
-            mac |= kLane[C];                                                                                       \
-        if (fl & 0x2u)                                                                                             \
-            mac |= static_cast<uint32_t>(kLane[C]) << 4;                                                           \
-        if (fl & 0x4u)                                                                                             \
-            mac |= static_cast<uint32_t>(kLane[C]) << 8;                                                           \
-        if (fl & 0x8u)                                                                                             \
-            mac |= static_cast<uint32_t>(kLane[C]) << 12;                                                          \
+        mac |= (static_cast<uint32_t>(fl & 0x1u) * kLane[C]) | (static_cast<uint32_t>((fl >> 1) & 0x1u) * (kLane[C] << 4)) |   \
+               (static_cast<uint32_t>((fl >> 2) & 0x1u) * (kLane[C] << 8)) | (static_cast<uint32_t>((fl >> 3) & 0x1u) * (kLane[C] << 12)); \
         cur |= fl;                                                                                                 \
     }
         VU1X_LANE(0)
@@ -483,7 +505,7 @@ namespace vu1x
         if (den == 0.0f)
         {
             statusDi = num == 0.0f ? 0x10u : 0x20u;
-            result = std::signbit(num) != std::signbit(den) ? -std::numeric_limits<float>::max()
+            result = signOf(num) != signOf(den) ? -std::numeric_limits<float>::max()
                                                             : std::numeric_limits<float>::max();
         }
         else
@@ -512,7 +534,7 @@ namespace vu1x
         else
         {
             statusDi = num == 0.0f ? 0x10u : 0x20u;
-            result = std::signbit(num) ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max();
+            result = signOf(num) ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max();
         }
         return nres(result);
     }
