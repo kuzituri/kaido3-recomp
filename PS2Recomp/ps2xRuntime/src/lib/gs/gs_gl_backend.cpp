@@ -1331,7 +1331,7 @@ void main()
     if (vAlpha.x != 0.0)
     {
         // Mirrors passesAlphaTest(). AFAIL 1 still writes the colour, while 0 and 2
-        // write nothing here (ZMSK is required on this path). RGB_ONLY stays on the CPU.
+        // write nothing here (ZMSK is required on this path). RGB_ONLY is handled below.
         const int atst = int(vAlpha.y);
         const int aref = int(vAlpha.z);
         bool pass = true;
@@ -1349,7 +1349,9 @@ void main()
             pass = color.a > aref;
         else if (atst == 7)
             pass = color.a != aref;
-        if (!pass && int(vAlpha.w) != 1)
+        // AFAIL 3 (RGB_ONLY) reaches this shader only for untextured draws whose uniform alpha fails; the colour
+        // mask (alpha not written) and the policy (no Z write) carry the rest, so the colour is not discarded.
+        if (!pass && int(vAlpha.w) != 1 && int(vAlpha.w) != 3)
             discard;
     }
 
@@ -2273,6 +2275,9 @@ public:
     // withDepth. withDepth=false leaves depth pending: only callers that never read VRAM Z
     // (VSync, Present) may pass it. Returns true when anything was written.
     bool ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth = true);
+    // Writes only the active target's pending GPU depth to VRAM. The colour rows stay on the GPU: a Z mirror move or a Z page
+    // re-read has no use for them.
+    bool ResolveActiveDepth(uint8_t *vram, GlStat reason);
     // Owner thread only. Writes every parked target's pending Z to VRAM, oldest park first. A target other than
     // the active one can hold pending Z under LAZY_Z; any VRAM Z read or write must call this first.
     void FlushParkedDepth(uint8_t *vram, size_t site);
@@ -2335,7 +2340,7 @@ public:
     GLuint CopyActiveForSampling(uint8_t *vram, const TextureKey &key);
     bool BlendSupported() const { return m_api.glTextureBarrier != nullptr; }
     // Owner thread only: makes the active frame's depth mirror match Z buffer (zbp, zpsm).
-    bool PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm, bool testsDepth);
+    bool PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm, bool testsDepth, const Rect &draw);
     void MarkZWritten(int32_t x0, int32_t x1, int32_t y0, int32_t y1);
     GLuint FindValidTexture(const TextureKey &key);
     GLuint RevalidateTexture(const TextureKey &key, const uint8_t *vram);
@@ -2408,7 +2413,12 @@ private:
     std::vector<CachedTexture> m_textures;
     void InvalidateTexturesOverlapping(uint32_t pageLo, uint32_t pageHi);
     void SetDepthMirror(Target &target, uint32_t zbp, uint8_t zpsm);
-    void UploadStaleDepthRows(uint8_t *vram, Target &target);
+    // Re-reads the stale Z pages that meet `area` (all of the target when `area` is empty).
+    void UploadStaleDepthRows(uint8_t *vram, Target &target, const Rect &area);
+    // True when a stale Z page that meets `area` also meets the pending GPU depth rectangle.
+    bool StaleDepthMeetsPending(const Target &target, const Rect &area) const;
+    static bool ZPagesUnder(const Target &target, const Rect &area, uint32_t &across, uint32_t &pageW, uint32_t &pageH, uint32_t &px0,
+                            uint32_t &px1, uint32_t &py0, uint32_t &py1);
     void UploadDepthRect(uint8_t *vram, Target &target, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h);
     // Writes the active frame's depth changes in rows [y0, y0 + rh) back to VRAM.
     // Writes target `index`'s depth changes in rows [y0, y0 + rh) back to VRAM. It does not flush other parked Z.
@@ -3087,7 +3097,7 @@ void GlRenderer::MarkZWritten(int32_t x0, int32_t x1, int32_t y0, int32_t y1)
 // for a depth draw. Only a depth test reads mirror values, so VRAM is read only for depth tests
 // (testsDepth); a Z-writing draw overwrites what it covers and VRAM is read only when needed.
 // Returns false when pending GPU depth could not be written back, so the draw goes to the CPU.
-bool GlRenderer::PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm, bool testsDepth)
+bool GlRenderer::PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm, bool testsDepth, const Rect &draw)
 {
     if (m_active < 0)
         return false;
@@ -3096,22 +3106,43 @@ bool GlRenderer::PrepareDepth(uint8_t *vram, uint32_t zbp, uint8_t zpsm, bool te
     {
         // GPU depth writes reach VRAM under the old Z buffer before the mirror moves.
         if (m_targets[static_cast<size_t>(m_active)].zWritten)
-            ReadbackActive(vram, GlStat::ReadDepthPrepare);
+            ResolveActiveDepth(vram, GlStat::ReadDepthPrepare);
         if (m_targets[static_cast<size_t>(m_active)].zWritten)
             return false;
         SetDepthMirror(m_targets[static_cast<size_t>(m_active)], zbp, zpsm);
     }
     Target &target = m_targets[static_cast<size_t>(m_active)];
+    // A depth test reads the mirror only under the draw, so only the stale pages the draw meets are re-read; stale pages
+    // elsewhere (say, rows of the Z buffer that another frame's colour pages overlap) stay stale until a draw needs them.
     if (testsDepth && std::any_of(target.zStalePages.begin(), target.zStalePages.end(), [](uint8_t f) { return f != 0u; }))
     {
         // Re-reading a page would overwrite GPU depth that is not in VRAM yet, so resolve first.
-        if (target.zWritten)
-            ReadbackActive(vram, GlStat::ReadDepthPrepare);
-        if (target.zWritten)
+        if (target.zWritten && StaleDepthMeetsPending(target, draw))
+            ResolveActiveDepth(vram, GlStat::ReadDepthPrepare);
+        if (target.zWritten && StaleDepthMeetsPending(target, draw))
             return false;
         // The stale pages are read from VRAM, so parked depth over them reaches VRAM first.
-        FlushParkedRange(vram, target.zPageLo, target.zPageHi, 3);
-        UploadStaleDepthRows(vram, target);
+        // Only the stale pages under the draw are read, so only parked depth over those pages must land first.
+        {
+            uint32_t across, pageW, pageH, ax0, ax1, ay0, ay1;
+            ZPagesUnder(target, draw, across, pageW, pageH, ax0, ax1, ay0, ay1);
+            uint32_t first = 0xFFFFFFFFu;
+            uint32_t last = 0u;
+            for (size_t k = 0; k < target.zStalePages.size(); ++k)
+            {
+                if (target.zStalePages[k] == 0u)
+                    continue;
+                const uint32_t px = static_cast<uint32_t>(k) % across;
+                const uint32_t py = static_cast<uint32_t>(k) / across;
+                if (px < ax0 || px > ax1 || py < ay0 || py > ay1)
+                    continue;
+                first = std::min<uint32_t>(first, static_cast<uint32_t>(k));
+                last = std::max<uint32_t>(last, static_cast<uint32_t>(k));
+            }
+            if (first != 0xFFFFFFFFu)
+                FlushParkedRange(vram, target.zPageLo + first, target.zPageLo + last + 1u, 3);
+        }
+        UploadStaleDepthRows(vram, target, draw);
     }
     return true;
 }
@@ -3129,21 +3160,63 @@ void GlRenderer::SetDepthMirror(Target &target, uint32_t zbp, uint8_t zpsm)
 
 // Re-reads only the Z pages that a write has covered since the last upload. A page is one
 // Z-psm page (64x64 for Z16S), so a small write re-reads one page, not a whole page row.
-void GlRenderer::UploadStaleDepthRows(uint8_t *vram, Target &target)
+// Stale-page index range of a pixel rectangle: pages [px0, px1] x [py0, py1] in the Z buffer's page grid.
+bool GlRenderer::ZPagesUnder(const Target &target, const Rect &area, uint32_t &across, uint32_t &pageW, uint32_t &pageH, uint32_t &px0,
+                        uint32_t &px1, uint32_t &py0, uint32_t &py1)
 {
-    uint32_t pageW = 0;
-    uint32_t pageH = 0;
     PsmPageSize(target.zpsm, pageW, pageH);
-    const uint32_t across = PagesAcross(target.bw, pageW);
+    across = PagesAcross(target.bw, pageW);
+    if (area.empty())
+    {
+        px0 = 0u;
+        px1 = across - 1u;
+        py0 = 0u;
+        py1 = 0xFFFFFFFFu;
+        return true;
+    }
+    px0 = static_cast<uint32_t>(std::max<int32_t>(area.x0, 0)) / pageW;
+    px1 = std::min<uint32_t>(static_cast<uint32_t>(std::max<int32_t>(area.x1, 0)) / pageW, across - 1u);
+    py0 = static_cast<uint32_t>(std::max<int32_t>(area.y0, 0)) / pageH;
+    py1 = static_cast<uint32_t>(std::max<int32_t>(area.y1, 0)) / pageH;
+    return true;
+}
+
+bool GlRenderer::StaleDepthMeetsPending(const Target &target, const Rect &area) const
+{
+    if (target.zDirty.empty())
+        return false;
+    uint32_t across, pageW, pageH, ax0, ax1, ay0, ay1, dx0, dx1, dy0, dy1;
+    ZPagesUnder(target, area, across, pageW, pageH, ax0, ax1, ay0, ay1);
+    ZPagesUnder(target, target.zDirty, across, pageW, pageH, dx0, dx1, dy0, dy1);
     for (size_t k = 0; k < target.zStalePages.size(); ++k)
     {
         if (target.zStalePages[k] == 0u)
             continue;
-        target.zStalePages[k] = 0u;
+        const uint32_t px = static_cast<uint32_t>(k) % across;
+        const uint32_t py = static_cast<uint32_t>(k) / across;
+        if (px >= ax0 && px <= ax1 && py >= ay0 && py <= ay1 && px >= dx0 && px <= dx1 && py >= dy0 && py <= dy1)
+            return true;
+    }
+    return false;
+}
+
+void GlRenderer::UploadStaleDepthRows(uint8_t *vram, Target &target, const Rect &area)
+{
+    uint32_t across, pageW, pageH, ax0, ax1, ay0, ay1;
+    ZPagesUnder(target, area, across, pageW, pageH, ax0, ax1, ay0, ay1);
+    for (size_t k = 0; k < target.zStalePages.size(); ++k)
+    {
+        if (target.zStalePages[k] == 0u)
+            continue;
         // zPageLo is the Z buffer's first page (row 0), so index k is also its page index in the buffer.
         const uint32_t rel = static_cast<uint32_t>(k);
-        const uint32_t x0 = (rel % across) * pageW;
-        const uint32_t y0 = (rel / across) * pageH;
+        const uint32_t px = rel % across;
+        const uint32_t py = rel / across;
+        if (px < ax0 || px > ax1 || py < ay0 || py > ay1)
+            continue;
+        target.zStalePages[k] = 0u;
+        const uint32_t x0 = px * pageW;
+        const uint32_t y0 = py * pageH;
         if (x0 >= target.width || y0 >= target.height)
             continue;
         UploadDepthRect(vram, target, x0, y0, std::min(pageW, target.width - x0), std::min(pageH, target.height - y0));
@@ -3299,11 +3372,16 @@ void GlRenderer::ParkActive(uint8_t *vram, bool withDepth)
                 target.colourParked = flushedDirty;
             else
                 UniteRect(target.colourParked, flushedDirty.x0, flushedDirty.x1, flushedDirty.y0, flushedDirty.y1);
+            // The parked rows are newer than any texture decoded from VRAM over them, and other targets' copies of those
+            // rows are stale: both go stale now, not when the rows are finally written (which only the eager readback did).
+            InvalidateOverlapping(target.base, target.bw, GS_PSM_CT32, flushedDirty.y0, flushedDirty.y1, m_active);
             flushedDirty = Rect{};
         }
     }
     if (withDepth)
         ReadbackActive(vram, GlStat::ReadTargetSwitch, true);
+    else if (target.zWritten && !target.zDirty.empty())
+        InvalidateOverlapping(target.zbp, target.bw, target.zpsm, target.zDirty.y0, target.zDirty.y1, m_active);
 }
 
 void GlRenderer::WriteParkedColour(uint8_t *vram, size_t index)
@@ -3357,6 +3435,26 @@ void GlRenderer::ClearStencilRect(const Target &target, int32_t x0, int32_t y0, 
     m_stateTarget = -1;
 }
 
+bool GlRenderer::ResolveActiveDepth(uint8_t *vram, GlStat reason)
+{
+    if (m_active < 0 || !IsOwnerThread() || !m_targets[static_cast<size_t>(m_active)].zWritten)
+        return false;
+    // Submit what is queued so the depth holds every draw.
+    FlushPatch(vram);
+    FlushPending();
+    const Target &at = m_targets[static_cast<size_t>(m_active)];
+    const Rect zr = at.zDirty;
+    const GlStatClock start = GlStatStart();
+    // Parked depth over these pages is older, so it reaches VRAM first.
+    uint32_t lo = 0;
+    uint32_t hi = 0;
+    PageSpan(at.zbp, at.bw, at.zpsm, zr.y0, zr.y1, lo, hi);
+    FlushParkedRange(vram, lo, hi, 5);
+    ResolveDepth(vram, static_cast<size_t>(m_active), zr.x0, zr.y0, zr.x1 - zr.x0 + 1, zr.y1 - zr.y0 + 1);
+    GlStatAdd(reason, start, static_cast<uint64_t>(zr.y1 - zr.y0 + 1), static_cast<uint64_t>(zr.x1 - zr.x0 + 1) * (zr.y1 - zr.y0 + 1) * 5u);
+    return true;
+}
+
 bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth)
 {
     // Owner thread only. Other threads never read the GPU: GSGlBackend::ResolveTarget
@@ -3370,7 +3468,15 @@ bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth)
     FlushPatch(vram);
     FlushPending();
     // Colour rows written over pages that parked depth covers: that depth is older, so it reaches VRAM first.
-    FlushParkedRange(vram, m_targets[static_cast<size_t>(m_active)].pageLo, m_targets[static_cast<size_t>(m_active)].pageHi, 4);
+    // Only the pages of the rows the readback writes matter, not the whole target.
+    if (!flushedDirty.empty())
+    {
+        const Target &at = m_targets[static_cast<size_t>(m_active)];
+        uint32_t lo = 0;
+        uint32_t hi = 0;
+        PageSpan(at.base, at.bw, GS_PSM_CT32, flushedDirty.y0, flushedDirty.y1, lo, hi);
+        FlushParkedRange(vram, lo, hi, 4);
+    }
     // The readback covers the dirty bounding box, which can include stale bands no draw reached.
     // Those must match VRAM before glReadPixels, or the scatter would write old texels back.
     if (!flushedDirty.empty())
@@ -3425,9 +3531,15 @@ bool GlRenderer::ReadbackActive(uint8_t *vram, GlStat reason, bool withDepth)
     if (depthDue)
     {
         // Parked depth is older than the active target's, so it reaches VRAM first.
-        FlushParkedRange(vram, m_targets[static_cast<size_t>(m_active)].zPageLo, m_targets[static_cast<size_t>(m_active)].zPageHi, 5);
         // Depth goes to VRAM over its own pending rectangle, which may be larger than the colour one.
         const Rect zr = m_targets[static_cast<size_t>(m_active)].zDirty;
+        {
+            const Target &at = m_targets[static_cast<size_t>(m_active)];
+            uint32_t lo = 0;
+            uint32_t hi = 0;
+            PageSpan(at.zbp, at.bw, at.zpsm, zr.y0, zr.y1, lo, hi);
+            FlushParkedRange(vram, lo, hi, 5);
+        }
         ResolveDepth(vram, static_cast<size_t>(m_active), zr.x0, zr.y0, zr.x1 - zr.x0 + 1, zr.y1 - zr.y0 + 1);
     }
     GlStatAdd(reason, readStart, rows, bytes);
@@ -4339,7 +4451,7 @@ static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy
     // ATST=NEVER fails every fragment, so AFAIL decides the whole draw: FB_ONLY and RGB_ONLY never
     // write Z (the classic "colour only, depth tested" draw), whatever ZMSK says.
     const uint32_t afail = static_cast<uint32_t>((test >> 12) & 0x3u);
-    static const unsigned neverMask = []() { const char *e = std::getenv("PS2X_GS_GL_NEVER"); return e ? static_cast<unsigned>(std::atoi(e)) : 1u; }();
+    static const unsigned neverMask = []() { const char *e = std::getenv("PS2X_GS_GL_NEVER"); return e ? static_cast<unsigned>(std::atoi(e)) : 3u; }();
     const bool neverNoZ = (test & 0x1u) != 0u && ((test >> 1) & 0x7u) == 0u &&
                           ((afail == 1u && (neverMask & 1u)) || (afail == 3u && (neverMask & 2u)));
     const bool zWrite = !ctx.zbuf.zmask && !neverNoZ;
@@ -4393,10 +4505,14 @@ static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy
     {
         // Textured fragments carry their own alpha, so the test runs per fragment in the
         // shader. RGB_ONLY keeps the target's old alpha, which the shader cannot write.
-        if ((test & 0x1u) != 0u && ((test >> 12) & 0x3u) == 3u)
+        // ATST=NEVER fails every fragment whatever the texel alpha is, so RGB_ONLY decides the whole draw: colour
+        // without alpha and no Z write (neverNoZ), which the colour mask does.
+        const bool neverRgb = (test & 0x1u) != 0u && ((test >> 1) & 0x7u) == 0u && afail == 3u && neverNoZ;
+        if ((test & 0x1u) != 0u && afail == 3u && !neverRgb)
             return RejectGpu(GpuReject::TexAfail3);
         if (atezWrite && afail != 0u)
             return RejectGpu(GpuReject::AtezWrite);
+        policy.rgbOnly = neverRgb;
         return true;
     }
     if ((test & 0x1u) == 0u || ((test >> 1) & 0x7u) == 1u)
@@ -4811,6 +4927,32 @@ void GSGlBackend::Reset()
         m_shadow->Reset();
 }
 
+// Page ranges [lo, hi) a CPU draw reads or writes: [0] the frame's, [1] the Z buffer's. False unless the draw is untextured,
+// owner-thread, into a CT24/CT16 frame with a plain Z format and a non-empty scissor (the cases the GPU has no target for).
+bool GSGlBackend::NarrowCpuDrawPages(const GSPrimitiveBatch &batch, uint32_t (&lo)[2], uint32_t (&hi)[2]) const
+{
+#if defined(_WIN32)
+    if (!m_gl || !m_gl->IsOwnerThread() || batch.state.prim.tme)
+        return false;
+    const GSContext &c = batch.state.context;
+    if (c.frame.psm != GS_PSM_CT24 && c.frame.psm != GS_PSM_CT16 && c.frame.psm != GS_PSM_CT16S)
+        return false;
+    if (c.zbuf.psm != GS_PSM_Z32 && c.zbuf.psm != GS_PSM_Z24 && c.zbuf.psm != GS_PSM_Z16 && c.zbuf.psm != GS_PSM_Z16S)
+        return false;
+    if (c.scissor.x0 > c.scissor.x1 || c.scissor.y0 > c.scissor.y1)
+        return false;
+    const uint32_t bw = std::max<uint32_t>(c.frame.fbw, 1u);
+    PageSpan(GSInternal::framePageBaseToBlock(c.frame.fbp), bw, c.frame.psm, c.scissor.y0, c.scissor.y1, lo[0], hi[0]);
+    PageSpan(GSInternal::framePageBaseToBlock(c.zbuf.zbp), bw, c.zbuf.psm, c.scissor.y0, c.scissor.y1, lo[1], hi[1]);
+    return true;
+#else
+    (void)batch;
+    (void)lo;
+    (void)hi;
+    return false;
+#endif
+}
+
 void GSGlBackend::Submit(const GSPrimitiveBatch &batch)
 {
     std::lock_guard<std::mutex> lock(m_glMutex);
@@ -4826,12 +4968,39 @@ void GSGlBackend::Submit(const GSPrimitiveBatch &batch)
         // A CPU draw confined to the active frame's pixels keeps the target: its
         // rectangle is re-uploaded afterwards instead of invalidating the frame.
         const bool patch = CanPatchTargetForCpuDraw(batch);
-        ResolveTarget(false, GlStat::ReadCpuFallbackDraw);
+        // An untextured draw into a frame the GPU has no target for (CT24/CT16) reads and writes only the pages of its
+        // scissor rows, in the frame and in the Z buffer: only GPU work over those pages must land, and only caches over
+        // them go stale (as for ClearFramebuffer), not every target.
+        uint32_t narrowLo[2] = {0, 0};
+        uint32_t narrowHi[2] = {0, 0};
+        const bool narrow = !patch && NarrowCpuDrawPages(batch, narrowLo, narrowHi);
+        if (narrow)
+        {
+            for (int k = 0; k < 2; ++k)
+            {
+                if (narrowLo[k] < narrowHi[k] && m_gl->ResolveIfDirtyOverlaps(m_vram, narrowLo[k], narrowHi[k], GlStat::ReadCpuFallbackDraw))
+                    ++m_resolves;
+            }
+        }
+        else
+        {
+            ResolveTarget(false, GlStat::ReadCpuFallbackDraw);
+        }
         ++m_cpuDraws;
         if (SwitchTrace::On())
             SwitchTrace::OnCpuDraw(batch);
         m_cpu.Submit(batch);
-        if (patch)
+        if (narrow)
+        {
+            const GSContext &c = batch.state.context;
+            const uint32_t bw = std::max<uint32_t>(c.frame.fbw, 1u);
+            m_gl->InvalidatePageRange(narrowLo[0], narrowHi[0], -1, GSInternal::framePageBaseToBlock(c.frame.fbp), bw, c.frame.psm,
+                                      c.scissor.y0, c.scissor.y1);
+            if (!c.zbuf.zmask)
+                m_gl->InvalidatePageRange(narrowLo[1], narrowHi[1], -1, GSInternal::framePageBaseToBlock(c.zbuf.zbp), bw, c.zbuf.psm,
+                                          c.scissor.y0, c.scissor.y1);
+        }
+        else if (patch)
             PatchTargetFromVram(batch.state.context.scissor);
         else
             NoteCpuWrite(batch);
@@ -5346,6 +5515,9 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
     GpuDrawPolicy policy;
     if (m_glDisabled)
         return RejectGpu(GpuReject::Disabled);
+    // An empty scissor rectangle draws nothing, as WritePixel() rejects every pixel, whatever the frame format is.
+    if (batch.state.context.scissor.x0 > batch.state.context.scissor.x1 || batch.state.context.scissor.y0 > batch.state.context.scissor.y1)
+        return true;
     if (!ClassifyGpuDraw(batch, policy))
         return false;
 
@@ -5356,6 +5528,9 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
     const uint32_t width = bw * 64u;
     const uint32_t height = TargetHeightFor(base, bw);
     const GSScissorReg &scissor = ctx.scissor;
+    // An empty scissor rectangle draws nothing, as WritePixel() rejects every pixel.
+    if (scissor.x0 > scissor.x1 || scissor.y0 > scissor.y1)
+        return true;
     // Draws that reach outside the target fall back to the CPU backend.
     if (scissor.x0 > scissor.x1 || scissor.y0 > scissor.y1 || scissor.x1 >= width || scissor.y1 >= height)
         return RejectGpu(GpuReject::Scissor);
@@ -5390,7 +5565,8 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
         return RejectGpu(GpuReject::Blend);
     const bool useTexStream = textured || policy.depthNeeded || policy.blend || state.prim.fge;
     if (policy.depthNeeded &&
-        !gl.PrepareDepth(m_vram, GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), ctx.zbuf.psm, policy.ztst != 1u))
+        !gl.PrepareDepth(m_vram, GSInternal::framePageBaseToBlock(ctx.zbuf.zbp), ctx.zbuf.psm, policy.ztst != 1u,
+                         GlRenderer::Rect{scissor.x0, scissor.x1, scissor.y0, scissor.y1}))
         return RejectGpu(GpuReject::DepthPrep);
     if (textured)
     {

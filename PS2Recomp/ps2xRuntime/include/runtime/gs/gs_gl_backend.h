@@ -99,6 +99,7 @@ private:
     bool TryDrawOnGpu(const GSPrimitiveBatch &batch);
     uint32_t TargetHeightFor(uint32_t base, uint32_t bw) const;
     bool CanPatchTargetForCpuDraw(const GSPrimitiveBatch &batch) const;
+    bool NarrowCpuDrawPages(const GSPrimitiveBatch &batch, uint32_t (&lo)[2], uint32_t (&hi)[2]) const;
     void PatchTargetFromVram(const GSScissorReg &scissor);
     void NoteCpuWrite(const GSPrimitiveBatch &batch);
     // Writes the active target's dirty rectangle back into VRAM. invalidate also
