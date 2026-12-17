@@ -7,6 +7,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <vector>
 
 // PS2X_TRACE_VU=1 (off by default). Zero cost when off: every hot-path hook is guarded by g_ps2VuTraceOn,
 // which is read once at static init. Text records "VUTRACE <KIND> ..." go to PS2X_TRACE_VU_FILE (stderr if
@@ -380,6 +381,143 @@ void ps2VuTracePc(uint32_t pc, const int32_t *vi)
         return;
     std::fprintf(st.text, "VUPC %05x vi=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", pc, vi[1], vi[2], vi[3], vi[4], vi[5],
                  vi[6], vi[7], vi[8], vi[9], vi[10], vi[11], vi[12], vi[13], vi[14], vi[15]);
+}
+
+// PS2X_TRACE_VU_STATE=<dir> (off by default; replay test bed for a VU1 translator). One binary record per
+// VU1Interpreter::run in <dir>/runs.bin (layout: native/tools/vu_replay/README or vu_replay.cpp): full entry and
+// exit VU1State + scheduler scalars + 16 KB data memory + the XGKICK packets submitted during the run. Each distinct
+// 16 KB code image goes once to <dir>/code_<fnv1a64>.bin. Window: PS2X_TRACE_VU_STATE_FROM/_TO (guest vsync,
+// inclusive) and PS2X_TRACE_VU_STATE_LIMIT (max runs recorded). One cached bool test per run when off.
+namespace
+{
+    struct VuStateTrace
+    {
+        std::string dir;
+        std::FILE *runs = nullptr;
+        uint64_t from = 0, to = UINT64_MAX, limit = UINT64_MAX, count = 0;
+        std::vector<uint8_t> lastCode;
+        uint64_t lastHash = 0;
+        std::set<uint64_t> codeSeen;
+        bool active = false;
+        bool pendingSeen = false;
+        std::vector<uint8_t> entry, packets; // entry block (state+sched+data); packets [u32 len][bytes]...
+        uint32_t nPackets = 0;
+        uint32_t maxCycles = 0, dataSize = 0, codeSize = 0;
+        uint64_t vsync = 0, runIdx = 0;
+        ~VuStateTrace()
+        {
+            if (runs)
+                std::fclose(runs);
+        }
+    };
+
+    VuStateTrace &vuStateTrace()
+    {
+        static VuStateTrace st;
+        return st;
+    }
+
+    bool vuStateEnvOn()
+    {
+        const char *v = std::getenv("PS2X_TRACE_VU_STATE");
+        if (v == nullptr || v[0] == '\0')
+            return false;
+        VuStateTrace &st = vuStateTrace();
+        st.dir = v;
+        st.from = vuTraceEnvU64("PS2X_TRACE_VU_STATE_FROM", 0);
+        st.to = vuTraceEnvU64("PS2X_TRACE_VU_STATE_TO", UINT64_MAX);
+        st.limit = vuTraceEnvU64("PS2X_TRACE_VU_STATE_LIMIT", UINT64_MAX);
+        return true;
+    }
+}
+
+bool g_ps2VuStateTraceOn = vuStateEnvOn();
+
+// Called at VU1 run entry. sched = 8 u64 scheduler scalars (see ps2_vu1_core.cpp). Returns true when this run is recorded.
+bool ps2VuStateRunStart(const void *state, uint32_t stateSize, const uint64_t *sched, const uint8_t *code,
+                        uint32_t codeSize, const uint8_t *data, uint32_t dataSize, uint32_t maxCycles)
+{
+    VuStateTrace &st = vuStateTrace();
+    st.active = false;
+    const uint64_t vs = ps2DmaSrcVsync();
+    if (vs < st.from || vs > st.to || st.count >= st.limit || !code || !data)
+        return false;
+    if (!st.runs)
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(st.dir, ec);
+        st.runs = std::fopen((std::filesystem::path(st.dir) / "runs.bin").string().c_str(), "wb");
+        if (!st.runs)
+            return false;
+        const uint32_t hdr[8] = {0x31545356u /* "VST1" */, 1u, stateSize, 64u, dataSize, codeSize, 0u, 0u};
+        std::fwrite(hdr, sizeof(hdr), 1, st.runs);
+    }
+    if (st.lastCode.size() != codeSize || std::memcmp(st.lastCode.data(), code, codeSize) != 0)
+    {
+        st.lastCode.assign(code, code + codeSize);
+        st.lastHash = vuTraceFnv1a(code, codeSize);
+        if (st.codeSeen.insert(st.lastHash).second)
+        {
+            char name[64];
+            std::snprintf(name, sizeof(name), "code_%016llx.bin", static_cast<unsigned long long>(st.lastHash));
+            if (std::FILE *f = std::fopen((std::filesystem::path(st.dir) / name).string().c_str(), "wb"))
+            {
+                std::fwrite(code, 1, codeSize, f);
+                std::fclose(f);
+            }
+        }
+    }
+    st.entry.resize(stateSize + 64u + dataSize);
+    std::memcpy(st.entry.data(), state, stateSize);
+    std::memcpy(st.entry.data() + stateSize, sched, 64u);
+    std::memcpy(st.entry.data() + stateSize + 64u, data, dataSize);
+    st.packets.clear();
+    st.nPackets = 0;
+    st.maxCycles = maxCycles;
+    st.dataSize = dataSize;
+    st.codeSize = codeSize;
+    st.vsync = vs;
+    st.runIdx = st.count++;
+    st.active = true;
+    return true;
+}
+
+// XGKICK packet submitted to the GIF (VU1Interpreter::finishXgkick), attributed to the run in progress.
+void ps2VuStateXgkick(const uint8_t *packet, uint32_t bytes)
+{
+    VuStateTrace &st = vuStateTrace();
+    if (!st.active)
+        return;
+    st.packets.insert(st.packets.end(), reinterpret_cast<const uint8_t *>(&bytes),
+                      reinterpret_cast<const uint8_t *>(&bytes) + 4);
+    st.packets.insert(st.packets.end(), packet, packet + bytes);
+    ++st.nPackets;
+}
+
+// Called at VU1 run exit; writes the record. Header: u32 magic "RUN1", u32 runIdx, u64 vsync, u64 codeHash,
+// u32 maxCycles, u32 nPackets, u32 packetBytes, u32 reserved; then entry block, exit block, packets.
+void ps2VuStateRunEnd(const void *state, uint32_t stateSize, const uint64_t *sched, const uint8_t *data)
+{
+    VuStateTrace &st = vuStateTrace();
+    if (!st.active)
+        return;
+    st.active = false;
+    struct
+    {
+        uint32_t magic, runIdx;
+        uint64_t vsync, codeHash;
+        uint32_t maxCycles, nPackets, packetBytes, reserved;
+    } h = {0x314E5552u, static_cast<uint32_t>(st.runIdx), st.vsync, st.lastHash, st.maxCycles, st.nPackets,
+           static_cast<uint32_t>(st.packets.size()), 0u};
+    std::fwrite(&h, sizeof(h), 1, st.runs);
+    std::fwrite(st.entry.data(), 1, st.entry.size(), st.runs);
+    std::fwrite(state, 1, stateSize, st.runs);
+    std::fwrite(sched, 1, 64u, st.runs);
+    std::fwrite(data, 1, st.dataSize, st.runs);
+    if (!st.packets.empty())
+        std::fwrite(st.packets.data(), 1, st.packets.size(), st.runs);
+    if ((st.runIdx & 255u) == 255u)
+        std::fflush(st.runs);
 }
 
 enum VIFCmd : uint8_t

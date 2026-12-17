@@ -22,6 +22,12 @@ void ps2VuTraceRunEnd(uint32_t startPc, uint64_t cycles, uint64_t budget, uint64
 void ps2VuTraceRunStart(uint32_t startPc, int32_t vi09, const float *vf16, const uint8_t *data, uint32_t dataSize);
 void ps2VuTraceRunEndRegs(uint32_t endPc, const float *vf16);
 void ps2VuTracePc(uint32_t pc, const int32_t *vi);
+// PS2X_TRACE_VU_STATE replay records (lib/ps2_vif1_interpreter.cpp; g_ps2VuStateTraceOn is false unless the env var is set).
+extern bool g_ps2VuStateTraceOn;
+bool ps2VuStateRunStart(const void *state, uint32_t stateSize, const uint64_t *sched, const uint8_t *code,
+                        uint32_t codeSize, const uint8_t *data, uint32_t dataSize, uint32_t maxCycles);
+void ps2VuStateXgkick(const uint8_t *packet, uint32_t bytes);
+void ps2VuStateRunEnd(const void *state, uint32_t stateSize, const uint64_t *sched, const uint8_t *data);
 
 namespace
 {
@@ -930,6 +936,8 @@ void VU1Interpreter::finishXgkick()
 
     if (g_ps2VuTraceOn)
         ps2VuTraceXgkick(m_xgkick.sourceAddress, m_xgkick.issueCycle, m_xgkick.packet.data(), m_xgkick.totalBytes);
+    if (g_ps2VuStateTraceOn)
+        ps2VuStateXgkick(m_xgkick.packet.data(), m_xgkick.totalBytes);
     if (m_activeMemory)
         m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
     else if (m_activeGs)
@@ -1651,6 +1659,27 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
     uint64_t traceEatan = 0;
     if (traceVu)
         ps2VuTraceRunStart(traceStartPc, m_state.vi[9], &m_state.vf[1][0], vuData, dataSize);
+    // PS2X_TRACE_VU_STATE: scheduler scalars that influence execution besides m_state (pipelines are in "pending" flags).
+    const bool traceState = g_ps2VuStateTraceOn;
+    bool traceStateRec = false;
+    auto stateSched = [this](uint64_t (&w)[8])
+    {
+        w[0] = m_cycle;
+        w[1] = m_nextWriteSequence;
+        w[2] = m_efuResourceReady;
+        w[3] = static_cast<uint64_t>(m_workingClip) | (static_cast<uint64_t>(static_cast<uint32_t>(m_viBranchBackupValue)) << 32);
+        w[4] = static_cast<uint64_t>(m_viBranchBackupReg) | (static_cast<uint64_t>(m_viBranchBackupValid) << 8) |
+               (static_cast<uint64_t>(m_stopRequested) << 16) | (static_cast<uint64_t>(m_pendingHaltD) << 24) |
+               (static_cast<uint64_t>(m_pendingHaltT) << 32) | (static_cast<uint64_t>(pipelinesPending()) << 40) |
+               (static_cast<uint64_t>(m_xgkick.active) << 48);
+        w[5] = w[6] = w[7] = 0;
+    };
+    if (traceState)
+    {
+        uint64_t w[8];
+        stateSched(w);
+        traceStateRec = ps2VuStateRunStart(&m_state, sizeof(m_state), w, vuCode, codeSize, vuData, dataSize, maxCycles);
+    }
     while (m_cycle < budgetEnd && !m_stopRequested)
     {
         commitReadyPipelines();
@@ -1860,6 +1889,12 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
         m_pendingHaltT = false;
     }
     m_state.cycles = m_cycle;
+    if (traceStateRec)
+    {
+        uint64_t w[8];
+        stateSched(w);
+        ps2VuStateRunEnd(&m_state, sizeof(m_state), w, vuData);
+    }
     if (traceVu)
     {
         const bool exhausted = !programEnded && m_cycle >= budgetEnd;
