@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
+#include <map>
 #include <iostream>
 #include <mutex>
 #include <sstream>
@@ -527,6 +528,8 @@ struct GpuFallbackState
     uint64_t reject[static_cast<size_t>(GpuReject::Count)] = {};
     uint64_t gpu = 0;
     uint64_t cpu = 0;
+    // FBMSK draws by signature (diagnostic): fbmsk | abe<<32 | tme<<33 | zmask<<34 | ate<<35 | prim<<36 | fge<<40 | date<<41 | fba<<42 | ztst<<43.
+    std::map<uint64_t, uint64_t> fbmskSig;
 };
 GpuFallbackState g_gpuFallback;
 
@@ -656,6 +659,15 @@ void PrintGlStatsIfDue()
         std::cout << ' ' << kGpuRejectNames[i] << '=' << g_gpuFallback.reject[i];
     std::cout << " gpu=" << g_gpuFallback.gpu << " cpu=" << g_gpuFallback.cpu
               << " total=" << (g_gpuFallback.gpu + g_gpuFallback.cpu) << std::endl;
+    for (const auto &kv : g_gpuFallback.fbmskSig)
+    {
+        if (kv.second < 100)
+            continue;
+        const uint64_t k = kv.first;
+        std::cout << "[GS-GL-FBMSK] mask=" << std::hex << (k & 0xFFFFFFFFull) << std::dec << " abe=" << ((k >> 32) & 1) << " tme=" << ((k >> 33) & 1)
+                  << " zmask=" << ((k >> 34) & 1) << " ate=" << ((k >> 35) & 1) << " prim=" << ((k >> 36) & 15) << " fge=" << ((k >> 40) & 1)
+                  << " date=" << ((k >> 41) & 1) << " fba=" << ((k >> 42) & 1) << " ztst=" << ((k >> 43) & 3) << " n=" << kv.second << std::endl;
+    }
     std::cout << "[GS-GL-SAMPLESRC]";
     for (size_t i = 0; i < static_cast<size_t>(SampleWhy::Count); ++i)
     {
@@ -2166,7 +2178,8 @@ public:
         GLint y;
         GLsizei width;
         GLsizei height;
-        bool rgbOnly;
+        // Channels the draw writes: bit 0 R, 1 G, 2 B, 3 A (0xF = all).
+        uint8_t colorMask;
         // Textured ranges index pendingTexVertices and sample `texture`.
         bool textured;
         GLuint texture;
@@ -2413,7 +2426,7 @@ private:
     // is touched. The buffer is re-allocated only when the ring wraps.
     static constexpr size_t kRingVertices = size_t(1) << 18;
     size_t m_ringUsed = 0;
-    bool m_colorMaskRgbOnly = false;
+    uint8_t m_colorMask = 0xFu;
     bool m_patchPending = false;
     int32_t m_patchX0 = 0;
     int32_t m_patchX1 = -1;
@@ -2935,7 +2948,7 @@ void GlRenderer::BindTargetState(const Target &target)
     m_api.glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
     m_api.glViewport(0, 0, static_cast<GLsizei>(target.width), static_cast<GLsizei>(target.height));
     m_api.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    m_colorMaskRgbOnly = false;
+    m_colorMask = 0xFu;
     m_stateTarget = m_active;
 }
 
@@ -2963,10 +2976,11 @@ void GlRenderer::FlushPending()
     for (const DrawRange &range : pendingRanges)
     {
         m_api.glScissor(range.x, range.y, range.width, range.height);
-        if (range.rgbOnly != m_colorMaskRgbOnly)
+        if (range.colorMask != m_colorMask)
         {
-            m_api.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, range.rgbOnly ? GL_FALSE : GL_TRUE);
-            m_colorMaskRgbOnly = range.rgbOnly;
+            m_api.glColorMask((range.colorMask & 1u) ? GL_TRUE : GL_FALSE, (range.colorMask & 2u) ? GL_TRUE : GL_FALSE,
+                              (range.colorMask & 4u) ? GL_TRUE : GL_FALSE, (range.colorMask & 8u) ? GL_TRUE : GL_FALSE);
+            m_colorMask = range.colorMask;
         }
         const GLuint program = range.textured ? m_texProgram : m_program;
         if (m_boundProgram != program)
@@ -4182,6 +4196,8 @@ struct GpuDrawPolicy
 {
     bool drawsNothing = false;
     bool rgbOnly = false;
+    // FRAME.FBMSK as a channel write mask (bit 0 R .. 3 A); only whole-byte masks reach the GPU.
+    uint8_t fbWrite = 0xFu;
     // The draw needs the depth mirror: ZTST other than ALWAYS, or Z writes.
     bool depthNeeded = false;
     bool blend = false;
@@ -4288,8 +4304,30 @@ static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy
     }
     if (ctx.frame.psm != GS_PSM_CT32)
         return RejectGpu(GpuReject::FrmPsm);
-    if (ctx.frame.fbmsk != 0u)
+    // FBMSK keeps destination bits: whole-byte masks are a colour write mask on the GPU. Masks that split a
+    // byte would need the shader to merge with the destination, so those stay on the CPU.
+    uint8_t fbWrite = 0xFu;
+    bool fbSplit = false;
+    for (uint32_t c = 0; c < 4u && ctx.frame.fbmsk != 0u; ++c)
+    {
+        const uint32_t byteMask = (ctx.frame.fbmsk >> (8u * c)) & 0xFFu;
+        if (byteMask == 0xFFu)
+            fbWrite = static_cast<uint8_t>(fbWrite & ~(1u << c));
+        else if (byteMask != 0u)
+            fbSplit = true;
+    }
+    if (fbSplit)
+    {
+        if (g_glStatsOn)
+        {
+            const uint64_t sig = static_cast<uint64_t>(ctx.frame.fbmsk) | (state.prim.abe ? 1ull << 32 : 0) | (state.prim.tme ? 1ull << 33 : 0) |
+                                 (ctx.zbuf.zmask ? 1ull << 34 : 0) | ((test & 1u) ? 1ull << 35 : 0) |
+                                 (static_cast<uint64_t>(state.prim.type) << 36) | (state.prim.fge ? 1ull << 40 : 0) |
+                                 (((test >> 14) & 1u) ? 1ull << 41 : 0) | ((ctx.fba & 1u) ? 1ull << 42 : 0) | (static_cast<uint64_t>((test >> 17) & 3u) << 43);
+            ++g_gpuFallback.fbmskSig[sig];
+        }
         return RejectGpu(GpuReject::FbMask);
+    }
     // FBA would OR 0x80 into the alpha byte on the CPU side.
     if ((ctx.fba & 0x1u) != 0u)
         return RejectGpu(GpuReject::Fba);
@@ -4346,6 +4384,7 @@ static bool ClassifyGpuDraw(const GSPrimitiveBatch &batch, GpuDrawPolicy &policy
     }
 
     policy = GpuDrawPolicy{};
+    policy.fbWrite = fbWrite;
     policy.depthNeeded = depthNeeded;
     policy.blend = state.prim.abe;
     policy.zWrite = zWrite;
@@ -5470,7 +5509,7 @@ bool GSGlBackend::TryDrawOnGpu(const GSPrimitiveBatch &batch)
     range.y = scissor.y0;
     range.width = scissor.x1 - scissor.x0 + 1;
     range.height = scissor.y1 - scissor.y0 + 1;
-    range.rgbOnly = policy.rgbOnly;
+    range.colorMask = static_cast<uint8_t>(policy.fbWrite & (policy.rgbOnly ? 0x7u : 0xFu));
     range.textured = useTexStream;
     range.texture = texture;
     range.depthTest = policy.depthNeeded;
