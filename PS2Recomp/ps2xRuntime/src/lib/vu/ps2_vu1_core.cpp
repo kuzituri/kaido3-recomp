@@ -938,6 +938,13 @@ void VU1Interpreter::finishXgkick()
         ps2VuTraceXgkick(m_xgkick.sourceAddress, m_xgkick.issueCycle, m_xgkick.packet.data(), m_xgkick.totalBytes);
     if (g_ps2VuStateTraceOn)
         ps2VuStateXgkick(m_xgkick.packet.data(), m_xgkick.totalBytes);
+    if (m_packetCaptureOn)
+    {
+        const uint32_t n = m_xgkick.totalBytes;
+        const uint8_t *lp = reinterpret_cast<const uint8_t *>(&n);
+        m_packetCapture.insert(m_packetCapture.end(), lp, lp + 4);
+        m_packetCapture.insert(m_packetCapture.end(), m_xgkick.packet.data(), m_xgkick.packet.data() + n);
+    }
     if (m_activeMemory)
         m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
     else if (m_activeGs)
@@ -1639,9 +1646,28 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
     run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
 }
 
+// PS2X_VU1_TRANSLATED mode (lib/vu/ps2_vu1_trans.cpp): 0 interpreter only (default), 1 translated with fallback, 2 verify.
+extern int g_ps2Vu1TransMode;
+
 void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
                          uint8_t *vuData, uint32_t dataSize,
                          GS &gs, PS2Memory *memory, uint32_t maxCycles)
+{
+    if (g_ps2Vu1TransMode == 0 || m_unit != Unit::VU1 || g_ps2VuStateTraceOn)
+    {
+        runInterpreted(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
+        return;
+    }
+    if (runTranslated(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles))
+        return;
+    runInterpreted(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
+    if (m_transVerify)
+        verifyTranslated(vuData, dataSize);
+}
+
+void VU1Interpreter::runInterpreted(uint8_t *vuCode, uint32_t codeSize,
+                                    uint8_t *vuData, uint32_t dataSize,
+                                    GS &gs, PS2Memory *memory, uint32_t maxCycles)
 {
     m_activeVuData = vuData;
     m_activeVuDataSize = dataSize;

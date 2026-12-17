@@ -48,6 +48,9 @@
 #include VU1_TRANS_FILE
 #endif
 
+int g_ps2Vu1TransMode = 0;
+bool VU1Interpreter::runTranslated(uint8_t *, uint32_t, uint8_t *, uint32_t, GS &, PS2Memory *, uint32_t) { return false; }
+void VU1Interpreter::verifyTranslated(const uint8_t *, uint32_t) {}
 bool g_ps2VuTraceOn = false;
 bool g_ps2VuStateTraceOn = false;
 void ps2VuTraceXgkick(uint32_t, uint64_t, const uint8_t *, uint32_t) {}

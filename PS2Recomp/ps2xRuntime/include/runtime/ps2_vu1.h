@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 class GS;
 class PS2Memory;
@@ -243,6 +244,19 @@ private:
     void run(uint8_t *vuCode, uint32_t codeSize,
              uint8_t *vuData, uint32_t dataSize,
              GS &gs, PS2Memory *memory, uint32_t maxCycles);
+    // The interpreter proper (run() dispatches to translated microcode first when PS2X_VU1_TRANSLATED is set).
+    void runInterpreted(uint8_t *vuCode, uint32_t codeSize,
+                        uint8_t *vuData, uint32_t dataSize,
+                        GS &gs, PS2Memory *memory, uint32_t maxCycles);
+    // lib/vu/ps2_vu1_trans.cpp. Returns true when the translated code ran the whole run (mode 1).
+    bool runTranslated(uint8_t *vuCode, uint32_t codeSize, uint8_t *vuData, uint32_t dataSize,
+                       GS &gs, PS2Memory *memory, uint32_t maxCycles);
+    void verifyTranslated(const uint8_t *vuData, uint32_t dataSize);
+    // XGKICK packets submitted during the current run, [u32 len][bytes]..., captured only in verify mode.
+    std::vector<uint8_t> m_packetCapture;
+    bool m_packetCaptureOn = false;
+    struct TransVerify;
+    TransVerify *m_transVerify = nullptr;
 
     InstructionUsage decodeUpperUsage(uint32_t upper) const;
     InstructionUsage decodeLowerUsage(uint32_t lower) const;
