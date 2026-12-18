@@ -372,8 +372,6 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
         for (const auto& v : poly)
             for (int i = 0; i < 3; ++i) c.point[i] += v[i];
         for (int i = 0; i < 3; ++i) c.point[i] /= static_cast<float>(poly.size());
-        // FUN_00194D00 overwrites the point height after the polygon mean: 0.5 * (box centre y + quad bottom y)
-        c.point[1] = 0.5f * (box.c[1] + lo);
         c.normal[0] = n[0];
         c.normal[1] = n[1];
         c.normal[2] = n[2];

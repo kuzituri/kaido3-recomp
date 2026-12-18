@@ -599,7 +599,16 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         }
 
         for (int w = 0; w < 4; ++w) {
-            const float dw = (w < 2) ? dw_wf : dw_wr;
+            float dw = (w < 2) ? dw_wf : dw_wr;
+            {
+                // Each tyre decelerates its own wheel: the axle value above uses the sum of both tyre torques, so add the
+                // difference between this wheel's torque and the axle mean (FIT, oracle wall1: front/rear pairs differ by up
+                // to 18 rad/s on partly loaded frames, and the slide tracks the oracle to 3 m through V5700 with it).
+                const float rw_ = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
+                const float ia = (w < 2) ? i_axle_f : i_axle_r;
+                const float sum_t = (w < 2) ? t_load_f : t_load_r;
+                dw += (rw_ * (-fx[w]) - 0.5f * sum_t) / (0.5f * ia);
+            }
             st_.wheel_omega[w] += dw * 0.5f * kSubDt;
             if (brake_dec > 0.0f) {
                 const float step_b = brake_dec * kSubDt;
@@ -761,7 +770,7 @@ void CarPhysics::wall_step(float inv_mass) {
     const float dtw = 1.0f / 60.0f;
     for (const auto& c : cts) {
         const float* n = c.normal;
-        const float P[3] = {c.point[0], c.point[1], c.point[2]};
+        const float P[3] = {c.point[0], static_cast<float>(st_.pos[1]), c.point[2]};   // oracle: contact point height == rigid-body y
         float r[3] = {P[0] - static_cast<float>(st_.pos[0]), P[1] - static_cast<float>(st_.pos[1]), P[2] - static_cast<float>(st_.pos[2])};
         auto rel_vel = [&](float out[3]) {
             float wxr[3];
