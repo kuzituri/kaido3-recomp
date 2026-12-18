@@ -107,7 +107,7 @@ struct CarPhysicsState {
     float omega[3] = {0.0f, 0.0f, 0.0f};      // world angular velocity (rad/s)
     float vel_w = 0.0f;                       // w lane of the rigid-body velocity (rb+0x2C), accumulates wall impulses
     float forward[3] = {0.0f, 0.0f, -1.0f};
-    float speed_ms = 0.0f;      // phys+0x40 (m/s)
+    float speed_ms = 0.0f;      // phys+0x40 (m/s), 4-lane length incl. vel_w
     float accel_ms2 = 0.0f;     // longitudinal acceleration (m/s^2)
     float yaw_rad = 0.0f;       // heading atan2(F.x, -F.z) (rad, increases turning right)
     float yaw_rate = 0.0f;      // phys+0xC30 (rad/s about road normal)
@@ -175,6 +175,7 @@ public:
 
     const CarSpec& spec() const { return spec_; }
     const CarPhysicsState& state() const { return st_; }
+    int guard_hits() const { return guard_hits_; }
 
 private:
     CarSpec spec_;
@@ -187,6 +188,7 @@ private:
     void pre_go_engine(bool r2);
     void wall_step(float inv_mass);
     void limit_attitude();
+    int guard_hits_ = 0;   // number of roll/pitch corrections made by limit_attitude()
 };
 
 }  // namespace game

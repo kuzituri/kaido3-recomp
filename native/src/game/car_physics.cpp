@@ -768,7 +768,9 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     }
     st_.yaw_rad = std::atan2(st_.rot[0], -st_.rot[2]);
     const float vel_fwd = dot3(st_.vel, st_.rot + 0);
-    st_.speed_ms = std::sqrt(dot3(st_.vel, st_.vel));
+    // phys+0x40 = rb+0xA0 = 4-lane length sqrt(|v|^2 + w^2) (oracle wall4: equals the next frame's entry value to 1e-3); read by the
+    // steering lock, the standstill brake hold and the HUD. After a wall hit w stays ~26 m/s, so this is NOT |v|.
+    st_.speed_ms = std::sqrt(dot3(st_.vel, st_.vel) + st_.vel_w * st_.vel_w);
     st_.accel_ms2 = (vel_fwd - prev_vel_fwd) / kDt;
 
     update_camera_filter();
@@ -812,6 +814,10 @@ void CarPhysics::box_pose(Obb& b) const {
 // (world-up based: asin(R.y), asin(F.y)) are held at kAttitudeLimit by rotating the body about its F / R axis and cancelling
 // the angular velocity component that drives it further out.
 void CarPhysics::limit_attitude() {
+    // TEMPORARY: with the guard off the wall4 long run still tumbles (roll 1.12 rad); the root cause (oracle torque on landings,
+    // see fix11.md) is not decoded yet. kAttitudeGuard = false disables it; guard_hits() counts the corrections.
+    constexpr bool kAttitudeGuard = true;
+    if (!kAttitudeGuard) return;
     constexpr float kAttitudeLimit = 0.55f;
     const float s_lim = std::sin(kAttitudeLimit);
     for (int pass = 0; pass < 2; ++pass) {
@@ -823,6 +829,7 @@ void CarPhysics::limit_attitude() {
         const float* tv = (pass == 0) ? R : F;   // vector whose y component is limited
         const float a = tv[1];
         if (std::fabs(a) <= s_lim) continue;
+        ++guard_hits_;
         float c[3];
         cross3(ax, tv, c);                        // ax x tv: tv' = tv cos(d) + c sin(d)
         const float t = (a > 0.0f) ? s_lim : -s_lim;
