@@ -130,6 +130,7 @@ struct CarPhysicsState {
     float wheel_spin[4] = {};   // phys+0x1CC (rad, wrapped [-pi, pi])
     float wheel_fy[4] = {};     // phys+0x2CC (N, lateral force for toe compliance)
     float wheel_load[4] = {2489.2f, 2489.2f, 2489.2f, 2489.2f};
+    float wheel_slip_speed[4] = {};  // wheel+0x314 (m/s): |hub velocity - rolling velocity| of the last substep (tyre wear input, FUN_00169110)
     uint8_t wheel_kind[4] = {};
     float boost_bar = 1.0f;     // phys+0xB90
     float boost_fac = 1.0f;     // phys+0xB98

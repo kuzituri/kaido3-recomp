@@ -104,6 +104,7 @@ private:
     race::RaceHud race_hud_;
     race::HudState race_hud_state_;
     float brake_lamp_ = 1.0f;  // tail-lamp brake intensity 0..1 (standstill hold brake = 1 before GO)
+    float tire_wear_ = 0.0f;   // mean tyre wear 0..1 (all four wheels carry the same value in the game), HUD TIRE bar
     // Per-tick snapshots (physics state, HUD state, lamp): frame F shows the snapshot of tick F - kDisplayLag (= oracle trace row
     // F + 11), like every other scene (label = frame - kDisplayLag + kLabelOfTick).
     struct RaceSnap {

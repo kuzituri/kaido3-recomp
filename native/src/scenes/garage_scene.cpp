@@ -96,23 +96,38 @@ void GarageScene::tick() {
             const bool hold = thr_before <= 0.0f && std::fabs(st.speed_ms) * 3.6f < 3.0f;
             const bool brake_on = !go || cin.l2_brake || hold;
             brake_lamp_ = std::clamp(brake_lamp_ + (brake_on ? 0.2f : -0.2f), 0.0f, 1.0f);
-            // TODO(race_hud): feed brake_frac (car+0xCA4/100) and tire_frac (mean wheel wear) once simulated in CarPhysics.
+            // Tyre wear (FUN_00169110, FACT: matches the oracle per frame to 3e-6 relative over V4481..6177 of the wall1 run): each
+            // wheel adds min(0.05, mu^2 * dt * B4 * slip_speed * load * 1e-6) (mu = surface grip of the wheel's kind, B4 = 1.0 tyre
+            // factor), x 0.15625 (wear setting 1), the four are averaged and the mean is added to all four; the HUD shows it
+            // as the TIRE bar (hud+0x5C = mean wear). The BRAKE bar (car+0xCA4 / 100, brake-disc heat FUN_00169670) is still 0.
+            if (tire_wear_ < 1.0f) {
+                static const float kWearMu2[9] = {1.6384f, 0.9448f, 1.3271f, 1.6384f, 1.4787f, 1.4787f, 1.4787f, 1.4787f, 0.6561f};
+                float sum = 0.0f;
+                for (int w = 0; w < 4; ++w) {
+                    float x = kWearMu2[std::min<int>(st.wheel_kind[w], 8)] * (1.0f / 60.0f) * 1.0f * st.wheel_slip_speed[w] *
+                              st.wheel_load[w] * 1e-5f * 0.1f;
+                    x = std::clamp(x, 0.0f, 0.05f);
+                    sum += x * 0.15625f;
+                }
+                tire_wear_ = std::min(1.0f, tire_wear_ + sum / 4.0f);
+            }
+            race_hud_state_.tire_frac = tire_wear_;
 
             if (log_phys_env_ || log_phys_fp_) {
                 // Mapping: native tick t reads script at vsync V = t + input_vsync_offset_ (oracle frame = V - 13 approx).
                 const uint64_t vsync_eq = clock_ + static_cast<uint64_t>(input_vsync_offset_) + 1;   // + 1: oracle trace row V = tick + 17 (= label)
                 if (log_phys_env_) {
-                    std::printf("%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f\n",
+                    std::printf("%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f\n",
                                 static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                 st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
-                                st.boost_bar);
+                                st.boost_bar, tire_wear_);
                 }
                 if (log_phys_fp_) {
                     std::fprintf(log_phys_fp_,
-                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f\n",
+                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f\n",
                                  static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                  st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
-                                 st.boost_bar);
+                                 st.boost_bar, tire_wear_);
                 }
             }
             push_history();
@@ -287,6 +302,8 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                     for (int k = 0; k < 3; ++k)
                         for (int i = 0; i < 3; ++i) start_rot[k * 3 + i] = static_cast<float>(sc.car[k * 4 + i]);   // rows F, U, Right
                     car_phys_.reset(start_pos, start_fwd, start_rot);
+                    tire_wear_ = 0.0f;
+                    race_hud_state_.tire_frac = 0.0;
                 } else {
                     log_info("race: car_physics not loaded: %s", ep.c_str());
                 }
@@ -317,7 +334,18 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 if (phys_ready_) {
                     const RaceSnap* sn = snap_at(static_cast<int64_t>(frame) - modesel::kDisplayLag);
                     const game::CarPhysicsState& st = sn ? sn->st : car_phys_.state();
-                    course_.update_car_pose(g3d_, st.pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamp : brake_lamp_);
+                    // Road plane under the car for the ground shadow: surface height at the car's (x, z) + the physics road normal.
+                    float ground[4] = {0.0f, st.road_normal[0], st.road_normal[1], st.road_normal[2]};
+                    game::GroundHit gh;
+                    const bool have_gh = course_col_.loaded() &&
+                        course_col_.query_ground(static_cast<float>(st.pos[0]), static_cast<float>(st.pos[1]), static_cast<float>(st.pos[2]), gh);
+                    if (have_gh) ground[0] = gh.surface_y;
+                    // The drawn car and camera use the body origin = rigid-body position + 0.00434 U (rb+0xC0, FUN_0016DF60);
+                    // before GO st.pos already is the traced body origin.
+                    const double com = st.started ? 0.00434 : 0.0;
+                    const double body_pos[3] = {st.pos[0] + com * st.rot[3], st.pos[1] + com * st.rot[4], st.pos[2] + com * st.rot[5]};
+                    course_.update_car_pose(g3d_, body_pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamp : brake_lamp_,
+                                            have_gh ? ground : nullptr);
                 }
             }
             course_.emit(gs);

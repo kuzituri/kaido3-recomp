@@ -757,7 +757,7 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
 }
 
 void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4],
-                                 const float wheel_spin[4], float brake_lamp) {
+                                 const float wheel_spin[4], float brake_lamp, const float* ground) {
     if (!loaded_ || !car_built_ || !g.loaded()) return;
     brake_lamp_ = std::clamp(brake_lamp, 0.0f, 1.0f);
     RaceCamera cam = start_cam_;
@@ -841,6 +841,11 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     v.env = env_color_.tex ? &env_color_ : nullptr;
     for (int w = 0; w < 4; ++w) v.wheel_spin[w] = wheel_spin[w];
     v.brake_lamp = brake_lamp_;
+    if (ground) {
+        v.have_ground = true;
+        v.ground_y = ground[0];
+        for (int i = 0; i < 3; ++i) v.ground_n[i] = ground[1 + i];
+    }
 
     car_pass_.draws.clear();
     g.race_draws(v, car_pass_.draws);

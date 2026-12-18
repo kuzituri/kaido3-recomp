@@ -564,6 +564,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             const float dvx = std::fabs(v_per - vx);
             const float dvz = std::fabs(vlat);
             const float dv_tot = std::max(0.36f, std::hypot(v_per - vx, vlat));
+            st_.wheel_slip_speed[w] = std::hypot(v_per - vx, vlat);   // wheel+0x314 (the last substep's value is what the wear reads)
 
             float fx_n = mu_x * (dvx / dv_tot);
             float fy_n = mu_y * (dvz / dv_tot);

@@ -20,7 +20,7 @@ constexpr uint32_t kTocTachFace = 19122;
 constexpr uint32_t kTocBoostFace = 19101;
 constexpr int kSeqCountdown = 27;
 
-constexpr int kPropSx = 4;
+constexpr int kPropSx = 12;   // HomeArt prop 12 = scale x (was 4, which is not the scale: the TIRE / BRAKE overlays stayed full width)
 constexpr int kPropRot = 14;
 constexpr int kPropAlpha = 15;
 constexpr int kPropBank = 23;

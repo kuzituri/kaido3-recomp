@@ -654,6 +654,7 @@ void Garage3D::ensure_env(GsBatch& gs) {
     env_built_ = true;
 }
 
+constexpr float kShadowAbove = 0.01f;   // shadow plane above the road surface (start slot: surface 0.05, traced plane 0.06)
 constexpr float kShadow2Slant = 0.6f;   // shadow projection of layer 2: row1 = -k (L0.x, 0, L0.z) (traced k 0.6087 / 0.6006)
 
 void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
@@ -712,6 +713,16 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
                 o2.m[1][1] = 0.0f;
                 o2.m[1][2] = -k * race_light_.dir[0][2];
                 for (int i = 0; i < 3; ++i) o2.m[3][i] += setup_.body_y * o2.m[1][i];
+            }
+            if (v.have_ground) {
+                // The shadow lies on the road plane under the car (through the surface height at the car (x, z), normal N, plus the
+                // plane offset kShadowAbove): the mesh axes are projected straight down onto it (world Y = -(x Nx + z Nz) / Ny).
+                // At the start slot (flat road y 0.05, plane 0.06) this is the traced matrix.
+                const float nl = std::sqrt(v.ground_n[0] * v.ground_n[0] + v.ground_n[1] * v.ground_n[1] + v.ground_n[2] * v.ground_n[2]);
+                const float ny = std::max(v.ground_n[1] / nl, 0.2f);
+                const float nx = v.ground_n[0] / nl, nz = v.ground_n[2] / nl;
+                for (int r = 0; r < 3; ++r) o2.m[r][1] = -(o2.m[r][0] * nx + o2.m[r][2] * nz) / ny;
+                o2.m[3][1] = v.ground_y + kShadowAbove - ((o2.m[3][0] - v.car.m[3][0]) * nx + (o2.m[3][2] - v.car.m[3][2]) * nz) / ny;
             }
             ModelDrawSpec sl = sh;
             sl.cull = layer == 1 ? ModelCull::kBack : ModelCull::kNone;   // layer 2: the VU back-face test removes the walls seen from behind (race_start.md 22.2)

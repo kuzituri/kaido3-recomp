@@ -61,7 +61,8 @@ public:
     // Stage 1: updates car world position, rigid-follow chase camera, tail-lamp quads, and wheel spin angles.
     // rot: rows F, U, Right of the body matrix; cam_q: filtered camera quaternion (x, y, z, w), see race_camera_model.md.
     void update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4], const float wheel_spin[4],
-                         float brake_lamp = 1.0f);
+                         float brake_lamp = 1.0f, const float* ground = nullptr);
+    // ground (optional): {surface y, normal x, y, z} of the road under the car, for the ground shadow plane.
 
     // Adds the course pass to `gs`.
     void emit(GsBatch& gs);

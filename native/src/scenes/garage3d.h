@@ -53,6 +53,10 @@ public:
         const GpuTexture* env = nullptr;   // the reflection map of the car (race: the rear-view picture), null = the GARAGE map
         float wheel_spin[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // per-wheel spin angle (rad, FL/FR/RL/RR)
         float brake_lamp = 1.0f;                         // brake-lamp intensity 0..1 (FUN_0013AE20)
+        // Road under the car (course ground query + the physics road normal): the ground shadow lies on this plane.
+        bool have_ground = false;
+        float ground_y = 0.0f;                           // road surface height under the car (m)
+        float ground_n[3] = {0.0f, 1.0f, 0.0f};          // unit road normal
     };
     // Builds the environment maps once (call before the pass that holds the race draws; no-op when already built).
     void ensure_env(GsBatch& gs);
