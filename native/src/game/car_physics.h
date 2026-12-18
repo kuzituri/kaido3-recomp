@@ -86,7 +86,7 @@ struct CarSpec {
     float antiroll_f = 58707.0f;     // S_f+0x84 (N/m)
     float antiroll_r = 105740.0f;    // S_r+0x84 (N/m)
 
-    float body_inv_inertia[3] = {0.003132f, 0.000732f, 0.000787f}; // 1/Ixx (roll), 1/Iyy (yaw), 1/Izz (pitch)
+    float body_inv_inertia[3] = {0.003132f, 0.0007323f, 0.0007874f}; // (Iyy, Izz: least-squares fit to the oracle's world inverse-inertia row rb+0x1a0, FIT) // 1/Ixx (roll), 1/Iyy (yaw), 1/Izz (pitch)
 };
 
 struct CarInput {

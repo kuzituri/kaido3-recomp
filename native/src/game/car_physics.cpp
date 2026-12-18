@@ -116,7 +116,9 @@ float surface_mu_for_kind(uint8_t kind) {
         case 5:
         case 6:
         case 7: return 1.216f;
-        default: return 0.85f;  // GUESS: off-road (kind 8)
+        case 3: return 1.28f;   // game mu^2 table {1.6384, 0.9448, 1.3271, 1.6384, 1.4787 x4, 0.6561}: kind 3 = 1.28^2
+        case 8: return 0.81f;   // kind 8 = 0.81^2
+        default: return 0.85f;
     }
 }
 
