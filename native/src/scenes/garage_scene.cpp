@@ -80,7 +80,8 @@ void GarageScene::tick() {
             car_phys_.step(cin, go);
 
             const game::CarPhysicsState& st = car_phys_.state();
-            race_hud_state_.speed_kmh = static_cast<int>(std::fabs(st.speed_ms) * 3.6f);
+            // phys+0x40 is the 4-lane length sqrt(|v|^2 + w^2) (w = rb+0x2C, wall impulses), as the oracle HUD shows.
+            race_hud_state_.speed_kmh = static_cast<int>(std::sqrt(st.speed_ms * st.speed_ms + st.vel_w * st.vel_w) * 3.6f);
             race_hud_state_.gear = st.gear;
             race_hud_state_.has_boost = car_phys_.spec().turbo;
             race_hud_state_.throttle = st.throttle;
