@@ -69,6 +69,8 @@ void GarageScene::tick() {
             game::CarInput cin;
             cin.r2_throttle = (in.pressed & pad::kR2) != 0;
             cin.l2_brake = (in.pressed & pad::kL2) != 0;
+            cin.steer_left = (in.pressed & pad::kLeft) != 0;
+            cin.steer_right = (in.pressed & pad::kRight) != 0;
             // Shift buttons reach the car one frame later than the analogue axes (oracle: shift step = press vsync + 2,
             // throttle 0.07 one step after the R2 press), so the edge of the previous tick is used.
             cin.cross_up = (shift_edges_prev_ & pad::kCross) != 0;
@@ -99,14 +101,17 @@ void GarageScene::tick() {
                 // Mapping: native tick t reads script at vsync V = t + input_vsync_offset_ (oracle frame = V - 13 approx).
                 const uint64_t vsync_eq = clock_ + static_cast<uint64_t>(input_vsync_offset_) + 1;   // + 1: oracle trace row V = tick + 17 (= label)
                 if (log_phys_env_) {
-                    std::printf("%llu spd%.2f z%.2f x%.2f rpm%.0f g%d thr%.2f clu%.2f b%.3f\n",
-                                static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.rpm,
-                                st.gear, st.throttle, st.clutch, st.boost_bar);
+                    std::printf("%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f\n",
+                                static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
+                                st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
+                                st.boost_bar);
                 }
                 if (log_phys_fp_) {
-                    std::fprintf(log_phys_fp_, "%llu spd%.2f z%.2f x%.2f rpm%.0f g%d thr%.2f clu%.2f b%.3f\n",
-                                 static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.rpm,
-                                 st.gear, st.throttle, st.clutch, st.boost_bar);
+                    std::fprintf(log_phys_fp_,
+                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f\n",
+                                 static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
+                                 st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
+                                 st.boost_bar);
                 }
             }
             push_history();
@@ -267,6 +272,12 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                 const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
                 phys_ready_ = car_phys_.load_spec(*game_, car_id, ep);
                 if (phys_ready_) {
+                    std::string ec;
+                    if (course_col_.load(*game_, ec)) {
+                        car_phys_.set_collision(&course_col_);
+                    } else if (log_) {
+                        log_info("race: course_collision not loaded: %s", ec.c_str());
+                    }
                     const race::RaceCamera& sc = course_.start_camera();
                     const double start_pos[3] = {sc.car[12], sc.car[13], sc.car[14]};
                     const float start_fwd[3] = {static_cast<float>(sc.car[0]), static_cast<float>(sc.car[1]),

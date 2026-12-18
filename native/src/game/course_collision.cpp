@@ -1,0 +1,395 @@
+#include "game/course_collision.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+
+#include "formats/toc.h"
+#include "platform/log.h"
+
+namespace game {
+namespace {
+
+constexpr int kTocRoadMesh = 14189;
+constexpr float kSurfaceOffset = 0.05f;
+constexpr float kEdgeTol = 0.001f;
+
+uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+uint32_t le32(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+float lef(const uint8_t* p) {
+    const uint32_t u = le32(p);
+    float f = 0.0f;
+    std::memcpy(&f, &u, 4);
+    return f;
+}
+
+void cross_normal(const float a[3], const float b[3], const float c[3], float n[3]) {
+    // Port of gq.py cross_n / FUN_001906D0
+    const float x = (c[1] - b[1]) * (b[2] - a[2]) - (c[2] - b[2]) * (b[1] - a[1]);
+    const float y = (c[2] - b[2]) * (b[0] - a[0]) - (c[0] - b[0]) * (b[2] - a[2]);
+    const float z = (c[0] - b[0]) * (b[1] - a[1]) - (c[1] - b[1]) * (b[0] - a[0]);
+    const float len = std::sqrt(x * x + y * y + z * z);
+    if (len > 1e-8f) {
+        n[0] = x / len;
+        n[1] = y / len;
+        n[2] = z / len;
+    } else {
+        n[0] = 0.0f;
+        n[1] = 1.0f;
+        n[2] = 0.0f;
+    }
+}
+
+bool point_in_poly_xz(const float rx[], const float rz[], int n, float x, float z) {
+    for (int k = 0; k < n; ++k) {
+        const int kn = (k + 1) % n;
+        const float ax = rx[k] - x, az = rz[k] - z;
+        const float bx = rx[kn] - x, bz = rz[kn] - z;
+        if (az * bx - ax * bz > kEdgeTol) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+uint8_t CourseCollision::type_to_kind(uint16_t type) {
+    // FUN_00191DA0 (race_driving_stage2.md section 5.2)
+    if (type <= 7) return static_cast<uint8_t>(type);
+    if (type <= 14) return 0;
+    if (type == 15) return 8;
+    if (type <= 22) return 5;
+    if (type <= 29) return 6;
+    if (type <= 36) return 4;
+    return 0;
+}
+
+bool CourseCollision::load(const IFileSource& game, std::string& err) {
+    loaded_ = false;
+    road_verts_.clear();
+    road_tris_.clear();
+    wall_edges_.clear();
+
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+
+    std::vector<uint8_t> d;
+    if (!toc.read_entry(game, kTocRoadMesh, d, err)) return false;
+    if (d.size() < 0x60) {
+        err = "course_collision: TOC 14189 too small";
+        return false;
+    }
+    constexpr size_t S = 0xC;
+    const uint32_t voff = le32(d.data() + S + 0x40);
+    const uint32_t coff = le32(d.data() + S + 0x44);
+    const uint32_t trioff = le32(d.data() + S + 0x4C);
+    const uint32_t o50 = le32(d.data() + S + 0x50);
+    if (S + coff > d.size() || S + o50 > d.size() || coff <= voff || o50 <= trioff) {
+        err = "course_collision: TOC 14189 invalid section offsets";
+        return false;
+    }
+
+    const size_t nv = (coff - voff) / 12;
+    road_verts_.resize(nv);
+    for (size_t i = 0; i < nv; ++i) {
+        const uint8_t* p = d.data() + S + voff + i * 12;
+        road_verts_[i] = {lef(p), lef(p + 4), lef(p + 8)};
+    }
+
+    const size_t nt = (o50 - trioff) / 12;
+    road_tris_.resize(nt);
+    for (size_t i = 0; i < nt; ++i) {
+        const uint8_t* p = d.data() + S + trioff + i * 12;
+        Tri& t = road_tris_[i];
+        t.v[0] = le16(p + 0);
+        t.v[1] = le16(p + 2);
+        t.v[2] = le16(p + 4);
+        t.v[3] = le16(p + 6);
+        t.type = le16(p + 8);
+        t.kind = type_to_kind(t.type);
+    }
+
+    // Wall edges: section +0x50 .. +0x54, 8 bytes each (u16 v0, u16 v1, u16 type, u16 flags), vertices from the road
+    // vertex table (FUN_00195120). Only type 0 edges collide with the car box (query code 2).
+    const uint32_t o54 = le32(d.data() + S + 0x54);
+    if (o54 > o50 && S + o54 <= d.size()) {
+        const size_t ne = (o54 - o50) / 8;
+        wall_edges_.reserve(ne);
+        std::vector<uint32_t> seen;   // (v0, v1) pairs already added: the game skips repeated edges (FUN_00195120)
+        seen.reserve(ne);
+        for (size_t i = 0; i < ne; ++i) {
+            const uint8_t* p = d.data() + S + o50 + i * 8;
+            const uint16_t v0 = le16(p), v1 = le16(p + 2), type = le16(p + 4);
+            if (type != 0 || v0 >= road_verts_.size() || v1 >= road_verts_.size()) continue;
+            const uint32_t key = (static_cast<uint32_t>(v0) << 16) | v1;
+            if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
+            seen.push_back(key);
+            const Vec3& a = road_verts_[v0];
+            const Vec3& b = road_verts_[v1];
+            wall_edges_.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}});
+        }
+    }
+
+    build_grids();
+    loaded_ = true;
+    log_info("course_collision: loaded %zu road verts, %zu tris, %zu wall edges", road_verts_.size(), road_tris_.size(),
+             wall_edges_.size());
+    return true;
+}
+
+void CourseCollision::build_grids() {
+    float min_x = 1e9f, max_x = -1e9f, min_z = 1e9f, max_z = -1e9f;
+    for (const auto& v : road_verts_) {
+        min_x = std::min(min_x, v.x);
+        max_x = std::max(max_x, v.x);
+        min_z = std::min(min_z, v.z);
+        max_z = std::max(max_z, v.z);
+    }
+    if (min_x > max_x) {
+        min_x = -1000.0f; max_x = 1000.0f; min_z = -1000.0f; max_z = 1000.0f;
+    }
+    grid_min_x_ = min_x - 5.0f;
+    grid_min_z_ = min_z - 5.0f;
+    const float span_x = std::max(1.0f, (max_x + 5.0f) - grid_min_x_);
+    const float span_z = std::max(1.0f, (max_z + 5.0f) - grid_min_z_);
+    grid_inv_dx_ = static_cast<float>(kGridN) / span_x;
+    grid_inv_dz_ = static_cast<float>(kGridN) / span_z;
+
+    road_grid_.assign(kGridN * kGridN, {});
+    for (uint32_t ti = 0; ti < road_tris_.size(); ++ti) {
+        const Tri& t = road_tris_[ti];
+        const int nv = (t.v[3] == 0xFFFF) ? 3 : 4;
+        float tmin_x = 1e9f, tmax_x = -1e9f, tmin_z = 1e9f, tmax_z = -1e9f;
+        for (int k = 0; k < nv; ++k) {
+            if (t.v[k] >= road_verts_.size()) continue;
+            const Vec3& v = road_verts_[t.v[k]];
+            tmin_x = std::min(tmin_x, v.x);
+            tmax_x = std::max(tmax_x, v.x);
+            tmin_z = std::min(tmin_z, v.z);
+            tmax_z = std::max(tmax_z, v.z);
+        }
+        const int ix0 = std::clamp(static_cast<int>(std::floor((tmin_x - 0.1f - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
+        const int ix1 = std::clamp(static_cast<int>(std::floor((tmax_x + 0.1f - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
+        const int iz0 = std::clamp(static_cast<int>(std::floor((tmin_z - 0.1f - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
+        const int iz1 = std::clamp(static_cast<int>(std::floor((tmax_z + 0.1f - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
+        for (int iz = iz0; iz <= iz1; ++iz)
+            for (int ix = ix0; ix <= ix1; ++ix) road_grid_[iz * kGridN + ix].push_back(ti);
+    }
+
+    wall_grid_.assign(kGridN * kGridN, {});
+    for (uint32_t wi = 0; wi < wall_edges_.size(); ++wi) {
+        const WallEdge& e = wall_edges_[wi];
+        const float wmin_x = std::min(e.a[0], e.b[0]) - 3.0f, wmax_x = std::max(e.a[0], e.b[0]) + 3.0f;
+        const float wmin_z = std::min(e.a[2], e.b[2]) - 3.0f, wmax_z = std::max(e.a[2], e.b[2]) + 3.0f;
+        const int ix0 = std::clamp(static_cast<int>(std::floor((wmin_x - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
+        const int ix1 = std::clamp(static_cast<int>(std::floor((wmax_x - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
+        const int iz0 = std::clamp(static_cast<int>(std::floor((wmin_z - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
+        const int iz1 = std::clamp(static_cast<int>(std::floor((wmax_z - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
+        for (int iz = iz0; iz <= iz1; ++iz)
+            for (int ix = ix0; ix <= ix1; ++ix) wall_grid_[iz * kGridN + ix].push_back(wi);
+    }
+}
+
+bool CourseCollision::query_ground(float x, float y, float z, GroundHit& out) const {
+    out = GroundHit{};
+    if (!loaded_ || road_grid_.empty()) return false;
+    const int ix = std::clamp(static_cast<int>(std::floor((x - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
+    const int iz = std::clamp(static_cast<int>(std::floor((z - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
+    const auto& cell = road_grid_[iz * kGridN + ix];
+
+    float best_y = -1e9f;
+    for (uint32_t ti : cell) {
+        const Tri& t = road_tris_[ti];
+        const bool is_tri = (t.v[3] == 0xFFFF);
+        const int nv = is_tri ? 3 : 4;
+        float vx[4], vy[4], vz[4];
+        bool valid = true;
+        for (int k = 0; k < nv; ++k) {
+            if (t.v[k] >= road_verts_.size()) {
+                valid = false;
+                break;
+            }
+            const Vec3& v = road_verts_[t.v[k]];
+            vx[k] = v.x;
+            vy[k] = v.y;
+            vz[k] = v.z;
+        }
+        if (!valid || !point_in_poly_xz(vx, vz, nv, x, z)) continue;
+
+        float h = 0.0f;
+        float n[3] = {0.0f, 1.0f, 0.0f};
+        if (is_tri) {
+            const float a[3] = {vx[0], vy[0], vz[0]};
+            const float b[3] = {vx[1], vy[1], vz[1]};
+            const float c[3] = {vx[2], vy[2], vz[2]};
+            cross_normal(a, b, c, n);
+            if (std::fabs(n[1]) < 1e-4f) continue;
+            h = vy[0] + (n[0] * (vx[0] - x) + n[2] * (vz[0] - z)) / n[1];
+        } else {
+            const float v0[3] = {vx[0], vy[0], vz[0]};
+            const float v1[3] = {vx[1], vy[1], vz[1]};
+            const float v2[3] = {vx[2], vy[2], vz[2]};
+            const float v3[3] = {vx[3], vy[3], vz[3]};
+            const float qx0 = vx[0] - x, qz0 = vz[0] - z;
+            const float qx1 = vx[1] - x, qz1 = vz[1] - z;
+            const float qx2 = vx[2] - x, qz2 = vz[2] - z;
+            const float qx3 = vx[3] - x, qz3 = vz[3] - z;
+            float n1[3], n2[3];
+            if (0.0f < qz0 * qx2 - qx0 * qz2) cross_normal(v0, v1, v2, n1);
+            else cross_normal(v0, v2, v3, n1);
+            if (std::fabs(n1[1]) < 1e-4f) continue;
+            const float h1 = vy[0] + (qx0 * n1[0] + qz0 * n1[2]) / n1[1];
+
+            int bidx = 0;
+            if (0.0f < qz1 * qx3 - qx1 * qz3) {
+                cross_normal(v1, v2, v3, n2);
+                bidx = 1;
+            } else {
+                cross_normal(v0, v1, v3, n2);
+                bidx = 0;
+            }
+            if (std::fabs(n2[1]) < 1e-4f) continue;
+            const float h2 = vy[bidx] + ((vx[bidx] - x) * n2[0] + (vz[bidx] - z) * n2[2]) / n2[1];
+            h = 0.5f * (h1 + h2);
+            n[0] = 0.5f * (n1[0] + n2[0]);
+            n[1] = 0.5f * (n1[1] + n2[1]);
+            n[2] = 0.5f * (n1[2] + n2[2]);
+            const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (nl > 1e-6f) {
+                n[0] /= nl;
+                n[1] /= nl;
+                n[2] /= nl;
+            }
+        }
+
+        const float sy = h + kSurfaceOffset;
+        if (sy <= y + 0.5f && sy > best_y) {
+            best_y = sy;
+            out.surface_y = sy;
+            out.normal[0] = n[0];
+            out.normal[1] = n[1];
+            out.normal[2] = n[2];
+            out.kind = t.kind;
+            out.hit = true;
+        }
+    }
+    return out.hit;
+}
+
+namespace {
+
+float d3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+// Sutherland-Hodgman clip of a convex polygon against the half space n.x >= off (FUN_00196200).
+void clip_poly(std::vector<std::array<float, 3>>& poly, const float n[3], float off) {
+    std::vector<std::array<float, 3>> out;
+    const size_t cnt = poly.size();
+    for (size_t i = 0; i < cnt; ++i) {
+        const auto& p = poly[i];
+        const auto& q = poly[(i + 1) % cnt];
+        const float dp = d3(n, p.data()) - off;
+        const float dq = d3(n, q.data()) - off;
+        if (dp >= 0.0f) out.push_back(p);
+        if ((dp >= 0.0f) != (dq >= 0.0f)) {
+            const float t = dp / (dp - dq);
+            out.push_back({p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t});
+        }
+    }
+    poly.swap(out);
+}
+
+// SAT: box (c, ax, h) against a flat convex quad (4 points, normal qn). Returns true when they overlap.
+bool sat_box_quad(const Obb& b, const float q[4][3], const float qn[3]) {
+    auto sep = [&](const float axis[3]) {
+        const float len = std::sqrt(d3(axis, axis));
+        if (len < 1e-6f) return false;
+        float a[3] = {axis[0] / len, axis[1] / len, axis[2] / len};
+        float r = 0.0f;
+        for (int k = 0; k < 3; ++k) r += b.h[k] * std::fabs(d3(b.ax[k], a));
+        const float cc = d3(b.c, a);
+        float qmin = 1e30f, qmax = -1e30f;
+        for (int j = 0; j < 4; ++j) {
+            const float v = d3(q[j], a);
+            qmin = std::min(qmin, v);
+            qmax = std::max(qmax, v);
+        }
+        return (qmin > cc + r) || (qmax < cc - r);
+    };
+    if (sep(qn)) return false;
+    for (int k = 0; k < 3; ++k)
+        if (sep(b.ax[k])) return false;
+    const float up[3] = {0.0f, 1.0f, 0.0f};
+    const float along[3] = {q[3][0] - q[0][0], 0.0f, q[3][2] - q[0][2]};
+    const float* es[2] = {up, along};
+    for (int e = 0; e < 2; ++e)
+        for (int k = 0; k < 3; ++k) {
+            const float* u = es[e];
+            const float* v = b.ax[k];
+            const float ax[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+            if (sep(ax)) return false;
+        }
+    return true;
+}
+
+}  // namespace
+
+void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vector<WallContact>& out) const {
+    out.clear();
+    if (!loaded_ || wall_grid_.empty()) return;
+    const int ix = std::clamp(static_cast<int>(std::floor((box.c[0] - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
+    const int iz = std::clamp(static_cast<int>(std::floor((box.c[2] - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
+    const auto& cell = wall_grid_[iz * kGridN + ix];
+
+    const float dl = std::sqrt(d3(disp, disp));
+    uint32_t visited = 0;
+    for (uint32_t wi : cell) {
+        const WallEdge& e = wall_edges_[wi];
+        const float lo = std::min(e.a[1], e.b[1]) - 1.0f;
+        ++visited;
+        float q[4][3] = {{e.a[0], lo, e.a[2]}, {e.a[0], lo + 100.0f, e.a[2]}, {e.b[0], lo + 100.0f, e.b[2]}, {e.b[0], lo, e.b[2]}};
+        const float dx = e.b[0] - e.a[0], dz = e.b[2] - e.a[2];
+        const float len = std::hypot(dx, dz);
+        if (len < 1e-4f) continue;
+        const float n[3] = {-dz / len, 0.0f, dx / len};
+        // The game tests q0 -> q1 -> q2 -> q3 = (v0 lo, v0 hi, v1 hi, v1 lo); the along direction is q3 - q0.
+        if (!sat_box_quad(box, q, n)) continue;
+
+        std::vector<std::array<float, 3>> poly = {{q[0][0], q[0][1], q[0][2]}, {q[1][0], q[1][1], q[1][2]},
+                                                 {q[2][0], q[2][1], q[2][2]}, {q[3][0], q[3][1], q[3][2]}};
+        for (int k = 0; k < 3 && !poly.empty(); ++k) {
+            const float cc = d3(box.ax[k], box.c);
+            clip_poly(poly, box.ax[k], cc - box.h[k]);
+            if (poly.empty()) break;
+            const float nn[3] = {-box.ax[k][0], -box.ax[k][1], -box.ax[k][2]};
+            clip_poly(poly, nn, -cc - box.h[k]);
+        }
+        if (poly.empty()) continue;
+
+        WallContact c;
+        for (const auto& v : poly)
+            for (int i = 0; i < 3; ++i) c.point[i] += v[i];
+        for (int i = 0; i < 3; ++i) c.point[i] /= static_cast<float>(poly.size());
+        // FUN_00194D00 overwrites the point height after the polygon mean: 0.5 * (box centre y + quad bottom y)
+        c.point[1] = 0.5f * (box.c[1] + lo);
+        c.normal[0] = n[0];
+        c.normal[1] = n[1];
+        c.normal[2] = n[2];
+        // FUN_00194D00: the game's 4-vector dot (FUN_00142C60) includes w = 1 for both operands, so |disp| is
+        // sqrt(|disp|^2 + 1) and the incidence cosine is |1 + unit(disp) . n|. t = 0: the box overlaps the quad at the end pose.
+        const float dl4 = std::sqrt(dl * dl + 1.0f);
+        const float dn = dl > 1e-6f ? d3(disp, n) / dl : 0.0f;
+        const float cs = std::fabs(1.0f + dn);
+        c.cos_in = cs;
+        const float f = 0.85f * dl4 * 0.85f;
+        const float d = f * 0.050000012f + f * cs * 0.95f;
+        c.depth = std::max((1.0f - cs) * 0.004f + 0.01f, d);
+        c.id = visited;
+        out.push_back(c);
+        if (out.size() >= 50) break;
+    }
+}
+
+}  // namespace game

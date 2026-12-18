@@ -10,6 +10,7 @@
 
 #include "formats/save_data.h"
 #include "game/car_physics.h"
+#include "game/course_collision.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "scenes/garage3d.h"
@@ -119,6 +120,7 @@ private:
     bool hud_ready_ = false;
     int64_t race_first_ = -1;
     game::CarPhysics car_phys_;
+    game::CourseCollision course_col_;
     bool phys_ready_ = false;
     bool phys_go_logged_ = false;
     int input_vsync_offset_ = 16;
