@@ -22,6 +22,10 @@
 #include "rlgl.h"
 #include "ps2_iop_host.h"
 #include "ps2x/iop/iop_subsystem.h"
+#if defined(_WIN32)
+// Declared here instead of including windows.h (its names clash with raylib).
+extern "C" __declspec(dllimport) int __stdcall SetWindowPos(void *hwnd, void *insertAfter, int x, int y, int cx, int cy, unsigned int flags);
+#endif
 
 #include <iostream>
 #include <memory>
@@ -980,14 +984,20 @@ bool PS2Runtime::initialize(const char *title)
         const char *vsyncEnv = std::getenv("PS2X_VSYNC");
         if (vsyncEnv != nullptr && vsyncEnv[0] == '1')
             windowFlags |= FLAG_VSYNC_HINT;
-        // PS2X_WINDOW_NOACTIVATE=1: automated runs open the window without taking the focus.
+        // PS2X_WINDOW_NOACTIVATE=1: automated runs open the window behind all others, without taking the focus.
         const char *noActivateEnv = std::getenv("PS2X_WINDOW_NOACTIVATE");
-        if (noActivateEnv != nullptr && noActivateEnv[0] == '1')
-            windowFlags |= FLAG_WINDOW_UNFOCUSED;
+        const bool openBehind = noActivateEnv != nullptr && noActivateEnv[0] == '1';
+        if (openBehind)
+            windowFlags |= FLAG_WINDOW_UNFOCUSED | FLAG_WINDOW_HIDDEN;
         SetConfigFlags(windowFlags);
         // The title says this is the emulated runner and which GS raster backend draws it.
         const std::string windowTitle = std::string(title ? title : "PS2") + " [" + s_gsBackendTitle + "]";
         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, windowTitle.c_str());
+#if defined(_WIN32)
+        // HWND_BOTTOM, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+        if (openBehind)
+            SetWindowPos(GetWindowHandle(), reinterpret_cast<void *>(1), 0, 0, 0, 0, 0x0001u | 0x0002u | 0x0010u | 0x0040u);
+#endif
         // Share the raylib GL context with the GS backend before it is created lazily.
         GSGlCaptureHostContext();
         // Verifies the GL context version requested by ps2xRuntime/CMakeLists.txt.

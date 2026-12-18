@@ -11,6 +11,11 @@
 #include <system_error>
 #include <vector>
 
+#if defined(_WIN32)
+// Declared here instead of including windows.h.
+extern "C" __declspec(dllimport) int __stdcall SetWindowPos(void *hwnd, void *insertAfter, int x, int y, int cx, int cy, unsigned int flags);
+#endif
+
 #include "platform/fps_counter.h"
 #include "platform/frame_clock.h"
 #include "platform/log.h"
@@ -333,17 +338,27 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     // rate). Fixed-step runs are not paced: they render as fast as they can, one tick per frame.
     if (!app->opt.fixed_step) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "60");
 
-    // Automated (fixed-step) runs must not take the keyboard focus from the user.
+    // Automated (fixed-step) runs open behind all other windows and do not take the focus.
     if (app->opt.fixed_step) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         log_error("SDL_Init failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
-    app->window = SDL_CreateWindow("KAIDO native", kWindowW, kWindowH, SDL_WINDOW_RESIZABLE);
+    app->window = SDL_CreateWindow("KAIDO native", kWindowW, kWindowH,
+                                   SDL_WINDOW_RESIZABLE | (app->opt.fixed_step ? SDL_WINDOW_HIDDEN : 0));
     if (!app->window) {
         log_error("SDL_CreateWindow failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
+    }
+    if (app->opt.fixed_step) {
+#if defined(_WIN32)
+        // HWND_BOTTOM, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+        void* hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(app->window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+        SetWindowPos(hwnd, reinterpret_cast<void*>(1), 0, 0, 0, 0, 0x0001u | 0x0002u | 0x0010u | 0x0040u);
+#else
+        SDL_ShowWindow(app->window);
+#endif
     }
 
     if (!app->renderer.init(app->window, app->opt.fixed_step, app->opt.driver.c_str(), app->opt.prefer_low_power, err)) {
