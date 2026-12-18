@@ -333,6 +333,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     // rate). Fixed-step runs are not paced: they render as fast as they can, one tick per frame.
     if (!app->opt.fixed_step) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "60");
 
+    // Automated (fixed-step) runs must not take the keyboard focus from the user.
+    if (app->opt.fixed_step) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         log_error("SDL_Init failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
