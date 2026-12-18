@@ -28,6 +28,7 @@ struct WallContact {
     float point[3] = {};
     float normal[3] = {};  // quad normal (-dz, 0, dx)/len for the edge v0 -> v1
     float depth = 0.0f;    // heuristic depth +0x30, not geometric
+    float pen = 0.0f;      // geometric penetration of the box through the wall plane along the normal (robustness floor)
     float cos_in = 0.0f;   // |unit(disp) . normal|
     uint32_t id = 0;       // visited-edge counter (unique per edge)
 };

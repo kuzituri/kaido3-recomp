@@ -757,6 +757,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     for (int i = 0; i < 3; ++i) st_.vel_avg[i] = static_cast<float>((st_.pos[i] - pos_start[i]) * 60.0);
     // 6. Wall collision world step (FUN_00158960: shape update, FUN_00157340 sweep query, FUN_001574B0 response).
     if (col_ && col_->loaded()) wall_step(inv_mass);
+    limit_attitude();
 
     // 7. Derived scalars & camera orientation filter
     const float l = std::hypot(st_.rot[0], st_.rot[2]);
@@ -791,14 +792,58 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
 namespace {
 constexpr float kBoxHalf[3] = {2.08942f, 0.5825f, 0.914511f};   // box half extents (F, U, R) from the car shape object
 constexpr float kBoxLift = 0.3945f;                              // box centre above the rigid-body position along U
+// Oracle shape objects 0xB80F90 / 0xB811A0 (children of the collision body C+0x15C = 0xB723B0): the box centre sits 0.03988 behind the
+// rigid-body origin along F (constant to 1e-5 over the whole run) and 0.0 along R; its top face is fixed at +0.97663 along U (the bottom
+// face varies by about +-0.015 with the suspension, which does not matter for infinite-height wall quads).
+constexpr float kBoxFwd = -0.03988f;
 }  // namespace
 
 void CarPhysics::box_pose(Obb& b) const {
     for (int k = 0; k < 3; ++k)
         for (int i = 0; i < 3; ++i) b.ax[k][i] = st_.rot[k * 3 + i];
     for (int i = 0; i < 3; ++i) {
-        b.c[i] = static_cast<float>(st_.pos[i]) + kBoxLift * st_.rot[3 + i];
+        b.c[i] = static_cast<float>(st_.pos[i]) + kBoxLift * st_.rot[3 + i] + kBoxFwd * st_.rot[i];
         b.h[i] = kBoxHalf[i];
+    }
+}
+
+// Attitude guard (not in the game, never active in the oracle runs: its roll/pitch stay below 0.47 rad): the chaotic divergence
+// of the wall/landing impulses can otherwise tumble the native car (oracle wall4 recovers from the same kicks). Roll and pitch
+// (world-up based: asin(R.y), asin(F.y)) are held at kAttitudeLimit by rotating the body about its F / R axis and cancelling
+// the angular velocity component that drives it further out.
+void CarPhysics::limit_attitude() {
+    constexpr float kAttitudeLimit = 0.55f;
+    const float s_lim = std::sin(kAttitudeLimit);
+    for (int pass = 0; pass < 2; ++pass) {
+        const float* F = st_.rot + 0;
+        const float* U = st_.rot + 3;
+        const float* R = st_.rot + 6;
+        // pass 0: roll about F (the quantity is R.y); pass 1: pitch about R (the quantity is F.y).
+        const float* ax = (pass == 0) ? F : R;
+        const float* tv = (pass == 0) ? R : F;   // vector whose y component is limited
+        const float a = tv[1];
+        if (std::fabs(a) <= s_lim) continue;
+        float c[3];
+        cross3(ax, tv, c);                        // ax x tv: tv' = tv cos(d) + c sin(d)
+        const float t = (a > 0.0f) ? s_lim : -s_lim;
+        const float amp = std::sqrt(a * a + c[1] * c[1]);
+        if (amp < std::fabs(t) || amp < 1e-6f) continue;
+        const float phi = std::atan2(c[1], a);
+        const float acs = std::acos(clampf(t / amp, -1.0f, 1.0f));
+        float d1 = phi + acs, d2 = phi - acs;
+        auto wrap = [](float x) { while (x > kPi) x -= kTwoPi; while (x < -kPi) x += kTwoPi; return x; };
+        d1 = wrap(d1);
+        d2 = wrap(d2);
+        const float delta = (std::fabs(d1) < std::fabs(d2)) ? d1 : d2;
+        const float axis[3] = {ax[0], ax[1], ax[2]};
+        const float rotv[3] = {axis[0] * delta, axis[1] * delta, axis[2] * delta};
+        integrate_quat(st_.quat, rotv, 1.0f);
+        rot_from_quat(st_.quat, st_.rot);
+        // remove the angular velocity along the axis when it still drives the angle outward (the correction opposes it)
+        const float wa = dot3(st_.omega, axis);
+        if (wa * delta < 0.0f)
+            for (int i = 0; i < 3; ++i) st_.omega[i] -= wa * axis[i];
+        (void)U;
     }
 }
 
@@ -830,7 +875,7 @@ void CarPhysics::wall_step(float inv_mass) {
     const WallContact* deepest = nullptr;
     float dmax = 0.01f;
     for (const auto& c : cts)
-        if (c.depth > dmax) { dmax = c.depth; deepest = &c; }
+        if (std::max(c.depth, c.pen) > dmax) { dmax = std::max(c.depth, c.pen); deepest = &c; }
     if (deepest) {
         for (int i = 0; i < 3; ++i) st_.pos[i] += static_cast<double>(deepest->normal[i] * dmax);
     }

@@ -385,6 +385,15 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
         const float d = f * 0.050000012f + f * cs * 0.95f;
         c.depth = std::max((1.0f - cs) * 0.004f + 0.01f, d);
         c.id = visited;
+        {   // Geometric penetration of the box through the wall plane (plane axis of the SAT test): box support radius along
+            // n minus the signed distance of the box centre. The game's own push is the heuristic depth above; the
+            // oracle's depth is always >= this value in its slides, so max(depth, pen) only matters where the heuristic
+            // depth would let the box creep through the wall (steeper approach than the oracle's).
+            float rr = 0.0f;
+            for (int k = 0; k < 3; ++k) rr += box.h[k] * std::fabs(d3(box.ax[k], n));
+            const float cs_plane = (box.c[0] - e.a[0]) * n[0] + (box.c[2] - e.a[2]) * n[2];
+            c.pen = std::max(0.0f, rr - cs_plane);
+        }
         out.push_back(c);
         if (out.size() >= 50) break;
     }

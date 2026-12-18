@@ -186,6 +186,7 @@ private:
     void pad_filter(bool r2, bool l2, bool force_brake);
     void pre_go_engine(bool r2);
     void wall_step(float inv_mass);
+    void limit_attitude();
 };
 
 }  // namespace game
