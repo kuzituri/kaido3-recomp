@@ -44,6 +44,7 @@ struct CarSpec {
 
     float shift_times[9] = {};     // spec+0x660..+0x680 (DB+0x4FC..)
     float drag_coeff = 2.24875f;   // spec+0x708
+    float drag_lat_coeff = 5.313475f;  // spec+0x70C
     float drag_scale = 0.29f;      // spec+0x710 (DB+0x54C)
     float downforce_f = 0.0502f;   // spec+0x714 (DB+0x540 * 0.0009277429)
     float downforce_r = 0.1004f;   // spec+0x718 (DB+0x544 * 0.0009277429)
@@ -67,6 +68,10 @@ struct CarSpec {
     float toe_f = 0.00039321f;       // spec+0x220
     float toe_r = 0.0011796f;        // spec+0x330
 
+    float susp_mass_f = 254.63156f;  // S_f+0x60 (unsprung axle mass, kg)
+    float susp_mass_r = 248.72038f;  // S_r+0x60
+    float susp_inv_mass_f = 0.0039272429f;  // S_f+0x64
+    float susp_inv_mass_r = 0.0040205792f;  // S_r+0x64
     float susp_k_f = 84651.0f;       // S_f+0x6C (N/m)
     float susp_k_r = 80226.0f;       // S_r+0x6C (N/m)
     float susp_c_comp_f = 928.54f;   // S_f+0x70 (N*s/m)
@@ -128,6 +133,9 @@ struct CarPhysicsState {
     uint8_t wheel_kind[4] = {};
     float boost_bar = 1.0f;     // phys+0xB90
     float boost_fac = 1.0f;     // phys+0xB98
+    bool started = false;       // first controlled (post-GO) frame has run
+    float w_mean_prev = 0.0f;   // phys+0x8A0: mean of the axle mean wheel speeds after the previous substep
+    float susp_z[4] = {-0.000175f, 0.000196f, 0.000204f, -0.000166f};       // wheel+0x1B0: wheel travel state of the unsprung masses (m)
     float rev_cut_timer = 0.0f; // phys+0x8D4 (s)
 
     // Body pose (rows F, U, Right of the car matrix, phys+0x10..) and the chase-camera filter state (race_camera_model.md).
