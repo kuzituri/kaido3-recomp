@@ -107,6 +107,17 @@ void mul_world_inv_inertia(const float r[9], const float inv_i[3], const float v
     for (int i = 0; i < 3; ++i) out[i] = F[i] * lf + U[i] * lu + R[i] * lr;
 }
 
+// World-space inertia product: out = R * diag(1 / inv_i) * R^T * v (FUN_0016EE40 builds L = R I R^T omega with the body inertia at +0x160..0x168).
+void mul_world_inertia(const float r[9], const float inv_i[3], const float v[3], float out[3]) {
+    const float* F = r + 0;
+    const float* U = r + 3;
+    const float* R = r + 6;
+    const float lf = dot3(F, v) / inv_i[0];
+    const float lu = dot3(U, v) / inv_i[1];
+    const float lr = dot3(R, v) / inv_i[2];
+    for (int i = 0; i < 3; ++i) out[i] = F[i] * lf + U[i] * lu + R[i] * lr;
+}
+
 // Surface table grip mu (race_driving_stage2.md section 4.3).
 float surface_mu_for_kind(uint8_t kind) {
     switch (kind) {
@@ -741,6 +752,16 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             for (int i = 0; i < 3; ++i) F_tot[i] += F_w[i];
             const float r_c[3] = {contact_pos[w][0] - posf[0], contact_pos[w][1] - posf[1], contact_pos[w][2] - posf[2]};
             cross3(r_c, F_w, t_w);
+            if (contact[w]) {
+                // FUN_0016AA50 wheel loop: FUN_0016E8A0(body, V, wheel+0x250) adds only the torque r x V (no force), with
+                // V = load * (up - n_w * (n_w . up)): the world-up weight component tangential to the wheel's ground normal (wheel+0x220).
+                const float* nw = ghit[w].normal;
+                const float dn = nw[1];
+                const float tv[3] = {-nw[0] * dn * f_susp[w], (1.0f - nw[1] * dn) * f_susp[w], -nw[2] * dn * f_susp[w]};
+                float t_tan[3];
+                cross3(r_c, tv, t_tan);
+                for (int i = 0; i < 3; ++i) t_w[i] += t_tan[i];
+            }
             for (int i = 0; i < 3; ++i) T_tot[i] += t_w[i];
         }
 
@@ -760,14 +781,16 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             float wset[3];
             cross3(st_.rot + 3, N, wset);
             for (int i = 0; i < 3; ++i) st_.omega[i] = wset[i];
+            mul_world_inertia(st_.rot, spec_.body_inv_inertia, st_.omega, st_.ang_mom);   // FUN_0016EE40: L = R I R^T omega
         }
-        float d_omega[3];
-        mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, T_tot, d_omega);
-        for (int i = 0; i < 3; ++i) st_.omega[i] += d_omega[i] * kDt;
+        // FUN_0016E9B0: L += T * dt (no angular damping: body+0x180 = 0 in every dump), omega = IinvWorld * L with the matrix of the
+        // previous refresh (the current rotation here: the quaternion is advanced AFTER omega), |omega| clamp (body+0x70 = 4) scales L too.
+        for (int i = 0; i < 3; ++i) st_.ang_mom[i] += T_tot[i] * kDt;
+        mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, st_.ang_mom, st_.omega);
         const float w_new = std::sqrt(dot3(st_.omega, st_.omega));
         if (w_new > 4.0f) {
             const float sc = 4.0f / w_new;
-            for (int i = 0; i < 3; ++i) st_.omega[i] *= sc;
+            for (int i = 0; i < 3; ++i) { st_.omega[i] *= sc; st_.ang_mom[i] *= sc; }
         }
         integrate_quat(st_.quat, st_.omega, kDt);
         rot_from_quat(st_.quat, st_.rot);
@@ -965,10 +988,16 @@ void CarPhysics::wall_step(float inv_mass) {
         auto apply = [&](const float lin[3], float lin_w, const float ang[3]) {
             for (int i = 0; i < 3; ++i) st_.vel[i] += lin[i] * inv_mass;
             st_.vel_w += lin_w * inv_mass;
-            float mom[3], d_om[3];
+            float mom[3];
             cross3(r, ang, mom);
-            mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, mom, d_om);
-            for (int i = 0; i < 3; ++i) st_.omega[i] += d_om[i];
+            // FUN_0016E8A0 accumulates r x J, FUN_0016EC70(1.0): L += T, omega = IinvWorld * L, |omega| clamp.
+            for (int i = 0; i < 3; ++i) st_.ang_mom[i] += mom[i];
+            mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, st_.ang_mom, st_.omega);
+            const float wn = std::sqrt(dot3(st_.omega, st_.omega));
+            if (wn > 4.0f) {
+                const float sc = 4.0f / wn;
+                for (int i = 0; i < 3; ++i) { st_.omega[i] *= sc; st_.ang_mom[i] *= sc; }
+            }
         };
         apply(F, Jn, Tv);
         st_.wall_j += Jn;

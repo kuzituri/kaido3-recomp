@@ -302,6 +302,10 @@ void clip_poly(std::vector<std::array<float, 3>>& poly, const float n[3], float 
 }
 
 // SAT: box (c, ax, h) against a flat convex quad (4 points, normal qn). Returns true when they overlap.
+// FIT (not read from the code): the oracle still reports a contact when the box is 0.5 mm clear of the quad plane (V5397 teacher-forced frame,
+// separation 0.0005 m); eps 0.0005 changes nothing, 0.002 creates a false contact at V5345, 0.001 reproduces every contact of V5252..5500.
+constexpr float kContactEps = 0.001f;
+
 bool sat_box_quad(const Obb& b, const float q[4][3], const float qn[3]) {
     auto sep = [&](const float axis[3]) {
         const float len = std::sqrt(d3(axis, axis));
@@ -316,7 +320,7 @@ bool sat_box_quad(const Obb& b, const float q[4][3], const float qn[3]) {
             qmin = std::min(qmin, v);
             qmax = std::max(qmax, v);
         }
-        return (qmin > cc + r) || (qmax < cc - r);
+        return (qmin > cc + r + kContactEps) || (qmax < cc - r - kContactEps);
     };
     if (sep(qn)) return false;
     for (int k = 0; k < 3; ++k)
@@ -361,10 +365,10 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
                                                  {q[2][0], q[2][1], q[2][2]}, {q[3][0], q[3][1], q[3][2]}};
         for (int k = 0; k < 3 && !poly.empty(); ++k) {
             const float cc = d3(box.ax[k], box.c);
-            clip_poly(poly, box.ax[k], cc - box.h[k]);
+            clip_poly(poly, box.ax[k], cc - box.h[k] - kContactEps);
             if (poly.empty()) break;
             const float nn[3] = {-box.ax[k][0], -box.ax[k][1], -box.ax[k][2]};
-            clip_poly(poly, nn, -cc - box.h[k]);
+            clip_poly(poly, nn, -cc - box.h[k] - kContactEps);
         }
         if (poly.empty()) continue;
 

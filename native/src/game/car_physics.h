@@ -105,6 +105,7 @@ struct CarPhysicsState {
     float vel_avg[3] = {0.0f, 0.0f, 0.0f};      // displacement velocity of the last frame (phys+0x40 source, tyre slip input)
     float quat[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // body quaternion (x, y, z, w)
     float omega[3] = {0.0f, 0.0f, 0.0f};      // world angular velocity (rad/s)
+    float ang_mom[3] = {0.0f, 0.0f, 0.0f};    // body+0x190: world angular momentum L (the primary rotational state); omega = IinvWorld * L (FUN_0016E9B0 / FUN_0016EC70)
     float vel_w = 0.0f;                       // w lane of the rigid-body velocity (rb+0x2C), accumulates wall impulses
     float forward[3] = {0.0f, 0.0f, -1.0f};
     float speed_ms = 0.0f;      // phys+0x40 (m/s), 4-lane length incl. vel_w
