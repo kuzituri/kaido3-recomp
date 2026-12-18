@@ -29,7 +29,7 @@ struct CarSpec {
     float idle_frac = 0.0625f;     // spec+0x65C = idle_rpm / max_rpm
     float redline_frac = 0.8203f;  // spec+0x504 = clamp(redline_rpm / max_rpm, 0, 1)
 
-    float torque_curve[32] = {};   // spec+0x50C..+0x588 (DB+0x5AC..)
+    float torque_curve[33] = {};   // spec+0x50C..+0x58C (DB+0x5AC..; entry 32 is read when the rounded index reaches 31 -> FUN_00167B20 reads +0x58C)
     float peak_torque = 547.546f;  // spec+0x58C/+0x590 (DB+0x5A8)
     float torque_scale = 0.9f;     // spec+0x610 (DB+0x630)
     float engine_brake_scale = 1.0f; // spec+0x614 (DB+0x634)
@@ -150,6 +150,7 @@ struct CarPhysicsState {
     // Wall collision state (shape of the previous world step, contacts of the last step)
     Obb box_prev;
     bool box_valid = false;
+    float box_b80 = 0.0f;   // collision-body +0x80 = -min over the wheels of wheel+0x1B0 at the start of the step (FUN_0016CF00); sets the box bottom
     int wall_contacts = 0;
     float wall_j = 0.0f;
 

@@ -1,4 +1,5 @@
 #include "game/car_physics.h"
+#include "game/ps2_fpu.h"
 
 #include <algorithm>
 #include <cmath>
@@ -145,8 +146,10 @@ float pacejka(float x, float b, float c, float d, float e) {
 float eval_torque_curve(const CarSpec& s, float rpm_frac) {
     const float x = std::max(rpm_frac, s.idle_frac);
     const float f = x * 32.0f;
-    const int i = static_cast<int>(f) - 1;
-    if (i >= 31) return s.torque_curve[31];
+    // FUN_00167B20 converts f with cvt.w.s: truncated on the PS2, rounded in the oracle (then the fraction runs -0.5..0.5;
+    // measured on 637 oracle frames). See ps2_fpu.h.
+    const int i = cvt_w(f) - 1;
+    if (i >= 32) return s.torque_curve[32];
     if (i < 0) return s.torque_curve[0];
     const float f2 = std::max(f - 1.0f, 0.0f);
     const float fr = f2 - static_cast<float>(i);
@@ -192,6 +195,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, std::string
         spec_.torque_curve[i] = lef(rec + 0x32C + i * 4);
         curve_sum += spec_.torque_curve[i];
     }
+    spec_.torque_curve[32] = lef(rec + 0x32C + 32 * 4);
     spec_.peak_torque = lef(rec + 0x328);
     spec_.torque_scale = lef(rec + 0x3B0);
     spec_.engine_brake_scale = lef(rec + 0x3B4);
@@ -264,6 +268,9 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         update_camera_filter();
         return;
     }
+
+    // FUN_0016CF00: collision body +0x80 = -min(wheel+0x1B0) over the four wheels, taken before the suspension update of this step.
+    st_.box_b80 = -std::min(std::min(st_.susp_z[0], st_.susp_z[1]), std::min(st_.susp_z[2], st_.susp_z[3]));
 
     // 1. Gearbox & clutch (FUN_00167C90, MT mode).
     if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake > 0.0f) {
@@ -804,11 +811,11 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
 }
 
 namespace {
-constexpr float kBoxHalf[3] = {2.08942f, 0.5825f, 0.914511f};   // box half extents (F, U, R) from the car shape object
-constexpr float kBoxLift = 0.3945f;                              // box centre above the rigid-body position along U
+constexpr float kBoxHalf[3] = {2.08942f, 0.58187f, 0.914511f};  // box half extents (F, U, R) from the car shape object; U at body +0x80 = 0 (FUN_00159720: bottom lowered by +0x80)
+constexpr float kBoxTop = 0.97663f;                              // top face above the rigid-body position along U (fixed)
 // Oracle shape objects 0xB80F90 / 0xB811A0 (children of the collision body C+0x15C = 0xB723B0): the box centre sits 0.03988 behind the
-// rigid-body origin along F (constant to 1e-5 over the whole run) and 0.0 along R; its top face is fixed at +0.97663 along U (the bottom
-// face varies by about +-0.015 with the suspension, which does not matter for infinite-height wall quads).
+// rigid-body origin along F (constant to 1e-5 over the whole run) and 0.0 along R; its top face is fixed at +0.97663 along U, the bottom
+// face follows the lowest wheel (half U = 0.58187 + 0.5 * body+0x80, exact to 1e-6 on the oracle shapes; it sets the clipped contact polygon).
 constexpr float kBoxFwd = -0.03988f;
 }  // namespace
 
@@ -816,9 +823,13 @@ void CarPhysics::box_pose(Obb& b) const {
     for (int k = 0; k < 3; ++k)
         for (int i = 0; i < 3; ++i) b.ax[k][i] = st_.rot[k * 3 + i];
     for (int i = 0; i < 3; ++i) {
-        b.c[i] = static_cast<float>(st_.pos[i]) + kBoxLift * st_.rot[3 + i] + kBoxFwd * st_.rot[i];
         b.h[i] = kBoxHalf[i];
     }
+    // The box bottom follows the lowest wheel: half height = base + 0.5 * body+0x80 (the swept shape of FUN_00159720/FUN_0015B4E0 keeps the top).
+    b.h[1] = kBoxHalf[1] + 0.5f * st_.box_b80;
+    const float lift = kBoxTop - b.h[1];
+    for (int i = 0; i < 3; ++i)
+        b.c[i] = static_cast<float>(st_.pos[i]) + lift * st_.rot[3 + i] + kBoxFwd * st_.rot[i];
 }
 
 // Attitude guard (not in the game, never active in the oracle runs: its roll/pitch stay below 0.47 rad): the chaotic divergence
@@ -883,6 +894,8 @@ void CarPhysics::wall_step(float inv_mass) {
     }
     std::vector<WallContact> cts;
     col_->query_walls(cur, disp, cts);
+    // FIT (order observed on the oracle nodes 0x00B7F010/0x00B7F060, 6 two-contact frames): the contact with the larger heuristic depth is applied first.
+    std::stable_sort(cts.begin(), cts.end(), [](const WallContact& x, const WallContact& y) { return x.depth > y.depth; });
     st_.wall_contacts = static_cast<int>(cts.size());
     st_.wall_j = 0.0f;
     if (cts.empty()) {
@@ -993,11 +1006,8 @@ float CarPhysics::engine_torque() {
     }
     const float thr_boost = shift_cut ? 0.0f : st_.throttle;
 
-    // FIT (source not decoded): the oracle torque has an extra +0.037 (normalised) step at 1000 rpm that fades out linearly
-    // by 1200 rpm (B launch 4523->4524: 219.2 -> 241.6 N*m where the curve alone gives 225.6; wall1 countdown rev 4330->4331).
-    const float rpm_now = rpm_frac * spec_.max_rpm;
-    const float low_rpm_extra = (rpm_now >= 1000.0f) ? 0.037f * clampf(1.0f - (rpm_now - 1000.0f) / 200.0f, 0.0f, 1.0f) : 0.0f;
-    const float t_full = (eval_torque_curve(spec_, rpm_frac) + low_rpm_extra) * spec_.peak_torque * st_.boost_fac * spec_.torque_scale;
+    // (the former low-rpm FIT is the same oracle rounding of the table index, see eval_torque_curve)
+    const float t_full = eval_torque_curve(spec_, rpm_frac) * spec_.peak_torque * st_.boost_fac * spec_.torque_scale;
     const float t_eng =
         t_full * thr_eff -
         (t_full * spec_.engine_brake_scale * (1.0f - thr_eff) * (rpm_frac - spec_.idle_frac)) /
@@ -1035,13 +1045,13 @@ void CarPhysics::pad_filter(bool r2, bool l2, bool force_brake) {
     st_.thr_idx = (st_.thr_idx + 1) % 15;
     float thr_sum = 0.0f;
     for (float v : st_.thr_hist) thr_sum += v;
-    st_.throttle = static_cast<float>(static_cast<int>((thr_sum / 15.0f) * 255.0f)) / 255.0f;
+    st_.throttle = static_cast<float>(cvt_w((thr_sum / 15.0f) * 255.0f)) / 255.0f;
 
     st_.brk_hist[st_.brk_idx] = l2 ? 1.0f : 0.0f;
     st_.brk_idx = (st_.brk_idx + 1) % 4;
     float brk_sum = 0.0f;
     for (float v : st_.brk_hist) brk_sum += v;
-    st_.brake = static_cast<float>(static_cast<int>((brk_sum / 4.0f) * 255.0f)) / 255.0f;
+    st_.brake = static_cast<float>(cvt_w((brk_sum / 4.0f) * 255.0f)) / 255.0f;
     if (force_brake || (st_.throttle <= 0.0f && st_.speed_ms * 3.6f < 3.0f)) st_.brake = 1.0f;
 }
 
