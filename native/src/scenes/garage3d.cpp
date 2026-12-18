@@ -657,6 +657,18 @@ void Garage3D::ensure_env(GsBatch& gs) {
 constexpr float kShadowAbove = 0.01f;   // shadow plane above the road surface (start slot: surface 0.05, traced plane 0.06)
 constexpr float kShadow2Slant = 0.6f;   // shadow projection of layer 2: row1 = -k (L0.x, 0, L0.z) (traced k 0.6087 / 0.6006)
 
+bool Garage3D::wheel_contact_local(int w, float radius, float out[3]) const {
+    if (!loaded_) return false;
+    for (const carsetup::Wheel& wh : setup_.wheel) {
+        if ((wh.front ? 0 : 2) + (wh.right ? 1 : 0) != w) continue;
+        out[0] = wh.hub[0];
+        out[1] = wh.hub[1] - setup_.body_y - radius;
+        out[2] = wh.hub[2];
+        return true;
+    }
+    return false;
+}
+
 void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
     if (!loaded_) return;
     modelxf::Mat4 proj{};

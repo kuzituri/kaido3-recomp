@@ -62,6 +62,8 @@ public:
     void ensure_env(GsBatch& gs);
     // The draws of the car (ground shadow, body, wheels) for the race view, appended to `out` (model program 0).
     void race_draws(const RaceView& v, std::vector<ModelDraw>& out);
+    // Ground contact of physics wheel `w` (FL, FR, RL, RR) in the car frame (x, y, z along F, U, Right of the car matrix), `radius` below the hub.
+    bool wheel_contact_local(int w, float radius, float out[3]) const;
 
     // Dump of the transformed vertices of the passes at `yaw_deg` (native/tools/check_xform_vs_oracle.py).
     bool dump_xform(const std::string& path, double yaw_deg, std::string& err) const;

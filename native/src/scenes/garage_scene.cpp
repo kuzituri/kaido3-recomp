@@ -78,6 +78,7 @@ void GarageScene::tick() {
             shift_edges_prev_ = in.triggered;
             const float thr_before = car_phys_.state().throttle;   // filtered throttle of the previous step
             car_phys_.step(cin, go);
+            step_smoke();
 
             const game::CarPhysicsState& st = car_phys_.state();
             // phys+0x40 is the 4-lane length sqrt(|v|^2 + w^2) (w = rb+0x2C, wall impulses), as the oracle HUD shows.
@@ -150,10 +151,11 @@ void GarageScene::tick() {
                 }
                 if (log_phys_fp_) {
                     std::fprintf(log_phys_fp_,
-                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f\n",
+                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f smk%zu sl%.1f,%.1f,%.1f,%.1f\n",
                                  static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                  st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
-                                 st.boost_bar, tire_wear_, brake_heat_);
+                                 st.boost_bar, tire_wear_, brake_heat_, smoke_.particles().size(), st.wheel_slip_speed[0],
+                                 st.wheel_slip_speed[1], st.wheel_slip_speed[2], st.wheel_slip_speed[3]);
                 }
             }
             push_history();
@@ -210,12 +212,36 @@ void GarageScene::tick() {
     }
 }
 
+// Tyre smoke emitters (fx3, FUN_00372F90): contact points from the car frame, slip speed and surface kind from the physics.
+void GarageScene::step_smoke() {
+    const game::CarPhysicsState& st = car_phys_.state();
+    if (!st.started) {
+        smoke_.reset();
+        return;
+    }
+    const double com = 0.00434;
+    const double bp[3] = {st.pos[0] + com * st.rot[3], st.pos[1] + com * st.rot[4], st.pos[2] + com * st.rot[5]};
+    float contact[4][3] = {};
+    bool emit[4] = {};
+    for (int w = 0; w < 4; ++w) {
+        float loc[3];
+        const float radius = w < 2 ? car_phys_.spec().wheel_radius_f : car_phys_.spec().wheel_radius_r;
+        if (!g3d_.wheel_contact_local(w, radius, loc)) continue;
+        for (int i = 0; i < 3; ++i)
+            contact[w][i] = static_cast<float>(bp[i]) + loc[0] * st.rot[i] + loc[1] * st.rot[3 + i] + loc[2] * st.rot[6 + i];
+        const uint8_t k = st.wheel_kind[w];
+        emit[w] = st.wheel_load[w] > 0.0f && k != 1 && k != 2 && k != 8;
+    }
+    smoke_.step(contact, st.wheel_slip_speed, emit);
+}
+
 void GarageScene::push_history() {
     RaceSnap sn;
     sn.tick = static_cast<int64_t>(clock_);
     sn.st = car_phys_.state();
     sn.hud = race_hud_state_;
     sn.lamp = brake_lamp_;
+    sn.smoke = smoke_.particles();
     hist_.push_back(sn);
     while (hist_.size() > 64) hist_.pop_front();
 }
@@ -374,7 +400,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     const double com = st.started ? 0.00434 : 0.0;
                     const double body_pos[3] = {st.pos[0] + com * st.rot[3], st.pos[1] + com * st.rot[4], st.pos[2] + com * st.rot[5]};
                     course_.update_car_pose(g3d_, body_pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamp : brake_lamp_,
-                                            have_gh ? ground : nullptr);
+                                            have_gh ? ground : nullptr, sn ? &sn->smoke : &smoke_.particles());
                 }
             }
             course_.emit(gs);

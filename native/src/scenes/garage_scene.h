@@ -114,9 +114,12 @@ private:
         game::CarPhysicsState st;
         race::HudState hud;
         float lamp = 1.0f;
+        std::vector<game::SmokeParticle> smoke;   // tyre smoke particles of this tick (fx3)
     };
+    game::RaceSmoke smoke_;
     std::deque<RaceSnap> hist_;
     void push_history();
+    void step_smoke();
     const RaceSnap* snap_at(int64_t tick) const;
     uint16_t shift_edges_prev_ = 0;  // pad edges of the previous tick (shift buttons act one tick late)
     bool race_ready_ = false;

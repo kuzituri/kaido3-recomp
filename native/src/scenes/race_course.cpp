@@ -64,6 +64,7 @@ struct FogWin {
     float nearv, farv;
 };
 constexpr float kNear = 0.5f;
+constexpr float kSmokeSide = 2.0f;   // smoke quad side / particle size (GUESS, fitted on the oracle)
 constexpr float kBackground[3] = {150.0f / 255.0f, 175.0f / 255.0f, 210.0f / 255.0f};
 
 struct Pic {
@@ -408,6 +409,28 @@ std::vector<SubRule> sub_part_rules(const std::vector<uint8_t>& c, int n_a) {
 bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, uint32_t car_id, uint8_t cam_opt) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
+    r_ = &r;
+    {   // Smoke puff picture: TOC 19740, TIM2 block at 0x8780: 32 x 32 PSMT8 indices + 256 RGBA CLUT at 0x8B80 (colour index e reads
+        // file entry e with bits 3 and 4 swapped; alpha 0..128 GS scale: 255 = 128 here). Found by matching the oracle VRAM page of the
+        // smoke draws (TBP 12096) against the TOC. Optional: the course loads without it.
+        std::vector<uint8_t> sd;
+        std::string es;
+        if (toc.read_entry(game, 19740, sd, es) && sd.size() >= 0x8B80 + 1024) {
+            std::vector<uint8_t> px(32 * 32 * 4);
+            for (int i = 0; i < 32 * 32; ++i) {
+                const uint32_t e = sd[0x8780 + i];
+                const uint32_t f = (e & 0xE7u) | ((e & 8u) << 1) | ((e & 16u) >> 1);
+                const uint8_t* c = &sd[0x8B80 + 4 * f];
+                px[4 * i + 0] = c[0];
+                px[4 * i + 1] = c[1];
+                px[4 * i + 2] = c[2];
+                px[4 * i + 3] = static_cast<uint8_t>(std::min(255, (c[3] * 255 + 64) / 128));
+            }
+            if (!r.create_texture(32, 32, px.data(), smoke_tex_, es)) log_info("race course: smoke texture: %s", es.c_str());
+        } else {
+            log_info("race course: smoke texture not read (%s)", es.c_str());
+        }
+    }
     std::vector<uint8_t> poly, d1, d2;
     if (!toc.read_entry(game, kEntryPolyline, poly, err) || !toc.read_entry(game, kEntryTextures, d1, err) ||
         !toc.read_entry(game, kEntryTypes, d2, err))
@@ -757,7 +780,8 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
 }
 
 void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4],
-                                 const float wheel_spin[4], float brake_lamp, const float* ground) {
+                                 const float wheel_spin[4], float brake_lamp, const float* ground,
+                                 const std::vector<game::SmokeParticle>* smoke) {
     if (!loaded_ || !car_built_ || !g.loaded()) return;
     brake_lamp_ = std::clamp(brake_lamp, 0.0f, 1.0f);
     RaceCamera cam = start_cam_;
@@ -849,6 +873,92 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
 
     car_pass_.draws.clear();
     g.race_draws(v, car_pass_.draws);
+    if (smoke && !smoke->empty() && smoke_tex_.tex) build_smoke(v, *smoke);
+}
+
+// Smoke billboards (fx3): one camera-facing quad per live particle, side = size (GUESS: fitted on the oracle frame), rotated by the
+// particle angle; GS state of the oracle draws: TME, TFX = MODULATE, ABE with ALPHA 0x44 (Cs As + Cd (1 - As)), Z test, no Z write.
+void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vector<game::SmokeParticle>& smoke) {
+    if (!r_) return;
+    const float* V = &v.view.m[0][0];
+    const float right[3] = {V[0], V[4], V[8]};   // camera x (right) in world: column 0 of the row-vector view matrix
+    const float down[3] = {V[1], V[5], V[9]};    // camera y (down)
+    const float depth[3] = {V[2], V[6], V[10]};
+    struct Item {
+        float d;
+        size_t i;
+    };
+    std::vector<Item> order;
+    order.reserve(smoke.size());
+    for (size_t i = 0; i < smoke.size(); ++i) {
+        const float* p = smoke[i].pos;
+        order.push_back({p[0] * depth[0] + p[1] * depth[1] + p[2] * depth[2] + v.view.m[3][2], i});
+    }
+    std::sort(order.begin(), order.end(), [](const Item& a, const Item& b) { return a.d > b.d; });   // far to near
+    std::vector<ModelVertex> verts;
+    std::vector<uint32_t> idx;
+    verts.reserve(order.size() * 4);
+    for (const Item& it : order) {
+        if (it.d < kNear) continue;
+        const game::SmokeParticle& s = smoke[it.i];
+        const float h = 0.5f * game::RaceSmoke::size(s) * kSmokeSide;
+        const float a = game::RaceSmoke::alpha(s);
+        const uint8_t va = static_cast<uint8_t>(std::min(255.0f, std::ceil(a * 255.0f / 128.0f)));
+        if (va == 0) continue;
+        const float cs = std::cos(s.rot), sn = std::sin(s.rot);
+        const uint32_t base = static_cast<uint32_t>(verts.size());
+        static const float cx[4] = {-1, 1, -1, 1}, cy[4] = {-1, -1, 1, 1};
+        for (int k = 0; k < 4; ++k) {
+            const float ox = h * (cs * cx[k] - sn * cy[k]), oy = h * (sn * cx[k] + cs * cy[k]);
+            ModelVertex mv{};
+            for (int c = 0; c < 3; ++c) mv.pos[c] = s.pos[c] + ox * right[c] + oy * down[c];
+            mv.uv[0] = cx[k] < 0 ? 0.0f : 1.0f;
+            mv.uv[1] = cy[k] < 0 ? 0.0f : 1.0f;
+            mv.col[0] = mv.col[1] = mv.col[2] = 128;
+            mv.col[3] = va;
+            mv.spare = 1.0f;
+            verts.push_back(mv);
+        }
+        const uint32_t q[6] = {0, 1, 2, 1, 3, 2};
+        for (uint32_t t : q) idx.push_back(base + t);
+    }
+    r_->release_buffer(smoke_vb_);
+    r_->release_buffer(smoke_ib_);
+    if (idx.empty()) return;
+    std::string err;
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), SDL_GPU_BUFFERUSAGE_VERTEX, smoke_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), SDL_GPU_BUFFERUSAGE_INDEX, smoke_ib_, err)) {
+        log_info("race course: smoke buffers: %s", err.c_str());
+        return;
+    }
+    modelxf::Mat4 proj{};
+    proj.m[0][0] = v.fx;
+    proj.m[1][1] = v.fy;
+    proj.m[2][0] = modelxf::kCentreGs;
+    proj.m[2][1] = modelxf::kCentreGs;
+    proj.m[2][2] = 0.0f;
+    proj.m[2][3] = 1.0f;
+    proj.m[3][2] = v.near * 1048576.0f;
+    ModelDrawSpec spec;
+    spec.screen = modelxf::mul(v.view, proj);
+    spec.mv = v.view;
+    spec.rot = modelxf::identity();
+    spec.env = false;
+    spec.cull = ModelCull::kNone;
+    ModelDraw d;
+    d.vb = smoke_vb_;
+    d.ib = smoke_ib_;
+    d.first_index = 0;
+    d.index_count = static_cast<uint32_t>(idx.size());
+    d.tex = smoke_tex_.tex;
+    d.blend = ModelBlend::kNormal;
+    d.depth = ModelDepth::kTestOnly;
+    d.cull = ModelCull::kNone;
+    d.sampler = 1;   // linear (TEX1 lin = 1)
+    const float mat[4] = {1, 1, 1, 1};
+    fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
+    d.ps.flags[0] = 1.0f;
+    car_pass_.draws.push_back(d);
 }
 
 void RaceCourse::emit(GsBatch& gs) {
@@ -910,6 +1020,9 @@ void RaceCourse::unload(Renderer& r) {
     r.release_texture(env_depth_);
     r.release_texture(glow_);
     r.release_texture(lamp_);
+    r.release_texture(smoke_tex_);
+    r.release_buffer(smoke_vb_);
+    r.release_buffer(smoke_ib_);
     car_built_ = false;
     loaded_ = false;
 }

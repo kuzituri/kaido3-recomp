@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "formats/toc.h"
+#include "game/race_smoke.h"
 #include "render/gs_batch.h"
 #include "scenes/garage3d.h"
 #include "render/model_gpu.h"
@@ -61,7 +62,8 @@ public:
     // Stage 1: updates car world position, rigid-follow chase camera, tail-lamp quads, and wheel spin angles.
     // rot: rows F, U, Right of the body matrix; cam_q: filtered camera quaternion (x, y, z, w), see race_camera_model.md.
     void update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4], const float wheel_spin[4],
-                         float brake_lamp = 1.0f, const float* ground = nullptr);
+                         float brake_lamp = 1.0f, const float* ground = nullptr,
+                         const std::vector<game::SmokeParticle>* smoke = nullptr);
     // ground (optional): {surface y, normal x, y, z} of the road under the car, for the ground shadow plane.
 
     // Adds the course pass to `gs`.
@@ -81,6 +83,12 @@ private:
     float lamp_quad_[2][3] = {};                // tail-lamp glow quads: screen centre x, y, half side (pixels)
     float brake_lamp_ = 1.0f;                   // brake-lamp intensity 0..1 (glow alpha = 0.5 * brake_lamp_)
     bool car_built_ = false;
+    // Tyre smoke (fx3): billboard quads of the live particles, drawn after the car into the same target (depth test, no depth write).
+    Renderer* r_ = nullptr;
+    GpuTexture smoke_tex_;
+    SDL_GPUBuffer* smoke_vb_ = nullptr;
+    SDL_GPUBuffer* smoke_ib_ = nullptr;
+    void build_smoke(const garage::Garage3D::RaceView& v, const std::vector<game::SmokeParticle>& smoke);
     std::vector<ModelDraw> rv_sky_;   // sky of the rear-view picture (chain 5, picture 14191:52)
     size_t sky_draws_ = 0;      // the first sky_draws_ draws of pass_ use the camera-centred sky matrix
     size_t tri_count_ = 0;
