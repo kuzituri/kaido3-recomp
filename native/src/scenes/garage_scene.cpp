@@ -99,7 +99,7 @@ void GarageScene::tick() {
             // Tyre wear (FUN_00169110, FACT: matches the oracle per frame to 3e-6 relative over V4481..6177 of the wall1 run): each
             // wheel adds min(0.05, mu^2 * dt * B4 * slip_speed * load * 1e-6) (mu = surface grip of the wheel's kind, B4 = 1.0 tyre
             // factor), x 0.15625 (wear setting 1), the four are averaged and the mean is added to all four; the HUD shows it
-            // as the TIRE bar (hud+0x5C = mean wear). The BRAKE bar (car+0xCA4 / 100, brake-disc heat FUN_00169670) is still 0.
+            // as the TIRE bar (hud+0x5C = mean wear). The BRAKE bar is the brake-disc heat below.
             if (tire_wear_ < 1.0f) {
                 static const float kWearMu2[9] = {1.6384f, 0.9448f, 1.3271f, 1.6384f, 1.4787f, 1.4787f, 1.4787f, 1.4787f, 0.6561f};
                 float sum = 0.0f;
@@ -112,22 +112,48 @@ void GarageScene::tick() {
                 tire_wear_ = std::min(1.0f, tire_wear_ + sum / 4.0f);
             }
             race_hud_state_.tire_frac = tire_wear_;
+            // Brake-disc heat (FUN_00169670; FACT: reproduces the oracle's car+0xCA0 to 4 digits on every frame of the V8014..8134
+            // full brake of the fx2 run; the disc temperatures match to +-2.5 C). Per wheel: T += 0.01 * dt * omega * X * 0.3179
+            // (X = wheel+0x280 = brake force), T -= f4 * (T - 20) / (800 - 20) with f4 = 150 * dt (the speed term fRam003f82a0 is
+            // 0 at run time), T clamped to 20..800; while braking and f4 < the heating step and T > 650 the heat gains
+            // (T - 650) * 0.2 / 800; heat loses dt * 0.5 per frame and is clamped to 0..100. The HUD BRAKE bar is heat / 100.
+            // FIT: X = 0.67 * 6272.8 * brake. The oracle's X is 2.509 * the decel the brake really applied (6272.8 at full
+            // brake) and 0 on the frames where the brake step stops the wheel; over the 110 full-brake frames of the run the
+            // four wheels had X > 0 on 91 / 76 / 48 / 36 frames (mean X / 6272.8 = 0.87 / 0.69 / 0.65 / 0.47, all 0.67), which
+            // native cannot see from outside CarPhysics. With the constant, the heat curve fed by the oracle's own omega and
+            // brake stays within 0.39 of the oracle's 0..100 over V8000..8300. The constants 800 / 650 / 0.3179 are car 247's
+            // spec+0xA4 / +0xA8 / +0x184 (rdram dump of the oracle).
+            {
+                const float dt = 1.0f / 60.0f, f4 = 150.0f * dt;
+                const bool braking = st.brake > 0.0f;
+                for (int w = 0; w < 4; ++w) {
+                    float f3 = 0.0f;
+                    if (braking) f3 = 0.01f * dt * st.wheel_omega[w] * (0.67f * 6272.8f * st.brake) * 0.3179f;
+                    float t = brake_disc_t_[w] + f3;
+                    t -= f4 * (t - 20.0f) / (800.0f - 20.0f);
+                    t = std::clamp(t, 20.0f, 800.0f);
+                    brake_disc_t_[w] = t;
+                    if (braking && f4 < f3 && 650.0f < t) brake_heat_ = std::clamp(brake_heat_ + (t - 650.0f) * 0.2f / 800.0f, 0.0f, 100.0f);
+                }
+                brake_heat_ = std::clamp(brake_heat_ - dt * 0.5f, 0.0f, 100.0f);
+                race_hud_state_.brake_frac = brake_heat_ / 100.0f;
+            }
 
             if (log_phys_env_ || log_phys_fp_) {
                 // Mapping: native tick t reads script at vsync V = t + input_vsync_offset_ (oracle frame = V - 13 approx).
                 const uint64_t vsync_eq = clock_ + static_cast<uint64_t>(input_vsync_offset_) + 1;   // + 1: oracle trace row V = tick + 17 (= label)
                 if (log_phys_env_) {
-                    std::printf("%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f\n",
+                    std::printf("%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f\n",
                                 static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                 st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
-                                st.boost_bar, tire_wear_);
+                                st.boost_bar, tire_wear_, brake_heat_);
                 }
                 if (log_phys_fp_) {
                     std::fprintf(log_phys_fp_,
-                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f\n",
+                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f\n",
                                  static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                  st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
-                                 st.boost_bar, tire_wear_);
+                                 st.boost_bar, tire_wear_, brake_heat_);
                 }
             }
             push_history();
@@ -304,6 +330,9 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                     car_phys_.reset(start_pos, start_fwd, start_rot);
                     tire_wear_ = 0.0f;
                     race_hud_state_.tire_frac = 0.0;
+                    for (float& t : brake_disc_t_) t = 20.0f;
+                    brake_heat_ = 0.0f;
+                    race_hud_state_.brake_frac = 0.0;
                 } else {
                     log_info("race: car_physics not loaded: %s", ep.c_str());
                 }
