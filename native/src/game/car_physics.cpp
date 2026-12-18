@@ -742,6 +742,15 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         }
         for (int i = 0; i < 3; ++i) st_.pos[i] += static_cast<double>(st_.vel[i] * kDt);
 
+        // Tumble protection (FUN_0016A810 wheel loop, decoded from the oracle write trace): while the car's up vector has U.y < 0.9
+        // the body angular velocity is REPLACED by U x N (N = C+0x70, the ground normal): FUN_0016EE40 rebuilds L = R I R^T (U x N) and
+        // omega = Iinv L (the matrix round trip returns U x N), then the frame's accumulated torque is added on top. This is what wipes
+        // the spin in the oracle (|L| 2700 -> 33) and aligns the car with the road.
+        if (st_.rot[4] < 0.9f) {
+            float wset[3];
+            cross3(st_.rot + 3, N, wset);
+            for (int i = 0; i < 3; ++i) st_.omega[i] = wset[i];
+        }
         float d_omega[3];
         mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, T_tot, d_omega);
         for (int i = 0; i < 3; ++i) st_.omega[i] += d_omega[i] * kDt;
@@ -814,9 +823,9 @@ void CarPhysics::box_pose(Obb& b) const {
 // (world-up based: asin(R.y), asin(F.y)) are held at kAttitudeLimit by rotating the body about its F / R axis and cancelling
 // the angular velocity component that drives it further out.
 void CarPhysics::limit_attitude() {
-    // TEMPORARY: with the guard off the wall4 long run still tumbles (roll 1.12 rad); the root cause (oracle torque on landings,
-    // see fix11.md) is not decoded yet. kAttitudeGuard = false disables it; guard_hits() counts the corrections.
-    constexpr bool kAttitudeGuard = true;
+    // DISABLED: the tumble protection rule (U.y < 0.9 -> omega = U x N) replaces it; this guard is kept as a safety net (roll/pitch 0.55) and
+    // see fix13.md. guard_hits() counts the corrections when it is enabled.
+    constexpr bool kAttitudeGuard = false;   // off: the game rule above (tumble protection) replaces it; set true to re-enable
     if (!kAttitudeGuard) return;
     constexpr float kAttitudeLimit = 0.55f;
     const float s_lim = std::sin(kAttitudeLimit);
