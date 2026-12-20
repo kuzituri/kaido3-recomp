@@ -154,42 +154,33 @@ F += gravity ; P += dt*F ; (linear damping) ; v = invmass*P ; clamp |v| <= 103 ;
 ```
 Local axes: x = forward F (rows C+0x10), y = up U (C+0x20), z = right (C+0x30). dt here is the substep 1/600.
 
-## 6. Walls  (data source FOUND, response spec FACT, one detail GUESS)
-### 6.1 Data
-* FACT: the walls are NOT in the road mesh (TOC 14189 has no steep triangles). Wall vertices were located in the RDRAM dump (drv2_rdram/rdram_v5560.bin, region 0xF38000..0xF3D000+)
-  and in **TOC 14227** (39824 bytes decoded; file `e14227.bin` in the scratchpad; the RAM copy sits at 0xF326C0, so file offset 0x6E70 = RAM 0xF39530). The same entry
-  appears as 14227 in the 142xx course block (14234.. are repeats of 14189.. for the second course layout, so 14227 is one of the per-course objects in the 14187..14233 block; see race_start.md 9).
-* Layout (FACT for what is observable): header = u32 count 0x12 followed by 18 sixteen-byte records {u32 count, u32 kind (1 or 0xB), u32 pointer (build-time absolute address, e.g. 0xAF8398), u32 0};
-  the record list repeats at 0x100 (second group). Geometry is stored as vertex runs of f32 x,y,z (12 bytes), e.g. runs at file 0x1680, 0x1E00, 0x2F70, 0x3EA0, 0x4AD0, 0x5700, 0x5970, 0x6DB0, 0x7F50 (22..50 vertices each).
-  Records inside a run are 4-vertex quads (48 bytes): two points 0.30 m apart (slab thickness) at station i and two at station i+1 (about 5.2 m further along the wall).
-  Top-face quads are at y 2.7..3.0 near the first corner (rising with the bank); the vertical wall faces use pairs (x, 0.2084, z) and (x, 2.7084, z) (and 4.1084 for the upper tier), i.e. a ~2.5 m high wall
-  with a second tier above 2.7 m. Left wall of the straight/first corner: x = -273.2 (z=-447), -274.27 (z=-481..-495), -273.0 (z=-524), -270.0 (z=-547), -267.85 (z=-557), bending toward +x as the corner turns right.
-  So the first-corner outer (left) wall is 11 m left of the asphalt centre line (asphalt centre x=-263 at z=-500; asphalt half width ~10..13 m).
-* GUESS: the collision query FUN_00195120 (called by FUN_00195630 from the world sweep function pointer 0x3F2718 = FUN_0032ACA0 on object 0x3F8670) walks the same cell structure as the road
-  mesh for the geometry of 14189 but ALSO this wall set, selected by the tri 'type' bits; the first sub-table pairs (count 0x24/0x23/0x22..) likely are per-cell wall quad lists.
-  An implementer does not need that: build all quads of the runs above as vertical planes and test the car's collision points against them.
-### 6.2 Contact generation (FUN_00158960 -> FUN_00157340 -> FUN_001574B0)  FACT
-Collision world singleton 0x3F2730; body list at world+0x18 linked by body+0xD4. Per body, FUN_00157340 asks the two world query callbacks:
-0x3F2718 (FUN_0032ACA0, FUN_00195630 against 0x3F8670, 'sweep') and 0x3F2720 (FUN_0032A820: for each sample point of the body shape (box/sphere/convex),
-FUN_0032AD60 ground query; penetration = -(height) + 0.01 for the road; for the 0x34 flag bits see below). Contacts of equal id (+0x38) are merged (average of positions, 0.5*normals).
-Contact record read by the response (0x40 bytes): +0x00 point, +0x10 aux (normal-ish), +0x20 normal n, +0x30 depth/penetration (float), +0x34 flags (bits 0x1000000/0x2000000/0x4000000), +0x38 id.
-Stored contact node (collision body +0xE4 list, 0x48-byte nodes, next at +0x44): +0 flags&0x80FFFFFF, +4 flags, +0x10 point, +0x20 aux, +0x30 normal, **+0x40 = (u32)impulse magnitude j = -vn*k**.
-### 6.3 Response (FUN_001574B0)  FACT
-For each contact whose flag class matches the body masks (body+0xF4 mask; flags & 0x7000000):
-1. if flag 0x1000000 the contact's id word is replaced by the other body's id (moving object).
-2. j = FUN_0016E540: r = point - body.pos; vrel = body.v + omega x r; vn = dot(vrel, n); only if vn < 0 (approaching):
-   k = 1/(m + dot((Iinv (r x n)) x r, n)); j = -vn * k ; (body+0x200 = k).
-3. restitution e = clamp((FUN_0015D2C0(flags)+0.1)*0.5, 0, 1); table values (0x3F2E88/A8/C8/E8) are all 0 => **e = 0.05**; J_n = j*(1+e)*n.
-4. friction: tangential impulse via FUN_0016E0F0(J_n magnitude, FUN_0015BE40(body+8)+FUN_0015D1E0(flags), ...), with coefficient FUN_0015D250(flags) (1.0 for flags 0x1000000 or 0x4000000, 0.0 for 0x2000000/none)
-   times FUN_00122E68(0.85, vx) (a speed-dependent factor); FUN_0015D1E0 adds 0.5 (flag 0x1000000) / 0.25 (0x4000000 or none) to the body friction FUN_0015BE40. Tangential direction = unit(vrel_tangential) opposed; magnitude limited by mu*|J_n| and by what stops the tangential speed (FUN_0016E0F0).
-5. The impulse is added with FUN_0016E9A0 (force accumulator body+0x40 += J) and FUN_0016E8A0 (torque accumulator body+0x80 = (point-pos) x J) and applied at once by FUN_0016EC70(1.0, body):
-   L += torque, omega = Iinv*L (clamped), P += force, v = P/m (dt = 1 turns accumulated impulse into velocity change).
-6. position correction: contact depth is pushed out through FUN_0016F390 (body pos += normal * penetration) at the start (the 'iStack_4' deepest contact) with the 0.01 skin.
-7. each contact is stored in the node list at body+0xE4 (for the callbacks at body+0xDC and the listener body+0x130 vt+8/+0x10: sound/damage). FUN_0016ACB0 reads (mask 0x3000000).
-Observed (drv2 run 1, car scraping the left wall at 12..22 m/s with the car centre 1.4..1.9 m from the wall plane): node present in 63 sampled frames, normal (0.999..1.0, 0, -0.04..+0.25) pointing back into the track,
-impulse +0x40 from 1316 (first hit at 22 m/s) to 4..200 while scraping; speed drops 22 -> 12 m/s over 4 s mostly from the wall friction.
-### 6.4 Native minimal
-Treat each wall quad as a plane; test the 4 body-corner sample points (the collision shape is a box about 4.0 x 1.7 x ~1.1 m GUESS: check body+0x10C/vtable 0x3E06C0 shape) against it, impulse as in 6.3 (e = 0.05, mu = 1.0 plus the 0.5/0.25 body term).
+## 6. Walls  (TOC 14189 edge table, FACT with documented FIT items)
+### 6.1 Data (TOC 14189, not TOC 14227)  FACT
+* Earlier notes pointed to TOC 14227 (visual wall slab geometry), which is not used for collision. The actual collision walls live in **TOC 14189** alongside the road mesh:
+  * Section `+0x50 .. +0x54`: 8-byte edge records `{u16 v0, u16 v1, u16 type, u16 flags}` indexing the 12-byte road vertex table at section `+0x40` (`FUN_00195120`). Only `type == 0` edges collide with the car box (query code 2).
+  * Section `+0x48 .. +0x4C`: 28-byte road strips (`+0x04 u16 wall_count`, `+0x06 u16 wall_start`) indexing contiguous ranges of the raw `+0x50` edge array (`FUN_00195120` / `FUN_001956D0`).
+* Each colliding edge is extruded into a vertical quad from `lo = min(v0.y, v1.y) - 1.0` to `lo + 100.0`, with inward unit normal `n = (-dz, 0, dx) / len`.
+
+### 6.2 Query, SAT & Clipping (`FUN_00195630` / `FUN_001956D0` / `FUN_00195120` / `FUN_00195BB0` / `FUN_00195AA0` / `FUN_00196200`)
+* **Strip-order traversal** (FACT): `FUN_00195630` / `FUN_001956D0` visits the car's current road strip `s`, then `s + 1`, then `s - 1` (in native, followed by any remaining edges in the XZ spatial grid cell). A 64-entry per-query visited table deduplicates `(v0, v1)` pairs and caps output at 50 contacts.
+* **Car collision box** (`FUN_00159520` / `FUN_0016CE50`, FACT): oriented box with half-extents `(2.0894, 0.5825, 0.9145)` m along `(F, U, R)` and center offset `+0.3945` m along `U` from rigid-body `pos`.
+* **SAT** (`FUN_00195BB0`): on the wall-plane axis, the game uses the unnormalized 4-lane cross product `N = -100 * len * n` (`w = 1`) dotted with box axes (`w = 1`), shifting the support radius by `-sum(h_k * sign(n . ax_k)) / |N|` (FACT). Non-wall SAT axes (3 box axes and 6 edge cross products) use a `0.0005 m` tolerance (`kClipAbs`, FIT).
+* **Polygon clip** (`FUN_00195AA0` / `FUN_00196200`): 4-lane Sutherland-Hodgman clip of the quad (`w = 1`) against the 6 box planes in order `sgn = -1` (`k = 0, 1, 2`) then `sgn = +1` (`k = 0, 1, 2`), using `eps = FLT_EPSILON * |off| + 0.0005` (`kClipAbs`, FIT). The contact point is the clipped polygon centroid, and `FUN_00194D00` overwrites `point.y` with `0.5 * (box.c.y + min(v0.y, v1.y) - 1.0)`.
+* **Heuristic depth & merging** (`FUN_00194D00` / `FUN_001579E0`, FACT): with 4-lane displacement `disp = 0.5 * ((cur.c - prev.c) + (cur.corner0 - prev.corner0))`, `|disp|_4 = sqrt(|disp|^2 + 1)`, and `cs = |1 + unit(disp) . n|`, `f = 0.85^2 * |disp|_4` and `depth = max((1 - cs) * 0.004 + 0.01, f * (0.050000012 + 0.95 * cs))`. `FUN_001579E0` merges contacts with the same 1-based visited-edge `id` by averaging `point`, preserves merged-list order (no depth sort), and tracks the deepest contact exceeding `0.01 m`.
+
+### 6.3 Multi-Pass Loop & Response (`FUN_00158960` -> `FUN_001574B0`)
+* **Pass structure** (`FUN_00158960`, FACT): runs a `2 x 2 x 2` outer/mid/inner loop, stopping inner passes as soon as a query produces no contacts. After any position push-out, `box_pose(cur)` (`FUN_00159520`) updates the OBB immediately and `disp` is recomputed on the next pass.
+* **Position correction** (`FUN_001574B0` / `FUN_0016F390`): translates `pos += deepest.normal * dmax` before impulses. While `FUN_001579E0` selects `dmax` strictly from heuristic `depth > 0.01`, native retains a geometric penetration floor `std::max(c.depth, c.pen)` (`FIT`) because removing it leaves residual penetration on steep contacts and triggers a second inner pass overshoot.
+* **Impulse & friction** (`FUN_001574B0` / `FUN_0016E0F0` / `FUN_0016E000` / `FUN_0016EC70`):
+  1. Contact point height for the lever arm `r = P - pos` uses `P.y = pos.y` (`r.y = 0`, FIT discrepancy vs `FUN_00194D00`'s `c.point[1]`, which adds roll-inertia coupling in `eff_mass()` and degrades single-step accuracy).
+  2. 4-lane normal speed `vn = dot3(vrel, n) + vel_w` (the rigid-body velocity `w` lane `rb+0x2C` accumulates `Jn / m` on every impulse and is never cleared). If `-vn >= 0`, `k = eff_mass(n)`, `j = -vn * k`, `Jn = j * (1 + 0.05)`.
+  3. Angular impulse vector uses `0.85^|v|_4 * Jn * n` (`|v|_4 = sqrt(|v|^2 + vel_w^2)`).
+  4. Coulomb friction (`FUN_0016E0F0`): if `|vt|^2 > 0.01`, `kt = eff_mass(-vt / |vt|)`, overwriting `k = kt`; `jt = min(Jn * 1.25, |vt| * kt)` applied linearly only (no friction torque).
+  5. Immediate update (`FUN_0016E8A0` / `FUN_0016EC70`): updates `vel`, `vel_w`, `ang_mom`, and `omega` (clamped to `|omega| <= 4.0 rad/s`).
+  6. Separation boost (`FUN_0016E000`): if `0 <= vn2 <= vlim` where `vlim = sqrt(2) * (19.6 / 60)`, applies an additional `jx = vlim * k` along `n` with full lever arm (`apply(ex, jx, ex)`).
+
+### 6.4 Native implementation
+Implemented in `native/src/game/course_collision.{h,cpp}` (`query_walls`, `merge_wall_contacts`, `sat_box_quad`, `clip_poly`) and `native/src/game/car_physics.cpp` (`box_pose`, `wall_step`).
 
 ## 7. Implementation plan (recommended)
 1. Replace the FIT pose by the real rigid body with 4 contacts: gravity, spring/damper per wheel (5.4), tyre force (4) at 600 Hz, aero (stage 1), steering (2-3).
