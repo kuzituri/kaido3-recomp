@@ -577,8 +577,9 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
                 g->append(pass, tyre_spec, *s, tb);
             }
         }
-        // 3D wheel rim (mesh 0) when stationary or slow; switch to spin-blur wheel face meshes (3/4) at high wheel omega.
-        uint32_t rim_mesh = 0u;
+        // Race mode uses the textured wheel face meshes (2 = stopped/slow, 3 = medium spin blur, 4 = fast spin blur;
+        // matches PS2 oracle race_start.md 25.3). GARAGE mode keeps the high-detail 3D rim (mesh 0).
+        uint32_t rim_mesh = race_car ? 2u : 0u;
         if (race_car && wheel_omega) {
             const float w_abs = std::fabs(wheel_omega[phys_w]);
             if (w_abs >= 45.0f) rim_mesh = 4u;

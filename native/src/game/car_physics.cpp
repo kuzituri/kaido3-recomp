@@ -627,6 +627,12 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             }
             fx[w] = fx_n * grip_peak[w];
             fy[w] = fy_n * grip_peak[w];
+            // Surface quadratic drag (FUN_00165650, table 0x00396EF0: 0.0002 on kind 8 grass/dirt).
+            const float surf_drag = (ghit[w].kind == 8) ? 0.0002f : 0.0f;
+            if (surf_drag > 0.0f) {
+                fx[w] -= surf_drag * grip_peak[w] * vx * std::fabs(vx);
+                fy[w] -= surf_drag * grip_peak[w] * vlat * std::fabs(vlat);
+            }
             fx_acc[w] += fx[w] * (1.0f / kSubsteps);
             fy_acc[w] += fy[w] * (1.0f / kSubsteps);
         }
@@ -939,9 +945,8 @@ void CarPhysics::wall_step(float inv_mass) {
         st_.box_prev = cur;
         st_.box_valid = true;
     }
-    // FUN_00157340: outer loop runs twice (s6 = 1, 0). Each pass runs middle loop (s3 = 1, 0)
-    // and inner static query loop (s0 = 1, 0) while s2 != 0. Dynamic object query (vtable 0x003F2720)
-    // has no equivalent in native single-car mode, so s1 becomes 0 after the first middle iteration.
+    // FUN_00157340: post-decrement loops with initial count 1 (while (n--) for s6, s3, s0), so the static
+    // wall query + FUN_001574B0 impulse/push-out executes at most once per frame.
     std::vector<WallContact> raw;
     std::vector<WallContact> cts;
     st_.wall_contacts = 0;
@@ -1063,24 +1068,7 @@ void CarPhysics::wall_step(float inv_mass) {
         return true;
     };
 
-    for (int outer = 0; outer < 2; ++outer) {
-        int s2 = 1;
-        int s1 = 1;
-        for (int mid = 0; mid < 2; ++mid) {
-            if (s2 != 0) {
-                for (int inner = 0; inner < 2; ++inner) {
-                    if (!resolve_contacts()) {
-                        s2 = 0;
-                        break;
-                    }
-                    s2 = 1;
-                }
-            }
-            if (s1 != 0) {
-                s1 = 0;
-            }
-        }
-    }
+    resolve_contacts();
     st_.box_prev = cur;
 }
 

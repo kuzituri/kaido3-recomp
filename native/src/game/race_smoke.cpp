@@ -173,14 +173,7 @@ void RaceSmoke::step(const float contact[4][3], const float slip[4], const float
                 acc_[w] -= static_cast<float>(n);
                 for (int i = 0; i < n; ++i) spawn(contact[w], 5);
             }
-            if (slip[w] > 4.0f || speed_kmh > 15.0f) {
-                acc_clod_[w] += kDirtClodRate * inten;
-                if (acc_clod_[w] >= 1.0f) {
-                    const int nc = static_cast<int>(acc_clod_[w]);
-                    acc_clod_[w] -= static_cast<float>(nc);
-                    for (int i = 0; i < nc; ++i) spawn(contact[w], 3);
-                }
-            }
+            // Note: TOC 19740 pic[9] (type 3) is falling leaves (not dirt clods) and is not emitted on TEST COURSE grass/dirt.
         } else if (k == 1 || k == 2) {
             const float speed_kmh = std::fabs(wheel_speed[w]) * 3.6f;
             const float speed_n = (speed_kmh > 10.0f) ? std::min(speed_kmh, 120.0f) / 120.0f : 0.0f;
