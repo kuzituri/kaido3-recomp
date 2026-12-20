@@ -935,8 +935,11 @@ void CarPhysics::wall_step(float inv_mass) {
         st_.wall_contacts += static_cast<int>(cts.size());
         if (cts.empty()) return false;
 
-        // Position correction along the deepest contact normal (FUN_001574B0 / FUN_0016F390).
-        // FUN_001579E0 selects deepest by heuristic depth > 0.01f; keep the existing pen floor per TASK item 4.
+        // Position correction along the deepest contact normal (FUN_001574B0 / FUN_001579E0 / FUN_0016F390).
+        // FIT: FUN_001579E0 selects deepest strictly by heuristic depth > 0.01f, but removing the geometric pen floor
+        // leaves residual penetration on steep wall contacts (e.g. V5645, V5666), triggering a second inner pass with
+        // cs ~= 1.0 and regressing step 5500-5700 mean pos from 0.04830 m to 0.28115 m (max 0.8806 m) and free 5560-5700
+        // from 8.40/7.28 m to 8.95/7.60 m. Keep the pen floor.
         const WallContact* deepest = has_deepest ? &deepest_raw : nullptr;
         float dmax = has_deepest ? dmax_raw : 0.01f;
         for (const auto& c : cts) {
