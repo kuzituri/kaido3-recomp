@@ -57,8 +57,16 @@ private:
         uint8_t kind;
     };
     struct WallEdge {
-        float a[3];
-        float b[3];
+        float a[3] = {};
+        float b[3] = {};
+        uint16_t v0 = 0;
+        uint16_t v1 = 0;
+        uint16_t type = 0xFFFF;
+        int32_t strip = -1;
+    };
+    struct WallStrip {
+        uint16_t wall_start = 0;
+        uint16_t wall_count = 0;
     };
 
     bool loaded_ = false;
@@ -72,10 +80,16 @@ private:
     std::vector<std::vector<uint32_t>> road_grid_;
 
     std::vector<WallEdge> wall_edges_;
+    std::vector<WallStrip> wall_strips_;
     std::vector<std::vector<uint32_t>> wall_grid_;
 
     static uint8_t type_to_kind(uint16_t type);
     void build_grids();
 };
+
+// Merges raw wall contacts by id (FUN_001579E0): keeps insertion order, averages point positions
+// for matching ids (0.5 * (a + b)), and returns true with the deepest contact whose depth > 0.01f.
+bool merge_wall_contacts(const std::vector<WallContact>& raw, std::vector<WallContact>& out, WallContact& deepest,
+                         float& max_depth);
 
 }  // namespace game

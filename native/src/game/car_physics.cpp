@@ -907,115 +907,152 @@ void CarPhysics::wall_step(float inv_mass) {
         st_.box_prev = cur;
         st_.box_valid = true;
     }
-    // Mean displacement of the shape since the previous world step: 0.5 * (centre delta + corner-0 delta).
-    float disp[3];
-    for (int i = 0; i < 3; ++i) {
-        const float c0 = cur.c[i] + cur.h[0] * cur.ax[0][i] + cur.h[1] * cur.ax[1][i] + cur.h[2] * cur.ax[2][i];
-        const float p0 = st_.box_prev.c[i] + st_.box_prev.h[0] * st_.box_prev.ax[0][i] + st_.box_prev.h[1] * st_.box_prev.ax[1][i] +
-                         st_.box_prev.h[2] * st_.box_prev.ax[2][i];
-        disp[i] = 0.5f * ((cur.c[i] - st_.box_prev.c[i]) + (c0 - p0));
-    }
+    // FUN_00157340: outer loop runs twice (s6 = 1, 0). Each pass runs middle loop (s3 = 1, 0)
+    // and inner static query loop (s0 = 1, 0) while s2 != 0. Dynamic object query (vtable 0x003F2720)
+    // has no equivalent in native single-car mode, so s1 becomes 0 after the first middle iteration.
+    std::vector<WallContact> raw;
     std::vector<WallContact> cts;
-    col_->query_walls(cur, disp, cts);
-    // FIT (order observed on the oracle nodes 0x00B7F010/0x00B7F060, 6 two-contact frames): the contact with the larger heuristic depth is applied first.
-    std::stable_sort(cts.begin(), cts.end(), [](const WallContact& x, const WallContact& y) { return x.depth > y.depth; });
-    st_.wall_contacts = static_cast<int>(cts.size());
+    st_.wall_contacts = 0;
     st_.wall_j = 0.0f;
-    if (cts.empty()) {
-        st_.box_prev = cur;
-        return;
-    }
 
-    // Position correction along the deepest contact normal by its depth (FUN_001574B0 start, FUN_0016F390).
-    const WallContact* deepest = nullptr;
-    float dmax = 0.01f;
-    for (const auto& c : cts)
-        if (std::max(c.depth, c.pen) > dmax) { dmax = std::max(c.depth, c.pen); deepest = &c; }
-    if (deepest) {
-        for (int i = 0; i < 3; ++i) st_.pos[i] += static_cast<double>(deepest->normal[i] * dmax);
-    }
+    auto resolve_contacts = [&]() -> bool {
+        // Mean displacement of the shape since the previous world step: 0.5 * (centre delta + corner-0 delta).
+        // Recomputed per pass so FUN_00194D00 sees the translated cur shape after FUN_00159520 push-out.
+        float disp[3];
+        for (int i = 0; i < 3; ++i) {
+            const float c0 = cur.c[i] + cur.h[0] * cur.ax[0][i] + cur.h[1] * cur.ax[1][i] + cur.h[2] * cur.ax[2][i];
+            const float p0 = st_.box_prev.c[i] + st_.box_prev.h[0] * st_.box_prev.ax[0][i] +
+                             st_.box_prev.h[1] * st_.box_prev.ax[1][i] + st_.box_prev.h[2] * st_.box_prev.ax[2][i];
+            disp[i] = 0.5f * ((cur.c[i] - st_.box_prev.c[i]) + (c0 - p0));
+        }
+        col_->query_walls(cur, disp, raw);
+        if (raw.empty()) return false;
 
-    // The game keeps vectors as 4-lane SIMD values and its dot product (FUN_00142C60) sums all four lanes. The contact
-    // normal carries w = 1, so the rigid-body velocity w lane (rb+0x2C) enters every v.n: each impulse adds J(1+e)/m to it
-    // and nothing removes it, so repeated wall hits find an ever smaller approach speed (oracle wall2: w = 3.57, 5.31,
-    // 6.28 ... 26 after 40 contacts; contacts at a standstill-like slide stop producing impulses).
-    const float speed_rb = std::sqrt(dot3(st_.vel, st_.vel) + st_.vel_w * st_.vel_w);   // rb+0xA0 (4-lane length)
-    const float mu_total = 0.75f + 0.5f;                 // material friction +0x10 (0.75) + flag 0x1000000 term (0.5)
-    const float pow_c = std::pow(0.85f, speed_rb);       // FUN_00122E68(0.85, rigid body +0xA0)
-    const float dtw = 1.0f / 60.0f;
-    for (const auto& c : cts) {
-        const float* n = c.normal;
-        const float P[3] = {c.point[0], static_cast<float>(st_.pos[1]), c.point[2]};   // oracle: contact point height == rigid-body y
-        float r[3] = {P[0] - static_cast<float>(st_.pos[0]), P[1] - static_cast<float>(st_.pos[1]), P[2] - static_cast<float>(st_.pos[2])};
-        auto rel_vel = [&](float out[3]) {
-            float wxr[3];
-            cross3(st_.omega, r, wxr);
-            for (int i = 0; i < 3; ++i) out[i] = st_.vel[i] + wxr[i];
-        };
-        auto eff_mass = [&](const float dir[3]) {
-            float rxn[3], irxn[3], t[3];
-            cross3(r, dir, rxn);
-            mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, rxn, irxn);
-            cross3(irxn, r, t);
-            return 1.0f / (inv_mass + dot3(t, dir));
-        };
-        float vrel[3];
-        rel_vel(vrel);
-        const float vn3 = dot3(vrel, n);
-        const float vn = vn3 + st_.vel_w;                    // 4-lane dot, n.w = 1
-        if (!(0.0f <= -vn)) continue;
-        float k = eff_mass(n);
-        const float j = -vn * k;
-        if (!(j > 0.0f)) continue;
-        const float e = 0.05f;   // clamp((table 0 + 0.1) * 0.5, 0, 1)
-        const float Jn = j * (1.0f + e);
-        float F[3] = {n[0] * Jn, n[1] * Jn, n[2] * Jn};            // linear impulse
-        float Tv[3] = {pow_c * F[0], pow_c * F[1], pow_c * F[2]};   // vector whose moment about the point is the angular impulse
-        // Coulomb friction (FUN_0016E0F0): tangent opposes the tangential relative velocity (3-lane cross products, w = 0).
-        {
-            float vt[3] = {vrel[0] - vn3 * n[0], vrel[1] - vn3 * n[1], vrel[2] - vn3 * n[2]};
-            const float vt2 = dot3(vt, vt);
-            if (vt2 > 0.01f) {
-                const float vtl = std::sqrt(vt2);
-                const float tdir[3] = {-vt[0] / vtl, -vt[1] / vtl, -vt[2] / vtl};
-                const float kt = eff_mass(tdir);
-                k = kt;                                          // body +0x200 is overwritten
-                const float jt = std::min(Jn * mu_total, vtl * kt);
-                for (int i = 0; i < 3; ++i) F[i] += jt * tdir[i];
-                // table FUN_0015D170 is 0: no angular part from the friction impulse
+        WallContact deepest_raw;
+        float dmax_raw = 0.01f;
+        const bool has_deepest = merge_wall_contacts(raw, cts, deepest_raw, dmax_raw);
+        // FUN_001574B0 iterates in the merged list order returned by FUN_001579E0 (no depth sort).
+        st_.wall_contacts += static_cast<int>(cts.size());
+        if (cts.empty()) return false;
+
+        // Position correction along the deepest contact normal (FUN_001574B0 / FUN_0016F390).
+        // FUN_001579E0 selects deepest by heuristic depth > 0.01f; keep the existing pen floor per TASK item 4.
+        const WallContact* deepest = has_deepest ? &deepest_raw : nullptr;
+        float dmax = has_deepest ? dmax_raw : 0.01f;
+        for (const auto& c : cts) {
+            if (std::max(c.depth, c.pen) > dmax) {
+                dmax = std::max(c.depth, c.pen);
+                deepest = &c;
             }
         }
-        auto apply = [&](const float lin[3], float lin_w, const float ang[3]) {
-            for (int i = 0; i < 3; ++i) st_.vel[i] += lin[i] * inv_mass;
-            st_.vel_w += lin_w * inv_mass;
-            float mom[3];
-            cross3(r, ang, mom);
-            // FUN_0016E8A0 accumulates r x J, FUN_0016EC70(1.0): L += T, omega = IinvWorld * L, |omega| clamp.
-            for (int i = 0; i < 3; ++i) st_.ang_mom[i] += mom[i];
-            mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, st_.ang_mom, st_.omega);
-            const float wn = std::sqrt(dot3(st_.omega, st_.omega));
-            if (wn > 4.0f) {
-                const float sc = 4.0f / wn;
-                for (int i = 0; i < 3; ++i) { st_.omega[i] *= sc; st_.ang_mom[i] *= sc; }
-            }
-        };
-        apply(F, Jn, Tv);
-        st_.wall_j += Jn;
-        // Separation boost (FUN_0016E000): 4-lane vn after the impulse within [0, vlim] gets k * vlim more, applied with
-        // its full lever arm (FUN_0016E900). vlim = sqrt(2) * |a.n| * dt with a = -9.8 * (n, w = 1) -> a.n = -19.6.
         if (deepest) {
-            float v2[3];
-            rel_vel(v2);
-            const float vn2 = dot3(v2, n) + st_.vel_w;
-            const float vlim = std::sqrt(2.0f * (19.6f * dtw) * (19.6f * dtw));
-            if (!(vn2 < 0.0f || vlim < vn2)) {
-                const float jx = vlim * k;
-                const float ex[3] = {n[0] * jx, n[1] * jx, n[2] * jx};
-                apply(ex, jx, ex);
+            for (int i = 0; i < 3; ++i) st_.pos[i] += static_cast<double>(deepest->normal[i] * dmax);
+            box_pose(cur);   // FUN_00159520: shape follows the corrected position before subsequent queries
+        }
+
+        // The game keeps vectors as 4-lane SIMD values and its dot product (FUN_00142C60) sums all four lanes. The contact
+        // normal carries w = 1, so the rigid-body velocity w lane (rb+0x2C) enters every v.n: each impulse adds J(1+e)/m to it
+        // and nothing removes it, so repeated wall hits find an ever smaller approach speed (oracle wall2: w = 3.57, 5.31,
+        // 6.28 ... 26 after 40 contacts; contacts at a standstill-like slide stop producing impulses).
+        const float speed_rb = std::sqrt(dot3(st_.vel, st_.vel) + st_.vel_w * st_.vel_w);   // rb+0xA0 (4-lane length)
+        const float mu_total = 0.75f + 0.5f;                 // material friction +0x10 (0.75) + flag 0x1000000 term (0.5)
+        const float pow_c = std::pow(0.85f, speed_rb);       // FUN_00122E68(0.85, rigid body +0xA0)
+        const float dtw = 1.0f / 60.0f;
+        for (const auto& c : cts) {
+            const float* n = c.normal;
+            // FUN_00194D00 sets c.point[1] = 0.5f * (box.c.y + min(v0.y, v1.y) - 1.0f), but prior oracle
+            // measurement recorded P.y == st_.pos[1]. Keep st_.pos[1] per TASK.md section A.
+            const float P[3] = {c.point[0], static_cast<float>(st_.pos[1]), c.point[2]};
+            float r[3] = {P[0] - static_cast<float>(st_.pos[0]), P[1] - static_cast<float>(st_.pos[1]), P[2] - static_cast<float>(st_.pos[2])};
+            auto rel_vel = [&](float out[3]) {
+                float wxr[3];
+                cross3(st_.omega, r, wxr);
+                for (int i = 0; i < 3; ++i) out[i] = st_.vel[i] + wxr[i];
+            };
+            auto eff_mass = [&](const float dir[3]) {
+                float rxn[3], irxn[3], t[3];
+                cross3(r, dir, rxn);
+                mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, rxn, irxn);
+                cross3(irxn, r, t);
+                return 1.0f / (inv_mass + dot3(t, dir));
+            };
+            float vrel[3];
+            rel_vel(vrel);
+            const float vn3 = dot3(vrel, n);
+            const float vn = vn3 + st_.vel_w;                    // 4-lane dot, n.w = 1
+            if (!(0.0f <= -vn)) continue;
+            float k = eff_mass(n);
+            const float j = -vn * k;
+            if (!(j > 0.0f)) continue;
+            const float e = 0.05f;   // clamp((table 0 + 0.1) * 0.5, 0, 1)
+            const float Jn = j * (1.0f + e);
+            float F[3] = {n[0] * Jn, n[1] * Jn, n[2] * Jn};            // linear impulse
+            float Tv[3] = {pow_c * F[0], pow_c * F[1], pow_c * F[2]};   // vector whose moment about the point is the angular impulse
+            // Coulomb friction (FUN_0016E0F0): tangent opposes the tangential relative velocity (3-lane cross products, w = 0).
+            {
+                float vt[3] = {vrel[0] - vn3 * n[0], vrel[1] - vn3 * n[1], vrel[2] - vn3 * n[2]};
+                const float vt2 = dot3(vt, vt);
+                if (vt2 > 0.01f) {
+                    const float vtl = std::sqrt(vt2);
+                    const float tdir[3] = {-vt[0] / vtl, -vt[1] / vtl, -vt[2] / vtl};
+                    const float kt = eff_mass(tdir);
+                    k = kt;                                          // body +0x200 is overwritten
+                    const float jt = std::min(Jn * mu_total, vtl * kt);
+                    for (int i = 0; i < 3; ++i) F[i] += jt * tdir[i];
+                    // table FUN_0015D170 is 0: no angular part from the friction impulse
+                }
+            }
+            auto apply = [&](const float lin[3], float lin_w, const float ang[3]) {
+                for (int i = 0; i < 3; ++i) st_.vel[i] += lin[i] * inv_mass;
+                st_.vel_w += lin_w * inv_mass;
+                float mom[3];
+                cross3(r, ang, mom);
+                // FUN_0016E8A0 accumulates r x J, FUN_0016EC70(1.0): L += T, omega = IinvWorld * L, |omega| clamp.
+                for (int i = 0; i < 3; ++i) st_.ang_mom[i] += mom[i];
+                mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, st_.ang_mom, st_.omega);
+                const float wn = std::sqrt(dot3(st_.omega, st_.omega));
+                if (wn > 4.0f) {
+                    const float sc = 4.0f / wn;
+                    for (int i = 0; i < 3; ++i) { st_.omega[i] *= sc; st_.ang_mom[i] *= sc; }
+                }
+            };
+            apply(F, Jn, Tv);
+            st_.wall_j += Jn;
+            // Separation boost (FUN_0016E000): 4-lane vn after the impulse within [0, vlim] gets k * vlim more, applied with
+            // its full lever arm (FUN_0016E900). vlim = sqrt(2) * |a.n| * dt with a = -9.8 * (n, w = 1) -> a.n = -19.6.
+            if (deepest) {
+                float v2[3];
+                rel_vel(v2);
+                const float vn2 = dot3(v2, n) + st_.vel_w;
+                const float vlim = std::sqrt(2.0f * (19.6f * dtw) * (19.6f * dtw));
+                if (!(vn2 < 0.0f || vlim < vn2)) {
+                    const float jx = vlim * k;
+                    const float ex[3] = {n[0] * jx, n[1] * jx, n[2] * jx};
+                    apply(ex, jx, ex);
+                }
+            }
+        }
+        return true;
+    };
+
+    for (int outer = 0; outer < 2; ++outer) {
+        int s2 = 1;
+        int s1 = 1;
+        for (int mid = 0; mid < 2; ++mid) {
+            if (s2 != 0) {
+                for (int inner = 0; inner < 2; ++inner) {
+                    if (!resolve_contacts()) {
+                        s2 = 0;
+                        break;
+                    }
+                    s2 = 1;
+                }
+            }
+            if (s1 != 0) {
+                s1 = 0;
             }
         }
     }
-    box_pose(cur);   // the shape follows the corrected position
     st_.box_prev = cur;
 }
 

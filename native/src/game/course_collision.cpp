@@ -72,6 +72,7 @@ bool CourseCollision::load(const IFileSource& game, std::string& err) {
     road_verts_.clear();
     road_tris_.clear();
     wall_edges_.clear();
+    wall_strips_.clear();
 
     BuildToc toc;
     if (!toc.load(game, err)) return false;
@@ -85,6 +86,7 @@ bool CourseCollision::load(const IFileSource& game, std::string& err) {
     constexpr size_t S = 0xC;
     const uint32_t voff = le32(d.data() + S + 0x40);
     const uint32_t coff = le32(d.data() + S + 0x44);
+    const uint32_t o48 = le32(d.data() + S + 0x48);
     const uint32_t trioff = le32(d.data() + S + 0x4C);
     const uint32_t o50 = le32(d.data() + S + 0x50);
     if (S + coff > d.size() || S + o50 > d.size() || coff <= voff || o50 <= trioff) {
@@ -113,23 +115,45 @@ bool CourseCollision::load(const IFileSource& game, std::string& err) {
     }
 
     // Wall edges: section +0x50 .. +0x54, 8 bytes each (u16 v0, u16 v1, u16 type, u16 flags), vertices from the road
-    // vertex table (FUN_00195120). Only type 0 edges collide with the car box (query code 2).
+    // vertex table (FUN_00195120). Keep raw indices so section +0x48 strip ranges index directly; per-query
+    // deduplication is performed in query_walls() via the 64-entry visited table (FUN_00195120).
     const uint32_t o54 = le32(d.data() + S + 0x54);
     if (o54 > o50 && S + o54 <= d.size()) {
         const size_t ne = (o54 - o50) / 8;
-        wall_edges_.reserve(ne);
-        std::vector<uint32_t> seen;   // (v0, v1) pairs already added: the game skips repeated edges (FUN_00195120)
-        seen.reserve(ne);
+        wall_edges_.resize(ne);
         for (size_t i = 0; i < ne; ++i) {
             const uint8_t* p = d.data() + S + o50 + i * 8;
             const uint16_t v0 = le16(p), v1 = le16(p + 2), type = le16(p + 4);
-            if (type != 0 || v0 >= road_verts_.size() || v1 >= road_verts_.size()) continue;
-            const uint32_t key = (static_cast<uint32_t>(v0) << 16) | v1;
-            if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
-            seen.push_back(key);
-            const Vec3& a = road_verts_[v0];
-            const Vec3& b = road_verts_[v1];
-            wall_edges_.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}});
+            WallEdge& e = wall_edges_[i];
+            e.v0 = v0;
+            e.v1 = v1;
+            e.type = type;
+            if (type == 0 && v0 < road_verts_.size() && v1 < road_verts_.size()) {
+                const Vec3& a = road_verts_[v0];
+                const Vec3& b = road_verts_[v1];
+                e.a[0] = a.x; e.a[1] = a.y; e.a[2] = a.z;
+                e.b[0] = b.x; e.b[1] = b.y; e.b[2] = b.z;
+            } else {
+                e.type = 0xFFFF;
+            }
+        }
+    }
+
+    // Road strips: section +0x48 .. +0x4C, 28 bytes each (FUN_00195120: +0x04 u16 wall count, +0x06 u16 wall start).
+    if (trioff > o48 && S + trioff <= d.size()) {
+        const size_t ns = (trioff - o48) / 28;
+        wall_strips_.resize(ns);
+        for (size_t s = 0; s < ns; ++s) {
+            const uint8_t* p = d.data() + S + o48 + s * 28;
+            const uint16_t wcnt = le16(p + 4);
+            const uint16_t wstart = le16(p + 6);
+            wall_strips_[s] = {wstart, wcnt};
+            for (uint32_t k = 0; k < wcnt; ++k) {
+                const size_t ei = static_cast<size_t>(wstart) + k;
+                if (ei < wall_edges_.size() && wall_edges_[ei].strip < 0) {
+                    wall_edges_[ei].strip = static_cast<int32_t>(s);
+                }
+            }
         }
     }
 
@@ -182,6 +206,7 @@ void CourseCollision::build_grids() {
     wall_grid_.assign(kGridN * kGridN, {});
     for (uint32_t wi = 0; wi < wall_edges_.size(); ++wi) {
         const WallEdge& e = wall_edges_[wi];
+        if (e.type != 0) continue;
         const float wmin_x = std::min(e.a[0], e.b[0]) - 3.0f, wmax_x = std::max(e.a[0], e.b[0]) + 3.0f;
         const float wmin_z = std::min(e.a[2], e.b[2]) - 3.0f, wmax_z = std::max(e.a[2], e.b[2]) + 3.0f;
         const int ix0 = std::clamp(static_cast<int>(std::floor((wmin_x - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
@@ -282,29 +307,44 @@ bool CourseCollision::query_ground(float x, float y, float z, GroundHit& out) co
 namespace {
 
 float d3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+float d4(const float a[4], const float b[4]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]; }
 
-// Sutherland-Hodgman clip of a convex polygon against the half space n.x >= off (FUN_00196200).
-void clip_poly(std::vector<std::array<float, 3>>& poly, const float n[3], float off) {
-    std::vector<std::array<float, 3>> out;
+// FUN_00196200: Sutherland-Hodgman clip of a 4-lane convex polygon against the half space
+// (dot4(n, p) - off) + FLT_EPSILON * |off| >= 0 (0x34000000 = 1.1920929e-07f).
+// FIT: kClipAbs (0.5 mm) keeps marginal wall-plane contacts passed by sat_box_quad (V5397, V5481;
+// see gemini_work/notes/fix21.md).
+constexpr float kClipEpsRel = 1.1920929e-07f;
+constexpr float kClipAbs = 0.0005f;
+
+void clip_poly(std::vector<std::array<float, 4>>& poly, const float n[4], float off) {
+    if (poly.empty()) return;
+    const float eps = kClipEpsRel * std::fabs(off) + kClipAbs;
     const size_t cnt = poly.size();
+    std::vector<float> dist(cnt);
     for (size_t i = 0; i < cnt; ++i) {
-        const auto& p = poly[i];
-        const auto& q = poly[(i + 1) % cnt];
-        const float dp = d3(n, p.data()) - off;
-        const float dq = d3(n, q.data()) - off;
-        if (dp >= 0.0f) out.push_back(p);
-        if ((dp >= 0.0f) != (dq >= 0.0f)) {
+        dist[i] = (d4(n, poly[i].data()) - off) + eps;
+    }
+    std::vector<std::array<float, 4>> out;
+    out.reserve(cnt + 1);
+    for (size_t i = 0; i < cnt; ++i) {
+        const size_t next = (i + 1) % cnt;
+        const float dp = dist[i];
+        const float dq = dist[next];
+        const bool in_p = !(dp < 0.0f);
+        const bool in_q = !(dq < 0.0f);
+        if (in_p) out.push_back(poly[i]);
+        if (in_p != in_q) {
             const float t = dp / (dp - dq);
-            out.push_back({p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t});
+            const auto& p = poly[i];
+            const auto& q = poly[next];
+            out.push_back({p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t,
+                           p[3] + (q[3] - p[3]) * t});
         }
     }
     poly.swap(out);
 }
 
 // SAT: box (c, ax, h) against a flat convex quad (4 points, normal qn). Returns true when they overlap.
-// FIT (not read from the code): the oracle still reports a contact when the box is 0.5 mm clear of the quad plane (V5397 teacher-forced frame,
-// separation 0.0005 m); eps 0.0005 changes nothing, 0.002 creates a false contact at V5345, 0.001 reproduces every contact of V5252..5500.
-constexpr float kContactEps = 0.001f;
 
 bool sat_box_quad(const Obb& b, const float q[4][3], const float qn[3]) {
     auto sep = [&](const float axis[3]) {
@@ -320,9 +360,24 @@ bool sat_box_quad(const Obb& b, const float q[4][3], const float qn[3]) {
             qmin = std::min(qmin, v);
             qmax = std::max(qmax, v);
         }
-        return (qmin > cc + r + kContactEps) || (qmax < cc - r - kContactEps);
+        return (qmin > cc + r + kClipAbs) || (qmax < cc - r - kClipAbs);
     };
-    if (sep(qn)) return false;
+    {
+        // FUN_00195BB0, wall-plane axis: the game uses the unnormalised N = e0 x e1 = -100*|q3-q0| * qn with w = 1, and its 4-lane
+        // dot product (FUN_00142C60) adds the w lanes (box axes also carry w = 1). The plane offset and the box centre both gain +1
+        // (cancels), but each radius term h_k*|N.ax_k + 1| gains sign(N.ax_k) = -sign(qn.ax_k): the box radius shrinks by
+        // sum(h_k*sign(qn.ax_k)) / |N| (|N| = 100*edge length). This is the oracle's 0.5 mm "contact at a small gap" (V5397).
+        const float nlen = 100.0f * std::sqrt((q[3][0] - q[0][0]) * (q[3][0] - q[0][0]) + (q[3][2] - q[0][2]) * (q[3][2] - q[0][2]));
+        float r = 0.0f, ex = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            const float d = d3(b.ax[k], qn);
+            r += b.h[k] * std::fabs(d);
+            ex += b.h[k] * (d >= 0.0f ? 1.0f : -1.0f);
+        }
+        r -= ex / nlen;
+        const float cc = d3(b.c, qn), qq = d3(q[0], qn);
+        if (qq > cc + r || qq < cc - r) return false;
+    }
     for (int k = 0; k < 3; ++k)
         if (sep(b.ax[k])) return false;
     const float up[3] = {0.0f, 1.0f, 0.0f};
@@ -348,34 +403,55 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
     const auto& cell = wall_grid_[iz * kGridN + ix];
 
     const float dl = std::sqrt(d3(disp, disp));
+    // FUN_00195120: visited-edge table (+0x26C count, +0x270 array, max 64 entries) skips duplicate edges
+    // within a single FUN_00195630 query; reset on every query_walls call.
+    std::array<uint32_t, 64> visited_keys{};
     uint32_t visited = 0;
-    for (uint32_t wi : cell) {
+    const float c4[4] = {box.c[0], box.c[1], box.c[2], 1.0f};
+    auto test_edge = [&](uint32_t wi) {
+        if (out.size() >= 50 || wi >= wall_edges_.size()) return;
         const WallEdge& e = wall_edges_[wi];
+        if (e.type != 0) return;
+        const uint32_t key = (static_cast<uint32_t>(e.v0) << 16) | e.v1;
+        const uint32_t check_count = std::min<uint32_t>(visited, 64);
+        for (uint32_t vi = 0; vi < check_count; ++vi) {
+            if (visited_keys[vi] == key) return;
+        }
+        if (visited < 64) {
+            visited_keys[visited] = key;
+            ++visited;
+        }
+
         const float lo = std::min(e.a[1], e.b[1]) - 1.0f;
-        ++visited;
         float q[4][3] = {{e.a[0], lo, e.a[2]}, {e.a[0], lo + 100.0f, e.a[2]}, {e.b[0], lo + 100.0f, e.b[2]}, {e.b[0], lo, e.b[2]}};
         const float dx = e.b[0] - e.a[0], dz = e.b[2] - e.a[2];
         const float len = std::hypot(dx, dz);
-        if (len < 1e-4f) continue;
+        if (len < 1e-4f) return;
         const float n[3] = {-dz / len, 0.0f, dx / len};
         // The game tests q0 -> q1 -> q2 -> q3 = (v0 lo, v0 hi, v1 hi, v1 lo); the along direction is q3 - q0.
-        if (!sat_box_quad(box, q, n)) continue;
+        if (!sat_box_quad(box, q, n)) return;
 
-        std::vector<std::array<float, 3>> poly = {{q[0][0], q[0][1], q[0][2]}, {q[1][0], q[1][1], q[1][2]},
-                                                 {q[2][0], q[2][1], q[2][2]}, {q[3][0], q[3][1], q[3][2]}};
-        for (int k = 0; k < 3 && !poly.empty(); ++k) {
-            const float cc = d3(box.ax[k], box.c);
-            clip_poly(poly, box.ax[k], cc - box.h[k] - kContactEps);
-            if (poly.empty()) break;
-            const float nn[3] = {-box.ax[k][0], -box.ax[k][1], -box.ax[k][2]};
-            clip_poly(poly, nn, -cc - box.h[k] - kContactEps);
+        // FUN_00195AA0: clip 4-lane quad (w = 1.0f) against the 6 box planes in order
+        // sgn = -1 (k = 0, 1, 2), then sgn = +1 (k = 0, 1, 2), scaling the full 4-lane axis vector.
+        std::vector<std::array<float, 4>> poly = {{q[0][0], q[0][1], q[0][2], 1.0f}, {q[1][0], q[1][1], q[1][2], 1.0f},
+                                                 {q[2][0], q[2][1], q[2][2], 1.0f}, {q[3][0], q[3][1], q[3][2], 1.0f}};
+        for (int s = 0; s < 2 && !poly.empty(); ++s) {
+            const float sgn = (s == 0) ? -1.0f : 1.0f;
+            for (int k = 0; k < 3 && !poly.empty(); ++k) {
+                const float plane_n[4] = {sgn * box.ax[k][0], sgn * box.ax[k][1], sgn * box.ax[k][2], sgn};
+                const float off = d4(plane_n, c4) - box.h[k];
+                clip_poly(poly, plane_n, off);
+            }
         }
-        if (poly.empty()) continue;
+        if (poly.empty()) return;
 
         WallContact c;
         for (const auto& v : poly)
             for (int i = 0; i < 3; ++i) c.point[i] += v[i];
         for (int i = 0; i < 3; ++i) c.point[i] /= static_cast<float>(poly.size());
+        // FUN_00194D00 (0x00194F3C..0x00194F90): replaces contact.point.y with
+        // 0.5f * (box.c[1] + ((q[0][1] + q[3][1]) / 2.0f - (-1.0f) - 1.0f)).
+        c.point[1] = 0.5f * (box.c[1] + (((q[0][1] + q[3][1]) * 0.5f) - (-1.0f) - 1.0f));
         c.normal[0] = n[0];
         c.normal[1] = n[1];
         c.normal[2] = n[2];
@@ -389,18 +465,74 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
         const float d = f * 0.050000012f + f * cs * 0.95f;
         c.depth = std::max((1.0f - cs) * 0.004f + 0.01f, d);
         c.id = visited;
-        {   // Geometric penetration of the box through the wall plane (plane axis of the SAT test): box support radius along
-            // n minus the signed distance of the box centre. The game's own push is the heuristic depth above; the
-            // oracle's depth is always >= this value in its slides, so max(depth, pen) only matters where the heuristic
-            // depth would let the box creep through the wall (steeper approach than the oracle's).
+        {   // Geometric penetration of the box through the wall plane (not in FUN_00194D00; kept as a robustness floor per TASK item 4).
             float rr = 0.0f;
             for (int k = 0; k < 3; ++k) rr += box.h[k] * std::fabs(d3(box.ax[k], n));
             const float cs_plane = (box.c[0] - e.a[0]) * n[0] + (box.c[2] - e.a[2]) * n[2];
             c.pen = std::max(0.0f, rr - cs_plane);
         }
         out.push_back(c);
+    };
+
+    // FUN_00195630 / FUN_001956D0: visit the car's current road strip first, then s + 1, then s - 1,
+    // before any remaining nearby edges in the spatial grid cell.
+    int32_t cur_strip = -1;
+    if (!wall_strips_.empty()) {
+        float best_d2 = 1e30f;
+        for (uint32_t wi : cell) {
+            const WallEdge& e = wall_edges_[wi];
+            if (e.strip < 0) continue;
+            const float abx = e.b[0] - e.a[0], abz = e.b[2] - e.a[2];
+            const float apx = box.c[0] - e.a[0], apz = box.c[2] - e.a[2];
+            const float ab2 = abx * abx + abz * abz;
+            const float t = (ab2 > 1e-8f) ? std::clamp((apx * abx + apz * abz) / ab2, 0.0f, 1.0f) : 0.0f;
+            const float dx = apx - t * abx, dz = apz - t * abz;
+            const float d2 = dx * dx + dz * dz;
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                cur_strip = e.strip;
+            }
+        }
+        if (cur_strip >= 0) {
+            const int32_t order[3] = {cur_strip, cur_strip + 1, cur_strip - 1};
+            for (int32_t s : order) {
+                if (s < 0 || static_cast<size_t>(s) >= wall_strips_.size()) continue;
+                const WallStrip& st = wall_strips_[s];
+                for (uint32_t k = 0; k < st.wall_count && out.size() < 50; ++k) {
+                    test_edge(static_cast<uint32_t>(st.wall_start) + k);
+                }
+            }
+        }
+    }
+    for (uint32_t wi : cell) {
+        test_edge(wi);
         if (out.size() >= 50) break;
     }
+}
+
+bool merge_wall_contacts(const std::vector<WallContact>& raw, std::vector<WallContact>& out, WallContact& deepest,
+                         float& max_depth) {
+    // FUN_001579E0 (called by FUN_001574B0 with max_depth initialized to 0.01f / 0x3C23D70A).
+    out.clear();
+    max_depth = 0.01f;
+    bool has_deepest = false;
+    for (const auto& c : raw) {
+        if (max_depth < c.depth) {
+            deepest = c;
+            max_depth = c.depth;
+            has_deepest = true;
+        }
+        bool merged = false;
+        for (auto& e : out) {
+            if (e.id == c.id) {
+                for (int i = 0; i < 3; ++i) e.point[i] = (e.point[i] + c.point[i]) * 0.5f;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) out.push_back(c);
+    }
+    return has_deepest;
 }
 
 }  // namespace game
