@@ -960,8 +960,11 @@ void CarPhysics::wall_step(float inv_mass) {
         const float dtw = 1.0f / 60.0f;
         for (const auto& c : cts) {
             const float* n = c.normal;
-            // FUN_00194D00 sets c.point[1] = 0.5f * (box.c.y + min(v0.y, v1.y) - 1.0f), but prior oracle
-            // measurement recorded P.y == st_.pos[1]. Keep st_.pos[1] per TASK.md section A.
+            // FIT / discrepancy vs FUN_00194D00: FUN_00194D00 writes c.point[1] = 0.5f * (box.c.y + min(v0.y, v1.y) - 1.0f),
+            // which sits ~0.5 m below the CoG, whereas oracle wall impulses match P.y == st_.pos[1] (r.y = 0). Using c.point[1]
+            // adds roll-inertia coupling to eff_mass() and regresses step 5252-5500 from 1 bad frame (max 0.016 m/s) to 29 bad
+            // frames (max 1.174 m/s at V5252). Keep st_.pos[1] until the exact Y-projection in FUN_001574B0 / FUN_0016DE60 is
+            // confirmed.
             const float P[3] = {c.point[0], static_cast<float>(st_.pos[1]), c.point[2]};
             float r[3] = {P[0] - static_cast<float>(st_.pos[0]), P[1] - static_cast<float>(st_.pos[1]), P[2] - static_cast<float>(st_.pos[2])};
             auto rel_vel = [&](float out[3]) {
