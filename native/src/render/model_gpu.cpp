@@ -216,11 +216,10 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
         d.blend = ModelBlend::kNormal;
         d.depth = ModelDepth::kTestOnly;
     }
-    // PS2 race wheel specular program (0x11A0, vi09 & 7 == 4: TOC 2582 meshes 2/3/4 and TOC 2578 mesh 8 sub 1,
-    // race_start.md 15.6 / 23.1): adds specular brightness + environment reflection over the diffuse wheel paint.
+    // PS2 race wheel specular program (0x11A0, vi09 & 7 == 4): mild specular brightness lift without unmasked additive quads.
     const bool wheel_spec = (spec.race_light != nullptr) && ((m.vi09 & 7u) == 4u);
     if (wheel_spec) {
-        const float boost = m.textured ? 2.0f : 1.75f;
+        const float boost = 1.35f;
         for (int k = 0; k < 3; ++k) qw54[k] = qw54[k] * boost > 1.0f ? 1.0f : qw54[k] * boost;
     }
     fill_model_uniforms(d.vs, spec, m.qw56, qw54, s.family, s.scale, false, m.qw53w);
@@ -229,16 +228,15 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
     pass.draws.push_back(d);
 
     // Reflection packet (prim 0x27C, ctx 2): the lit draw's triangles again, sampling the environment map. Only the lit-by-normal
-    // programs 3152 (textured) and 3088 (untextured) have it (oracle_3d_audit 13), plus race wheel specular parts (0x11A0).
+    // programs 3152 (textured) and 3088 (untextured) have it (oracle_3d_audit 13).
     // Class A (ALPHA 0x58, strength = destination alpha = the paint texture's CLUT alpha) iff the sub is textured and its
     // qw53.w is 0; every other sub is class B (0x48, strength = As = trunc(128 qw53.w)).
     const bool env_a = m.textured && m.qw53w == 0.0f;
-    if (spec.env && spec.env_tex && (s.family == modelxf::kFamLitNormal || wheel_spec) && !spec.force_shadow &&
+    if (spec.env && spec.env_tex && s.family == modelxf::kFamLitNormal && !spec.force_shadow &&
         (m.textured || m.qw53w != 0.0f)) {
         ModelDraw e = d;
         e.tex = spec.env_tex->tex;
         e.blend = env_a ? ModelBlend::kEnvDstAlpha : ModelBlend::kAdd;
-        e.depth = wheel_spec ? ModelDepth::kTestOnly : ModelDepth::kWrite;
         e.sampler = 1;  // bilinear, clamp (TEX1 0x60, CLAMP 0x5)
         fill_model_uniforms(e.vs, spec, m.qw56, qw54, s.family, s.scale, true, m.qw53w);
         e.ps.flags[0] = 1.0f;

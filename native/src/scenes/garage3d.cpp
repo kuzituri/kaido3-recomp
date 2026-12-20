@@ -567,46 +567,30 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
             }
         }
         const ModelDrawSpec rim_spec = spec_for(wh.right, spin);
-        if (race_car) {
-            // Race mode (SLPM_660.22 FUN_00181290 / race_start.md 23.1): TOC 2578 mesh 8 (tyre + glossy metallic rim
-            // barrel, 0x0814) paired with TOC 2582 spin-blur wheel face meshes 2 (crisp spokes), 3 (medium blur), or
-            // 4 (full radial blur disc at high RPM, 0x0854) selected by |wheel_omega|.
-            TextureBanks ty_tb;
-            ty_tb.bank[0] = ty_tb.bank[1] = ty_tb.bank[2] = &ws.tyre_a;
-            for (const ModelGpu::SubDraw* s : mesh_subs(ws.tyre_a, 8)) {
-                ws.tyre_a.append(pass, rim_spec, *s, ty_tb);
-            }
-            const float w_abs = wheel_omega ? std::fabs(wheel_omega[phys_w]) : 0.0f;
-            const uint32_t rim_mesh = (w_abs >= 45.0f) ? 4u : ((w_abs >= 18.0f) ? 3u : 2u);
-            TextureBanks rim_tb;
-            rim_tb.bank[0] = &ws.rim;
-            rim_tb.bank[1] = rim_tb.bank[2] = &ws.parts;
-            const auto subs = mesh_subs(ws.rim, rim_mesh);
-            const auto& draw_subs = subs.empty() ? mesh_subs(ws.rim, 0) : subs;
-            for (const ModelGpu::SubDraw* s : draw_subs) {
-                ws.rim.append(pass, rim_spec, *s, rim_tb);
-            }
-        } else {
-            // GARAGE mode: full detailed tyres (2578/2579 meshes 0/1) and 3D wheel rims (2582 mesh 0).
-            for (const ModelGpu* g : {&ws.tyre_a, &ws.tyre_b}) {
-                TextureBanks tb;
-                tb.bank[0] = tb.bank[1] = tb.bank[2] = g;
-                for (const ModelGpu::SubDraw* s : mesh_subs(*g, static_cast<uint32_t>(side))) {
-                    // The oracle never draws the lit textured sub of tyre 2578 (programs 2065 / 2128 only, audit orders of 2578/0, 2578/1);
-                    // 2579 draws it (3152 + reflection).
-                    if (g == &ws.tyre_a && s->mat.vi09 == 0xc50) continue;
-                    g->append(pass, tyre_spec, *s, tb);
-                }
-            }
+        // Full 3D tyres (TOC 2578/2579 meshes 0/1 with non-flipped tyre_spec) in both GARAGE and race modes.
+        for (const ModelGpu* g : {&ws.tyre_a, &ws.tyre_b}) {
             TextureBanks tb;
-            // Rule: a sub names its picture by header bank (+0x45) and block (+0x46). Bank 0 is the rim's own package (TOC 2582
-            // chunk 1); every rim sub header names bank 0 (the textured hub sub: block 0, TEST 0x5040d). Banks 1 / 2 keep the
-            // 2576 bank as before (no rim sub uses them).
-            tb.bank[0] = &ws.rim;
-            tb.bank[1] = tb.bank[2] = &ws.parts;
-            for (const ModelGpu::SubDraw* s : mesh_subs(ws.rim, 0)) {
-                ws.rim.append(pass, rim_spec, *s, tb);
+            tb.bank[0] = tb.bank[1] = tb.bank[2] = g;
+            for (const ModelGpu::SubDraw* s : mesh_subs(*g, static_cast<uint32_t>(side))) {
+                // The oracle never draws the lit textured sub of tyre 2578 (programs 2065 / 2128 only).
+                if (g == &ws.tyre_a && s->mat.vi09 == 0xc50) continue;
+                g->append(pass, tyre_spec, *s, tb);
             }
+        }
+        // 3D wheel rim (mesh 0) when stationary or slow; switch to spin-blur wheel face meshes (3/4) at high wheel omega.
+        uint32_t rim_mesh = 0u;
+        if (race_car && wheel_omega) {
+            const float w_abs = std::fabs(wheel_omega[phys_w]);
+            if (w_abs >= 45.0f) rim_mesh = 4u;
+            else if (w_abs >= 20.0f) rim_mesh = 3u;
+        }
+        TextureBanks rim_tb;
+        rim_tb.bank[0] = &ws.rim;
+        rim_tb.bank[1] = rim_tb.bank[2] = &ws.parts;
+        const auto subs = mesh_subs(ws.rim, rim_mesh);
+        const auto& draw_subs = subs.empty() ? mesh_subs(ws.rim, 0) : subs;
+        for (const ModelGpu::SubDraw* s : draw_subs) {
+            ws.rim.append(pass, rim_spec, *s, rim_tb);
         }
     }
 }

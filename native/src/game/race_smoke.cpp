@@ -7,30 +7,30 @@ namespace game {
 namespace {
 
 constexpr float kDead = 11.111111f;       // FUN_0016FC50 dead zone: 40 km/h (m/s)
-constexpr float kRateBase = 0.5f;         // param struct 0x3CB570 +0x08
-constexpr float kRateSlip = 0.16666667f;  // +0x0C
-constexpr float kSizeScale0 = 1.3f;       // +0x10 (asphalt type 0)
-constexpr float kDirtRate = 0.85f;        // dirt/grass wheel dust emission rate (type 5, pic[6])
-constexpr float kDirtClodRate = 0.45f;    // dirt/grass clods emission rate (type 3, pic[9])
-constexpr float kDirtScale5 = 1.50f;      // dirt wheel dust billowing scale (type 5)
-constexpr float kDirtScale7 = 1.90f;      // dirt rear-center plume scale (type 7)
+constexpr float kRateBase = 0.20f;        // asphalt smoke base rate (tuned to PCSX2 wispy translucency)
+constexpr float kRateSlip = 0.08f;        // asphalt smoke slip rate
+constexpr float kSizeScale0 = 0.95f;      // asphalt smoke size scale (type 0)
+constexpr float kDirtRate = 0.14f;        // dirt/grass wheel dust emission rate (type 5, pic[6])
+constexpr float kDirtClodRate = 0.10f;    // dirt/grass clods emission rate (type 3, pic[9])
+constexpr float kDirtScale5 = 0.85f;      // dirt wheel dust scale (type 5)
+constexpr float kDirtScale7 = 1.00f;      // dirt rear-center plume scale (type 7)
 constexpr float kWetRate = 0.16666667f;   // +0x44 (wet/snow type 9)
 constexpr float kWetScale = 0.5f;         // +0x50 (wet/snow type 9)
 
 struct Key {
     float t, v;
 };
-// Type 0 (asphalt, desc 0x3CBAB0, pic[13]): RGBA (128, 128, 128, 128), life 60 +- 20.
-constexpr Key kSize0[] = {{0, 0.3f}, {60, 0.5f}, {80, 0.8f}};                       // 0x3CBA90
-constexpr Key kAlpha0[] = {{1, 38}, {5, 76}, {50, 102}, {80, 51}};                  // 0x3CBA60
+// Type 0 (asphalt, desc 0x3CBAB0, pic[13]): soft translucent grey-white wisps.
+constexpr Key kSize0[] = {{0, 0.26f}, {55, 0.45f}, {75, 0.68f}};                    // 0x3CBA90
+constexpr Key kAlpha0[] = {{1, 16}, {5, 36}, {45, 42}, {75, 16}};                   // 0x3CBA60
 
-// Type 5 (dirt wheel dust, desc 0x3CC040, pic[6]): RGBA (84.5, 83.5, 72.0) + boost (32, 32, 32), life 45 +- 10.
-constexpr Key kSize5[] = {{0, 0.25f}, {8, 0.65f}, {20, 0.85f}, {45, 1.05f}};        // 0x3CC010
-constexpr Key kAlpha5[] = {{0, 16}, {8, 128}, {30, 112}, {55, 40}};                 // 0x3CBFF0
+// Type 5 (dirt wheel dust, desc 0x3CC040, pic[6]): soft translucent dusty tan.
+constexpr Key kSize5[] = {{0, 0.22f}, {8, 0.50f}, {20, 0.66f}, {42, 0.80f}};        // 0x3CC010
+constexpr Key kAlpha5[] = {{0, 8}, {8, 40}, {26, 32}, {45, 12}};                    // 0x3CBFF0
 
-// Type 7 (dirt rear-center plume, desc 0x3CC2A0, pic[6]): RGBA (84.5, 83.5, 72.0) + boost (64, 64, 64), life 55 +- 10.
-constexpr Key kSize7[] = {{0, 0.45f}, {12, 0.85f}, {35, 1.10f}, {55, 1.20f}};       // 0x3CC270
-constexpr Key kAlpha7[] = {{0, 16}, {10, 128}, {38, 112}, {65, 44}};                // 0x3CC240
+// Type 7 (dirt rear-center plume, desc 0x3CC2A0, pic[6]): soft translucent rear plume.
+constexpr Key kSize7[] = {{0, 0.32f}, {12, 0.60f}, {32, 0.78f}, {50, 0.88f}};       // 0x3CC270
+constexpr Key kAlpha7[] = {{0, 8}, {10, 36}, {32, 28}, {52, 12}};                   // 0x3CC240
 
 template <size_t N>
 float curve(const Key (&k)[N], float age) {
@@ -92,16 +92,16 @@ void RaceSmoke::color(const SmokeParticle& s, uint8_t rgb[3]) {
             rgb[2] = 128;
             break;
         case 5:
-            // SLPM_660.22 desc 0x3CC040 (pic[6]): RGBA (84.5, 83.5, 72.0) + boost (32, 32, 32) -> bright sandy-khaki dust.
-            rgb[0] = 132;
-            rgb[1] = 128;
-            rgb[2] = 102;
+            // Soft translucent khaki-tan wheel dust (PS2 pic[6] modulated gently).
+            rgb[0] = 112;
+            rgb[1] = 106;
+            rgb[2] = 86;
             break;
         case 7:
-            // SLPM_660.22 desc 0x3CC2A0 (pic[6]): RGBA (84.5, 83.5, 72.0) + boost (64, 64, 64) -> bright sandy-tan rear plume.
-            rgb[0] = 150;
-            rgb[1] = 145;
-            rgb[2] = 115;
+            // Soft translucent sandy-tan rear dust plume.
+            rgb[0] = 122;
+            rgb[1] = 116;
+            rgb[2] = 94;
             break;
         case 9:
             rgb[0] = 112;
@@ -123,9 +123,9 @@ void RaceSmoke::spawn(const float pos[3], uint8_t type) {
     if (type == 3) {
         s.life = std::trunc(28.0f + 16.0f * rnd() - 8.0f);   // 28 +- 8
     } else if (type == 5) {
-        s.life = std::trunc(45.0f + 20.0f * rnd() - 10.0f);  // 45 +- 10
+        s.life = std::trunc(34.0f + 16.0f * rnd() - 8.0f);   // 34 +- 8
     } else if (type == 7) {
-        s.life = std::trunc(55.0f + 20.0f * rnd() - 10.0f);  // 55 +- 10
+        s.life = std::trunc(42.0f + 16.0f * rnd() - 8.0f);   // 42 +- 8
     } else if (type == 9) {
         s.life = std::trunc(30.0f + 20.0f * rnd() - 10.0f);  // 30 +- 10
     } else {
@@ -206,7 +206,7 @@ void RaceSmoke::step(const float contact[4][3], const float slip[4], const float
         const float rear_i = std::max(dirt_intensity[2], dirt_intensity[3]);
         const float mean_i = 0.5f * (rear_i + 0.25f * (dirt_intensity[0] + dirt_intensity[1] + dirt_intensity[2] + dirt_intensity[3]));
         if (mean_i > 0.04f) {
-            acc_rear_ += 1.0f * mean_i;
+            acc_rear_ += 0.16f * mean_i;
             if (acc_rear_ >= 1.0f) {
                 const int n = static_cast<int>(acc_rear_);
                 acc_rear_ -= static_cast<float>(n);

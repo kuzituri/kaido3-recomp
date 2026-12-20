@@ -432,9 +432,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
                 if (!r.create_texture(32, 32, px.data(), dst, es)) log_info("race course: %s texture: %s", name, es.c_str());
             };
             decode_fx(0x8780, 0x8B80, 1, smoke_tex_, "smoke");
-            // pic[6] raw CLUT max alpha is 31 (0.24) while PS2 dirt alpha curve 0x3CBFF0 peaks at 0xE5 (229 > 128);
-            // 2x CLUT alpha reproduces the dense opaque billowing dust clouds seen in PCSX2.
-            decode_fx(0x4C00, 0x5000, 2, dirt_tex_, "dirt");
+            decode_fx(0x4C00, 0x5000, 1, dirt_tex_, "dirt");
             decode_fx(0x6580, 0x6980, 1, clod_tex_, "clod");
         } else {
             log_info("race course: smoke texture not read (%s)", es.c_str());

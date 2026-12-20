@@ -967,19 +967,11 @@ void CarPhysics::wall_step(float inv_mass) {
         st_.wall_contacts += static_cast<int>(cts.size());
         if (cts.empty()) return false;
 
-        // Position correction along the deepest contact normal (FUN_001574B0 / FUN_001579E0 / FUN_0016F390).
-        // FIT: FUN_001579E0 selects deepest strictly by heuristic depth > 0.01f, but removing the geometric pen floor
-        // leaves residual penetration on steep wall contacts (e.g. V5645, V5666), triggering a second inner pass with
-        // cs ~= 1.0 and regressing step 5500-5700 mean pos from 0.04830 m to 0.28115 m (max 0.8806 m) and free 5560-5700
-        // from 8.40/7.28 m to 8.95/7.60 m. Keep the pen floor.
+        // Position correction along the deepest contact normal (SLPM_660.22 FUN_001574B0 / FUN_001579E0 / FUN_0016F390):
+        // use strictly FUN_001579E0's deepest contact (c.depth > 0.01f), without infinite-plane c.pen push-out which
+        // otherwise pins the car against short wall end-caps (such as the 0.25 m pit-wall nose).
         const WallContact* deepest = has_deepest ? &deepest_raw : nullptr;
-        float dmax = has_deepest ? dmax_raw : 0.01f;
-        for (const auto& c : cts) {
-            if (std::max(c.depth, c.pen) > dmax) {
-                dmax = std::max(c.depth, c.pen);
-                deepest = &c;
-            }
-        }
+        const float dmax = has_deepest ? dmax_raw : 0.01f;
         if (deepest) {
             for (int i = 0; i < 3; ++i) st_.pos[i] += static_cast<double>(deepest->normal[i] * dmax);
             box_pose(cur);   // FUN_00159520: shape follows the corrected position before subsequent queries
