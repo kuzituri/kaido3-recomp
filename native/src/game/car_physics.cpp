@@ -810,9 +810,9 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     }
     st_.yaw_rad = std::atan2(st_.rot[0], -st_.rot[2]);
     const float vel_fwd = dot3(st_.vel, st_.rot + 0);
-    // phys+0x40 = rb+0xA0 = 4-lane length sqrt(|v|^2 + w^2) (oracle wall4: equals the next frame's entry value to 1e-3); read by the
-    // steering lock, the standstill brake hold and the HUD. After a wall hit w stays ~26 m/s, so this is NOT |v|.
-    st_.speed_ms = std::sqrt(dot3(st_.vel, st_.vel) + st_.vel_w * st_.vel_w);
+    // phys+0x40 = rb+0xA0 = FUN_00143140(vel) = sqrt(FUN_00142C60(vel, vel)).
+    // SLPM_660.22 FUN_00142C60 uses vmul.xyz + vaddy.x + vaddz.x (strictly 3-lane dot, no w lane).
+    st_.speed_ms = std::sqrt(dot3(st_.vel, st_.vel));
     st_.accel_ms2 = (vel_fwd - prev_vel_fwd) / kDt;
 
     update_camera_filter();
@@ -953,11 +953,9 @@ void CarPhysics::wall_step(float inv_mass) {
             box_pose(cur);   // FUN_00159520: shape follows the corrected position before subsequent queries
         }
 
-        // The game keeps vectors as 4-lane SIMD values and its dot product (FUN_00142C60) sums all four lanes. The contact
-        // normal carries w = 1, so the rigid-body velocity w lane (rb+0x2C) enters every v.n: each impulse adds J(1+e)/m to it
-        // and nothing removes it, so repeated wall hits find an ever smaller approach speed (oracle wall2: w = 3.57, 5.31,
-        // 6.28 ... 26 after 40 contacts; contacts at a standstill-like slide stop producing impulses).
-        const float speed_rb = std::sqrt(dot3(st_.vel, st_.vel) + st_.vel_w * st_.vel_w);   // rb+0xA0 (4-lane length)
+        // SLPM_660.22 FUN_00142C60 is a 3-lane dot product (vmul.xyz + vaddy.x + vaddz.x); rb+0x2C (w) never enters
+        // speed_rb, vn, or vn2 on real PS2 / PCSX2.
+        const float speed_rb = std::sqrt(dot3(st_.vel, st_.vel));   // rb+0xA0 (3-lane length)
         const float mu_total = 0.75f + 0.5f;                 // material friction +0x10 (0.75) + flag 0x1000000 term (0.5)
         const float pow_c = std::pow(0.85f, speed_rb);       // FUN_00122E68(0.85, rigid body +0xA0)
         const float dtw = 1.0f / 60.0f;
@@ -985,7 +983,7 @@ void CarPhysics::wall_step(float inv_mass) {
             float vrel[3];
             rel_vel(vrel);
             const float vn3 = dot3(vrel, n);
-            const float vn = vn3 + st_.vel_w;                    // 4-lane dot, n.w = 1
+            const float vn = vn3;                                // 3-lane dot (FUN_00142C60)
             if (!(0.0f <= -vn)) continue;
             float k = eff_mass(n);
             const float j = -vn * k;
@@ -1024,13 +1022,13 @@ void CarPhysics::wall_step(float inv_mass) {
             };
             apply(F, Jn, Tv);
             st_.wall_j += Jn;
-            // Separation boost (FUN_0016E000): 4-lane vn after the impulse within [0, vlim] gets k * vlim more, applied with
-            // its full lever arm (FUN_0016E900). vlim = sqrt(2) * |a.n| * dt with a = -9.8 * (n, w = 1) -> a.n = -19.6.
+            // Separation boost (FUN_0016E000): 3-lane vn after the impulse within [0, vlim] gets k * vlim more, applied with
+            // its full lever arm (FUN_0016E900). vlim = sqrt(2) * |a.n| * dt with a = -9.8 * n -> a.n = -9.8 (3-lane dot).
             if (deepest) {
                 float v2[3];
                 rel_vel(v2);
-                const float vn2 = dot3(v2, n) + st_.vel_w;
-                const float vlim = std::sqrt(2.0f * (19.6f * dtw) * (19.6f * dtw));
+                const float vn2 = dot3(v2, n);
+                const float vlim = std::sqrt(2.0f * (9.8f * dtw) * (9.8f * dtw));
                 if (!(vn2 < 0.0f || vlim < vn2)) {
                     const float jx = vlim * k;
                     const float ex[3] = {n[0] * jx, n[1] * jx, n[2] * jx};

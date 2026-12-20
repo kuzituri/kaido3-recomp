@@ -309,22 +309,19 @@ namespace {
 float d3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 float d4(const float a[4], const float b[4]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]; }
 
-// FUN_00196200: Sutherland-Hodgman clip of a 4-lane convex polygon against the half space
-// (dot4(n, p) - off) + FLT_EPSILON * |off| >= 0 (0x34000000 = 1.1920929e-07f).
-// FIT: kClipAbs (0.5 mm) keeps marginal wall-plane contacts passed by sat_box_quad (V5397, V5481;
-// see gemini_work/notes/fix21.md).
+// FUN_00196200: Sutherland-Hodgman clip of a convex polygon against the half space
+// (dot3(n, p) - off) + FLT_EPSILON * |off| >= 0 (0x34000000 = 1.1920929e-07f, 3-lane FUN_00142C60).
 constexpr float kClipEpsRel = 1.1920929e-07f;
-constexpr float kClipAbs = 0.0005f;
 
-void clip_poly(std::vector<std::array<float, 4>>& poly, const float n[4], float off) {
+void clip_poly(std::vector<std::array<float, 3>>& poly, const float n[3], float off) {
     if (poly.empty()) return;
-    const float eps = kClipEpsRel * std::fabs(off) + kClipAbs;
+    const float eps = kClipEpsRel * std::fabs(off);
     const size_t cnt = poly.size();
     std::vector<float> dist(cnt);
     for (size_t i = 0; i < cnt; ++i) {
-        dist[i] = (d4(n, poly[i].data()) - off) + eps;
+        dist[i] = (d3(n, poly[i].data()) - off) + eps;
     }
-    std::vector<std::array<float, 4>> out;
+    std::vector<std::array<float, 3>> out;
     out.reserve(cnt + 1);
     for (size_t i = 0; i < cnt; ++i) {
         const size_t next = (i + 1) % cnt;
@@ -337,8 +334,7 @@ void clip_poly(std::vector<std::array<float, 4>>& poly, const float n[4], float 
             const float t = dp / (dp - dq);
             const auto& p = poly[i];
             const auto& q = poly[next];
-            out.push_back({p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t,
-                           p[3] + (q[3] - p[3]) * t});
+            out.push_back({p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t});
         }
     }
     poly.swap(out);
@@ -360,24 +356,10 @@ bool sat_box_quad(const Obb& b, const float q[4][3], const float qn[3]) {
             qmin = std::min(qmin, v);
             qmax = std::max(qmax, v);
         }
-        return (qmin > cc + r + kClipAbs) || (qmax < cc - r - kClipAbs);
+        return (qmin > cc + r) || (qmax < cc - r);
     };
-    {
-        // FUN_00195BB0, wall-plane axis: the game uses the unnormalised N = e0 x e1 = -100*|q3-q0| * qn with w = 1, and its 4-lane
-        // dot product (FUN_00142C60) adds the w lanes (box axes also carry w = 1). The plane offset and the box centre both gain +1
-        // (cancels), but each radius term h_k*|N.ax_k + 1| gains sign(N.ax_k) = -sign(qn.ax_k): the box radius shrinks by
-        // sum(h_k*sign(qn.ax_k)) / |N| (|N| = 100*edge length). This is the oracle's 0.5 mm "contact at a small gap" (V5397).
-        const float nlen = 100.0f * std::sqrt((q[3][0] - q[0][0]) * (q[3][0] - q[0][0]) + (q[3][2] - q[0][2]) * (q[3][2] - q[0][2]));
-        float r = 0.0f, ex = 0.0f;
-        for (int k = 0; k < 3; ++k) {
-            const float d = d3(b.ax[k], qn);
-            r += b.h[k] * std::fabs(d);
-            ex += b.h[k] * (d >= 0.0f ? 1.0f : -1.0f);
-        }
-        r -= ex / nlen;
-        const float cc = d3(b.c, qn), qq = d3(q[0], qn);
-        if (qq > cc + r || qq < cc - r) return false;
-    }
+    // FUN_00195BB0: 3-lane dot (FUN_00142C60), standard wall-plane SAT axis.
+    if (sep(qn)) return false;
     for (int k = 0; k < 3; ++k)
         if (sep(b.ax[k])) return false;
     const float up[3] = {0.0f, 1.0f, 0.0f};
@@ -407,7 +389,6 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
     // within a single FUN_00195630 query; reset on every query_walls call.
     std::array<uint32_t, 64> visited_keys{};
     uint32_t visited = 0;
-    const float c4[4] = {box.c[0], box.c[1], box.c[2], 1.0f};
     auto test_edge = [&](uint32_t wi) {
         if (out.size() >= 50 || wi >= wall_edges_.size()) return;
         const WallEdge& e = wall_edges_[wi];
@@ -431,15 +412,14 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
         // The game tests q0 -> q1 -> q2 -> q3 = (v0 lo, v0 hi, v1 hi, v1 lo); the along direction is q3 - q0.
         if (!sat_box_quad(box, q, n)) return;
 
-        // FUN_00195AA0: clip 4-lane quad (w = 1.0f) against the 6 box planes in order
-        // sgn = -1 (k = 0, 1, 2), then sgn = +1 (k = 0, 1, 2), scaling the full 4-lane axis vector.
-        std::vector<std::array<float, 4>> poly = {{q[0][0], q[0][1], q[0][2], 1.0f}, {q[1][0], q[1][1], q[1][2], 1.0f},
-                                                 {q[2][0], q[2][1], q[2][2], 1.0f}, {q[3][0], q[3][1], q[3][2], 1.0f}};
+        // FUN_00195AA0: clip quad against the 6 box planes in order sgn = -1 (k = 0, 1, 2), then sgn = +1 (k = 0, 1, 2).
+        std::vector<std::array<float, 3>> poly = {{q[0][0], q[0][1], q[0][2]}, {q[1][0], q[1][1], q[1][2]},
+                                                 {q[2][0], q[2][1], q[2][2]}, {q[3][0], q[3][1], q[3][2]}};
         for (int s = 0; s < 2 && !poly.empty(); ++s) {
             const float sgn = (s == 0) ? -1.0f : 1.0f;
             for (int k = 0; k < 3 && !poly.empty(); ++k) {
-                const float plane_n[4] = {sgn * box.ax[k][0], sgn * box.ax[k][1], sgn * box.ax[k][2], sgn};
-                const float off = d4(plane_n, c4) - box.h[k];
+                const float plane_n[3] = {sgn * box.ax[k][0], sgn * box.ax[k][1], sgn * box.ax[k][2]};
+                const float off = d3(plane_n, box.c) - box.h[k];
                 clip_poly(poly, plane_n, off);
             }
         }
@@ -455,13 +435,12 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
         c.normal[0] = n[0];
         c.normal[1] = n[1];
         c.normal[2] = n[2];
-        // FUN_00194D00: the game's 4-vector dot (FUN_00142C60) includes w = 1 for both operands, so |disp| is
-        // sqrt(|disp|^2 + 1) and the incidence cosine is |1 + unit(disp) . n|. t = 0: the box overlaps the quad at the end pose.
-        const float dl4 = std::sqrt(dl * dl + 1.0f);
+        // FUN_00194D00: SLPM_660.22 FUN_00142C60 is a 3-lane dot product (vmul.xyz + vaddy.x + vaddz.x),
+        // so |disp| is 3-lane length dl and incidence cosine is |unit(disp) . n|.
         const float dn = dl > 1e-6f ? d3(disp, n) / dl : 0.0f;
-        const float cs = std::fabs(1.0f + dn);
+        const float cs = std::fabs(dn);
         c.cos_in = cs;
-        const float f = 0.85f * dl4 * 0.85f;
+        const float f = 0.85f * dl * 0.85f;
         const float d = f * 0.050000012f + f * cs * 0.95f;
         c.depth = std::max((1.0f - cs) * 0.004f + 0.01f, d);
         c.id = visited;
