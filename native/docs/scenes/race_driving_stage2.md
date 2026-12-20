@@ -59,20 +59,19 @@ C+0x150 = old C+0x140
 L = M                                   ; analog mode
 if C+0x124 == 1 (digital): L = c*M / (c + max(0, |speed| - 1.3))    ; speed = |C+0x40|, m/s
 L = clamp(L, 0, M)
-ca = C+0x6C*0.6 - yawrate_normal*0.4    ; 0.6 = DAT_00396690, 0.4 = DAT_00396698 ; yawrate_normal = C+0xC30
+ca = C+0x6C*0.6 - yawrate_normal*0.4    ; 0.6 = DAT_00396690, 0.4 = DAT_00396698 ; yawrate_normal = dot(omega, U_body)
 lo = max(-pi/2, min(-L, ca))      hi = min(+pi/2, max(L, ca))
 angle C+0x140 = (s >= 0) ? lo*s : hi*(-s)        ; C+0x144 = lo, C+0x148 = hi
 C+0x14C = (C+0x14C + clamp(C+0x140, -M, M)) * 0.5
 C+0xC34 = C+0x140 * C+0x190 / spec+0x4   ; spec+0x4 = wheelbase 2.4 (feedback only)
 ```
-Sign (verified on the trace): s<0 (RIGHT press, in[2]=-1) gives angle = hi*(-s) > 0 and the car turns RIGHT; positive C+0x140 = right turn.
-(The earlier note 'positive = left' from the axis naming in 3.3 was wrong; treat C+0x90 as pointing to the left of travel or flip the sign there.)
+Sign (verified in `SLPM_660.22` `FUN_0016C200` / `FUN_0016C750` / `FUN_0016BD20`): in the game, `B_game = A x N` (right), so left-turn drift has `C+0x6C < 0` and `yawrate_normal > 0`, making `ca < 0` (widening the countersteer bound). Native uses `B_native = N x F = -B_game` (left), negating `steer_angle`, `slip_est`, and `ca` while keeping `yaw_rate = dot(omega, U_body)` positive for CCW/left; therefore native computes `ca = 0.6 * slip_est + 0.4 * yaw_rate`. Steering input ramp (`FUN_00166B40`) and geometry (`FUN_0016C200`) also run during pre-GO countdown so holding steer before GO starts at lock.
 VERIFIED: over 740 frames with s != 0, ang(V+1) = f(fields(V), s(V)) reproduces the logged C+0x140 with median error 4e-8 (max 2.5e-4): the angle logged at the entry of 16CF00 in frame V+1 is the one computed
 from s and (C+0x6C, C+0xC30, C+0x40) of frame V, and that angle is the one used for frame V's substeps (apply it with a one-frame delay or compute it inside the frame; both match).
 The speed-dependent limit (digital only): L(v): v=10 -> 0.62832*12/(12+8.7)=0.364; v=30 -> 0.62832*12/40.7 = 0.185; v=50 -> 0.113.
 So in the corner (30-40 m/s) a full-scale press s=1 would be 0.185..0.14 rad of road-wheel angle; the corner needs ~0.01-0.02 rad
 => s about 0.05-0.07 (a few frames of press).
-Note ca term: lo/hi widen to include the slip-angle estimate C+0x6C (so counter-steering into a slide is not limited).
+Note ca term: lo/hi widen to include the countersteer estimate (so counter-steering into a slide is not limited, while inside lock stays bounded by L).
 ### 3.2 Slip-angle-ish fields (FUN_0016C750)  FACT
 C+0x6C = -(min(|v|^2, 10)/10) * beta, beta = lat/fwd if |lat| < 0.3|fwd| else atan2(lat, |fwd|) (lat/fwd = body velocity in the road-plane
 frame). C+0x68 = body roll relative to the road. C+0xC30 = yaw rate about the road normal.
@@ -164,20 +163,20 @@ Local axes: x = forward F (rows C+0x10), y = up U (C+0x20), z = right (C+0x30). 
 ### 6.2 Query, SAT & Clipping (`FUN_00195630` / `FUN_001956D0` / `FUN_00195120` / `FUN_00195BB0` / `FUN_00195AA0` / `FUN_00196200`)
 * **Strip-order traversal** (FACT): `FUN_00195630` / `FUN_001956D0` visits the car's current road strip `s`, then `s + 1`, then `s - 1` (in native, followed by any remaining edges in the XZ spatial grid cell). A 64-entry per-query visited table deduplicates `(v0, v1)` pairs and caps output at 50 contacts.
 * **Car collision box** (`FUN_00159520` / `FUN_0016CE50`, FACT): oriented box with half-extents `(2.0894, 0.5825, 0.9145)` m along `(F, U, R)` and center offset `+0.3945` m along `U` from rigid-body `pos`.
-* **SAT** (`FUN_00195BB0`): on the wall-plane axis, the game uses the unnormalized 4-lane cross product `N = -100 * len * n` (`w = 1`) dotted with box axes (`w = 1`), shifting the support radius by `-sum(h_k * sign(n . ax_k)) / |N|` (FACT). Non-wall SAT axes (3 box axes and 6 edge cross products) use a `0.0005 m` tolerance (`kClipAbs`, FIT).
-* **Polygon clip** (`FUN_00195AA0` / `FUN_00196200`): 4-lane Sutherland-Hodgman clip of the quad (`w = 1`) against the 6 box planes in order `sgn = -1` (`k = 0, 1, 2`) then `sgn = +1` (`k = 0, 1, 2`), using `eps = FLT_EPSILON * |off| + 0.0005` (`kClipAbs`, FIT). The contact point is the clipped polygon centroid, and `FUN_00194D00` overwrites `point.y` with `0.5 * (box.c.y + min(v0.y, v1.y) - 1.0)`.
-* **Heuristic depth & merging** (`FUN_00194D00` / `FUN_001579E0`, FACT): with 4-lane displacement `disp = 0.5 * ((cur.c - prev.c) + (cur.corner0 - prev.corner0))`, `|disp|_4 = sqrt(|disp|^2 + 1)`, and `cs = |1 + unit(disp) . n|`, `f = 0.85^2 * |disp|_4` and `depth = max((1 - cs) * 0.004 + 0.01, f * (0.050000012 + 0.95 * cs))`. `FUN_001579E0` merges contacts with the same 1-based visited-edge `id` by averaging `point`, preserves merged-list order (no depth sort), and tracks the deepest contact exceeding `0.01 m`.
+* **SAT** (`FUN_00195BB0`, FACT): `FUN_00142C60` in `SLPM_660.22` is strictly a 3-lane dot product (the `w` lane is never included on real PS2 / PCSX2; earlier 4-lane behavior in PS2Recomp oracle traces was a recompiler bug). SAT uses pure 3-lane dot products on the wall-plane axis and non-wall axes (3 box axes and 6 edge cross products, with `0.0005 m` `kClipAbs`, FIT).
+* **Polygon clip** (`FUN_00195AA0` / `FUN_00196200`, FACT): 3-lane Sutherland-Hodgman clip of the quad against the 6 box planes in order `sgn = -1` (`k = 0, 1, 2`) then `sgn = +1` (`k = 0, 1, 2`), using `eps = FLT_EPSILON * |off| + 0.0005` (`kClipAbs`, FIT). The contact point is the clipped polygon centroid, and `FUN_00194D00` overwrites `point.y` with `0.5 * (box.c.y + min(v0.y, v1.y) - 1.0)`.
+* **Heuristic depth & merging** (`FUN_00194D00` / `FUN_001579E0`, FACT): with 3-lane displacement `disp = 0.5 * ((cur.c - prev.c) + (cur.corner0 - prev.corner0))`, `|disp|_3 = sqrt(dot3(disp, disp))`, and `cs = |unit(disp) . n|`, `f = 0.85^2 * |disp|_3` and `depth = max((1 - cs) * 0.004 + 0.01, f * (0.050000012 + 0.95 * cs))`. `FUN_001579E0` merges contacts with the same 1-based visited-edge `id` by averaging `point`, preserves merged-list order (no depth sort), and tracks the deepest contact exceeding `0.01 m`.
 
 ### 6.3 Multi-Pass Loop & Response (`FUN_00158960` -> `FUN_001574B0`)
 * **Pass structure** (`FUN_00158960`, FACT): runs a `2 x 2 x 2` outer/mid/inner loop, stopping inner passes as soon as a query produces no contacts. After any position push-out, `box_pose(cur)` (`FUN_00159520`) updates the OBB immediately and `disp` is recomputed on the next pass.
-* **Position correction** (`FUN_001574B0` / `FUN_0016F390`): translates `pos += deepest.normal * dmax` before impulses. While `FUN_001579E0` selects `dmax` strictly from heuristic `depth > 0.01`, native retains a geometric penetration floor `std::max(c.depth, c.pen)` (`FIT`) because removing it leaves residual penetration on steep contacts and triggers a second inner pass overshoot.
+* **Position correction** (`FUN_001574B0` / `FUN_0016F390`): translates `pos += deepest.normal * dmax` before impulses. While `FUN_001579E0` selects `dmax` strictly from heuristic `depth > 0.01`, native retains a geometric penetration floor `std::max(c.depth, c.pen)` (`FIT`) so steep contacts do not leave residual penetration.
 * **Impulse & friction** (`FUN_001574B0` / `FUN_0016E0F0` / `FUN_0016E000` / `FUN_0016EC70`):
-  1. Contact point height for the lever arm `r = P - pos` uses `P.y = pos.y` (`r.y = 0`, FIT discrepancy vs `FUN_00194D00`'s `c.point[1]`, which adds roll-inertia coupling in `eff_mass()` and degrades single-step accuracy).
-  2. 4-lane normal speed `vn = dot3(vrel, n) + vel_w` (the rigid-body velocity `w` lane `rb+0x2C` accumulates `Jn / m` on every impulse and is never cleared). If `-vn >= 0`, `k = eff_mass(n)`, `j = -vn * k`, `Jn = j * (1 + 0.05)`.
-  3. Angular impulse vector uses `0.85^|v|_4 * Jn * n` (`|v|_4 = sqrt(|v|^2 + vel_w^2)`).
+  1. Contact point height for the lever arm `r = P - pos` uses `P.y = pos.y` (`r.y = 0`, FIT discrepancy vs `FUN_00194D00`'s `c.point[1]`, which adds roll-inertia coupling in `eff_mass()`).
+  2. 3-lane normal speed `vn = dot3(vrel, n)` (`FUN_00142C60` excludes `w` on real PS2 / PCSX2). If `-vn >= 0`, `k = eff_mass(n)`, `j = -vn * k`, `Jn = j * (1 + 0.05)`.
+  3. Angular impulse vector uses `0.85^|v|_3 * Jn * n` (`|v|_3 = sqrt(dot3(vel, vel))`).
   4. Coulomb friction (`FUN_0016E0F0`): if `|vt|^2 > 0.01`, `kt = eff_mass(-vt / |vt|)`, overwriting `k = kt`; `jt = min(Jn * 1.25, |vt| * kt)` applied linearly only (no friction torque).
-  5. Immediate update (`FUN_0016E8A0` / `FUN_0016EC70`): updates `vel`, `vel_w`, `ang_mom`, and `omega` (clamped to `|omega| <= 4.0 rad/s`).
-  6. Separation boost (`FUN_0016E000`): if `0 <= vn2 <= vlim` where `vlim = sqrt(2) * (19.6 / 60)`, applies an additional `jx = vlim * k` along `n` with full lever arm (`apply(ex, jx, ex)`).
+  5. Immediate update (`FUN_0016E8A0` / `FUN_0016EC70`): updates `vel`, `ang_mom`, and `omega` (clamped to `|omega| <= 4.0 rad/s`).
+  6. Separation boost (`FUN_0016E000`): if `0 <= vn2 <= vlim` (3-lane `vn2`) where `vlim = sqrt(2) * (9.8 / 60)`, applies an additional `jx = vlim * k` along `n` with full lever arm (`apply(ex, jx, ex)`).
 
 ### 6.4 Native implementation
 Implemented in `native/src/game/course_collision.{h,cpp}` (`query_walls`, `merge_wall_contacts`, `sat_box_quad`, `clip_poly`) and `native/src/game/car_physics.cpp` (`box_pose`, `wall_step`).

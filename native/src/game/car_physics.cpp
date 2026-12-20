@@ -273,9 +273,34 @@ void CarPhysics::reset(const double start_pos[3], const float start_forward[3], 
 void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     CarInput in = control_active ? raw_in : CarInput{};
 
-    // Before GO: preserve exact settled start pose/camera so pre-GO output is identical.
+    // Before GO: preserve exact settled start pose/camera, while still running pre-GO engine revving and
+    // steering input ramp (FUN_00166B40 / FUN_0016C200 run during countdown; when no steer is held, steer_s/angle stay 0).
     if (!control_active) {
         pre_go_engine(raw_in.r2_throttle);
+        float steer_target = 0.0f;
+        if (raw_in.steer_left && !raw_in.steer_right) steer_target = 1.0f;
+        else if (raw_in.steer_right && !raw_in.steer_left) steer_target = -1.0f;
+        {
+            const float a = spec_.steer_rate_out * kDt;
+            const float b = spec_.steer_rate_in * kDt;
+            const float delta = st_.steer_angle - st_.slip_est;
+            const float err = steer_target - st_.steer_s;
+            float step_s = 0.0f;
+            if (err > 0.0f) {
+                const float rate = (delta <= 0.0f) ? a : b;
+                step_s = std::min(err, rate);
+            } else {
+                const float rate = (delta >= 0.0f) ? a : b;
+                step_s = std::max(err, -rate);
+            }
+            st_.steer_s = clampf(st_.steer_s + step_s, -1.0f, 1.0f);
+        }
+        {
+            const float M = spec_.max_steer_rad;
+            const float c = spec_.steer_speed_c;
+            const float L = clampf((c * M) / (c + std::max(0.0f, std::fabs(st_.speed_ms) - 1.3f)), 0.0f, M);
+            st_.steer_angle = (st_.steer_s >= 0.0f) ? (-L * st_.steer_s) : (L * (-st_.steer_s));
+        }
         update_camera_filter();
         return;
     }
@@ -355,7 +380,10 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         const float M = spec_.max_steer_rad;
         const float c = spec_.steer_speed_c;
         const float L = clampf((c * M) / (c + std::max(0.0f, std::fabs(st_.speed_ms) - 1.3f)), 0.0f, M);
-        const float ca = st_.slip_est * 0.6f - st_.yaw_rate * 0.4f;
+        // SLPM_660.22 FUN_0016C200: ca_game = 0.6 * slip_est_game - 0.4 * dot(omega, U_body).
+        // Native uses B = N x F = -B_game, so steer_angle, slip_est, and ca are negated relative to the game
+        // while yaw_rate = dot(omega, U_body) keeps the right-handed sign (+ = CCW/left), giving +0.4 * yaw_rate.
+        const float ca = st_.slip_est * 0.6f + st_.yaw_rate * 0.4f;
         const float lo = std::max(-kPi * 0.5f, std::min(-L, ca));
         const float hi = std::min(+kPi * 0.5f, std::max(L, ca));
         st_.steer_angle = (st_.steer_s >= 0.0f) ? (lo * st_.steer_s) : (hi * (-st_.steer_s));
@@ -425,7 +453,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
                                : std::atan2(v_lat, std::fabs(v_fwd));
         const float v2 = dot3(st_.vel, st_.vel);
         st_.slip_est = -(std::min(v2, 10.0f) / 10.0f) * beta;
-        st_.yaw_rate = dot3(st_.omega, N);
+        st_.yaw_rate = dot3(st_.omega, U_body);
         st_.body_roll = std::asin(clampf(dot3(U_body, B), -1.0f, 1.0f));
     }
 
