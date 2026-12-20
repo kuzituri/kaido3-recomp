@@ -65,6 +65,7 @@ add_executable(kaido_native
     src/input/live_input.cpp
     src/game/car_physics.cpp
     src/game/race_smoke.cpp
+    src/game/race_skid.cpp
     src/game/course_collision.cpp
     src/scenes/test_scene.cpp
     src/scenes/dev_garage3d_scene.cpp

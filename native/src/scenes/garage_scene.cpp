@@ -212,27 +212,38 @@ void GarageScene::tick() {
     }
 }
 
-// Tyre smoke emitters (fx3, FUN_00372F90): contact points from the car frame, slip speed and surface kind from the physics.
+// Tyre smoke, dirt dust (fx3, FUN_00372F90), and skid marks (FUN_00371cf0): contact points from the car frame,
+// slip speed, wheel rolling speed, and surface kind from the physics.
 void GarageScene::step_smoke() {
     const game::CarPhysicsState& st = car_phys_.state();
     if (!st.started) {
         smoke_.reset();
+        skids_.reset();
         return;
     }
     const double com = 0.00434;
     const double bp[3] = {st.pos[0] + com * st.rot[3], st.pos[1] + com * st.rot[4], st.pos[2] + com * st.rot[5]};
     float contact[4][3] = {};
-    bool emit[4] = {};
+    float wheel_speed[4] = {};
+    bool grounded[4] = {};
     for (int w = 0; w < 4; ++w) {
         float loc[3];
         const float radius = w < 2 ? car_phys_.spec().wheel_radius_f : car_phys_.spec().wheel_radius_r;
         if (!g3d_.wheel_contact_local(w, radius, loc)) continue;
+        loc[1] += st.susp_z[w];
         for (int i = 0; i < 3; ++i)
             contact[w][i] = static_cast<float>(bp[i]) + loc[0] * st.rot[i] + loc[1] * st.rot[3 + i] + loc[2] * st.rot[6 + i];
-        const uint8_t k = st.wheel_kind[w];
-        emit[w] = st.wheel_load[w] > 0.0f && k != 1 && k != 2 && k != 8;
+        if (course_col_.loaded()) {
+            game::GroundHit gh;
+            if (course_col_.query_ground(contact[w][0], contact[w][1] + radius, contact[w][2], gh) && gh.hit) {
+                contact[w][1] = gh.surface_y;
+            }
+        }
+        grounded[w] = st.wheel_load[w] > 0.0f;
+        wheel_speed[w] = std::max(std::fabs(st.wheel_omega[w] * radius), std::fabs(st.speed_ms));
     }
-    smoke_.step(contact, st.wheel_slip_speed, emit);
+    smoke_.step(contact, st.wheel_slip_speed, wheel_speed, grounded, st.wheel_kind);
+    skids_.step(static_cast<int64_t>(clock_), contact, st.wheel_slip_speed, grounded, st.wheel_kind, st.rot + 6, st.road_normal);
 }
 
 void GarageScene::push_history() {
@@ -399,8 +410,10 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     // before GO st.pos already is the traced body origin.
                     const double com = st.started ? 0.00434 : 0.0;
                     const double body_pos[3] = {st.pos[0] + com * st.rot[3], st.pos[1] + com * st.rot[4], st.pos[2] + com * st.rot[5]};
+                    const int64_t display_tick = sn ? sn->tick : static_cast<int64_t>(clock_);
                     course_.update_car_pose(g3d_, body_pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamp : brake_lamp_,
-                                            have_gh ? ground : nullptr, sn ? &sn->smoke : &smoke_.particles());
+                                            have_gh ? ground : nullptr, sn ? &sn->smoke : &smoke_.particles(),
+                                            st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega);
                 }
             }
             course_.emit(gs);

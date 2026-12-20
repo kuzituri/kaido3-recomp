@@ -300,6 +300,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             const float c = spec_.steer_speed_c;
             const float L = clampf((c * M) / (c + std::max(0.0f, std::fabs(st_.speed_ms) - 1.3f)), 0.0f, M);
             st_.steer_angle = (st_.steer_s >= 0.0f) ? (-L * st_.steer_s) : (L * (-st_.steer_s));
+            // FUN_0016C200 C+0x14C: smoothed visual front-wheel steering angle.
+            st_.steer_vis = 0.5f * (st_.steer_vis + clampf(st_.steer_angle, -M, M));
         }
         update_camera_filter();
         return;
@@ -387,6 +389,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         const float lo = std::max(-kPi * 0.5f, std::min(-L, ca));
         const float hi = std::min(+kPi * 0.5f, std::max(L, ca));
         st_.steer_angle = (st_.steer_s >= 0.0f) ? (lo * st_.steer_s) : (hi * (-st_.steer_s));
+        // FUN_0016C200 C+0x14C: smoothed visual front-wheel steering angle.
+        st_.steer_vis = 0.5f * (st_.steer_vis + clampf(st_.steer_angle, -M, M));
     }
 
     // 3. Centre diff split for 4WD (FUN_0016B5D0).

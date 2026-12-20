@@ -51,7 +51,10 @@ public:
         modelxf::Mat4 view;
         float fx = 614.714f, fy = 560.93f, near = 0.5f;
         const GpuTexture* env = nullptr;   // the reflection map of the car (race: the rear-view picture), null = the GARAGE map
-        float wheel_spin[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // per-wheel spin angle (rad, FL/FR/RL/RR)
+        float wheel_spin[4] = {0.0f, 0.0f, 0.0f, 0.0f};   // per-wheel spin angle (rad, FR/FL/RR/RL)
+        float wheel_omega[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // per-wheel angular velocity (rad/s, FR/FL/RR/RL) for rim spin blur
+        float wheel_susp[4] = {0.0f, 0.0f, 0.0f, 0.0f};   // per-wheel vertical suspension travel (m, FR/FL/RR/RL)
+        float steer_angle = 0.0f;                         // front-wheel visual steering angle (rad, positive = right turn, FUN_0016C200 C+0x14C)
         float brake_lamp = 1.0f;                         // brake-lamp intensity 0..1 (FUN_0013AE20)
         // Road under the car (course ground query + the physics road normal): the ground shadow lies on this plane.
         bool have_ground = false;
@@ -62,8 +65,10 @@ public:
     void ensure_env(GsBatch& gs);
     // The draws of the car (ground shadow, body, wheels) for the race view, appended to `out` (model program 0).
     void race_draws(const RaceView& v, std::vector<ModelDraw>& out);
-    // Ground contact of physics wheel `w` (FL, FR, RL, RR) in the car frame (x, y, z along F, U, Right of the car matrix), `radius` below the hub.
+    // Ground contact of physics wheel `w` (0=FR, 1=FL, 2=RR, 3=RL) in the car frame (x, y, z along F, U, Right of the car matrix), `radius` below the hub.
     bool wheel_contact_local(int w, float radius, float out[3]) const;
+    // Tail-lamp lens centre (side 0 = left z < 0, side 1 = right z > 0) in car body local space (from shared mesh 90).
+    bool tail_lamp_local(int side, float out[3]) const;
 
     // Dump of the transformed vertices of the passes at `yaw_deg` (native/tools/check_xform_vs_oracle.py).
     bool dump_xform(const std::string& path, double yaw_deg, std::string& err) const;
@@ -80,7 +85,9 @@ private:
     void append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
     void append_wheels(ModelPass& pass, double theta, bool mirror, ModelCull cull, const GpuTexture* env,
                        const modelxf::Mat4* race_car = nullptr, const modelxf::Mat4* race_view = nullptr,
-                       const modelxf::Mat4* race_proj = nullptr, const float* wheel_spin = nullptr) const;
+                       const modelxf::Mat4* race_proj = nullptr, const float* wheel_spin = nullptr,
+                       float race_steer = 0.0f, const float* wheel_susp = nullptr,
+                       const float* wheel_omega = nullptr) const;
     void build_env(GsBatch& gs, const GpuTexture& target, bool flip_a);
     void floor_quad(ModelPass& pass) const;
 
@@ -102,6 +109,8 @@ private:
     SDL_GPUBuffer* quad_ib_ = nullptr;
     bool env_built_ = false;
     ModelDrawSpec::RaceLight race_light_{};
+    float tail_lamp_local_[2][3] = {{-1.938f, 0.415f, -0.595f}, {-1.938f, 0.415f, 0.595f}};
+    bool have_tail_lamp_ = false;
 
     ModelPass pass_a_, pass_b_;
     double built_yaw_ = -1e9;

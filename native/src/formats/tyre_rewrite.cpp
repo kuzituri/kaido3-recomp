@@ -103,6 +103,13 @@ void rewrite_rim(modelpkg::Package& pkg, const carsetup::TyreParams& p) {
                 a[i]->pos[k] = static_cast<float>(a[i]->pos[k] * (1.0 - t) + static_cast<double>(b[i]->pos[k]) * t);
         rewrite_sub(s0, c, 0, 0);
     }
+    // Also resize the race-mode wheel face / spin-blur meshes (meshes 2..10, e.g. TOC 2582 meshes 2/3/4)
+    // which carry the same per-vertex rim-diameter / rim-width rewrite flags as mesh 0.
+    for (size_t mi = 2; mi < pkg.model.meshes.size(); ++mi) {
+        for (modelpkg::SubPart& sp : pkg.model.meshes[mi].subs) {
+            rewrite_sub(sp, c, 0, 0);
+        }
+    }
 }
 
 }  // namespace tyre

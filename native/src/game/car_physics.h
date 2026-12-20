@@ -116,6 +116,7 @@ struct CarPhysicsState {
     // Steering & slip
     float steer_s = 0.0f;       // phys+0x128 (-1..1)
     float steer_angle = 0.0f;   // phys+0x140 (rad, positive = right turn)
+    float steer_vis = 0.0f;     // phys+0x14C (rad, smoothed visual front-wheel steer angle, FUN_0016C200)
     float slip_est = 0.0f;      // phys+0x6C
     float body_roll = 0.0f;     // phys+0x68 (rad)
 

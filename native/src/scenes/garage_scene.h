@@ -11,6 +11,7 @@
 #include "formats/save_data.h"
 #include "game/car_physics.h"
 #include "game/course_collision.h"
+#include "game/race_skid.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "scenes/garage3d.h"
@@ -114,9 +115,10 @@ private:
         game::CarPhysicsState st;
         race::HudState hud;
         float lamp = 1.0f;
-        std::vector<game::SmokeParticle> smoke;   // tyre smoke particles of this tick (fx3)
+        std::vector<game::SmokeParticle> smoke;   // tyre smoke / dirt dust particles of this tick (fx3)
     };
     game::RaceSmoke smoke_;
+    game::RaceSkidMarks skids_;
     std::deque<RaceSnap> hist_;
     void push_history();
     void step_smoke();

@@ -50,11 +50,12 @@ constexpr double kGlowX = 83.75, kGlowY = 47.25, kGlowPeak = 206.0;   // traced 
 constexpr double kGlowProfile[14] = {206, 189, 165, 131, 103, 65, 49, 38, 17, 11, 6, 2.5, 1.4, 0};
 constexpr double kEnvDarkAlpha = 93.0;   // of 128: black overlay = (Cd - 0) * 35 >> 7 (race_start.md 15.2, draw 5000 FIX 0x23)
 constexpr double kCarPitch = 0.00242;
-// Tail-lamp glow (race_start.md 15.4): two camera-facing quads of side 0.5115 m at car-frame offsets (-2.434 f, +0.555 u, +-0.545 r) from P.
-constexpr double kLampBack = 2.434, kLampUp = 0.555, kLampSide = 0.545, kLampSize = 0.5115;
+// Tail-lamp glow (race_start.md 15.4): two camera-facing 3D quads of side 0.5115 m anchored at the car's mesh-90 lens
+// centres and shifted along the lamp-to-camera ray by kLampCameraShift * rear_dot so the quad sits in front of the rear
+// bumper in depth (matching the F4580 traced offset when viewed from behind) and stays locked to the lens at all angles.
+constexpr double kLampSize = 0.5115;
+constexpr float kLampCameraShift = 0.50f;
 constexpr double kLampRadius = 6.0;   // 1/e radius of the stand-in picture in texels of 64 [GUESS: the oracle picture is not identified]
-constexpr float kLampColour = 64.0f;   // the traced glow vertex colour (64, 0, 0, 64) (FACT, race_start.md 15.4); 23: with the lens decal the FIT 128 is no longer needed
-constexpr float kLampWhite = 0.0f;   // green / blue vertex colour: the oracle core is pinker than pure red [FIT]  // vertex colour (64, 0, 0, 64): GS 0.5 red (FACT)
 constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_start.md 11.2
 // Stage environment record of the TEST COURSE (ELF SLPM_660.22 at 0x3ADFA0, race_start.md 16.1): FOGCOL +4, course fog window
 // near / far +8 / +0xC, hill window near +0x1C and far = 1.1 x +0x10 [GUESS factor], sky window +0x80 / +0x84. The constants are
@@ -410,23 +411,31 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
     BuildToc toc;
     if (!toc.load(game, err)) return false;
     r_ = &r;
-    {   // Smoke puff picture: TOC 19740, TIM2 block at 0x8780: 32 x 32 PSMT8 indices + 256 RGBA CLUT at 0x8B80 (colour index e reads
-        // file entry e with bits 3 and 4 swapped; alpha 0..128 GS scale: 255 = 128 here). Found by matching the oracle VRAM page of the
-        // smoke draws (TBP 12096) against the TOC. Optional: the course loads without it.
+    {   // FX particle textures from TOC 19740 (SLPM_660.22 particle descriptor table 0x003CC700):
+        //   pic[13] @0x8780 / CLUT 0x8B80 -> asphalt tyre smoke (type 0) & wet spray (type 9)
+        //   pic[6]  @0x4C00 / CLUT 0x5000 -> dirt/grass dust (types 5 & 7, 30% brighter than pic[13])
+        //   pic[9]  @0x6580 / CLUT 0x6980 -> earthy brown dirt clods (type 3)
         std::vector<uint8_t> sd;
         std::string es;
         if (toc.read_entry(game, 19740, sd, es) && sd.size() >= 0x8B80 + 1024) {
-            std::vector<uint8_t> px(32 * 32 * 4);
-            for (int i = 0; i < 32 * 32; ++i) {
-                const uint32_t e = sd[0x8780 + i];
-                const uint32_t f = (e & 0xE7u) | ((e & 8u) << 1) | ((e & 16u) >> 1);
-                const uint8_t* c = &sd[0x8B80 + 4 * f];
-                px[4 * i + 0] = c[0];
-                px[4 * i + 1] = c[1];
-                px[4 * i + 2] = c[2];
-                px[4 * i + 3] = static_cast<uint8_t>(std::min(255, (c[3] * 255 + 64) / 128));
-            }
-            if (!r.create_texture(32, 32, px.data(), smoke_tex_, es)) log_info("race course: smoke texture: %s", es.c_str());
+            auto decode_fx = [&](size_t img_off, size_t clut_off, int alpha_mul, GpuTexture& dst, const char* name) {
+                std::vector<uint8_t> px(32 * 32 * 4);
+                for (int i = 0; i < 32 * 32; ++i) {
+                    const uint32_t e = sd[img_off + i];
+                    const uint32_t f = (e & 0xE7u) | ((e & 8u) << 1) | ((e & 16u) >> 1);
+                    const uint8_t* c = &sd[clut_off + 4 * f];
+                    px[4 * i + 0] = c[0];
+                    px[4 * i + 1] = c[1];
+                    px[4 * i + 2] = c[2];
+                    px[4 * i + 3] = static_cast<uint8_t>(std::min(255, (c[3] * 255 * alpha_mul + 64) / 128));
+                }
+                if (!r.create_texture(32, 32, px.data(), dst, es)) log_info("race course: %s texture: %s", name, es.c_str());
+            };
+            decode_fx(0x8780, 0x8B80, 1, smoke_tex_, "smoke");
+            // pic[6] raw CLUT max alpha is 31 (0.24) while PS2 dirt alpha curve 0x3CBFF0 peaks at 0xE5 (229 > 128);
+            // 2x CLUT alpha reproduces the dense opaque billowing dust clouds seen in PCSX2.
+            decode_fx(0x4C00, 0x5000, 2, dirt_tex_, "dirt");
+            decode_fx(0x6580, 0x6980, 1, clod_tex_, "clod");
         } else {
             log_info("race course: smoke texture not read (%s)", es.c_str());
         }
@@ -712,17 +721,6 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
         std::string e;
         if (!r.create_texture(64, 64, px.data(), lamp_, e)) log_info("race course: lamp texture: %s", e.c_str());
     }
-    for (int k = 0; k < 2; ++k) {
-        const double sd = k == 0 ? -kLampSide : kLampSide;
-        double p[3];
-        for (int i = 0; i < 3; ++i) p[i] = c.car[12 + i] - kLampBack * c.car[i] + kLampUp * c.car[4 + i] + sd * c.car[8 + i];
-        double clip[4];
-        for (int j = 0; j < 4; ++j) clip[j] = p[0] * c.mvp[j] + p[1] * c.mvp[4 + j] + p[2] * c.mvp[8 + j] + c.mvp[12 + j];
-        lamp_quad_[k][0] = static_cast<float>(clip[0] / clip[3] - 1728.0);
-        lamp_quad_[k][1] = static_cast<float>(clip[1] / clip[3] - 1824.5);
-        lamp_quad_[k][2] = static_cast<float>(0.5 * kLampSize * kFocalX / clip[3]);
-        log_info("race lamp %d: centre (%.1f, %.1f) half %.1f", k, (double)lamp_quad_[k][0], (double)lamp_quad_[k][1], (double)lamp_quad_[k][2]);
-    }
     {
         double fw[3] = {-c.car[0], -kEnvPitch, -c.car[2]};   // -(car forward) with the pitch (y) replaced
         {
@@ -775,13 +773,17 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     car_pass_.clear_color = false;
     car_pass_.clear_depth = false;
     g.race_draws(v, car_pass_.draws);
+    if (lamp_.tex && brake_lamp_ > 0.0f) build_tail_lamps(g, v, c.eye);
     car_built_ = true;
     log_info("race course: car drawn by the GARAGE renderer, %zu draws", car_pass_.draws.size());
 }
 
 void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4],
                                  const float wheel_spin[4], float brake_lamp, const float* ground,
-                                 const std::vector<game::SmokeParticle>* smoke) {
+                                 const std::vector<game::SmokeParticle>* smoke,
+                                 float steer_vis, const float* wheel_susp,
+                                 const game::RaceSkidMarks* skids, int64_t display_tick,
+                                 const float* wheel_omega) {
     if (!loaded_ || !car_built_ || !g.loaded()) return;
     brake_lamp_ = std::clamp(brake_lamp, 0.0f, 1.0f);
     RaceCamera cam = start_cam_;
@@ -838,17 +840,6 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     }
     set_camera(cam);
 
-    for (int k = 0; k < 2; ++k) {
-        const double sd = k == 0 ? -kLampSide : kLampSide;
-        double p[3];
-        for (int i = 0; i < 3; ++i) p[i] = cam.car[12 + i] - kLampBack * cam.car[i] + kLampUp * cam.car[4 + i] + sd * cam.car[8 + i];
-        double clip[4];
-        for (int j = 0; j < 4; ++j) clip[j] = p[0] * cam.mvp[j] + p[1] * cam.mvp[4 + j] + p[2] * cam.mvp[8 + j] + cam.mvp[12 + j];
-        lamp_quad_[k][0] = static_cast<float>(clip[0] / clip[3] - 1728.0);
-        lamp_quad_[k][1] = static_cast<float>(clip[1] / clip[3] - 1824.5);
-        lamp_quad_[k][2] = static_cast<float>(0.5 * kLampSize * kFocalX / clip[3]);
-    }
-
     garage::Garage3D::RaceView v;
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 4; ++j) v.car.m[i][j] = static_cast<float>(cam.car[i * 4 + j]);
@@ -863,7 +854,12 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     }
     v.near = kNear;
     v.env = env_color_.tex ? &env_color_ : nullptr;
-    for (int w = 0; w < 4; ++w) v.wheel_spin[w] = wheel_spin[w];
+    for (int w = 0; w < 4; ++w) {
+        v.wheel_spin[w] = wheel_spin[w];
+        if (wheel_omega) v.wheel_omega[w] = wheel_omega[w];
+        if (wheel_susp) v.wheel_susp[w] = wheel_susp[w];
+    }
+    v.steer_angle = steer_vis;
     v.brake_lamp = brake_lamp_;
     if (ground) {
         v.have_ground = true;
@@ -872,8 +868,195 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     }
 
     car_pass_.draws.clear();
+    if (skids && !skids->empty()) build_skid_marks(v, *skids, display_tick);
     g.race_draws(v, car_pass_.draws);
+    if (lamp_.tex && brake_lamp_ > 0.0f) build_tail_lamps(g, v, cam.eye);
     if (smoke && !smoke->empty() && smoke_tex_.tex) build_smoke(v, *smoke);
+}
+
+// Tyre skid marks (SLPM_660.22 FUN_00371cf0 / 0037b1d0, desc 0x003CB550): dark ribbon quads on the asphalt surface,
+// drawn after the course road and before the car shadow/body (Z test, no Z write, normal alpha blend).
+void RaceCourse::build_skid_marks(const garage::Garage3D::RaceView& v, const game::RaceSkidMarks& skids,
+                                  int64_t display_tick) {
+    if (!r_) return;
+    const float* V = &v.view.m[0][0];
+    const float depth[3] = {V[2], V[6], V[10]};
+    const float depth_t = v.view.m[3][2];
+    const float hw = 0.5f * game::RaceSkidMarks::kWidthM;
+    std::vector<ModelVertex> verts;
+    std::vector<uint32_t> idx;
+    auto node_alpha = [display_tick](const game::SkidNode& n) -> uint8_t {
+        const int life = display_tick >= 0 ? (game::RaceSkidMarks::kLifeFrames - static_cast<int>(display_tick - n.tick)) : n.life;
+        if (life <= 0) return 0;
+        const float fade = (life < game::RaceSkidMarks::kFadeFrames)
+                               ? std::max(0.0f, static_cast<float>(life) / static_cast<float>(game::RaceSkidMarks::kFadeFrames))
+                               : 1.0f;
+        const float a = n.alpha * fade;
+        return static_cast<uint8_t>(std::min(255.0f, std::ceil(a * 255.0f / 128.0f)));
+    };
+    for (int w = 0; w < 4; ++w) {
+        const auto& q = skids.wheel(w);
+        if (q.size() < 2) continue;
+        for (size_t i = 1; i < q.size(); ++i) {
+            const game::SkidNode& p0 = q[i - 1];
+            const game::SkidNode& p1 = q[i];
+            if (p1.start) continue;
+            // Sync with the kDisplayLag-delayed car snapshot so skid marks never protrude ahead of the rendered tyres.
+            if (display_tick >= 0 && (p0.tick > display_tick || p1.tick > display_tick)) continue;
+            const float d0 = p0.pos[0] * depth[0] + p0.pos[1] * depth[1] + p0.pos[2] * depth[2] + depth_t;
+            const float d1 = p1.pos[0] * depth[0] + p1.pos[1] * depth[1] + p1.pos[2] * depth[2] + depth_t;
+            if (d0 < kNear || d1 < kNear) continue;
+            const uint8_t a0 = node_alpha(p0);
+            const uint8_t a1 = node_alpha(p1);
+            if (a0 == 0 && a1 == 0) continue;
+            const uint32_t base = static_cast<uint32_t>(verts.size());
+            const game::SkidNode* ns[2] = {&p0, &p1};
+            const uint8_t as[2] = {a0, a1};
+            for (int e = 0; e < 2; ++e) {
+                for (int side = -1; side <= 1; side += 2) {
+                    ModelVertex mv{};
+                    for (int c = 0; c < 3; ++c) mv.pos[c] = ns[e]->pos[c] + static_cast<float>(side) * hw * ns[e]->right[c];
+                    mv.col[0] = mv.col[1] = mv.col[2] = 20;
+                    mv.col[3] = as[e];
+                    mv.spare = 1.0f;
+                    verts.push_back(mv);
+                }
+            }
+            const uint32_t quad[6] = {0, 1, 2, 1, 3, 2};
+            for (uint32_t t : quad) idx.push_back(base + t);
+        }
+    }
+    r_->release_buffer(skid_vb_);
+    r_->release_buffer(skid_ib_);
+    if (idx.empty()) return;
+    std::string err;
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), SDL_GPU_BUFFERUSAGE_VERTEX, skid_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), SDL_GPU_BUFFERUSAGE_INDEX, skid_ib_, err)) {
+        log_info("race course: skid buffers: %s", err.c_str());
+        return;
+    }
+    modelxf::Mat4 proj{};
+    proj.m[0][0] = v.fx;
+    proj.m[1][1] = v.fy;
+    proj.m[2][0] = modelxf::kCentreGs;
+    proj.m[2][1] = modelxf::kCentreGs;
+    proj.m[2][2] = 0.0f;
+    proj.m[2][3] = 1.0f;
+    proj.m[3][2] = v.near * 1048576.0f;
+    ModelDrawSpec spec;
+    spec.screen = modelxf::mul(v.view, proj);
+    spec.mv = v.view;
+    spec.rot = modelxf::identity();
+    spec.env = false;
+    spec.cull = ModelCull::kNone;
+    ModelDraw d;
+    d.vb = skid_vb_;
+    d.ib = skid_ib_;
+    d.first_index = 0;
+    d.index_count = static_cast<uint32_t>(idx.size());
+    d.tex = smoke_tex_.tex;
+    d.blend = ModelBlend::kNormal;
+    d.depth = ModelDepth::kTestOnly;
+    d.cull = ModelCull::kNone;
+    d.sampler = 1;
+    const float mat[4] = {1, 1, 1, 1};
+    fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
+    d.ps.flags[0] = 0.0f;   // untextured solid vertex colour
+    car_pass_.draws.push_back(d);
+}
+
+// Tail-lamp glow (race_start.md 15.4): two 3D camera-facing additive quads (ALPHA 0x48, TEST 0x51001 depth test / no Z write)
+// anchored at the car's mesh-90 lens centres and shifted toward the camera along the sight line so they sit cleanly in front of
+// the rear bumper without floating behind the car during turns or shining through the body from the front/side.
+void RaceCourse::build_tail_lamps(const garage::Garage3D& g, const garage::Garage3D::RaceView& v, const double eye[3]) {
+    if (!r_ || !lamp_.tex || brake_lamp_ <= 0.0f) return;
+    const float* V = &v.view.m[0][0];
+    const float right[3] = {V[0], V[4], V[8]};
+    const float down[3] = {V[1], V[5], V[9]};
+    const float depth[3] = {V[2], V[6], V[10]};
+    const float fwd[3] = {v.car.m[0][0], v.car.m[0][1], v.car.m[0][2]};
+    const float up[3] = {v.car.m[1][0], v.car.m[1][1], v.car.m[1][2]};
+    const float rt[3] = {v.car.m[2][0], v.car.m[2][1], v.car.m[2][2]};
+    const float pos[3] = {v.car.m[3][0], v.car.m[3][1], v.car.m[3][2]};
+    const float h = 0.5f * static_cast<float>(kLampSize);
+    std::vector<ModelVertex> verts;
+    std::vector<uint32_t> idx;
+    verts.reserve(8);
+    idx.reserve(12);
+    for (int k = 0; k < 2; ++k) {
+        float loc[3] = {-1.938f, 0.415f, k == 0 ? -0.595f : 0.595f};
+        g.tail_lamp_local(k, loc);
+        float lw[3];
+        for (int c = 0; c < 3; ++c) lw[c] = pos[c] + loc[0] * fwd[c] + loc[1] * up[c] + loc[2] * rt[c];
+        float to_eye[3] = {static_cast<float>(eye[0]) - lw[0], static_cast<float>(eye[1]) - lw[1], static_cast<float>(eye[2]) - lw[2]};
+        const float dist = std::sqrt(to_eye[0] * to_eye[0] + to_eye[1] * to_eye[1] + to_eye[2] * to_eye[2]);
+        if (dist < 1e-4f) continue;
+        for (int c = 0; c < 3; ++c) to_eye[c] /= dist;
+        // Rear-facing visibility: tail lamps point along -fwd. Hide when viewed from the front and fade smoothly at grazing angles.
+        const float rear_dot = -(fwd[0] * to_eye[0] + fwd[1] * to_eye[1] + fwd[2] * to_eye[2]);
+        if (rear_dot <= 0.05f) continue;
+        const float vis = std::clamp((rear_dot - 0.05f) / 0.35f, 0.0f, 1.0f);
+        const float shift = kLampCameraShift * rear_dot;
+        float center[3];
+        for (int c = 0; c < 3; ++c) center[c] = lw[c] + shift * to_eye[c];
+        const float d = center[0] * depth[0] + center[1] * depth[1] + center[2] * depth[2] + v.view.m[3][2];
+        if (d < kNear) continue;
+        const uint8_t va = static_cast<uint8_t>(std::clamp(std::lround(128.0f * brake_lamp_ * vis), 0l, 255l));
+        if (va == 0) continue;
+        const uint32_t base = static_cast<uint32_t>(verts.size());
+        static const float cx[4] = {-1, 1, -1, 1}, cy[4] = {-1, -1, 1, 1};
+        for (int i = 0; i < 4; ++i) {
+            ModelVertex mv{};
+            for (int c = 0; c < 3; ++c) mv.pos[c] = center[c] + h * cx[i] * right[c] + h * cy[i] * down[c];
+            mv.uv[0] = cx[i] < 0 ? 0.0f : 1.0f;
+            mv.uv[1] = cy[i] < 0 ? 0.0f : 1.0f;
+            mv.col[0] = 128;   // with scale=128 -> GS 64 (0.5 red, race_start.md 15.4)
+            mv.col[1] = 0;
+            mv.col[2] = 0;
+            mv.col[3] = va;    // with scale=128 -> GS 64 * brake_lamp_ * vis (0.5 * intensity)
+            mv.spare = 1.0f;
+            verts.push_back(mv);
+        }
+        const uint32_t q[6] = {0, 1, 2, 1, 3, 2};
+        for (uint32_t t : q) idx.push_back(base + t);
+    }
+    r_->release_buffer(lamp_vb_);
+    r_->release_buffer(lamp_ib_);
+    if (idx.empty()) return;
+    std::string err;
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), SDL_GPU_BUFFERUSAGE_VERTEX, lamp_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), SDL_GPU_BUFFERUSAGE_INDEX, lamp_ib_, err)) {
+        log_info("race course: lamp buffers: %s", err.c_str());
+        return;
+    }
+    modelxf::Mat4 proj{};
+    proj.m[0][0] = v.fx;
+    proj.m[1][1] = v.fy;
+    proj.m[2][0] = modelxf::kCentreGs;
+    proj.m[2][1] = modelxf::kCentreGs;
+    proj.m[2][2] = 0.0f;
+    proj.m[2][3] = 1.0f;
+    proj.m[3][2] = v.near * 1048576.0f;
+    ModelDrawSpec spec;
+    spec.screen = modelxf::mul(v.view, proj);
+    spec.mv = v.view;
+    spec.rot = modelxf::identity();
+    spec.env = false;
+    spec.cull = ModelCull::kNone;
+    ModelDraw d;
+    d.vb = lamp_vb_;
+    d.ib = lamp_ib_;
+    d.first_index = 0;
+    d.index_count = static_cast<uint32_t>(idx.size());
+    d.tex = lamp_.tex;
+    d.blend = ModelBlend::kAdd;
+    d.depth = ModelDepth::kTestOnly;
+    d.cull = ModelCull::kNone;
+    d.sampler = 1;
+    const float mat[4] = {1, 1, 1, 1};
+    fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 128.0f, false, 0.0f);
+    d.ps.flags[0] = 1.0f;
+    car_pass_.draws.push_back(d);
 }
 
 // Smoke billboards (fx3): one camera-facing quad per live particle, side = size (GUESS: fitted on the oracle frame), rotated by the
@@ -895,6 +1078,17 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         order.push_back({p[0] * depth[0] + p[1] * depth[1] + p[2] * depth[2] + v.view.m[3][2], i});
     }
     std::sort(order.begin(), order.end(), [](const Item& a, const Item& b) { return a.d > b.d; });   // far to near
+    auto tex_for = [&](uint8_t type) -> SDL_GPUTexture* {
+        if ((type == 5 || type == 7) && dirt_tex_.tex) return dirt_tex_.tex;
+        if (type == 3 && clod_tex_.tex) return clod_tex_.tex;
+        return smoke_tex_.tex;
+    };
+    struct FxRun {
+        SDL_GPUTexture* tex;
+        uint32_t first;
+        uint32_t count;
+    };
+    std::vector<FxRun> runs;
     std::vector<ModelVertex> verts;
     std::vector<uint32_t> idx;
     verts.reserve(order.size() * 4);
@@ -905,8 +1099,13 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         const float a = game::RaceSmoke::alpha(s);
         const uint8_t va = static_cast<uint8_t>(std::min(255.0f, std::ceil(a * 255.0f / 128.0f)));
         if (va == 0) continue;
+        SDL_GPUTexture* tx = tex_for(s.type);
+        if (!tx) continue;
         const float cs = std::cos(s.rot), sn = std::sin(s.rot);
         const uint32_t base = static_cast<uint32_t>(verts.size());
+        const uint32_t first_idx = static_cast<uint32_t>(idx.size());
+        uint8_t rgb[3] = {128, 128, 128};
+        game::RaceSmoke::color(s, rgb);
         static const float cx[4] = {-1, 1, -1, 1}, cy[4] = {-1, -1, 1, 1};
         for (int k = 0; k < 4; ++k) {
             const float ox = h * (cs * cx[k] - sn * cy[k]), oy = h * (sn * cx[k] + cs * cy[k]);
@@ -914,13 +1113,20 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
             for (int c = 0; c < 3; ++c) mv.pos[c] = s.pos[c] + ox * right[c] + oy * down[c];
             mv.uv[0] = cx[k] < 0 ? 0.0f : 1.0f;
             mv.uv[1] = cy[k] < 0 ? 0.0f : 1.0f;
-            mv.col[0] = mv.col[1] = mv.col[2] = 128;
+            mv.col[0] = rgb[0];
+            mv.col[1] = rgb[1];
+            mv.col[2] = rgb[2];
             mv.col[3] = va;
             mv.spare = 1.0f;
             verts.push_back(mv);
         }
         const uint32_t q[6] = {0, 1, 2, 1, 3, 2};
         for (uint32_t t : q) idx.push_back(base + t);
+        if (!runs.empty() && runs.back().tex == tx) {
+            runs.back().count += 6;
+        } else {
+            runs.push_back({tx, first_idx, 6});
+        }
     }
     r_->release_buffer(smoke_vb_);
     r_->release_buffer(smoke_ib_);
@@ -948,9 +1154,6 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     ModelDraw d;
     d.vb = smoke_vb_;
     d.ib = smoke_ib_;
-    d.first_index = 0;
-    d.index_count = static_cast<uint32_t>(idx.size());
-    d.tex = smoke_tex_.tex;
     d.blend = ModelBlend::kNormal;
     d.depth = ModelDepth::kTestOnly;
     d.cull = ModelCull::kNone;
@@ -958,7 +1161,12 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     const float mat[4] = {1, 1, 1, 1};
     fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
     d.ps.flags[0] = 1.0f;
-    car_pass_.draws.push_back(d);
+    for (const FxRun& run : runs) {
+        d.tex = run.tex;
+        d.first_index = run.first;
+        d.index_count = run.count;
+        car_pass_.draws.push_back(d);
+    }
 }
 
 void RaceCourse::emit(GsBatch& gs) {
@@ -994,16 +1202,6 @@ void RaceCourse::emit(GsBatch& gs) {
     }
     gs.add_model(pass_);
     if (!car_pass_.draws.empty()) gs.add_model(car_pass_);
-    if (lamp_.tex && car_built_ && brake_lamp_ > 0.0f) {   // tail-lamp glow: ALPHA 0x48, colour (0.5, 0, 0), alpha = intensity * 0.5 (= 64 at full), not drawn at 0
-        for (int k = 0; k < 2; ++k) {
-            const float cx = lamp_quad_[k][0], cy = lamp_quad_[k][1], h = lamp_quad_[k][2], c = kLampColour, cg = kLampWhite;
-            const float a = kLampColour * brake_lamp_;
-            const GsVertex q1[3] = {{cx - h, cy - h, 0, 0, c, cg, cg, a, 1}, {cx + h, cy - h, 1, 0, c, cg, cg, a, 1}, {cx - h, cy + h, 0, 1, c, cg, cg, a, 1}};
-            const GsVertex q2[3] = {{cx + h, cy - h, 1, 0, c, cg, cg, a, 1}, {cx - h, cy + h, 0, 1, c, cg, cg, a, 1}, {cx + h, cy + h, 1, 1, c, cg, cg, a, 1}};
-            gs.add_triangle(color_, &lamp_, GsBlend::kAdd, q1);
-            gs.add_triangle(color_, &lamp_, GsBlend::kAdd, q2);
-        }
-    }
 }
 
 void RaceCourse::unload(Renderer& r) {
@@ -1020,9 +1218,15 @@ void RaceCourse::unload(Renderer& r) {
     r.release_texture(env_depth_);
     r.release_texture(glow_);
     r.release_texture(lamp_);
+    r.release_buffer(lamp_vb_);
+    r.release_buffer(lamp_ib_);
     r.release_texture(smoke_tex_);
+    r.release_texture(dirt_tex_);
+    r.release_texture(clod_tex_);
     r.release_buffer(smoke_vb_);
     r.release_buffer(smoke_ib_);
+    r.release_buffer(skid_vb_);
+    r.release_buffer(skid_ib_);
     car_built_ = false;
     loaded_ = false;
 }

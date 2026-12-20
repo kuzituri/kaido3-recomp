@@ -217,6 +217,37 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
     banks_.bank[1] = &lod0_;
     banks_.bank[2] = &lod1_;
 
+    // Compute exact left (z < 0) and right (z > 0) tail-lamp lens centres in car body local space from shared mesh 90.
+    have_tail_lamp_ = false;
+    {
+        double sum[2][3] = {};
+        int cnt[2] = {0, 0};
+        for (const modelpkg::Mesh& m : shared_pkg_.model.meshes) {
+            if (m.index != 90u) continue;
+            for (const modelpkg::SubPart& sp : m.subs) {
+                for (const modelpkg::Batch& b : sp.batches) {
+                    for (const modelpkg::Vertex& vt : b.verts) {
+                        const int side = vt.pos[2] < 0.0f ? 0 : 1;
+                        sum[side][0] += vt.pos[0];
+                        sum[side][1] += vt.pos[1] + y_offset;
+                        sum[side][2] += vt.pos[2];
+                        ++cnt[side];
+                    }
+                }
+            }
+        }
+        if (cnt[0] > 0 && cnt[1] > 0) {
+            for (int side = 0; side < 2; ++side) {
+                for (int c = 0; c < 3; ++c)
+                    tail_lamp_local_[side][c] = static_cast<float>(sum[side][c] / static_cast<double>(cnt[side]));
+            }
+            have_tail_lamp_ = true;
+            log_info("garage3d: tail lamp anchors L(%.3f,%.3f,%.3f) R(%.3f,%.3f,%.3f)",
+                     tail_lamp_local_[0][0], tail_lamp_local_[0][1], tail_lamp_local_[0][2],
+                     tail_lamp_local_[1][0], tail_lamp_local_[1][1], tail_lamp_local_[1][2]);
+        }
+    }
+
     // Wheels: one rewritten set per distinct axle parameter set (the tyre rewrite depends on the tyre record).
     const carsetup::TyreParams* P[2] = {&setup_.front, &setup_.rear};   // record "front" = axle 0, "rear" = axle 1
     // Rim id per axle (FUN_00361BC0, see kTocRimBase). desc+0x2B / +0x2F are read from the save car record at these offsets
@@ -475,7 +506,8 @@ void Garage3D::append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, c
 
 void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, ModelCull cull, const GpuTexture* env,
                              const modelxf::Mat4* race_car, const modelxf::Mat4* race_view, const modelxf::Mat4* race_proj,
-                             const float* wheel_spin) const {
+                             const float* wheel_spin, float race_steer, const float* wheel_susp,
+                             const float* wheel_omega) const {
     const float theta = static_cast<float>(theta_deg * kPi / 180.0);
     const modelxf::Mat4 view = race_view ? *race_view : modelxf::view_matrix();
     for (int w = 0; w < 4; ++w) {
@@ -483,9 +515,22 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
         const WheelSet& ws = *wheels_[wheel_set_of_axle_[wh.front ? 1 : 0]];
         const int side = wh.right ? 1 : 0;
         const float cam = static_cast<float>(wh.camber_deg * kPi / 180.0);
-        const float spin = wheel_spin ? wheel_spin[w] : 0.0f;
-        auto spec_for = [&](bool flip) {
-            modelxf::Mat4 up = modelxf::wheel_obj(theta, wh.hub, cam, wh.toe_sin, wh.toe_cos, flip, spin);
+        // In race mode, +X is the front of the car (cam.car rows = F, U, R) and physics wheels are ordered
+        // 0=FR (+X,+Z), 1=FL (+X,-Z), 2=RR (-X,+Z), 3=RL (-X,-Z). Front wheels steer by +race_steer about Y.
+        const bool is_race_front = wh.hub[0] > 0.0f;
+        const int phys_w = (is_race_front ? 0 : 2) + (wh.right ? 0 : 1);
+        const float spin = wheel_spin ? wheel_spin[race_car ? phys_w : w] : 0.0f;
+        float hub[3] = {wh.hub[0], wh.hub[1], wh.hub[2]};
+        if (race_car && wheel_susp) hub[1] += wheel_susp[phys_w];
+        float toe_sin = wh.toe_sin;
+        float toe_cos = wh.toe_cos;
+        if (race_car && is_race_front && race_steer != 0.0f) {
+            const float yaw_w = static_cast<float>(wh.toe_deg * kPi / 180.0) + race_steer;
+            toe_sin = std::sin(yaw_w);
+            toe_cos = std::cos(yaw_w);
+        }
+        auto spec_for = [&](bool flip, float sp) {
+            modelxf::Mat4 up = modelxf::wheel_obj(theta, hub, cam, toe_sin, toe_cos, flip, sp);
             if (race_car) up = modelxf::mul(up, *race_car);
             const modelxf::Mat4 obj = mirror ? modelxf::mirror_of(up) : up;
             ModelDrawSpec s;
@@ -498,7 +543,8 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
             return s;
         };
         // Tyres use side specific meshes (0 for z < 0, 1 for z > 0); the rim draws mesh 0 with F for the z > 0 wheels.
-        const ModelDrawSpec tyre_spec = spec_for(false);
+        const ModelDrawSpec caliper_spec = spec_for(false, 0.0f);
+        const ModelDrawSpec tyre_spec = spec_for(false, spin);
         {   // the oracle draws the 2576 parts for all four wheels (z > 0: chunk 1; audit order: before the tyres)
             const ModelGpu& pg = wh.right ? ws.parts_r : ws.parts;
             TextureBanks pb;
@@ -509,28 +555,39 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
             const uint8_t* prt = setup_.part[a].pb;   // pb[0..4] of FUN_00361530
             const uint32_t mesh_a = 8u * prt[0] + (prt[1] == 5 ? 4u : 0u) + 2u * static_cast<uint32_t>(a) + prt[2];
             const uint32_t mesh_b = 0x20u + 4u * prt[3] + prt[4];
-            // Mesh C (0x23 + 4 * pb[3]) is drawn only when the per-side timer P+0x460+4s is non-zero. It is 0 in the GARAGE
-            // (the timer is set only on driving state changes), so it is not drawn here.
-            // The game also writes the sub-part flags byte +0x44 = (pb[1] == 5 ? 0 : pb[1]); native never reads +0x44 of a
-            // sub-part (draw flags are the u32 at +0x40, bank at +0x45), so that write has no effect on the output.
-            // Draw order: A (only when pb[4] != 2), then B.
+            // Draw order: A (caliper, non-spinning, only when pb[4] != 2), then B (brake disc, spinning).
             for (uint32_t mesh : {mesh_a, mesh_b}) {
                 if (mesh == mesh_a && prt[4] == 2) continue;
+                const ModelDrawSpec& pspec = (mesh == mesh_a) ? caliper_spec : tyre_spec;
                 for (const ModelGpu::SubDraw* s : mesh_subs(pg, mesh)) {
                     ModelGpu::SubDraw sd = *s;
                     sd.mat.qw56 = sd.mat.disc_qw56;   // the disc value of the sub-part (+0x10), see car_material.cpp
-                    pg.append(pass, tyre_spec, sd, pb);
+                    pg.append(pass, pspec, sd, pb);
                 }
             }
         }
+        const ModelDrawSpec rim_spec = spec_for(wh.right, spin);
         if (race_car) {
-            // GUESS (distance LOD): in the race main view, draw 2578 mesh 8 with the flipped object matrix for right wheels,
-            // instead of the GARAGE tyre/rim set (2578/2579 meshes 0/1 + 2582 rim).
-            TextureBanks tb;
-            tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.tyre_a;
-            const ModelDrawSpec tspec = spec_for(wh.right);
-            for (const ModelGpu::SubDraw* s : mesh_subs(ws.tyre_a, 8)) ws.tyre_a.append(pass, tspec, *s, tb);
+            // Race mode (SLPM_660.22 FUN_00181290 / race_start.md 23.1): TOC 2578 mesh 8 (tyre + glossy metallic rim
+            // barrel, 0x0814) paired with TOC 2582 spin-blur wheel face meshes 2 (crisp spokes), 3 (medium blur), or
+            // 4 (full radial blur disc at high RPM, 0x0854) selected by |wheel_omega|.
+            TextureBanks ty_tb;
+            ty_tb.bank[0] = ty_tb.bank[1] = ty_tb.bank[2] = &ws.tyre_a;
+            for (const ModelGpu::SubDraw* s : mesh_subs(ws.tyre_a, 8)) {
+                ws.tyre_a.append(pass, rim_spec, *s, ty_tb);
+            }
+            const float w_abs = wheel_omega ? std::fabs(wheel_omega[phys_w]) : 0.0f;
+            const uint32_t rim_mesh = (w_abs >= 45.0f) ? 4u : ((w_abs >= 18.0f) ? 3u : 2u);
+            TextureBanks rim_tb;
+            rim_tb.bank[0] = &ws.rim;
+            rim_tb.bank[1] = rim_tb.bank[2] = &ws.parts;
+            const auto subs = mesh_subs(ws.rim, rim_mesh);
+            const auto& draw_subs = subs.empty() ? mesh_subs(ws.rim, 0) : subs;
+            for (const ModelGpu::SubDraw* s : draw_subs) {
+                ws.rim.append(pass, rim_spec, *s, rim_tb);
+            }
         } else {
+            // GARAGE mode: full detailed tyres (2578/2579 meshes 0/1) and 3D wheel rims (2582 mesh 0).
             for (const ModelGpu* g : {&ws.tyre_a, &ws.tyre_b}) {
                 TextureBanks tb;
                 tb.bank[0] = tb.bank[1] = tb.bank[2] = g;
@@ -541,7 +598,6 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
                     g->append(pass, tyre_spec, *s, tb);
                 }
             }
-            const ModelDrawSpec rim_spec = spec_for(wh.right);
             TextureBanks tb;
             // Rule: a sub names its picture by header bank (+0x45) and block (+0x46). Bank 0 is the rim's own package (TOC 2582
             // chunk 1); every rim sub header names bank 0 (the textured hub sub: block 0, TEST 0x5040d). Banks 1 / 2 keep the
@@ -659,14 +715,23 @@ constexpr float kShadow2Slant = 0.6f;   // shadow projection of layer 2: row1 = 
 
 bool Garage3D::wheel_contact_local(int w, float radius, float out[3]) const {
     if (!loaded_) return false;
+    // Physics wheel index order (car_physics.cpp kHubLocal): 0=FR (+X,+Z), 1=FL (+X,-Z), 2=RR (-X,+Z), 3=RL (-X,-Z).
+    const bool want_front = (w < 2);
+    const bool want_right = ((w & 1) == 0);
     for (const carsetup::Wheel& wh : setup_.wheel) {
-        if ((wh.front ? 0 : 2) + (wh.right ? 1 : 0) != w) continue;
+        if ((wh.hub[0] > 0.0f) != want_front || wh.right != want_right) continue;
         out[0] = wh.hub[0];
         out[1] = wh.hub[1] - setup_.body_y - radius;
         out[2] = wh.hub[2];
         return true;
     }
     return false;
+}
+
+bool Garage3D::tail_lamp_local(int side, float out[3]) const {
+    if (!loaded_ || side < 0 || side > 1) return false;
+    for (int i = 0; i < 3; ++i) out[i] = tail_lamp_local_[side][i];
+    return true;
 }
 
 void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
@@ -778,7 +843,8 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
             }
         };
         append_body_race(pass, u, lamps);
-        append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj, v.wheel_spin);
+        append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj,
+                      v.wheel_spin, v.steer_angle, v.wheel_susp, v.wheel_omega);
     }
     for (ModelDraw& d : pass.draws) out.push_back(d);
 }

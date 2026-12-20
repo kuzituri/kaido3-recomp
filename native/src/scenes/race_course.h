@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "formats/toc.h"
+#include "game/race_skid.h"
 #include "game/race_smoke.h"
 #include "render/gs_batch.h"
 #include "scenes/garage3d.h"
@@ -59,11 +60,14 @@ public:
     // Builds the environment maps into `gs` the first time and the draw list once; call before emit().
     void attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs);
 
-    // Stage 1: updates car world position, rigid-follow chase camera, tail-lamp quads, and wheel spin angles.
+    // Stage 1/2: updates car world position, chase camera, tail-lamp quads, wheel spin/steer/suspension, skid marks, and smoke.
     // rot: rows F, U, Right of the body matrix; cam_q: filtered camera quaternion (x, y, z, w), see race_camera_model.md.
     void update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4], const float wheel_spin[4],
                          float brake_lamp = 1.0f, const float* ground = nullptr,
-                         const std::vector<game::SmokeParticle>* smoke = nullptr);
+                         const std::vector<game::SmokeParticle>* smoke = nullptr,
+                         float steer_vis = 0.0f, const float* wheel_susp = nullptr,
+                         const game::RaceSkidMarks* skids = nullptr, int64_t display_tick = -1,
+                         const float* wheel_omega = nullptr);
     // ground (optional): {surface y, normal x, y, z} of the road under the car, for the ground shadow plane.
 
     // Adds the course pass to `gs`.
@@ -80,14 +84,21 @@ private:
     ModelPass env_pass_;      // the rear-view picture (128 x 128): the car's reflection map (race_start.md 14)
     GpuTexture env_color_, env_depth_, glow_;   // glow_: the sun glare added to the rear-view picture
     GpuTexture lamp_;                           // tail-lamp glow picture (race_start.md 17: analytic stand-in)
-    float lamp_quad_[2][3] = {};                // tail-lamp glow quads: screen centre x, y, half side (pixels)
+    SDL_GPUBuffer* lamp_vb_ = nullptr;
+    SDL_GPUBuffer* lamp_ib_ = nullptr;
     float brake_lamp_ = 1.0f;                   // brake-lamp intensity 0..1 (glow alpha = 0.5 * brake_lamp_)
     bool car_built_ = false;
-    // Tyre smoke (fx3): billboard quads of the live particles, drawn after the car into the same target (depth test, no depth write).
+    // Tyre smoke (fx3), tail-lamp glow, and skid marks: drawn into the race target (depth test, no depth write).
     Renderer* r_ = nullptr;
-    GpuTexture smoke_tex_;
+    GpuTexture smoke_tex_;   // TOC 19740 pic[13] (asphalt tyre smoke / wet spray)
+    GpuTexture dirt_tex_;    // TOC 19740 pic[6] (dirt/grass billowing dust, types 5 & 7)
+    GpuTexture clod_tex_;    // TOC 19740 pic[9] (dirt clods/chunks, type 3)
     SDL_GPUBuffer* smoke_vb_ = nullptr;
     SDL_GPUBuffer* smoke_ib_ = nullptr;
+    SDL_GPUBuffer* skid_vb_ = nullptr;
+    SDL_GPUBuffer* skid_ib_ = nullptr;
+    void build_skid_marks(const garage::Garage3D::RaceView& v, const game::RaceSkidMarks& skids, int64_t display_tick);
+    void build_tail_lamps(const garage::Garage3D& g, const garage::Garage3D::RaceView& v, const double eye[3]);
     void build_smoke(const garage::Garage3D::RaceView& v, const std::vector<game::SmokeParticle>& smoke);
     std::vector<ModelDraw> rv_sky_;   // sky of the rear-view picture (chain 5, picture 14191:52)
     size_t sky_draws_ = 0;      // the first sky_draws_ draws of pass_ use the camera-centred sky matrix

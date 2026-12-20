@@ -111,7 +111,23 @@ bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, fl
                     std::memcpy(mv.pos, v.pos, sizeof mv.pos);
                     mv.pos[1] = v.pos[1] + y_offset;
                     if (has_uv) std::memcpy(mv.uv, v.uv, sizeof mv.uv);
-                    std::memcpy(mv.nrm, v.nrm, sizeof mv.nrm);
+                    if (b.layout & modelpkg::kSlotNrm8) {
+                        std::memcpy(mv.nrm, v.nrm, sizeof mv.nrm);
+                    } else if (b.layout & modelpkg::kSlotNrm16) {
+                        // V3-16 normals (ITOF15, used by race wheel specular meshes 0x0854 / 0x0814, race_start.md 23.1).
+                        float nx = static_cast<float>(v.nrm16[0]) / 32768.0f;
+                        float ny = static_cast<float>(v.nrm16[1]) / 32768.0f;
+                        float nz = static_cast<float>(v.nrm16[2]) / 32768.0f;
+                        const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+                        if (len > 1e-5f) {
+                            nx /= len;
+                            ny /= len;
+                            nz /= len;
+                        }
+                        mv.nrm[0] = nx;
+                        mv.nrm[1] = ny;
+                        mv.nrm[2] = nz;
+                    }
                     for (int k = 0; k < 4; ++k) mv.col[k] = has_col ? v.flag[k] : 255;
                     mv.spare = static_cast<float>(b.winding);
                     verts.push_back(mv);
@@ -200,21 +216,29 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
         d.blend = ModelBlend::kNormal;
         d.depth = ModelDepth::kTestOnly;
     }
+    // PS2 race wheel specular program (0x11A0, vi09 & 7 == 4: TOC 2582 meshes 2/3/4 and TOC 2578 mesh 8 sub 1,
+    // race_start.md 15.6 / 23.1): adds specular brightness + environment reflection over the diffuse wheel paint.
+    const bool wheel_spec = (spec.race_light != nullptr) && ((m.vi09 & 7u) == 4u);
+    if (wheel_spec) {
+        const float boost = m.textured ? 2.0f : 1.75f;
+        for (int k = 0; k < 3; ++k) qw54[k] = qw54[k] * boost > 1.0f ? 1.0f : qw54[k] * boost;
+    }
     fill_model_uniforms(d.vs, spec, m.qw56, qw54, s.family, s.scale, false, m.qw53w);
     d.ps.flags[0] = d.tex ? 1.0f : 0.0f;
     d.ps.flags[1] = aref;
     pass.draws.push_back(d);
 
     // Reflection packet (prim 0x27C, ctx 2): the lit draw's triangles again, sampling the environment map. Only the lit-by-normal
-    // programs 3152 (textured) and 3088 (untextured) have it (oracle_3d_audit 13). Class A (ALPHA 0x58, strength = destination
-    // alpha = the paint texture's CLUT alpha) iff the sub is textured and its qw53.w is 0; every other sub is class B (0x48,
-    // strength = As = trunc(128 qw53.w)). An untextured sub with qw53.w = 0 has As = 0 and adds nothing, so it is skipped.
+    // programs 3152 (textured) and 3088 (untextured) have it (oracle_3d_audit 13), plus race wheel specular parts (0x11A0).
+    // Class A (ALPHA 0x58, strength = destination alpha = the paint texture's CLUT alpha) iff the sub is textured and its
+    // qw53.w is 0; every other sub is class B (0x48, strength = As = trunc(128 qw53.w)).
     const bool env_a = m.textured && m.qw53w == 0.0f;
-    if (spec.env && spec.env_tex && s.family == modelxf::kFamLitNormal && !spec.force_shadow && (m.textured || m.qw53w != 0.0f)) {
+    if (spec.env && spec.env_tex && (s.family == modelxf::kFamLitNormal || wheel_spec) && !spec.force_shadow &&
+        (m.textured || m.qw53w != 0.0f)) {
         ModelDraw e = d;
         e.tex = spec.env_tex->tex;
         e.blend = env_a ? ModelBlend::kEnvDstAlpha : ModelBlend::kAdd;
-        e.depth = ModelDepth::kWrite;
+        e.depth = wheel_spec ? ModelDepth::kTestOnly : ModelDepth::kWrite;
         e.sampler = 1;  // bilinear, clamp (TEX1 0x60, CLAMP 0x5)
         fill_model_uniforms(e.vs, spec, m.qw56, qw54, s.family, s.scale, true, m.qw53w);
         e.ps.flags[0] = 1.0f;
