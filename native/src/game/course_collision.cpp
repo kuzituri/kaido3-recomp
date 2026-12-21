@@ -111,6 +111,7 @@ bool CourseCollision::load(const IFileSource& game, std::string& err) {
         t.v[2] = le16(p + 4);
         t.v[3] = le16(p + 6);
         t.type = le16(p + 8);
+        t.flags = le16(p + 10);
         t.kind = type_to_kind(t.type);
     }
 
@@ -246,7 +247,9 @@ bool CourseCollision::query_ground(float x, float y, float z, GroundHit& out) co
 
         float h = 0.0f;
         float n[3] = {0.0f, 1.0f, 0.0f};
-        if (is_tri) {
+        // Quads without flags bit 0 use the single triangle plane (v0, v1, v2)
+        // rather than the two-diagonal average.
+        if (is_tri || (t.flags & 1) == 0) {
             const float a[3] = {vx[0], vy[0], vz[0]};
             const float b[3] = {vx[1], vy[1], vz[1]};
             const float c[3] = {vx[2], vy[2], vz[2]};
@@ -290,7 +293,8 @@ bool CourseCollision::query_ground(float x, float y, float z, GroundHit& out) co
             }
         }
 
-        const float sy = h + kSurfaceOffset;
+        // Kind 4 without a matched curb mesh applies a -0.02 m offset.
+        const float sy = h + kSurfaceOffset + ((t.kind == 4) ? -0.02f : 0.0f);
         if (sy <= y + 0.5f && sy > best_y) {
             best_y = sy;
             out.surface_y = sy;
@@ -340,51 +344,117 @@ void clip_poly(std::vector<std::array<float, 3>>& poly, const float n[3], float 
     poly.swap(out);
 }
 
-// SAT: box (c, ax, h) against a flat convex quad (4 points, normal qn). Returns true when they overlap.
+// FUN_00195E80: 1D moving-interval separation test (returns true when separated within [0, t_max]).
+bool sat_interval_sep(float& t_first, float& t_last, float t_max, float speed, float min0, float max0, float min1,
+                      float max1) {
+    if (max1 < min0) {
+        if (speed <= 0.0f) return true;
+        const float inv_s = 1.0f / speed;
+        const float t0 = (min0 - max1) * inv_s;
+        if (t0 > t_first) {
+            t_first = t0;
+            if (t0 > t_max) return true;
+        }
+        const float t1 = (max0 - min1) * inv_s;
+        if (t1 < t_last) t_last = t1;
+        return t_first > t_last;
+    }
+    if (max0 < min1) {
+        if (speed >= 0.0f) return true;
+        const float inv_s = 1.0f / speed;
+        const float t0 = (max0 - min1) * inv_s;
+        if (t0 > t_first) {
+            t_first = t0;
+            if (t0 > t_max) return true;
+        }
+        const float t1 = (min0 - max1) * inv_s;
+        if (t1 < t_last) t_last = t1;
+        return t_first > t_last;
+    }
+    if (speed > 0.0f) {
+        const float t1 = (max0 - min1) / speed;
+        if (t1 < t_last) t_last = t1;
+        return t_first > t_last;
+    }
+    if (speed < 0.0f) {
+        const float t1 = (min0 - max1) / speed;
+        if (t1 < t_last) t_last = t1;
+        return t_first > t_last;
+    }
+    return false;
+}
 
-bool sat_box_quad(const Obb& b, const float q[4][3], const float qn[3]) {
-    auto sep = [&](const float axis[3]) {
-        const float len = std::sqrt(d3(axis, axis));
-        if (len < 1e-6f) return false;
-        float a[3] = {axis[0] / len, axis[1] / len, axis[2] / len};
-        float r = 0.0f;
-        for (int k = 0; k < 3; ++k) r += b.h[k] * std::fabs(d3(b.ax[k], a));
-        const float cc = d3(b.c, a);
-        float qmin = 1e30f, qmax = -1e30f;
-        for (int j = 0; j < 4; ++j) {
-            const float v = d3(q[j], a);
-            qmin = std::min(qmin, v);
-            qmax = std::max(qmax, v);
-        }
-        return (qmin > cc + r) || (qmax < cc - r);
+// FUN_00195BB0: swept SAT between box (c, ax, h) moving by disp and static quad q[0..3].
+// Writes first-contact time t_hit in [0, 1] and returns true when they intersect.
+bool swept_sat_box_quad(const Obb& b, const float disp[3], const float q[4][3], float& t_hit) {
+    float t_first = 0.0f;
+    float t_last = 3.4028235e38f;  // FLT_MAX (0x7F7FFFFF)
+    float edges[4][3];
+    for (int i = 0; i < 4; ++i) {
+        const int ni = (i + 1) & 3;
+        for (int j = 0; j < 3; ++j) edges[i][j] = q[i][j] - q[ni][j];
+    }
+    auto proj_box = [&](const float axis[3], float& mn, float& mx) {
+        const float cc = d3(axis, b.c);
+        const float r = b.h[0] * std::fabs(d3(axis, b.ax[0])) + b.h[1] * std::fabs(d3(axis, b.ax[1])) +
+                        b.h[2] * std::fabs(d3(axis, b.ax[2]));
+        mn = cc - r;
+        mx = cc + r;
     };
-    // FUN_00195BB0: 3-lane dot (FUN_00142C60), standard wall-plane SAT axis.
-    if (sep(qn)) return false;
-    for (int k = 0; k < 3; ++k)
-        if (sep(b.ax[k])) return false;
-    const float up[3] = {0.0f, 1.0f, 0.0f};
-    const float along[3] = {q[3][0] - q[0][0], 0.0f, q[3][2] - q[0][2]};
-    const float* es[2] = {up, along};
-    for (int e = 0; e < 2; ++e)
-        for (int k = 0; k < 3; ++k) {
-            const float* u = es[e];
-            const float* v = b.ax[k];
-            const float ax[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
-            if (sep(ax)) return false;
+    auto proj_quad = [&](const float axis[3], float& mn, float& mx) {
+        mn = mx = d3(axis, q[0]);
+        for (int j = 1; j < 4; ++j) {
+            const float v = d3(axis, q[j]);
+            if (v < mn) mn = v;
+            else if (v > mx) mx = v;
         }
+    };
+    auto cross = [](const float u[3], const float v[3], float out[3]) {
+        out[0] = u[1] * v[2] - u[2] * v[1];
+        out[1] = u[2] * v[0] - u[0] * v[2];
+        out[2] = u[0] * v[1] - u[1] * v[0];
+    };
+
+    // Axis 0: quad normal = cross(E[0], E[1]).
+    {
+        float ax[3];
+        cross(edges[0], edges[1], ax);
+        const float qp = d3(ax, q[0]);
+        float bmin, bmax;
+        proj_box(ax, bmin, bmax);
+        if (sat_interval_sep(t_first, t_last, 1.0f, d3(ax, disp), qp, qp, bmin, bmax)) return false;
+    }
+    // Axes 1..3: box face normals.
+    for (int k = 0; k < 3; ++k) {
+        const float* ax = b.ax[k];
+        float qmin, qmax;
+        proj_quad(ax, qmin, qmax);
+        const float cc = d3(ax, b.c);
+        if (sat_interval_sep(t_first, t_last, 1.0f, d3(ax, disp), qmin, qmax, cc - b.h[k], cc + b.h[k])) return false;
+    }
+    // Axes 4..15: cross(E[e], box.ax[k]).
+    for (int e = 0; e < 4; ++e) {
+        for (int k = 0; k < 3; ++k) {
+            float ax[3];
+            cross(edges[e], b.ax[k], ax);
+            float qmin, qmax, bmin, bmax;
+            proj_quad(ax, qmin, qmax);
+            proj_box(ax, bmin, bmax);
+            if (sat_interval_sep(t_first, t_last, 1.0f, d3(ax, disp), qmin, qmax, bmin, bmax)) return false;
+        }
+    }
+    t_hit = t_first;
     return true;
 }
 
 }  // namespace
 
-void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vector<WallContact>& out) const {
+void CourseCollision::query_walls(const Obb& box, const float disp_c[3], const float disp_avg[3],
+                                  std::vector<WallContact>& out) const {
     out.clear();
     if (!loaded_ || wall_grid_.empty()) return;
-    const int ix = std::clamp(static_cast<int>(std::floor((box.c[0] - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
-    const int iz = std::clamp(static_cast<int>(std::floor((box.c[2] - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
-    const auto& cell = wall_grid_[iz * kGridN + ix];
 
-    const float dl = std::sqrt(d3(disp, disp));
+    const float dl = std::sqrt(d3(disp_avg, disp_avg));
     // FUN_00195120: visited-edge table (+0x26C count, +0x270 array, max 64 entries) skips duplicate edges
     // within a single FUN_00195630 query; reset on every query_walls call.
     std::array<uint32_t, 64> visited_keys{};
@@ -409,8 +479,9 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
         const float len = std::hypot(dx, dz);
         if (len < 1e-4f) return;
         const float n[3] = {-dz / len, 0.0f, dx / len};
-        // The game tests q0 -> q1 -> q2 -> q3 = (v0 lo, v0 hi, v1 hi, v1 lo); the along direction is q3 - q0.
-        if (!sat_box_quad(box, q, n)) return;
+        // FUN_00194D00 / FUN_00195BB0: swept SAT over q0 -> q1 -> q2 -> q3 using centre displacement disp_c.
+        float t_hit = 0.0f;
+        if (!swept_sat_box_quad(box, disp_c, q, t_hit)) return;
 
         // FUN_00195AA0: clip quad against the 6 box planes in order sgn = -1 (k = 0, 1, 2), then sgn = +1 (k = 0, 1, 2).
         std::vector<std::array<float, 3>> poly = {{q[0][0], q[0][1], q[0][2]}, {q[1][0], q[1][1], q[1][2]},
@@ -429,23 +500,21 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
         for (const auto& v : poly)
             for (int i = 0; i < 3; ++i) c.point[i] += v[i];
         for (int i = 0; i < 3; ++i) c.point[i] /= static_cast<float>(poly.size());
-        // FUN_00194D00 (0x00194F3C..0x00194F90): replaces contact.point.y with
-        // 0.5f * (box.c[1] + ((q[0][1] + q[3][1]) / 2.0f - (-1.0f) - 1.0f)).
+        // FUN_00194D00: replaces contact.point.y with 0.5 * (box.c.y + ((q0.y + q3.y) * 0.5 - (-1) - 1)).
         c.point[1] = 0.5f * (box.c[1] + (((q[0][1] + q[3][1]) * 0.5f) - (-1.0f) - 1.0f));
         c.normal[0] = n[0];
         c.normal[1] = n[1];
         c.normal[2] = n[2];
-        // FUN_00194D00: SLPM_660.22 FUN_00142C60 is a 3-lane dot product (vmul.xyz + vaddy.x + vaddz.x),
-        // so |disp| is 3-lane length dl and incidence cosine is |unit(disp) . n|.
-        const float dn = dl > 1e-6f ? d3(disp, n) / dl : 0.0f;
+        // FUN_00194D00: incidence cosine and displacement length use disp_avg = 0.5 * (disp_c + disp_corner0).
+        const float dn = dl > 1e-6f ? d3(disp_avg, n) / dl : 0.0f;
         const float cs = std::fabs(dn);
         c.cos_in = cs;
-        const float f = 0.85f * dl * 0.85f;
+        const float u = 0.85f - t_hit;
+        const float f = u * (dl * u);
         const float d = f * 0.050000012f + f * cs * 0.95f;
         c.depth = std::max((1.0f - cs) * 0.004f + 0.01f, d);
         c.id = visited;
-        {   // FIT: geometric penetration through the wall plane (not in FUN_00194D00; kept as a push-out floor in wall_step
-            // because removing it causes multi-pass overshoot in V5638-5700 and worsens both step and free).
+        {
             float rr = 0.0f;
             for (int k = 0; k < 3; ++k) rr += box.h[k] * std::fabs(d3(box.ax[k], n));
             const float cs_plane = (box.c[0] - e.a[0]) * n[0] + (box.c[2] - e.a[2]) * n[2];
@@ -454,39 +523,57 @@ void CourseCollision::query_walls(const Obb& box, const float disp[3], std::vect
         out.push_back(c);
     };
 
-    // FUN_00195630 / FUN_001956D0: visit the car's current road strip first, then s + 1, then s - 1,
-    // before any remaining nearby edges in the spatial grid cell.
-    int32_t cur_strip = -1;
+    // FUN_00195630 / FUN_001956D0: collect unique {s, s+1, s-1} strips from the 4 box XZ corners.
     if (!wall_strips_.empty()) {
-        float best_d2 = 1e30f;
-        for (uint32_t wi : cell) {
-            const WallEdge& e = wall_edges_[wi];
-            if (e.strip < 0) continue;
-            const float abx = e.b[0] - e.a[0], abz = e.b[2] - e.a[2];
-            const float apx = box.c[0] - e.a[0], apz = box.c[2] - e.a[2];
-            const float ab2 = abx * abx + abz * abz;
-            const float t = (ab2 > 1e-8f) ? std::clamp((apx * abx + apz * abz) / ab2, 0.0f, 1.0f) : 0.0f;
-            const float dx = apx - t * abx, dz = apz - t * abz;
-            const float d2 = dx * dx + dz * dz;
-            if (d2 < best_d2) {
-                best_d2 = d2;
-                cur_strip = e.strip;
+        std::array<int32_t, 16> strips{};
+        int strip_count = 0;
+        auto add_strip = [&](int32_t s) {
+            if (s < 0 || static_cast<size_t>(s) >= wall_strips_.size()) return;
+            for (int i = 0; i < strip_count; ++i) {
+                if (strips[i] == s) return;
             }
-        }
-        if (cur_strip >= 0) {
-            const int32_t order[3] = {cur_strip, cur_strip + 1, cur_strip - 1};
-            for (int32_t s : order) {
-                if (s < 0 || static_cast<size_t>(s) >= wall_strips_.size()) continue;
-                const WallStrip& st = wall_strips_[s];
-                for (uint32_t k = 0; k < st.wall_count && out.size() < 50; ++k) {
-                    test_edge(static_cast<uint32_t>(st.wall_start) + k);
+            if (strip_count < static_cast<int>(strips.size())) strips[strip_count++] = s;
+        };
+        auto closest_strip_at = [&](float px, float pz) -> int32_t {
+            const int ix = std::clamp(static_cast<int>(std::floor((px - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
+            const int iz = std::clamp(static_cast<int>(std::floor((pz - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
+            const auto& cell = wall_grid_[iz * kGridN + ix];
+            int32_t best_s = -1;
+            float best_d2 = 1e30f;
+            for (uint32_t wi : cell) {
+                const WallEdge& e = wall_edges_[wi];
+                if (e.strip < 0) continue;
+                const float abx = e.b[0] - e.a[0], abz = e.b[2] - e.a[2];
+                const float apx = px - e.a[0], apz = pz - e.a[2];
+                const float ab2 = abx * abx + abz * abz;
+                const float t = (ab2 > 1e-8f) ? std::clamp((apx * abx + apz * abz) / ab2, 0.0f, 1.0f) : 0.0f;
+                const float dx = apx - t * abx, dz = apz - t * abz;
+                const float d2 = dx * dx + dz * dz;
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                    best_s = e.strip;
                 }
             }
+            return best_s;
+        };
+        const float sx[4] = {1.0f, 1.0f, -1.0f, -1.0f};
+        const float sz[4] = {1.0f, -1.0f, 1.0f, -1.0f};
+        for (int ci = 0; ci < 4; ++ci) {
+            const float px = box.c[0] + sx[ci] * box.h[0] * box.ax[0][0] + sz[ci] * box.h[2] * box.ax[2][0];
+            const float pz = box.c[2] + sx[ci] * box.h[0] * box.ax[0][2] + sz[ci] * box.h[2] * box.ax[2][2];
+            const int32_t cs = closest_strip_at(px, pz);
+            if (cs >= 0) {
+                add_strip(cs);
+                add_strip(cs + 1);
+                add_strip(cs - 1);
+            }
         }
-    }
-    for (uint32_t wi : cell) {
-        test_edge(wi);
-        if (out.size() >= 50) break;
+        for (int si = 0; si < strip_count; ++si) {
+            const WallStrip& st = wall_strips_[strips[si]];
+            for (uint32_t k = 0; k < st.wall_count && out.size() < 50; ++k) {
+                test_edge(static_cast<uint32_t>(st.wall_start) + k);
+            }
+        }
     }
 }
 

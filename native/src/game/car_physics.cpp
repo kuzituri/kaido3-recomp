@@ -388,7 +388,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     cross3(N, A, B);
     norm3(B);
 
-    // Slip-angle estimate C+0x6C, yaw rate C+0xC30 = dot(omega, N), and roll C+0x68 = dot(N x U_body, A) (FUN_0016C750).
+    // Slip-angle estimate C+0x6C, yaw rate dot(omega, U_body), and roll C+0x68 (FUN_0016C750).
     {
         const float v_fwd = dot3(st_.vel, A);
         const float v_lat = dot3(st_.vel, B);
@@ -397,7 +397,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
                                : std::atan2(v_lat, std::fabs(v_fwd));
         const float v2 = dot3(st_.vel, st_.vel);
         st_.slip_est = -(std::min(v2, 10.0f) / 10.0f) * beta;
-        // FUN_0016C200 (0x0016C2AC..0x0016C2DC): ca uses dot(omega, U_body), not dot(omega, N).
+        // FUN_0016C200: counter-steer term uses dot(omega, U_body).
         st_.yaw_rate = dot3(st_.omega, U_body);
         st_.body_roll = dot3(U_body, B);
     }
@@ -553,9 +553,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         const float M = spec_.max_steer_rad;
         const float c = spec_.steer_speed_c;
         const float L = clampf((c * M) / (c + std::max(0.0f, std::fabs(st_.speed_ms) - 1.3f)), 0.0f, M);
-        // SLPM_660.22 FUN_0016C200: ca_game = 0.6 * slip_est_game - 0.4 * dot(omega, U_body).
-        // Native uses B = N x A = -B_game, so steer_angle, slip_est, and ca are negated relative to the game
-        // while yaw_rate = dot(omega, N) keeps the right-handed sign (+ = CCW/left), giving +0.4 * yaw_rate.
+        // FUN_0016C200: counter-steer term extends the opposite-lock bound.
         const float ca = st_.slip_est * 0.6f + st_.yaw_rate * 0.4f;
         const float lo = std::max(-kPi * 0.5f, std::min(-L, ca));
         const float hi = std::min(+kPi * 0.5f, std::max(L, ca));
@@ -1036,16 +1034,18 @@ void CarPhysics::wall_step(float inv_mass) {
     st_.wall_j = 0.0f;
 
     auto resolve_contacts = [&]() -> bool {
-        // Mean displacement of the shape since the previous world step: 0.5 * (centre delta + corner-0 delta).
-        // Recomputed per pass so FUN_00194D00 sees the translated cur shape after FUN_00159520 push-out.
-        float disp[3];
+        // FUN_00194D00: swept SAT uses centre displacement disp_c = cur.c - prev.c,
+        // while depth/incidence use mean displacement disp_avg = 0.5 * (disp_c + (corner0 - prev_corner0)).
+        float disp_c[3], disp_avg[3];
         for (int i = 0; i < 3; ++i) {
+            const float dc = cur.c[i] - st_.box_prev.c[i];
             const float c0 = cur.c[i] + cur.h[0] * cur.ax[0][i] + cur.h[1] * cur.ax[1][i] + cur.h[2] * cur.ax[2][i];
             const float p0 = st_.box_prev.c[i] + st_.box_prev.h[0] * st_.box_prev.ax[0][i] +
                              st_.box_prev.h[1] * st_.box_prev.ax[1][i] + st_.box_prev.h[2] * st_.box_prev.ax[2][i];
-            disp[i] = 0.5f * ((cur.c[i] - st_.box_prev.c[i]) + (c0 - p0));
+            disp_c[i] = dc;
+            disp_avg[i] = 0.5f * (dc + (c0 - p0));
         }
-        col_->query_walls(cur, disp, raw);
+        col_->query_walls(cur, disp_c, disp_avg, raw);
         if (raw.empty()) return false;
 
         WallContact deepest_raw;

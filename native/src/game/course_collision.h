@@ -43,9 +43,9 @@ public:
     bool query_ground(float x, float y, float z, GroundHit& out) const;
 
     // Wall edges of TOC 14189 (section +0x50 table, type 0): vertical quads (edge v0 -> v1, y from lowest-1 to +100).
-    // box = current car box (end of frame), disp = mean displacement over the last frame
-    // (0.5 * (centre delta + corner-0 delta)). Appends one contact per overlapping edge (FUN_00195120/FUN_00194D00).
-    void query_walls(const Obb& box, const float disp[3], std::vector<WallContact>& out) const;
+    // box = current car box (end of frame), disp_c = centre displacement (cur.c - prev.c, used by FUN_00195BB0 swept SAT),
+    // disp_avg = mean displacement (0.5 * ((cur.c - prev.c) + (corner0 - prev_corner0)), used for depth/incidence in FUN_00194D00).
+    void query_walls(const Obb& box, const float disp_c[3], const float disp_avg[3], std::vector<WallContact>& out) const;
 
 private:
     struct Vec3 {
@@ -54,6 +54,7 @@ private:
     struct Tri {
         uint16_t v[4];   // v3 == 0xFFFF for triangle, else quad
         uint16_t type;
+        uint16_t flags;  // bit 0: use 2-diagonal quad average (FUN_0018FA40)
         uint8_t kind;
     };
     struct WallEdge {
