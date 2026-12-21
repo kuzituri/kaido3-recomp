@@ -307,106 +307,6 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         return;
     }
 
-    // FUN_0016CF00: collision body +0x80 = -min(wheel+0x1B0) over the four wheels, taken before the suspension update of this step.
-    st_.box_b80 = -std::min(std::min(st_.susp_z[0], st_.susp_z[1]), std::min(st_.susp_z[2], st_.susp_z[3]));
-
-    // 1. Gearbox & clutch (FUN_00167C90, MT mode).
-    if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake > 0.0f) {
-        // N with throttle and brake both held: clutch stays open, no gear is engaged (FUN_00167C90).
-        st_.clutch = 0.0f;
-    } else if (st_.shift_timer > 0.0f) {
-        st_.shift_timer -= kDt;
-        if (st_.shift_timer <= 0.0f) {
-            st_.shift_timer = 0.0f;
-            st_.clutch = 1.0f;
-            st_.old_gear = st_.gear;
-        } else if (st_.old_gear == 0) {
-            st_.clutch = 1.0f - st_.shift_timer * st_.shift_inv;
-        } else if (st_.old_gear < st_.gear) {
-            const float ratio = spec_.gear_ratios[st_.gear] * spec_.final_drive;
-            float avg_w = 0.0f;
-            if (spec_.drive_layout == 0) avg_w = 0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]);
-            else if (spec_.drive_layout == 1) avg_w = 0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]);
-            else avg_w = 0.25f * (st_.wheel_omega[0] + st_.wheel_omega[1] + st_.wheel_omega[2] + st_.wheel_omega[3]);
-            if (st_.omega_e < avg_w * ratio) {
-                st_.clutch = 1.0f;
-                st_.shift_timer = 0.0f;
-            }
-        }
-    } else {
-        st_.clutch = std::min(1.0f, st_.clutch + 0.05f);
-    }
-
-    if (in.cross_up && st_.gear > 0 && st_.gear < static_cast<int>(spec_.gear_count)) {
-        st_.old_gear = st_.gear;
-        st_.gear += 1;
-        st_.shift_timer = spec_.shift_times[st_.old_gear] > 0.0f ? spec_.shift_times[st_.old_gear] : 0.2f;
-        st_.clutch = 0.0f;
-    } else if (in.square_down && st_.gear > 1) {
-        st_.old_gear = st_.gear;
-        st_.gear -= 1;
-        st_.shift_timer = spec_.shift_times[st_.old_gear] > 0.0f ? spec_.shift_times[st_.old_gear] : 0.2f;
-        st_.clutch = 0.0f;
-    } else if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake == 0.0f) {
-        st_.old_gear = 0;
-        st_.gear = 1;
-        // Launch clutch ramp: 0.3 s from low revs, spec shift time (0.2 s) when the engine is above half the redline
-        // (FUN_00167C90 flags 0x8F4/0x8F5; the threshold is a GUESS, only 800 and 10500 rpm were observed).
-        const bool high_rpm = (st_.rpm / spec_.max_rpm) > 0.5f * spec_.redline_frac;
-        st_.shift_timer = high_rpm ? (spec_.shift_times[0] > 0.0f ? spec_.shift_times[0] : 0.2f) : 0.3f;
-        st_.shift_inv = 1.0f / st_.shift_timer;
-    }
-
-    // 2. Digital steering input ramp (FUN_00166B40, spec 2.1 & 2.2) and steering geometry (FUN_0016C200, spec 3.1).
-    float steer_target = 0.0f;
-    if (in.steer_left && !in.steer_right) steer_target = 1.0f;
-    else if (in.steer_right && !in.steer_left) steer_target = -1.0f;
-
-    {
-        const float a = spec_.steer_rate_out * kDt;
-        const float b = spec_.steer_rate_in * kDt;
-        const float delta = st_.steer_angle - st_.slip_est;
-        const float err = steer_target - st_.steer_s;
-        float step_s = 0.0f;
-        if (err > 0.0f) {
-            const float rate = (delta <= 0.0f) ? a : b;
-            step_s = std::min(err, rate);
-        } else {
-            const float rate = (delta >= 0.0f) ? a : b;
-            step_s = std::max(err, -rate);
-        }
-        st_.steer_s = clampf(st_.steer_s + step_s, -1.0f, 1.0f);
-    }
-
-    {
-        const float M = spec_.max_steer_rad;
-        const float c = spec_.steer_speed_c;
-        const float L = clampf((c * M) / (c + std::max(0.0f, std::fabs(st_.speed_ms) - 1.3f)), 0.0f, M);
-        // SLPM_660.22 FUN_0016C200: ca_game = 0.6 * slip_est_game - 0.4 * dot(omega, U_body).
-        // Native uses B = N x F = -B_game, so steer_angle, slip_est, and ca are negated relative to the game
-        // while yaw_rate = dot(omega, U_body) keeps the right-handed sign (+ = CCW/left), giving +0.4 * yaw_rate.
-        const float ca = st_.slip_est * 0.6f + st_.yaw_rate * 0.4f;
-        const float lo = std::max(-kPi * 0.5f, std::min(-L, ca));
-        const float hi = std::min(+kPi * 0.5f, std::max(L, ca));
-        st_.steer_angle = (st_.steer_s >= 0.0f) ? (lo * st_.steer_s) : (hi * (-st_.steer_s));
-        // FUN_0016C200 C+0x14C: smoothed visual front-wheel steering angle.
-        st_.steer_vis = 0.5f * (st_.steer_vis + clampf(st_.steer_angle, -M, M));
-    }
-
-    // 3. Centre diff split for 4WD (FUN_0016B5D0).
-    float front_share = 0.5f;
-    if (spec_.drive_layout == 0) front_share = 1.0f;
-    else if (spec_.drive_layout == 1) front_share = 0.0f;
-    else if (st_.gear > 0) {
-        const float wf = std::fabs(0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]));
-        const float wr = std::fabs(0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]));
-        if (wf + wr > 0.0f) front_share = std::min(0.5f, wr / (wf + wr));
-    }
-    const float rear_share = 1.0f - front_share;
-
-    // 4. Rev limiter, engine torque, boost (shared with the pre-GO neutral rev model).
-    const float t_eng = engine_torque();
-
     // First controlled frame: the pre-GO pose is pinned at the display height (0.365); the oracle's rigid body rests at the
     // static suspension equilibrium 0.361144 (body origin offset by rb+0xC0 and the sag), so settle there once.
     if (!st_.started) {
@@ -414,16 +314,9 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         st_.pos[1] = st_.start_y - 0.003856;
     }
 
-    // 5. Frame (FUN_0016CF00): hub points and ground query (FUN_0016CB70/16C750), suspension of the unsprung wheel masses
-    // once per frame (FUN_0016C5D0 -> FUN_00167710/00167880, verified against the oracle to 0.2 N), grip (FUN_0016B8B0),
-    // then 10 substeps of tyres + drivetrain with the rigid body frozen, then one rigid-body step with the mean tyre force.
-    const float ratio = (st_.gear > 0) ? spec_.gear_ratios[st_.gear] * spec_.final_drive : 0.0f;
-    const float k_clutch = (st_.gear > 0) ? (st_.clutch * st_.clutch) : 0.0f;
-    const float i_e = spec_.engine_inertia + spec_.flywheel_inertia;
-    const float i_axle_f = spec_.wheel_inertia_f * 0.5f;
-    const float i_axle_r = spec_.wheel_inertia_r * 0.5f;
+    // 1. Frame start (FUN_0016CF00): hub points (FUN_0016CB70) and ground query / road frame (FUN_0016C750)
+    // BEFORE suspension, gearbox, and steering so A, B, N, slip_est, yaw_rate, and body_roll are current.
     const float inv_mass = 1.0f / spec_.total_mass;
-
     float prev_vel_fwd = dot3(st_.vel, st_.rot + 0);
     double pos_start[3] = {st_.pos[0], st_.pos[1], st_.pos[2]};
 
@@ -435,33 +328,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     float org[3];
     for (int i = 0; i < 3; ++i) org[i] = posf[i] + 0.00434f * U_body[i];
 
-    // Road-plane frame (A = road-plane forward, N = road normal, B = road-plane left)
-    float N[3] = {st_.road_normal[0], st_.road_normal[1], st_.road_normal[2]};
-    float B[3];
-    cross3(N, F_body, B);
-    if (dot3(B, B) < 1e-8f) {
-        B[0] = -R_body[0]; B[1] = -R_body[1]; B[2] = -R_body[2];
-    } else {
-        norm3(B);
-    }
-    float A[3];
-    cross3(B, N, A);
-    norm3(A);
-
-    // Slip-angle estimate C+0x6C (spec 3.2) and roll C+0x68 / yaw rate C+0xC30
-    {
-        const float v_fwd = dot3(st_.vel, A);
-        const float v_lat = dot3(st_.vel, B);
-        const float beta = (std::fabs(v_lat) < 0.3f * std::fabs(v_fwd))
-                               ? (v_lat / std::max(std::fabs(v_fwd), 1e-4f))
-                               : std::atan2(v_lat, std::fabs(v_fwd));
-        const float v2 = dot3(st_.vel, st_.vel);
-        st_.slip_est = -(std::min(v2, 10.0f) / 10.0f) * beta;
-        st_.yaw_rate = dot3(st_.omega, U_body);
-        st_.body_roll = std::asin(clampf(dot3(U_body, B), -1.0f, 1.0f));
-    }
-
-    // Hub points: +0x1F0 (anchor) and +0x200 (anchor lowered by the wheel travel state +0x1B0), ground query at +0x200.
+    // Hub points (FUN_0016CB70): +0x1F0 (anchor) and +0x200 (anchor shifted along body-local U by wheel+0x1B0),
+    // ground query at +0x200 (FUN_0016C750).
     static constexpr float kHubLocal[4][3] = {   // spec+0x380+0x60*w (x fwd, y up, z right); wheel 0 is on the right
         { 1.2f, -0.31345030f,  0.72390544f},
         { 1.2f, -0.31345030f, -0.72390544f},
@@ -474,10 +342,11 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     float n_sum[3] = {0.0f, 0.0f, 0.0f};
     int n_hits = 0;
     for (int w = 0; w < 4; ++w) {
-        for (int i = 0; i < 3; ++i)
+        const float ly_disp = kHubLocal[w][1] + st_.susp_z[w];
+        for (int i = 0; i < 3; ++i) {
             hub1f[w][i] = org[i] + F_body[i] * kHubLocal[w][0] + U_body[i] * kHubLocal[w][1] + R_body[i] * kHubLocal[w][2];
-        for (int i = 0; i < 3; ++i) hub200[w][i] = hub1f[w][i];
-        hub200[w][1] += st_.susp_z[w];
+            hub200[w][i] = org[i] + F_body[i] * kHubLocal[w][0] + U_body[i] * ly_disp + R_body[i] * kHubLocal[w][2];
+        }
         if (col_ && col_->loaded()) col_->query_ground(hub200[w][0], hub200[w][1], hub200[w][2], ghit[w]);
         st_.wheel_kind[w] = ghit[w].kind;
         if (ghit[w].hit) {
@@ -495,9 +364,35 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         norm3(n_sum);
         for (int i = 0; i < 3; ++i) st_.road_normal[i] = n_sum[i];
     }
-    for (int i = 0; i < 3; ++i) N[i] = st_.road_normal[i];
+    float N[3] = {st_.road_normal[0], st_.road_normal[1], st_.road_normal[2]};
 
-    // Suspension (FUN_0016C5D0 / FUN_00167710 / FUN_00167880).
+    // Road-plane frame from current N (FUN_0016C750): A = norm(N x R_body), B_native = -B_game = norm(N x A).
+    float A[3];
+    cross3(N, R_body, A);
+    if (dot3(A, A) < 1e-8f) {
+        A[0] = F_body[0]; A[1] = F_body[1]; A[2] = F_body[2];
+    } else {
+        norm3(A);
+    }
+    float B[3];
+    cross3(N, A, B);
+    norm3(B);
+
+    // Slip-angle estimate C+0x6C, yaw rate C+0xC30 = dot(omega, N), and roll C+0x68 = dot(N x U_body, A) (FUN_0016C750).
+    {
+        const float v_fwd = dot3(st_.vel, A);
+        const float v_lat = dot3(st_.vel, B);
+        const float beta = (std::fabs(v_lat) < 0.3f * std::fabs(v_fwd))
+                               ? (v_lat / std::max(std::fabs(v_fwd), 1e-4f))
+                               : std::atan2(v_lat, std::fabs(v_fwd));
+        const float v2 = dot3(st_.vel, st_.vel);
+        st_.slip_est = -(std::min(v2, 10.0f) / 10.0f) * beta;
+        // FUN_0016C200 (0x0016C2AC..0x0016C2DC): ca uses dot(omega, U_body), not dot(omega, N).
+        st_.yaw_rate = dot3(st_.omega, U_body);
+        st_.body_roll = dot3(U_body, B);
+    }
+
+    // 2. Suspension (FUN_0016C5D0 / FUN_00167710 / FUN_00167880).
     float f_susp[4] = {};
     bool contact[4] = {};
     {
@@ -555,12 +450,98 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         }
     }
 
-    // Wheel frames (FUN_0016BD20, after the suspension update): toe = static + lateral-force compliance + 0.1 * roll steer
+    // FUN_0016CF00 (0x0016CF50..0x0016CF90): collision body +0x80 = -min(wheel+0x1B0) after FUN_0016C5D0 suspension.
+    st_.box_b80 = -std::min(std::min(st_.susp_z[0], st_.susp_z[1]), std::min(st_.susp_z[2], st_.susp_z[3]));
+
+    // 3. Gearbox & clutch (FUN_00167C90, MT mode).
+    if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake > 0.0f) {
+        // N with throttle and brake both held: clutch stays open, no gear is engaged (FUN_00167C90).
+        st_.clutch = 0.0f;
+    } else if (st_.shift_timer > 0.0f) {
+        st_.shift_timer -= kDt;
+        if (st_.shift_timer <= 0.0f) {
+            st_.shift_timer = 0.0f;
+            st_.clutch = 1.0f;
+            st_.old_gear = st_.gear;
+        } else if (st_.old_gear == 0) {
+            st_.clutch = 1.0f - st_.shift_timer * st_.shift_inv;
+        } else if (st_.old_gear < st_.gear) {
+            const float ratio_up = spec_.gear_ratios[st_.gear] * spec_.final_drive;
+            float avg_w = 0.0f;
+            if (spec_.drive_layout == 0) avg_w = 0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]);
+            else if (spec_.drive_layout == 1) avg_w = 0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]);
+            else avg_w = 0.25f * (st_.wheel_omega[0] + st_.wheel_omega[1] + st_.wheel_omega[2] + st_.wheel_omega[3]);
+            if (st_.omega_e < avg_w * ratio_up) {
+                st_.clutch = 1.0f;
+                st_.shift_timer = 0.0f;
+            }
+        }
+    } else {
+        st_.clutch = std::min(1.0f, st_.clutch + 0.05f);
+    }
+
+    if (in.cross_up && st_.gear > 0 && st_.gear < static_cast<int>(spec_.gear_count)) {
+        st_.old_gear = st_.gear;
+        st_.gear += 1;
+        st_.shift_timer = spec_.shift_times[st_.old_gear] > 0.0f ? spec_.shift_times[st_.old_gear] : 0.2f;
+        st_.clutch = 0.0f;
+    } else if (in.square_down && st_.gear > 1) {
+        st_.old_gear = st_.gear;
+        st_.gear -= 1;
+        st_.shift_timer = spec_.shift_times[st_.old_gear] > 0.0f ? spec_.shift_times[st_.old_gear] : 0.2f;
+        st_.clutch = 0.0f;
+    } else if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake == 0.0f) {
+        st_.old_gear = 0;
+        st_.gear = 1;
+        // Launch clutch ramp: 0.3 s from low revs, spec shift time (0.2 s) when the engine is above half the redline
+        // (FUN_00167C90 flags 0x8F4/0x8F5; the threshold is a GUESS, only 800 and 10500 rpm were observed).
+        const bool high_rpm = (st_.rpm / spec_.max_rpm) > 0.5f * spec_.redline_frac;
+        st_.shift_timer = high_rpm ? (spec_.shift_times[0] > 0.0f ? spec_.shift_times[0] : 0.2f) : 0.3f;
+        st_.shift_inv = 1.0f / st_.shift_timer;
+    }
+
+    // 4. Digital steering input ramp (FUN_00166B40) and steering geometry (FUN_0016C200), using current slip_est & yaw_rate.
+    float steer_target = 0.0f;
+    if (in.steer_left && !in.steer_right) steer_target = 1.0f;
+    else if (in.steer_right && !in.steer_left) steer_target = -1.0f;
+
+    {
+        const float a = spec_.steer_rate_out * kDt;
+        const float b = spec_.steer_rate_in * kDt;
+        const float delta = st_.steer_angle - st_.slip_est;
+        const float err = steer_target - st_.steer_s;
+        float step_s = 0.0f;
+        if (err > 0.0f) {
+            const float rate = (delta <= 0.0f) ? a : b;
+            step_s = std::min(err, rate);
+        } else {
+            const float rate = (delta >= 0.0f) ? a : b;
+            step_s = std::max(err, -rate);
+        }
+        st_.steer_s = clampf(st_.steer_s + step_s, -1.0f, 1.0f);
+    }
+
+    {
+        const float M = spec_.max_steer_rad;
+        const float c = spec_.steer_speed_c;
+        const float L = clampf((c * M) / (c + std::max(0.0f, std::fabs(st_.speed_ms) - 1.3f)), 0.0f, M);
+        // SLPM_660.22 FUN_0016C200: ca_game = 0.6 * slip_est_game - 0.4 * dot(omega, U_body).
+        // Native uses B = N x A = -B_game, so steer_angle, slip_est, and ca are negated relative to the game
+        // while yaw_rate = dot(omega, N) keeps the right-handed sign (+ = CCW/left), giving +0.4 * yaw_rate.
+        const float ca = st_.slip_est * 0.6f + st_.yaw_rate * 0.4f;
+        const float lo = std::max(-kPi * 0.5f, std::min(-L, ca));
+        const float hi = std::min(+kPi * 0.5f, std::max(L, ca));
+        st_.steer_angle = (st_.steer_s >= 0.0f) ? (lo * st_.steer_s) : (hi * (-st_.steer_s));
+        // FUN_0016C200 C+0x14C: smoothed visual front-wheel steering angle.
+        st_.steer_vis = 0.5f * (st_.steer_vis + clampf(st_.steer_angle, -M, M));
+    }
+
+    // 5. Wheel frames (FUN_0016BD20, after the suspension update): toe = static + lateral-force compliance + 0.1 * roll steer
     // from the wheel travel z (atan2(z, hub lateral offset)); camber (wheel+0x1D0) is the static value, sign by side.
     float toe[4], camber[4];
     {
         const float ly_f = 0.72390544f, ly_r = 0.73605418f;
-        // The game's wheel axes use B = A x N, the native B is the opposite vector (B = N x F): every angle and lateral force
+        // The game's wheel axes use B = A x N, the native B is the opposite vector (B = N x A): every angle and lateral force
         // of the game formula changes sign here (toe_native = -toe_game, Fy_game = -Fy_native).
         const float o0 = spec_.toe_f - st_.wheel_fy[0] * 3.5618966e-6f - 0.1f * std::atan2(st_.susp_z[0], ly_f);
         const float o1 = -spec_.toe_f - st_.wheel_fy[1] * 3.5618966e-6f + 0.1f * std::atan2(st_.susp_z[1], ly_f);
@@ -580,7 +561,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         }
     }
 
-    // Per-wheel peak grip (FUN_0016B8B0, spec 4.2 & 4.3)
+    // 6. Per-wheel peak grip (FUN_0016B8B0, spec 4.2 & 4.3)
     float grip_peak[4] = {};
     for (int w = 0; w < 4; ++w) {
         if (!contact[w]) continue;
@@ -590,6 +571,24 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         const float align_fac = std::max(0.0f, 1.0f - std::fabs(st_.body_roll - camber[w]) / (kPi * 0.5f));
         grip_peak[w] = tg * c2 * 6268.0f * 1.2f * surface_mu_for_kind(ghit[w].kind) * align_fac;
     }
+
+    // 7. Centre diff split for 4WD (FUN_0016B5D0) and engine torque/boost (FUN_0016B3C0 / FUN_0016B070).
+    float front_share = 0.5f;
+    if (spec_.drive_layout == 0) front_share = 1.0f;
+    else if (spec_.drive_layout == 1) front_share = 0.0f;
+    else if (st_.gear > 0) {
+        const float wf = std::fabs(0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]));
+        const float wr = std::fabs(0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]));
+        if (wf + wr > 0.0f) front_share = std::min(0.5f, wr / (wf + wr));
+    }
+    const float rear_share = 1.0f - front_share;
+    const float t_eng = engine_torque();
+
+    const float ratio = (st_.gear > 0) ? spec_.gear_ratios[st_.gear] * spec_.final_drive : 0.0f;
+    const float k_clutch = (st_.gear > 0) ? (st_.clutch * st_.clutch) : 0.0f;
+    const float i_e = spec_.engine_inertia + spec_.flywheel_inertia;
+    const float i_axle_f = spec_.wheel_inertia_f * 0.5f;
+    const float i_axle_r = spec_.wheel_inertia_r * 0.5f;
 
     float fx_acc[4] = {}, fy_acc[4] = {};
     float v_frozen[3] = {st_.vel[0], st_.vel[1], st_.vel[2]};
