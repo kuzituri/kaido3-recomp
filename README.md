@@ -11,11 +11,15 @@ The repository has two parts:
 
 > No game data is included. You need your own legally obtained copy of the game. Data extracted from the disc, the generated game code (`PS2Recomp/ps2xRuntime/src/runner/sub_*.cpp`) and reference frames are never committed; the native port reads everything from the disc and the memory card at run time.
 
-| Title screen (native, done) | GARAGE (native, in progress) |
+![Driving on the TEST COURSE in the native port](docs/screenshot-native-test-course.png)
+
+*Driving on the TEST COURSE (TUNE UP -> TEST RUN), drawn by the native port.*
+
+| Title screen | GARAGE |
 |---|---|
 | ![Title screen drawn by the native port](docs/screenshot-native-title.png) | ![GARAGE drawn by the native port](docs/screenshot-native-garage.png) |
 
-*Both frames are drawn by the native port (no PS2 code at run time).*
+*All frames are drawn by the native port (no PS2 code at run time).*
 
 ## Status (native port)
 
@@ -24,11 +28,14 @@ The repository has two parts:
 | LOAD SYSTEM DATA, copyright, opening movie, title, attract loop | done, compared with the oracle |
 | Game-mode select, CONQUEST sub menu | done |
 | HOME (screen 0x0D): built from the save, cursor, OK on GARAGE | done |
-| GARAGE (screen 0x0A): 3D car with wheels, floor reflection, shadow, composite under the 2D menu; cursor (9 items, wrap), CANCEL back to HOME, re-entry | in progress: runs end to end, but not yet within the 35 dB acceptance (car region about 17 dB) |
-| Everything after GARAGE (tune-up, races, ...) | not started |
+| GARAGE (screen 0x0A): 3D car (body, wheels from the save, rear licence plate), floor reflection, shadow, 2D menu; front and rear views | done, within 35 dB (car region about 37 dB) |
+| TUNE UP (0x2C) -> TEST RUN (0x2A): course select, direction / weather, shift-assist popup, fade | done, within 35 dB |
+| TEST COURSE (race 0x34): course and car, START YOUR ENGINE / countdown / GO, HUD (speed, gear, tachometer, TIRE and BRAKE gauges) | start view within 35 dB; driving works |
+| Driving on the TEST COURSE: engine, gearbox (MT), throttle / brake / ABS, steering, tyre forces, suspension, road surface, wall collision, tyre smoke, skid marks, dirt, brake glow | in progress: translated from the game's code and checked against oracle traces; a few constants are still fitted |
+| Everything else (other courses, races against rivals, shops, saving, ...) | not started |
 
-- Up to HOME it runs at 60 fps on the development PC with a few percent of one CPU core (GARAGE not measured yet); Direct3D 12 and Vulkan output are byte-identical.
-- No BGM or sound effects yet (the sound driver is not ported), and no memory-card writes (the save is read only).
+- Up to HOME it runs at 60 fps on the development PC with a few percent of one CPU core (3D scenes not measured yet); Direct3D 12 and Vulkan output match.
+- No BGM or sound effects yet (only the opening movie has sound; the sound driver is not ported), and no memory-card writes (the save is read only).
 
 Acceptance per screen: PSNR of at least 35 dB against the oracle's frames (interlace handled on the comparison side; text areas are checked by eye). Details: [native/docs/DESIGN.md](native/docs/DESIGN.md), formats in [native/docs/FORMATS.md](native/docs/FORMATS.md), per-screen specs in [native/docs/scenes/](native/docs/scenes/).
 
@@ -72,6 +79,7 @@ build\native\Release\kaido_native.exe --game game --memcard <folder with your me
 | `--input-script SCRIPT` | scripted pad input, `sec:button:holdMs,...` (same time units as the oracle's `PS2X_INPUT_SCRIPT`) |
 | `--log-scene` | log scene changes and press labels |
 | `--dev-garage3d` | development: start in a pinned GARAGE state |
+| `--dev-race` | development: start on the TEST COURSE |
 
 Comparison with the oracle: `python -I native/tools/compare_native.py --help`.
 
@@ -86,7 +94,7 @@ build\ps2xRuntime\Release\ps2EntryRunner.exe <path>\SLPM_660.22
 
 Regenerate the game code with `ps2xRecomp` first; see the upstream README kept as [PS2Recomp/README.md](PS2Recomp/README.md). `run.bat` and `scripts/run.ps1` run `game\SLPM_660.22` with the OpenGL renderer.
 
-What the fork adds to PS2Recomp: a native SPU2 / libsd / cdvdstm on the IOP side (menu BGM streams and loops), MPEG end-of-stream handling, an OpenGL 4.3 GS renderer validated pixel by pixel against the CPU renderer (including perspective-textured and alpha-test-with-Z draws for 3D scenes), fixes that make the GARAGE 3D car correct (`sceVu0ecossin` stub, VU1 `JR`/`JALR`), and env-gated traces (GS, VU1, calls, memory watch) used to study the game. 3D scenes are slow (GARAGE about 4 game fps), bound by the EE thread (recompiled EE code plus the interpreted VU1).
+What the fork adds to PS2Recomp: a native SPU2 / libsd / cdvdstm on the IOP side (menu BGM streams and loops), MPEG end-of-stream handling, an OpenGL 4.3 GS renderer validated pixel by pixel against the CPU renderer (including perspective-textured and alpha-test-with-Z draws for 3D scenes), fixes that make the GARAGE 3D car correct (`sceVu0ecossin` stub, VU1 `JR`/`JALR`), a VU1 microcode to C++ translator (bit-identical to the interpreter in game), and env-gated traces (GS, VU1, calls, memory watch) used to study the game. 3D scenes are slow: with the VU1 microcode translated to C++ (`PS2X_VU1_TRANSLATED=1`) GARAGE runs at about 16-18 game fps and driving at about 18 fps, still bound by the EE thread.
 
 ### Environment variables (selection)
 
