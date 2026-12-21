@@ -224,6 +224,16 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, std::string
     spec_.drag_scale = lef(rec + 0x23C);
     spec_.downforce_f = lef(rec + 0x230) * 0.0009277429f;
     spec_.downforce_r = lef(rec + 0x234) * 0.0009277429f;
+    const float bf = lef(rec + 0x10C);
+    const float br = lef(rec + 0x11C);
+    const float af = lef(rec + 0x110);
+    const float ar = lef(rec + 0x120);
+    const float bb = lef(rec + 0x140);
+    if (bf > 0.0f) spec_.brake_str_f = bf;
+    if (br > 0.0f) spec_.brake_str_r = br;
+    if (af > 0.0f && af < 1.0f) spec_.abs_f = af;
+    if (ar > 0.0f && ar < 1.0f) spec_.abs_r = ar;
+    if (bb > 0.0f && bb < 1.0f) spec_.brake_bias = bb;
 
     log_info("car_physics: loaded car %u (mass=%.0f/%.0f, layout=%u, gears=%u, max_rpm=%.0f, peak_tq=%.1f)",
              car_id, spec_.mass, spec_.total_mass, spec_.drive_layout, spec_.gear_count, spec_.max_rpm,
@@ -459,7 +469,12 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         st_.clutch = 0.0f;
     } else if (st_.shift_timer > 0.0f) {
         st_.shift_timer -= kDt;
-        if (st_.shift_timer <= 0.0f) {
+        if (st_.rpm < 2000.0f && st_.throttle == 0.0f && st_.old_gear == 0) {
+            // FUN_00167C90 (0x00168354..0x001683BC): throttle released during low-RPM launch aborts back to N.
+            st_.shift_timer = 0.0f;
+            st_.clutch = 1.0f;
+            st_.gear = 0;
+        } else if (st_.shift_timer <= 0.0f) {
             st_.shift_timer = 0.0f;
             st_.clutch = 1.0f;
             st_.old_gear = st_.gear;
@@ -498,6 +513,19 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         const bool high_rpm = (st_.rpm / spec_.max_rpm) > 0.5f * spec_.redline_frac;
         st_.shift_timer = high_rpm ? (spec_.shift_times[0] > 0.0f ? spec_.shift_times[0] : 0.2f) : 0.3f;
         st_.shift_inv = 1.0f / st_.shift_timer;
+    } else if (st_.gear != 0 && st_.clutch == 1.0f &&
+               (st_.rpm / spec_.max_rpm) < 1.5f * spec_.idle_frac && st_.throttle == 0.0f) {
+        // FUN_00167C90 (0x001688CC..0x00168938): auto-shift to N at idle/stop when throttle is released.
+        st_.old_gear = st_.gear;
+        st_.gear = 0;
+        st_.clutch = 0.0f;
+        st_.shift_timer = 0.0f;
+    } else if (st_.gear == 1 && dot3(st_.vel, A) < -1.0f) {
+        // FUN_00167C90 (0x00168874..0x0016889C): rolling backwards faster than 1 m/s in 1st pops to N.
+        st_.old_gear = st_.gear;
+        st_.gear = 0;
+        st_.clutch = 0.0f;
+        st_.shift_timer = 0.0f;
     }
 
     // 4. Digital steering input ramp (FUN_00166B40) and steering geometry (FUN_0016C200), using current slip_est & yaw_rate.
@@ -593,10 +621,45 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     float fx_acc[4] = {}, fy_acc[4] = {};
     float v_frozen[3] = {st_.vel[0], st_.vel[1], st_.vel[2]};
     for (int s = 0; s < kSubsteps; ++s) {
+        // ABS modulation (FUN_00165DA0): active at >= 10 km/h while braking; releases per-wheel brake
+        // whenever braking slip magnitude sqrt(sx^2 + sy^2) exceeds (1 - abs_factor) on a grounded wheel.
+        float wheel_brake_eff[4] = {st_.brake, st_.brake, st_.brake, st_.brake};
+        for (int w = 0; w < 4; ++w) st_.abs_active[w] = false;
+        if (spec_.abs_enabled && st_.speed_ms * 3.6f >= 10.0f && st_.brake > 0.0f) {
+            for (int w = 0; w < 4; ++w) {
+                if (!contact[w]) continue;
+                const float thresh = 1.0f - ((w < 2) ? spec_.abs_f : spec_.abs_r);
+                const float sx = st_.wheel_slip_x[w];
+                const float sy = st_.wheel_slip_y[w];
+                if (sx < 0.0f) {
+                    const float slip_mag = std::sqrt(sy * sy + sx * sx);
+                    if (slip_mag > thresh) {
+                        wheel_brake_eff[w] = 0.0f;
+                        st_.abs_active[w] = true;
+                    }
+                }
+            }
+        }
+
+        // Per-wheel brake force (FUN_00165C90): static_load * (brake_str * 2 * bias) * wheel_brake_eff.
+        float brake_force[4] = {};
+        if (st_.brake > 0.0f) {
+            const float bf_f = spec_.susp_preload * (spec_.brake_str_f * 2.0f * spec_.brake_bias);
+            const float bf_r = spec_.susp_preload * (spec_.brake_str_r * 2.0f * (1.0f - spec_.brake_bias));
+            brake_force[0] = wheel_brake_eff[0] * bf_f;
+            brake_force[1] = wheel_brake_eff[1] * bf_f;
+            brake_force[2] = wheel_brake_eff[2] * bf_r;
+            brake_force[3] = wheel_brake_eff[3] * bf_r;
+        }
+
         // Tyre forces (FUN_00165650, spec 4.1): slip from the frozen rigid-body velocity at the hub point +0x200.
         float fx[4] = {}, fy[4] = {};
         for (int w = 0; w < 4; ++w) {
-            if (!contact[w]) continue;
+            if (!contact[w]) {
+                st_.wheel_slip_x[w] = 0.0f;
+                st_.wheel_slip_y[w] = 0.0f;
+                continue;
+            }
             const float r_h[3] = {hub200[w][0] - posf[0], hub200[w][1] - posf[1], hub200[w][2] - posf[2]};
             float oxr[3];
             cross3(st_.omega, r_h, oxr);
@@ -609,6 +672,9 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             const float den = std::max(0.36f, std::max(std::fabs(v_per), std::hypot(vx, vlat)));
             const float sr = clampf((v_per - vx) / den, -1.0f, 1.0f);
             const float sl = clampf(-vlat / den, -1.0f, 1.0f);
+            // FUN_00165650 (0x00165960..0x0016597C, 0x00165C10): wheel+0x108 negated when vx < 0 so < 0 is always braking.
+            st_.wheel_slip_x[w] = (vx < 0.0f) ? -sr : sr;
+            st_.wheel_slip_y[w] = sl;
 
             const float mu_x = pacejka(sr, 26.66f, 1.5f, 1.0f, 0.643f);
             const float mu_y = pacejka(sl, 7.11f, 1.41f, 1.0f, 0.0815f);
@@ -645,10 +711,17 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             else if (st_.wheel_omega[w] < 0.0f) st_.wheel_omega[w] = std::min(0.0f, st_.wheel_omega[w] + d);
         }
 
-        // Drivetrain & engine speed integration (FUN_0016A190)
-        const float t_load_f = spec_.wheel_radius_f * (-fx[0] - fx[1]);
-        const float t_load_r = spec_.wheel_radius_r * (-fx[2] - fx[3]);
-        const float brake_dec = st_.brake * 2500.0f;
+        // Drivetrain & engine speed integration (FUN_0016A190): per-wheel load torque includes brake force opposing omega.
+        float t_wheel[4] = {};
+        for (int w = 0; w < 4; ++w) {
+            const float rw = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
+            const float wo = st_.wheel_omega[w];
+            const float sgn = (wo == 0.0f) ? 0.0f : ((wo > 0.0f) ? -1.0f : 1.0f);
+            const float fb = std::fabs(brake_force[w]) * sgn;
+            t_wheel[w] = rw * (fb - fx[w]);
+        }
+        const float t_load_f = t_wheel[0] + t_wheel[1];
+        const float t_load_r = t_wheel[2] + t_wheel[3];
 
         float dw_e = t_eng / i_e;
         float dw_wf = t_load_f / i_axle_f;
@@ -695,10 +768,16 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
 
         if (spec_.drive_layout >= 2) {
             // FUN_001698D0 limited-slip differential on each axle (decoded; matches the oracle substep trace to 1e-3
-            // rad/s). a = axle acceleration sum, I = per-wheel inertia, t_w = r * (-FX_w).
+            // rad/s). a = axle acceleration sum, I = per-wheel inertia, t_w = r * (fb_signed - FX_w).
             auto lsd = [&](int w0, float a, float I, float r, float kthr, float kcoast, float pre) {
                 const int w1 = w0 + 1;
-                const float t0 = r * (-fx[w0]), t1 = r * (-fx[w1]);
+                if (std::fabs(a) <= 0.01f) {
+                    for (int q = 0; q < 2; ++q) {
+                        if (brake_force[w0 + q] != 0.0f) st_.wheel_omega[w0 + q] = 0.0f;
+                    }
+                    return;
+                }
+                const float t0 = t_wheel[w0], t1 = t_wheel[w1];
                 const float f0 = std::fabs(fx[w0]), f1 = std::fabs(fx[w1]);
                 const float lim = ((st_.throttle > 0.0f) ? kthr : kcoast) * std::fabs(a * I) + pre;
                 float x0, x1;
@@ -719,7 +798,11 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
                 for (int q = 0; q < 2; ++q) {
                     const float wo = st_.wheel_omega[w0 + q];
                     float wn = wo + kSubDt * xs[q];
-                    if (wo * wn < 0.0f) wn = 0.0f;   // zero crossing (the leftover is not passed on)
+                    if (wo * wn < 0.0f) {
+                        wn = 0.0f;
+                    } else if (wo == 0.0f && std::fabs(xs[q]) <= (r * std::fabs(brake_force[w0 + q])) / I) {
+                        wn = 0.0f;
+                    }
                     st_.wheel_omega[w0 + q] = wn;
                 }
             };
@@ -734,14 +817,15 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
                 const float rw_ = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
                 const float ia = (w < 2) ? i_axle_f : i_axle_r;
                 const float sum_t = (w < 2) ? t_load_f : t_load_r;
-                dw += (rw_ * (-fx[w]) - 0.5f * sum_t) / (0.5f * ia);
-                st_.wheel_omega[w] += dw * 0.5f * kSubDt;
-            }
-            if (brake_dec > 0.0f) {
-                const float step_b = brake_dec * kSubDt;
-                if (st_.wheel_omega[w] > step_b) st_.wheel_omega[w] -= step_b;
-                else if (st_.wheel_omega[w] < -step_b) st_.wheel_omega[w] += step_b;
-                else st_.wheel_omega[w] = 0.0f;
+                dw += (t_wheel[w] - 0.5f * sum_t) / (0.5f * ia);
+                const float wo = st_.wheel_omega[w];
+                float wn = wo + dw * 0.5f * kSubDt;
+                if (wo * wn < 0.0f) {
+                    wn = 0.0f;
+                } else if (wo == 0.0f && std::fabs(dw * 0.5f) <= (rw_ * std::fabs(brake_force[w])) / (0.5f * ia)) {
+                    wn = 0.0f;
+                }
+                st_.wheel_omega[w] = wn;
             }
         }
 

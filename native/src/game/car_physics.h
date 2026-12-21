@@ -86,6 +86,14 @@ struct CarSpec {
     float antiroll_f = 58707.0f;     // S_f+0x84 (N/m)
     float antiroll_r = 105740.0f;    // S_r+0x84 (N/m)
 
+    // Brake and ABS parameters (BUILD.TOC 2870 -> spec+0x84/88/8C/90/138 -> FUN_001646D0 / FUN_00165C90 / FUN_00165DA0).
+    float brake_str_f = 2.52f;       // spec+0x84 (DB+0x10C)
+    float brake_str_r = 2.52f;       // spec+0x88 (DB+0x11C)
+    float abs_f = 0.7f;              // spec+0x8C (DB+0x110); slip threshold = 1 - abs_f
+    float abs_r = 0.7f;              // spec+0x90 (DB+0x120); slip threshold = 1 - abs_r
+    float brake_bias = 0.5f;         // spec+0x138 (DB+0x140); front share (0..1)
+    bool abs_enabled = true;         // phys+0x95A (ABS assist flag)
+
     float body_inv_inertia[3] = {0.003132f, 0.0007323f, 0.0007874f}; // (Iyy, Izz: least-squares fit to the oracle's world inverse-inertia row rb+0x1a0, FIT) // 1/Ixx (roll), 1/Iyy (yaw), 1/Izz (pitch)
 };
 
@@ -133,6 +141,9 @@ struct CarPhysicsState {
     float wheel_fy[4] = {};     // phys+0x2CC (N, lateral force for toe compliance)
     float wheel_load[4] = {2489.2f, 2489.2f, 2489.2f, 2489.2f};
     float wheel_slip_speed[4] = {};  // wheel+0x314 (m/s): |hub velocity - rolling velocity| of the last substep (tyre wear input, FUN_00169110)
+    float wheel_slip_x[4] = {};      // wheel+0x108: signed longitudinal slip ratio (negated when vx < 0; < 0 = braking slip)
+    float wheel_slip_y[4] = {};      // wheel+0x104: lateral slip ratio (-vlat / den)
+    bool abs_active[4] = {};         // per-wheel ABS release active on last substep (FUN_00165DA0)
     uint8_t wheel_kind[4] = {};
     float boost_bar = 1.0f;     // phys+0xB90
     float boost_fac = 1.0f;     // phys+0xB98
