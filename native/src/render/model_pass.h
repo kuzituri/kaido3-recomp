@@ -53,7 +53,7 @@ struct CourseVsUniform {
     float fog[4];           // VU1 fog (race_start.md 16.1): x = far (c), y = k = float32(255 / (far - near)), z = 1 enables
 };
 struct CoursePsUniform {
-    float flags[4];         // x = textured, y = alpha test (filtered alpha > 128 / 255), z = fog
+    float flags[4];         // x = textured, y = alpha test (filtered alpha > 128 / 255), z = fog, w = road filter
     float pic[4];           // atlas tw, th, picture pw, ph
     float wrap[4];          // CLAMP_1 ws, wt (0 repeat, 1 clamp, 2 region clamp, 3 region repeat), atlas offset u, v
     float clmp[4];          // MINU, MAXU, MINV, MAXV

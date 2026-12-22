@@ -609,6 +609,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
             d.cvs.scr[3] = kNear;
             CoursePsUniform& ps = d.cps;
             ps.flags[2] = 1.0f;
+            ps.flags[3] = road_filter() ? 1.0f : 0.0f;
             const FogWin fw = sky ? fog_sky : (run.key.kind == 2 ? fog_hill : fog_course);
             d.cvs.fog[0] = fw.farv;
             d.cvs.fog[1] = static_cast<float>(255.0 / (static_cast<double>(fw.farv) - fw.nearv));   // k = float32(255 / (far - near))

@@ -28,6 +28,12 @@
 
 namespace race {
 
+// --road-filter: 4-tap filter of distant road and ground texels against flicker (course_ps.hlsl). Not in the game, default off.
+inline bool& road_filter() {
+    static bool v = false;
+    return v;
+}
+
 // View of the course: eye, look-at target and the VU1 matrix [x y z 1] * mvp = (clip.x, clip.y, 0, clip.w) (row-major).
 struct RaceCamera {
     double eye[3] = {0, 0, 0};

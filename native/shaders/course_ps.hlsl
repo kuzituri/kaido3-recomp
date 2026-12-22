@@ -10,7 +10,7 @@
 PS_UNIFORMS
 cbuffer CoursePsParams : REG_PS_UNIFORMS
 {
-    float4 flags;   // x = textured, y = alpha test, z = fog
+    float4 flags;   // x = textured, y = alpha test, z = fog, w = road filter (--road-filter)
     float4 pic;     // atlas tw, th, picture pw, ph
     float4 wrap;    // ws, wt, offu, offv
     float4 clmp;    // minu, maxu, minv, maxv
@@ -68,10 +68,10 @@ float4 main(PSIn i) : SV_Target0
         const float2 dy = ddy(uv_px);
         const float foot = max(length(dx), length(dy));
         float4 t;
-        if (flags.y < 0.5 && foot > 1.5)
+        if (flags.w > 0.5 && flags.y < 0.5 && foot > 1.5)
         {
             // Atlas-safe 4-tap footprint filter for opaque ground/road textures at grazing angles,
-            // eliminating high-frequency mip-0 aliasing/shimmering without bleeding across atlas regions.
+            // not in the game (off by default), eliminating high-frequency mip-0 aliasing/shimmering without bleeding across atlas regions.
             const float2 sx = clamp(dx, -16.0, 16.0) * 0.25;
             const float2 sy = clamp(dy, -16.0, 16.0) * 0.25;
             t = 0.25 * (bilerp_uv(uv_px - sx - sy) + bilerp_uv(uv_px + sx - sy) +

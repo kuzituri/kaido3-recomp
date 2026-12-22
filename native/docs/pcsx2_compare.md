@@ -54,8 +54,9 @@ interlaced picture.
 | GARAGE, car turning, 20 frames, blinking icon masked | min 39.9, mean 40.1 (25.5 before, without text) |
 | TUNE UP menu, icon masked / second icon | 39.7 / 37.1 |
 | TEST RUN tiles, TEST COURSE options | 45.1, 36.9 |
-| TEST COURSE before the start | 34.8; 39.1 without the 4-tap road filter |
-| TEST COURSE driving | 32 falling to 24 (trend only: driving passes by state match and a visual check) |
+| TEST COURSE before the start | 38.9 (34.8 with `--road-filter`) |
+| TEST COURSE driving | 33 falling to 24 (trend only: driving passes by state match and a visual check) |
 
-The 4-tap filter of distant road texels (`course_ps.hlsl`) is not in the game; the user chose to keep it. NVRHI and SDL_GPU, Direct3D 12 and
-Vulkan: GARAGE 9 frames and TEST COURSE 10 frames, renderers identical per driver, drivers differ by at most 1 of 255.
+The 4-tap filter of distant road texels (`course_ps.hlsl`) is not in the game. It is off by default and turned on with
+`--road-filter` (user decision 2026-12-22). NVRHI and SDL_GPU, Direct3D 12 and
+Vulkan: GARAGE 9 frames and TEST COURSE 10 frames (7 after the filter change), renderers identical per driver, drivers differ by at most 1 of 255.

@@ -289,6 +289,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         return SDL_APP_SUCCESS;
     }
     field_phase_odd() = app->opt.field_phase_odd;
+    race::road_filter() = app->opt.road_filter;
     if (app->opt.selftest_mode_select) {
         const bool select_ok = modesel::run_mode_select_selftest();
         std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
