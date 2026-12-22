@@ -826,7 +826,7 @@ L3 and R3 (stick clicks) are not mapped; the oracle maps them but no scene needs
 
 Vibration: `Scene::vibration()` gives the strength of the large motor after each tick and `LiveInput::set_vibration` sends it to the
 gamepad (rules of the game: scenes/race_driving_stage2.md section 11). It is off in `--fixed-step` and `--input-script` runs, and while
-the window has no focus. Each command lasts 500 ms and is repeated while the value stays, so the motor cannot stay on after a stall.
+the window has no focus. Each command lasts 500 ms and is repeated while the value stays, so the motor stops by itself when the calls stop while the main loop still pumps events.
 
 ### 16.4 `--input-script` syntax and timing (same as the oracle)
 
