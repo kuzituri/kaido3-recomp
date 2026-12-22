@@ -16,6 +16,17 @@ inline bool oracle_rounding() {
     return on;
 }
 
+// EE FPU add / sub / mul: the result is chopped toward zero (host floats round to nearest). It matters only where the game
+// tests the sign of a value that is mathematically zero. Products of two floats are exact in double.
+inline float chop(double d) {
+    const float f = static_cast<float>(d);
+    if (oracle_rounding()) return f;
+    return (std::fabs(static_cast<double>(f)) > std::fabs(d)) ? std::nextafterf(f, 0.0f) : f;
+}
+inline float ee_mul(float a, float b) { return chop(static_cast<double>(a) * b); }
+inline float ee_add(float a, float b) { return chop(static_cast<double>(a) + b); }
+inline float ee_sub(float a, float b) { return chop(static_cast<double>(a) - b); }
+
 inline int cvt_w(float f) { return oracle_rounding() ? static_cast<int>(std::nearbyintf(f)) : static_cast<int>(f); }
 
 }  // namespace game

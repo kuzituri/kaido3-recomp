@@ -780,8 +780,15 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
                 const float lim = ((st_.throttle > 0.0f) ? kthr : kcoast) * std::fabs(a * I) + pre;
                 float x0, x1;
                 if (f0 == 0.0f && f1 == 0.0f) { x0 = x1 = 0.5f * a; }
-                else { x0 = (((f1 * a * I + t0 * f0) - t1 * f1) / I) / (f0 + f1); x1 = a - x0; }
-                float d0 = x0 * I - t0, d1 = x1 * I - t1;
+                else {
+                    // 0x00169A94..0x00169ABC, with the EE rounding: when one wheel is off the ground (fx = 0) its d is zero up to
+                    // the rounding error, and the sign test below decides which wheel gets the locking torque. Chopping
+                    // makes d0 > 0 under drive, so the left and the right wheel behave the same; rounding to nearest does not.
+                    const float acc = ee_add(ee_mul(t0, f0), ee_mul(f1, ee_mul(a, I)));
+                    x0 = (ee_sub(acc, ee_mul(t1, f1)) / I) / ee_add(f0, f1);
+                    x1 = ee_sub(a, x0);
+                }
+                float d0 = ee_sub(ee_mul(x0, I), t0), d1 = ee_sub(ee_mul(x1, I), t1);
                 const float ad0 = std::fabs(d0), ad1 = std::fabs(d1);
                 const bool b1 = ad1 < ad0;
                 if (lim <= std::max(ad0, ad1) - std::min(ad0, ad1)) {
