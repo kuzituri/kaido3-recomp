@@ -195,9 +195,7 @@ public:
     const char* driver_version() const override { return driver_version_.c_str(); }
 
     void destroy() override {
-        if (device_) {
-            (void)device_.waitIdle();
-        }
+        wait_for_device();
         destroy_swapchain();
         nvrhi_device_ = nullptr;
         if (device_) {
@@ -226,6 +224,13 @@ public:
     }
 
 private:
+    // The C entry point: vk::Device::waitIdle throws when the device is lost, which would hide the first error.
+    void wait_for_device() {
+        if (device_ && VULKAN_HPP_DEFAULT_DISPATCHER.vkDeviceWaitIdle) {
+            (void)VULKAN_HPP_DEFAULT_DISPATCHER.vkDeviceWaitIdle(static_cast<VkDevice>(device_));
+        }
+    }
+
     bool create_instance(std::string& err) {
         uint32_t sdl_count = 0;
         const char* const* sdl_exts = SDL_Vulkan_GetInstanceExtensions(&sdl_count);
@@ -684,7 +689,7 @@ private:
 
     bool recreate_swapchain(int w, int h, std::string& err) {
         nvrhi_device_->waitForIdle();
-        (void)device_.waitIdle();  // includes the last present
+        wait_for_device();  // includes the last present
         nvrhi_device_->runGarbageCollection();
         destroy_swapchain();
         return create_swapchain(w, h, err);

@@ -1205,5 +1205,8 @@ SDL still makes the window and handles input and audio. `render/present_common.*
   the Vulkan validation layer if it is installed.
 
 Checked with `tools/compare_renderers.py` (test scene, movie, menus, GARAGE, tuning, driving; 5,392 frames): `nvrhi` is
-byte-identical to `sdlgpu` on D3D12 and on Vulkan (Radeon RX 9070 XT). The D3D12 debug layer reports nothing up to the driving
-scene. The Vulkan validation layer was not installed, so that check is still open. Run at most four captures at once.
+byte-identical to `sdlgpu` on D3D12 and on Vulkan (Radeon RX 9070 XT). The integrated AMD GPU, on
+Vulkan, matches too (all cases but movie, tuning and driving). The D3D12 debug layer reports nothing up to the driving
+scene (the log leaves out its hint about clear values that differ from the creation-time one, which only concerns speed). The Vulkan validation layer was not installed, so that check is still open. Run at most four captures at once:
+with 14 at once, before the fence and exception fixes, four runs lost the device or aborted at start. All four passed alone. The
+cause is not known for certain.

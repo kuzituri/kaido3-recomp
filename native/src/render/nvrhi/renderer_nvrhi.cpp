@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <vector>
 
 #include "platform/log.h"
@@ -61,7 +62,7 @@ uint64_t NvrhiRenderer::window_flags(const char* driver) const {
 GpuTexture NvrhiRenderer::output_target() const { return GpuTexture{gpu_tex_ptr(target_), kTargetW, kTargetH}; }
 
 bool NvrhiRenderer::init(SDL_Window* window, bool fixed_step, const char* driver, bool prefer_low_power,
-                         std::string& err) {
+                         std::string& err) try {
     window_ = window;
 
     const char* chosen = (driver && *driver) ? driver : "direct3d12";
@@ -224,6 +225,10 @@ bool NvrhiRenderer::init(SDL_Window* window, bool fixed_step, const char* driver
     }
 
     return true;
+} catch (const std::exception& e) {
+    // The Vulkan C++ headers inside NVRHI throw on errors such as a lost device.
+    err = e.what();
+    return false;
 }
 
 bool NvrhiRenderer::create_shaders(bool use_dxil, std::string& err) {
@@ -873,7 +878,7 @@ void NvrhiRenderer::draw_models(const ModelPass& mp) {
 }
 
 bool NvrhiRenderer::render(const SpriteBatch& batch, const GsBatch& gs, const MoviePass* movie, const ModelPass* models,
-                           std::vector<uint8_t>* capture, std::string& err) {
+                           std::vector<uint8_t>* capture, std::string& err) try {
     // Acquire the back buffer before recording. Skip while minimised; scene still renders and captures.
     nvrhi::ITexture* swap_tex = nullptr;
     int sw = 0, sh = 0;
@@ -1072,12 +1077,19 @@ bool NvrhiRenderer::render(const SpriteBatch& batch, const GsBatch& gs, const Mo
 
     rhi_->runGarbageCollection();
     return true;
+} catch (const std::exception& e) {
+    err = e.what();
+    return false;
 }
 
 void NvrhiRenderer::shutdown() {
     if (!dev_) return;
     if (rhi_) {
-        rhi_->waitForIdle();
+        try {
+            rhi_->waitForIdle();
+        } catch (const std::exception& e) {
+            log_error("nvrhi shutdown: %s", e.what());
+        }
     }
 
     release_texture(white_);
