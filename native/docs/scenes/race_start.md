@@ -804,7 +804,7 @@ ALPHA 0x58 = **Cd + Cs x Ad / 128**, TEST 0x33001 (colour only) (FUN_001621A0); 
 - Native: `RaceCourse::set_camera` works out the quad, `course_ps.hlsl` `sun_glow` adds picture x road alpha after the fog. The road pictures are kept a second time with their raw alpha
   (it goes above 0x80) and the glow picture below them, so there is no extra pass. Difference: no 16-bit steps in the map, the mean loss of 3.5 / 255 is subtracted instead.
 - Check: same inputs in PCSX2_ref and native, right turn across a kerb: kerb, grass and asphalt agree by eye; start view and GARAGE unchanged; nvrhi = sdlgpu, D3D12 / Vulkan within 1 / 255.
-- **Open**: FUN_0018B5F0 also draws the sun disc (view 0) and 4 + 12 lens-flare quads, not in native.
+- FUN_0018B5F0 also draws the sun disc and the lens flares (section 29: never on the screen in this course).
 
 ## 28. Reflection map while driving
 
@@ -821,3 +821,13 @@ Until 6a923d5 native built the map camera once, at the start slot, and added a f
 - Native: `RaceCourse::update_env` each frame (two matrices, vertex colours on the CPU), record values and mesh read from the game files.
 - Check: the native map agrees with the PCSX2_ref map at the start slot and in the right turn across the kerb (left: noise of the minified pictures); roof, rear glass and boot lid agree by eye. The start view
   changes by 0.3 dB and stays above 35 dB. nvrhi = sdlgpu, D3D12 / Vulkan within 1 / 255 (map and picture).
+
+## 29. Sun disc and lens flares (FUN_0018B5F0, main view): not visible in the TEST COURSE, not in native
+
+- Sun: picture 14191:(number at 0x3A3540 + 0x0C), added (0x48), at the projected sun direction, scale +0x2C / +0x30 of the scene record, depth-tested behind the scenery, turned like the ground glow.
+- Then, only if the visible fraction v is not 0: 4 quads of the next picture on the sun, turned by 0 / 90 / 180 / 270 degrees, scale +0x3C x v; and 12 flares from the table at 0x3B1A10 (scale, position t,
+  picture, colour) at centre x t + sun x (1 - t), added with alpha 128 v.
+- v (callback 0x18AFB0) = sky pixels / 256 in the 16 x 16 pixels around the sun, read back from the GS. Pixels off the screen do not count, so a sun centre more than 8 pixels off the screen gives v = 0: no flares.
+- **In the TEST COURSE none of this can show**: the centre line is flat (0 degrees over all its points), and the sun stands more than 20 degrees above the top of the chase view and 15 degrees above that of a
+  level camera. In the right turn of section 27 the camera heads almost at the sun (7 degrees) and v is 0 in the memory of PCSX2_ref. The part of the function that does show is the ground glow (section 27).
+- To do together with the first course whose scene record has a low sun; it can only be checked there.
