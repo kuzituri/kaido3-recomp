@@ -45,40 +45,18 @@ float4 tap(int x, int y)
     return courseTex.SampleLevel(courseSamp, (float2(xa, ya) + 0.5) / pic.zw, 0);
 }
 
-float4 bilerp_uv(float2 uv_px)
-{
-    const float fu = uv_px.x - 0.5;
-    const float fv = uv_px.y - 0.5;
-    const float flu = floor(fu), flv = floor(fv);
-    const float ax = fu - flu, ay = fv - flv;
-    const int x0 = (int)flu, y0 = (int)flv;
-    return tap(x0, y0) * ((1.0 - ax) * (1.0 - ay)) + tap(x0 + 1, y0) * (ax * (1.0 - ay)) +
-           tap(x0, y0 + 1) * ((1.0 - ax) * ay) + tap(x0 + 1, y0 + 1) * (ax * ay);
-}
-
 float4 main(PSIn i) : SV_Target0
 {
     float3 c;
     if (flags.x > 0.5)
     {
-        const float2 uv_px = i.uv * pic.xy;
-        const float2 dx = ddx(uv_px);
-        const float2 dy = ddy(uv_px);
-        const float foot = max(length(dx), length(dy));
-        float4 t;
-        if (flags.y < 0.5 && foot > 1.5)
-        {
-            // Atlas-safe 4-tap footprint filter for opaque ground/road textures at grazing angles,
-            // eliminating high-frequency mip-0 aliasing/shimmering without bleeding across atlas regions.
-            const float2 sx = clamp(dx, -16.0, 16.0) * 0.25;
-            const float2 sy = clamp(dy, -16.0, 16.0) * 0.25;
-            t = 0.25 * (bilerp_uv(uv_px - sx - sy) + bilerp_uv(uv_px + sx - sy) +
-                        bilerp_uv(uv_px - sx + sy) + bilerp_uv(uv_px + sx + sy));
-        }
-        else
-        {
-            t = bilerp_uv(uv_px);
-        }
+        const float fu = i.uv.x * pic.x - 0.5;
+        const float fv = i.uv.y * pic.y - 0.5;
+        const float flu = floor(fu), flv = floor(fv);
+        const float ax = fu - flu, ay = fv - flv;
+        const int x0 = (int)flu, y0 = (int)flv;
+        const float4 t = tap(x0, y0) * ((1.0 - ax) * (1.0 - ay)) + tap(x0 + 1, y0) * (ax * (1.0 - ay)) +
+                         tap(x0, y0 + 1) * ((1.0 - ax) * ay) + tap(x0 + 1, y0 + 1) * (ax * ay);
         if (flags.y > 0.5 && !(t.a * 255.0 > 128.0)) discard;
         c = saturate(t.rgb * i.col.rgb / 128.0);
     }
