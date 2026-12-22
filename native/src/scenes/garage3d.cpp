@@ -782,21 +782,6 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
     modelxf::Mat4 drop = modelxf::identity();
     drop.m[3][1] = -setup_.body_y;
     const modelxf::Mat4 ground = modelxf::mul(drop, v.car);
-    {   // Race lights (VU1 data memory qw 5..11 of the car runs, race_start.md 14.3 [trace constants]): light 0 toward
-        // (0.7051, 0.6428, 0.2993) colour 1.4453, light 1 the opposite direction colour 0, light 2 straight down colour 0.1016,
-        // ambient 0.2969 x qw56.
-        const float d0[3] = {0.7051f, 0.6428f, 0.2993f};
-        const float n = std::sqrt(d0[0] * d0[0] + d0[1] * d0[1] + d0[2] * d0[2]);
-        for (int c = 0; c < 3; ++c) {
-            race_light_.dir[0][c] = d0[c] / n;
-            race_light_.dir[1][c] = -d0[c] / n;
-            race_light_.dir[2][c] = c == 1 ? 1.0f : 0.0f;   // race_start.md 17: the traced +1 (15.1) scores 0.4 dB worse in the native light frame
-        }
-        race_light_.col[0] = 1.016235f;   // qw5 of the car pass (race_start.md 15.1; the 1.4453 belongs to the unlit rear-view / HUD passes)
-        race_light_.col[1] = 0.0f;
-        race_light_.col[2] = 0.101562f;
-        race_light_.amb = 0.2969f;
-    }
     ModelPass pass;
     {
         ModelDrawSpec sh;

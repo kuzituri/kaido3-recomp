@@ -145,6 +145,7 @@ private:
         float c = 0;                        // colour of this frame
     };
     std::vector<GlareVertex> glare_;
+    ModelDrawSpec::RaceLight car_light_{};
     void update_env(const RaceCamera& cam);
     void set_glow(const RaceCamera& cam);
     std::vector<GpuTexture> road_pics_;     // road pictures with their raw alpha, the glow picture below

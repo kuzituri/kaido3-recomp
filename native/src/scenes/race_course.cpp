@@ -618,7 +618,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
     road_pics_.assign(texs.size(), GpuTexture{});
     size_t glow_pic = texs.size();
     {
-        uint8_t rec[0x4C];
+        uint8_t rec[0x5C];
         std::string e;
         if (cardb::elf_read(game, ci.scene_record, rec, sizeof rec, e)) {
             glow_pic = static_cast<size_t>(ci.sun_picture) + 2;
@@ -626,6 +626,17 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             sun_.dir[0] = std::cos(el) * std::cos(az);
             sun_.dir[1] = -std::sin(el);
             sun_.dir[2] = -std::cos(el) * std::sin(az);
+            // Car lights: colours +0x50 ambient, +0x54 sun, +0x58 from above (RGB bytes, 128 = 1). The car shader has one level per light.
+            const auto level = [&](size_t o) { return static_cast<float>(rec[o] + rec[o + 1] + rec[o + 2]) / 384.0f; };
+            car_light_ = ModelDrawSpec::RaceLight{};
+            for (int c = 0; c < 3; ++c) {
+                car_light_.dir[0][c] = static_cast<float>(c == 1 ? -sun_.dir[c] : sun_.dir[c]);
+                car_light_.dir[1][c] = -car_light_.dir[0][c];
+            }
+            car_light_.dir[2][1] = 1.0f;   // race_start.md 17: the traced sign (15.1) scores 0.4 dB worse in the native light frame
+            car_light_.col[0] = level(0x54) * 90.0f / 128.0f;   // 90 / 128: ratio seen between the record and qw 5 of the car pass
+            car_light_.col[2] = level(0x58);
+            car_light_.amb = level(0x50);
             sun_.scale[0] = lef(rec + 0x34);
             sun_.map_keep = std::min(le32(rec + 0x40), 128u) / 128.0;
             sun_.glare = lef(rec + 0x48);
@@ -905,6 +916,7 @@ void RaceCourse::update_env(const RaceCamera& cam) {
 void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     if (!loaded_ || car_built_ || !g.loaded()) return;
     g.ensure_env(gs);
+    g.set_race_light(car_light_);
     garage::Garage3D::RaceView v;
     const RaceCamera& c = start_cam_;
     for (int i = 0; i < 4; ++i)

@@ -66,6 +66,9 @@ public:
     void ensure_env(GsBatch& gs);
     // The draws of the car (ground shadow, body, wheels) for the race view, appended to `out` (model program 0).
     void race_draws(const RaceView& v, std::vector<ModelDraw>& out);
+    // Lights of the race car (VU1 data memory qw 5..11 of the car runs, race_start.md 14.3 / 15.1): the sun, nothing opposite to it, a weak
+    // light straight down, the ambient constant. The values come from the scene record of the course.
+    void set_race_light(const ModelDrawSpec::RaceLight& l) { race_light_ = l; }
     // Ground contact of physics wheel `w` (0=FR, 1=FL, 2=RR, 3=RL) in the car frame (x, y, z along F, U, Right of the car matrix), `radius` below the hub.
     bool wheel_contact_local(int w, float radius, float out[3]) const;
     // Tail-lamp lens centre (side 0 = left z < 0, side 1 = right z > 0) in car body local space (from shared mesh 90).
