@@ -120,7 +120,8 @@ void RaceFlame::step(float scale) {
                 s.vel[0] = -std::cos(th) * sp;
                 s.vel[2] = std::sin(th) * std::cos(az) * sp;
                 s.mass = d.mass + spread(d.mass_var);
-                s.scale = k == 0 ? scale : std::max(1.5f * scale, 0.7f);
+                const float size = 1.0f + scale / 3.0f;
+                s.scale = k == 0 ? size : std::max(1.5f * size, 0.7f);
                 s.rot = rnd() * 6.2831855f;
                 s.age = 0.0f;
             } else if (s.life > 0.0f && ++s.age >= s.life) {
