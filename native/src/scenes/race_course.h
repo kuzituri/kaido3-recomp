@@ -37,6 +37,11 @@ struct RaceCamera {
     double follow_back = 6.4239845;
     double follow_up = 1.6960847;
     double target_up = 0.9881236;
+    float slot[3] = {0, 0, 0};        // start slot on the course line
+    float slot_ahead[3] = {0, 0, 0};   // its neighbours in the driving direction
+    float slot_behind[3] = {0, 0, 0};
+    float slot_right[3] = {0, 0, 0};   // the course edges at the slot
+    float slot_left[3] = {0, 0, 0};
 };
 
 class RaceCourse {

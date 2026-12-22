@@ -179,26 +179,24 @@ Local axes: x = forward F (rows C+0x10), y = up U (C+0x20), z = right (C+0x30). 
   * Section `+0x48 .. +0x4C`: 28-byte road strips (`+0x04 u16 wall_count`, `+0x06 u16 wall_start`) indexing contiguous ranges of the raw `+0x50` edge array (`FUN_00195120` / `FUN_001956D0`).
 * Each colliding edge is extruded into a vertical quad from `lo = min(v0.y, v1.y) - 1.0` to `lo + 100.0`, with inward unit normal `n = (-dz, 0, dx) / len`.
 
-### 6.2 Query, SAT & Clipping (`FUN_00195630` / `FUN_001956D0` / `FUN_00195120` / `FUN_00195BB0` / `FUN_00195AA0` / `FUN_00196200`)
-* **Strip-order traversal** (FACT): `FUN_00195630` / `FUN_001956D0` visits the car's current road strip `s`, then `s + 1`, then `s - 1` (in native, followed by any remaining edges in the XZ spatial grid cell). A 64-entry per-query visited table deduplicates `(v0, v1)` pairs and caps output at 50 contacts.
-* **Car collision box** (`FUN_00159520` / `FUN_0016CE50`, FACT): oriented box with half-extents `(2.0894, 0.5825, 0.9145)` m along `(F, U, R)` and center offset `+0.3945` m along `U` from rigid-body `pos`.
-* **SAT** (`FUN_00195BB0`, FACT): `FUN_00142C60` in `SLPM_660.22` is strictly a 3-lane dot product (the `w` lane is never included on real PS2 / PCSX2; earlier 4-lane behavior in PS2Recomp oracle traces was a recompiler bug). SAT uses pure 3-lane dot products on the wall-plane axis and non-wall axes (3 box axes and 6 edge cross products, with `0.0005 m` `kClipAbs`, FIT).
-* **Polygon clip** (`FUN_00195AA0` / `FUN_00196200`, FACT): 3-lane Sutherland-Hodgman clip of the quad against the 6 box planes in order `sgn = -1` (`k = 0, 1, 2`) then `sgn = +1` (`k = 0, 1, 2`), using `eps = FLT_EPSILON * |off| + 0.0005` (`kClipAbs`, FIT). The contact point is the clipped polygon centroid, and `FUN_00194D00` overwrites `point.y` with `0.5 * (box.c.y + min(v0.y, v1.y) - 1.0)`.
-* **Heuristic depth & merging** (`FUN_00194D00` / `FUN_001579E0`, FACT): with 3-lane displacement `disp = 0.5 * ((cur.c - prev.c) + (cur.corner0 - prev.corner0))`, `|disp|_3 = sqrt(dot3(disp, disp))`, and `cs = |unit(disp) . n|`, `f = 0.85^2 * |disp|_3` and `depth = max((1 - cs) * 0.004 + 0.01, f * (0.050000012 + 0.95 * cs))`. `FUN_001579E0` merges contacts with the same 1-based visited-edge `id` by averaging `point`, preserves merged-list order (no depth sort), and tracks the deepest contact exceeding `0.01 m`.
+### 6.2 Box, sweep and clip (FACT)
+* **Car box** (`FUN_00159720`, `FUN_0015B4E0`): the bounding box of mesh 0 of the car's LOD0 package, lowered by the mean height of the four hub nodes of the shared package
+  (`FUN_0017AD80`). Its bottom follows the lowest wheel (body+0x80). It is placed with the body origin, not with the centre of mass. `load_box`, `CarPhysics::box_pose`.
+* **Order of the edges** (`FUN_00195630` / `FUN_001956D0`): the road strips `s`, `s + 1`, `s - 1` of the four box corners. An edge is tested once per query; at most 50 contacts.
+* **Sweep** (`FUN_00195BB0`, `FUN_00195E80`): separating axes = quad normal, 3 box axes, 4 x 3 edge cross products. The box moves by `cur.c - prev.c`; the result is the first contact time `t` in 0..1.
+  The previous box is the one of the last world step including its push-out, not a box recomputed from the last pose.
+* **Clip** (`FUN_00195AA0`, `FUN_00196200`): the quad against the six box planes, `sign = -1` for the 3 axes, then `+1`. The contact point is the mean of the vertices that remain.
+* **Depth** (`FUN_00194D00`): an estimate from the motion (mean of the centre's and the first corner's), the angle to the wall and `0.85 - t`; it is not the geometric penetration.
+* **Merge** (`FUN_001579E0`): contacts of one edge are averaged, the list order stays, the deepest one above 0.01 m gives the push-out.
 
-### 6.3 Multi-Pass Loop & Response (`FUN_00158960` -> `FUN_001574B0`)
-* **Pass structure** (`FUN_00158960`, FACT): runs a `2 x 2 x 2` outer/mid/inner loop, stopping inner passes as soon as a query produces no contacts. After any position push-out, `box_pose(cur)` (`FUN_00159520`) updates the OBB immediately and `disp` is recomputed on the next pass.
-* **Position correction** (`FUN_001574B0` / `FUN_0016F390`): translates `pos += deepest.normal * dmax` before impulses. While `FUN_001579E0` selects `dmax` strictly from heuristic `depth > 0.01`, native retains a geometric penetration floor `std::max(c.depth, c.pen)` (`FIT`) so steep contacts do not leave residual penetration.
-* **Impulse & friction** (`FUN_001574B0` / `FUN_0016E0F0` / `FUN_0016E000` / `FUN_0016EC70`):
-  1. Contact point height for the lever arm `r = P - pos` uses `P.y = pos.y` (`r.y = 0`, FIT discrepancy vs `FUN_00194D00`'s `c.point[1]`, which adds roll-inertia coupling in `eff_mass()`).
-  2. 3-lane normal speed `vn = dot3(vrel, n)` (`FUN_00142C60` excludes `w` on real PS2 / PCSX2). If `-vn >= 0`, `k = eff_mass(n)`, `j = -vn * k`, `Jn = j * (1 + 0.05)`.
-  3. Angular impulse vector uses `0.85^|v|_3 * Jn * n` (`|v|_3 = sqrt(dot3(vel, vel))`).
-  4. Coulomb friction (`FUN_0016E0F0`): if `|vt|^2 > 0.01`, `kt = eff_mass(-vt / |vt|)`, overwriting `k = kt`; `jt = min(Jn * 1.25, |vt| * kt)` applied linearly only (no friction torque).
-  5. Immediate update (`FUN_0016E8A0` / `FUN_0016EC70`): updates `vel`, `ang_mom`, and `omega` (clamped to `|omega| <= 4.0 rad/s`).
-  6. Separation boost (`FUN_0016E000`): if `0 <= vn2 <= vlim` (3-lane `vn2`) where `vlim = sqrt(2) * (9.8 / 60)`, applies an additional `jx = vlim * k` along `n` with full lever arm (`apply(ex, jx, ex)`).
+### 6.3 Response (`FUN_00157340` -> `FUN_001574B0`, once per frame, FACT)
+1. The body, its origin and the box move by `normal * depth` of the deepest contact.
+2. For every merged contact, one after the other: the point gets the height of the centre of mass (0x0015791C); normal impulse with restitution 0.05 (`FUN_0016E540`); its moment is
+   scaled by `0.85 ^ speed` (the speed before the first contact); friction up to 1.25 x the normal impulse, without a moment (`FUN_0016E0F0`); then momentum, spin (at most 4 rad/s) and velocity are updated (`FUN_0016EC70`).
+3. When there was a push-out and the point leaves the wall slower than the limit of `FUN_0016E000`, a small extra push along the normal follows. It uses the effective mass that was computed last (the friction's when there was one).
 
 ### 6.4 Native implementation
-Implemented in `native/src/game/course_collision.{h,cpp}` (`query_walls`, `merge_wall_contacts`, `sat_box_quad`, `clip_poly`) and `native/src/game/car_physics.cpp` (`box_pose`, `wall_step`).
+`native/src/game/course_collision.{h,cpp}` (`query_walls`, `merge_wall_contacts`) and `native/src/game/car_physics.cpp` (`box_pose`, `wall_step`).
 
 ## 7. Implementation plan (recommended)
 1. Replace the FIT pose by the real rigid body with 4 contacts: gravity, spring/damper per wheel (5.4), tyre force (4) at 600 Hz, aero (stage 1), steering (2-3).
@@ -231,3 +229,15 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 * Limited-slip differential FUN_001698D0: with a wheel in the air d0 is mathematically 0 and the branch `c.le d0, 0` depends on the EE rounding toward zero (ps2_fpu.h). Rounding to nearest made left-hand donuts run wide.
   After the split, a wheel that would cross zero stops and the acceleration it did not use is taken from the other wheel (0x00169BC4..0x00169D24, two passes). At the launch this leaves
   a residue of a few 1e-8 rad/s on one wheel of each axle, and the centre split wr / (wf + wr) of the next frame is computed from those residues.
+
+## 10. Arithmetic, placement and frame order (FACT, checked against PCSX2)
+* **Rounding**: a spinning car amplifies the last bit of any value to metres within seconds, so the car, ground and wall code uses the arithmetic of the EE (`native/src/game/ps2_ee.h`): FPU add, subtract and
+  multiply are chopped and drop the bits of the smaller operand below one guard bit; FPU divide and square root round to nearest; VU0 is chopped everywhere. `sin`, `atan`, `pow` ... are ports of the game's C library.
+  The order of the operations matters as much as the rounding: keep it when editing this code.
+* **Placement** (`FUN_0016FE30`, `FUN_0013EC20`): the car is set 0.3 m above the start slot, its axes come from the neighbours of the slot on the course line and the course edges (TOC 14190). 60 steps without
+  input follow: the car settles on its suspension and the engine starts from 0 rpm. The first step takes the body origin as given; later steps derive it from the centre of mass (`FUN_0016DF60`).
+* **Frame**: world step (section 6) on the pose of the previous frame, then ground, suspension, gearbox, steering, tyres and differential, integration, tyre wear.
+* **Tyre wear** (`FUN_00169110`): from the slip speed and the ground, the same value on the four wheels (their mean); the grip falls with its 4th power.
+* **Standstill** (phys+0xB80): a braked car without throttle is held in place.
+* Checked: with full throttle and full left lock from before the start, every value (position, velocity, spin, wheels, engine, suspension, steering) is equal to PCSX2, bit for bit, on all
+  frames of the settling phase, the countdown and the first 22 s of driving, including the frames with wall contact.

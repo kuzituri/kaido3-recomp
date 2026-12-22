@@ -306,6 +306,18 @@ bool make_start_camera(const std::vector<uint8_t>& poly, const IFileSource& game
     double P[3] = {lef(poly.data() + 0x1868), lef(poly.data() + 0x186C), lef(poly.data() + 0x1870)};
     const double N[3] = {lef(poly.data() + 0x1874), lef(poly.data() + 0x1878), lef(poly.data() + 0x187C)};
     P[1] = kCarY;
+    // The two edges of the course at the slot follow the centre line (FUN_001923E0, point types 1 and 2), one array per edge
+    // with the point count of the section. Left and right as seen by the car, which drives against the order of the points.
+    const size_t n_line = static_cast<size_t>(poly[0x18] | poly[0x19] << 8);
+    const size_t right = 0x1868 + 12 * n_line, left = right + 12 * n_line;
+    if (left + 12 > poly.size()) { err = "course line: unexpected size"; return false; }
+    for (int i = 0; i < 3; ++i) {
+        cam.slot_right[i] = lef(poly.data() + right + 4 * i);
+        cam.slot_left[i] = lef(poly.data() + left + 4 * i);
+        cam.slot[i] = lef(poly.data() + 0x1868 + 4 * i);
+        cam.slot_ahead[i] = lef(poly.data() + 0x185C + 4 * i);
+        cam.slot_behind[i] = lef(poly.data() + 0x1874 + 4 * i);
+    }
     double f[3] = {P[0] - N[0], 0.0, P[2] - N[2]};
     normalise(f);
     const double up0[3] = {0, 1, 0};

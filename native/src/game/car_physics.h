@@ -10,6 +10,7 @@
 #include <string>
 
 #include "game/course_collision.h"
+#include "game/ps2_ee.h"
 #include "vfs/file_source.h"
 
 namespace game {
@@ -54,9 +55,11 @@ struct CarSpec {
     float wheelbase = 2.4f;         // spec+0x004 (DB+0x528)
     float tyre_grip_f = 0.0f;      // T_f+0x60
     float tyre_grip_r = 0.0f;      // T_r+0x60
+    float tyre_wear_rate[2] = {};  // S+0xB4
+    float tyre_wear_loss[2] = {};  // S+0xB8: part of the grip lost at full wear
     float wheel_inertia_f = 0.0f;  // S_f+0xC8 = wheel mass * radius^2 (both wheels of the axle)
     float wheel_inertia_r = 0.0f;  // S_r+0xC8
-    float surface_mu = 1.28f;
+    float surface_mu[9] = {};      // per surface kind (spec+0x95C + 0x18 * kind)
     float camber_f_rad = 0.0f;     // -(S_f+0xCC)
     float camber_r_rad = 0.0f;     // -(S_r+0xCC)
     float hub_f[3] = {};           // S_f+0x50: tyre contact point in the car frame (forward, up, side of the left wheel < 0)
@@ -97,7 +100,11 @@ struct CarSpec {
     float brake_bias = 0.5f;         // spec+0x138 (DB+0x140); front share (0..1)
     bool abs_enabled = true;         // phys+0x95A (ABS assist flag)
 
-    float body_inv_inertia[3] = {};  // 1 / (spec+0x40..0x48): roll, yaw, pitch
+    float body_inertia[3] = {};      // spec+0x40..0x48: roll, yaw, pitch
+    float body_inv_inertia[3] = {};  // 1 / body_inertia
+    float box_min[3] = {};           // spec+0x6E0: collision box in the car frame (forward, up, side)
+    float box_max[3] = {};           // spec+0x6F0
+    float com_y = 0.0f;              // spec+0x64 = rb+0xC4: centre of mass above the body origin
 };
 
 // Alignment settings of the save car record (record+0x58..0x5B), used by FUN_00174ED0.
@@ -118,14 +125,16 @@ struct CarInput {
 struct CarPhysicsState {
     // World pose and rigid-body state
     double pos[3] = {0.0, 0.0, 0.0};
+    float origin[3] = {};       // origin of the body frame when placed is set, otherwise it follows from pos
+    bool placed = false;        // no step since reset()
     float vel[3] = {0.0f, 0.0f, 0.0f};
     float vel_avg[3] = {0.0f, 0.0f, 0.0f};      // displacement velocity of the last frame (phys+0x40 source, tyre slip input)
     float quat[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // body quaternion (x, y, z, w)
+    float lin_mom[3] = {0.0f, 0.0f, 0.0f};    // body+0xB0: linear momentum, vel = lin_mom / mass
     float omega[3] = {0.0f, 0.0f, 0.0f};      // world angular velocity (rad/s)
     float ang_mom[3] = {0.0f, 0.0f, 0.0f};    // body+0x190: world angular momentum L (the primary rotational state); omega = IinvWorld * L (FUN_0016E9B0 / FUN_0016EC70)
-    float vel_w = 0.0f;                       // w lane of the rigid-body velocity (rb+0x2C), accumulates wall impulses
     float forward[3] = {0.0f, 0.0f, -1.0f};
-    float speed_ms = 0.0f;      // phys+0x40 (m/s), 4-lane length incl. vel_w
+    float speed_ms = 0.0f;      // phys+0x40 (m/s)
     float accel_ms2 = 0.0f;     // longitudinal acceleration (m/s^2)
     float yaw_rad = 0.0f;       // heading atan2(F.x, -F.z) (rad, increases turning right)
     float yaw_rate = 0.0f;      // phys+0xC30 (rad/s about road normal)
@@ -143,30 +152,32 @@ struct CarPhysicsState {
     float clutch = 0.0f;        // phys+0x8E8 (0..1)
     float shift_timer = 0.0f;   // phys+0x8EC (s)
     float shift_inv = 3.3333333f; // 1 / launch clutch time (spec+0x684)
-    float rpm = 800.0f;         // phys+0x8BC
+    float rpm = 0.0f;         // phys+0x8BC
+    float rpm_frac = 0.0f;   // phys+0x8C4 = rpm / max_rpm
     float omega_e = 0.0f;       // phys+0x8B4 (rad/s)
     float wheel_omega[4] = {};  // phys+0x2A4 (FL, FR, RL, RR) (rad/s)
     float wheel_spin[4] = {};   // phys+0x1CC (rad, wrapped [-pi, pi])
     float wheel_fy[4] = {};     // phys+0x2CC (N, lateral force for toe compliance)
-    float wheel_load[4] = {2489.2f, 2489.2f, 2489.2f, 2489.2f};
+    float wheel_load[4] = {};
     float wheel_slip_speed[4] = {};  // wheel+0x314 (m/s): |hub velocity - rolling velocity| of the last substep (tyre wear input, FUN_00169110)
     float wheel_slip_x[4] = {};      // wheel+0x108: signed longitudinal slip ratio (negated when vx < 0; < 0 = braking slip)
     float wheel_slip_y[4] = {};      // wheel+0x104: lateral slip ratio (-vlat / den)
     bool abs_active[4] = {};         // per-wheel ABS release active on last substep (FUN_00165DA0)
     uint8_t wheel_kind[4] = {};
-    float boost_bar = 1.0f;     // phys+0xB90
+    float boost_bar = 0.0f;     // phys+0xB90
     float boost_fac = 1.0f;     // phys+0xB98
     bool started = false;       // first controlled (post-GO) frame has run
     float w_mean_prev = 0.0f;   // phys+0x8A0: mean of the axle mean wheel speeds after the previous substep
-    float susp_z[4] = {-0.000175f, 0.000196f, 0.000204f, -0.000166f};       // wheel+0x1B0: wheel travel state of the unsprung masses (m)
+    float susp_z[4] = {};       // wheel+0x1B0: wheel travel state of the unsprung masses (m)
+    float tyre_wear = 0.0f;     // wheel+0x120 (0..1, the same on all four wheels)
+    float tyre_grip[2] = {};    // T+0x60: front / rear grip with the wear
+    bool held = false;          // phys+0xB80: frozen at a standstill
     float rev_cut_timer = 0.0f; // phys+0x8D4 (s)
+    bool rev_cut = false;       // phys+0x8D8
 
     // Body pose (rows F, U, Right of the car matrix, phys+0x10..) and the chase-camera filter state (race_camera_model.md).
     float rot[9] = {0, 0, -1, 0, 1, 0, 1, 0, 0};
     float cam_q[4] = {0, 0, 0, 1};  // filtered camera quaternion (x, y, z, w): q = norm(0.07 * q_car + 0.93 * q_prev)
-    float start_rot[9] = {0, 0, -1, 0, 1, 0, 1, 0, 0};
-    double start_y = 0.0;
-    float start_yaw = 0.0f;
     float road_normal[3] = {0.0f, 1.0f, 0.0f};
 
     // Wall collision state (shape of the previous world step, contacts of the last step)
@@ -191,29 +202,32 @@ public:
     bool load_spec(const IFileSource& game, uint32_t car_id, const CarTune& tune, std::string& err);
     void set_collision(const CourseCollision* col) { col_ = col; }
 
-    // start_rot: optional rows F, U, Right (9 floats) of the settled start car matrix.
-    void reset(const double start_pos[3], const float start_forward[3], const float* start_rot = nullptr);
+    // slot: start point of the course line; ahead, behind: its neighbours in the driving direction; right, left:
+    // the course edges there.
+    void reset(const float slot[3], const float ahead[3], const float behind[3], const float right[3], const float left[3]);
 
     // Advances physics by one 1/60 s frame (10 substeps of 1/600 s).
-    // Before GO (control_active == false), input is zeroed and start pose is preserved.
+    // Before GO (control_active == false) the car stands in N with the brake held; the throttle and the steering work.
     void step(const CarInput& in, bool control_active);
 
     const CarSpec& spec() const { return spec_; }
     const CarPhysicsState& state() const { return st_; }
-    int guard_hits() const { return guard_hits_; }
 
 private:
     CarSpec spec_;
     CarPhysicsState st_;
     const CourseCollision* col_ = nullptr;
     void update_camera_filter();
-    void box_pose(Obb& b) const;
-    float engine_torque();
+    Obb box_pose() const;
+    ee::V3 body_origin() const;
+    ee::F engine_torque();
+    void turn_engine(ee::F dw);
+    void gearbox(const CarInput& in, ee::F v_fwd);
+    void steer_ramp(float target);
+    void steer_geometry();
+    static void clamp_spin(ee::V3& L, ee::V3& om);
     void pad_filter(const CarInput& in, bool force_brake);
-    void pre_go_engine(const CarInput& in);
-    void wall_step(float inv_mass);
-    void limit_attitude();
-    int guard_hits_ = 0;   // number of roll/pitch corrections made by limit_attitude()
+    void wall_step(ee::F inv_mass);
 };
 
 }  // namespace game

@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "game/ps2_ee.h"
 #include "vfs/file_source.h"
 
 namespace game {
@@ -16,21 +17,20 @@ struct GroundHit {
     bool hit = false;
 };
 
-// Oriented box of the car collision shape (FUN_00195120): centre, axes F/U/R (world), half extents.
+// Oriented box of the car collision shape (FUN_00159720): centre, axes F / U / R (world), half extents, first corner (all maxima).
 struct Obb {
-    float c[3] = {};
-    float ax[3][3] = {};   // axes F, U, R
-    float h[3] = {};
+    ee::V3 c;
+    ee::V3 ax[3];
+    ee::F h[3];
+    ee::V3 corner0;
 };
 
-// Contact between the car box and a wall edge quad (FUN_00194D00 flag 0x1000000).
+// Contact between the car box and a wall edge quad (FUN_00194D00).
 struct WallContact {
-    float point[3] = {};
-    float normal[3] = {};  // quad normal (-dz, 0, dx)/len for the edge v0 -> v1
-    float depth = 0.0f;    // heuristic depth +0x30, not geometric
-    float pen = 0.0f;      // geometric penetration of the box through the wall plane along the normal (robustness floor)
-    float cos_in = 0.0f;   // |unit(disp) . normal|
-    uint32_t id = 0;       // visited-edge counter (unique per edge)
+    ee::V3 point;      // mean of the part of the quad inside the box; the response uses its x and z only
+    ee::V3 normal;     // quad normal
+    ee::F depth;       // push-out distance, estimated from the motion since the previous frame
+    uint32_t id = 0;   // counter of the visited edges
 };
 
 class CourseCollision {
@@ -43,9 +43,8 @@ public:
     bool query_ground(float x, float y, float z, GroundHit& out) const;
 
     // Wall edges of TOC 14189 (section +0x50 table, type 0): vertical quads (edge v0 -> v1, y from lowest-1 to +100).
-    // box = current car box (end of frame), disp_c = centre displacement (cur.c - prev.c, used by FUN_00195BB0 swept SAT),
-    // disp_avg = mean displacement (0.5 * ((cur.c - prev.c) + (corner0 - prev_corner0)), used for depth/incidence in FUN_00194D00).
-    void query_walls(const Obb& box, const float disp_c[3], const float disp_avg[3], std::vector<WallContact>& out) const;
+    // box / prev = car box of this frame and of the previous one: the test is swept along the motion between them.
+    void query_walls(const Obb& box, const Obb& prev, std::vector<WallContact>& out) const;
 
 private:
     struct Vec3 {
@@ -88,9 +87,8 @@ private:
     void build_grids();
 };
 
-// Merges raw wall contacts by id (FUN_001579E0): keeps insertion order, averages point positions
-// for matching ids (0.5 * (a + b)), and returns true with the deepest contact whose depth > 0.01f.
-bool merge_wall_contacts(const std::vector<WallContact>& raw, std::vector<WallContact>& out, WallContact& deepest,
-                         float& max_depth);
+// Merges the contacts with the same id into `out` (FUN_001579E0: insertion order, the points are averaged). Returns the deepest
+// contact when it is deeper than 0.01 m, else nullptr.
+const WallContact* merge_wall_contacts(const std::vector<WallContact>& raw, std::vector<WallContact>& out);
 
 }  // namespace game

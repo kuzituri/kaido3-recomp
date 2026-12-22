@@ -107,7 +107,6 @@ private:
     float brake_lamp_ = 1.0f;  // tail-lamp brake intensity 0..1 (standstill hold brake = 1 before GO)
     float brake_disc_t_[4] = {20.0f, 20.0f, 20.0f, 20.0f};   // brake disc temperatures (wheel+0x288), C
     float brake_heat_ = 0.0f;  // car+0xCA0 (0..100), HUD BRAKE bar = heat / 100
-    float tire_wear_ = 0.0f;   // mean tyre wear 0..1 (all four wheels carry the same value in the game), HUD TIRE bar
     // Per-tick snapshots (physics state, HUD state, lamp): frame F shows the snapshot of tick F - kDisplayLag (= oracle trace row
     // F + 11), like every other scene (label = frame - kDisplayLag + kLabelOfTick).
     struct RaceSnap {

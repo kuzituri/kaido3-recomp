@@ -23,9 +23,6 @@ inline float chop(double d) {
     if (oracle_rounding()) return f;
     return (std::fabs(static_cast<double>(f)) > std::fabs(d)) ? std::nextafterf(f, 0.0f) : f;
 }
-inline float ee_mul(float a, float b) { return chop(static_cast<double>(a) * b); }
-inline float ee_add(float a, float b) { return chop(static_cast<double>(a) + b); }
-inline float ee_sub(float a, float b) { return chop(static_cast<double>(a) - b); }
 
 inline int cvt_w(float f) { return oracle_rounding() ? static_cast<int>(std::nearbyintf(f)) : static_cast<int>(f); }
 

@@ -1,5 +1,5 @@
 #include "game/car_physics.h"
-#include "game/ps2_fpu.h"
+#include "game/ps2_ee.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,11 +7,16 @@
 #include <vector>
 
 #include "formats/car_db.h"
+#include "formats/model_pkg.h"
 #include "formats/toc.h"
 #include "platform/log.h"
 
 namespace game {
 namespace {
+
+using ee::F;
+using ee::M3;
+using ee::V3;
 
 constexpr float kDt = 1.0f / 60.0f;
 constexpr int kSubsteps = 10;
@@ -43,95 +48,12 @@ void quat_from_rot(const float r[9], float q[4]) {
     q[0] = static_cast<float>(x / n); q[1] = static_cast<float>(y / n); q[2] = static_cast<float>(z / n); q[3] = static_cast<float>(w / n);
 }
 
-void rot_from_quat(const float q[4], float r[9]) {
-    const float x = q[0], y = q[1], z = q[2], w = q[3];
-    // Column 0 = F (row 0)
-    r[0] = 1.0f - 2.0f * (y * y + z * z);
-    r[1] = 2.0f * (x * y + z * w);
-    r[2] = 2.0f * (x * z - y * w);
-    // Column 1 = U (row 1)
-    r[3] = 2.0f * (x * y - z * w);
-    r[4] = 1.0f - 2.0f * (x * x + z * z);
-    r[5] = 2.0f * (y * z + x * w);
-    // Column 2 = Right (row 2)
-    r[6] = 2.0f * (x * z + y * w);
-    r[7] = 2.0f * (y * z - x * w);
-    r[8] = 1.0f - 2.0f * (x * x + y * y);
-}
-
-void integrate_quat(float q[4], const float omega[3], float dt) {
-    const float wx = omega[0], wy = omega[1], wz = omega[2];
-    const float wlen = std::sqrt(wx * wx + wy * wy + wz * wz);
-    if (wlen < 1e-8f) return;
-    const float half = 0.5f * wlen * dt;
-    const float s = std::sin(half) / wlen;
-    const float dx = wx * s, dy = wy * s, dz = wz * s, dw = std::cos(half);
-    // q' = dq * q (world-space angular velocity)
-    const float qx = q[0], qy = q[1], qz = q[2], qw = q[3];
-    float nx = dw * qx + dx * qw + dy * qz - dz * qy;
-    float ny = dw * qy - dx * qz + dy * qw + dz * qx;
-    float nz = dw * qz + dx * qy - dy * qx + dz * qw;
-    float nw = dw * qw - dx * qx - dy * qy - dz * qz;
-    const float inv_n = 1.0f / std::sqrt(nx * nx + ny * ny + nz * nz + nw * nw);
-    q[0] = nx * inv_n;
-    q[1] = ny * inv_n;
-    q[2] = nz * inv_n;
-    q[3] = nw * inv_n;
-}
-
 float dot3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
 void cross3(const float a[3], const float b[3], float out[3]) {
     out[0] = a[1] * b[2] - a[2] * b[1];
     out[1] = a[2] * b[0] - a[0] * b[2];
     out[2] = a[0] * b[1] - a[1] * b[0];
-}
-
-void norm3(float v[3]) {
-    const float l = std::sqrt(dot3(v, v));
-    if (l > 1e-8f) {
-        v[0] /= l;
-        v[1] /= l;
-        v[2] /= l;
-    }
-}
-
-// World-space inverse inertia tensor product: out = R * diag(inv_i) * R^T * v
-void mul_world_inv_inertia(const float r[9], const float inv_i[3], const float v[3], float out[3]) {
-    const float* F = r + 0;
-    const float* U = r + 3;
-    const float* R = r + 6;
-    const float lf = dot3(F, v) * inv_i[0];
-    const float lu = dot3(U, v) * inv_i[1];
-    const float lr = dot3(R, v) * inv_i[2];
-    for (int i = 0; i < 3; ++i) out[i] = F[i] * lf + U[i] * lu + R[i] * lr;
-}
-
-// World-space inertia product: out = R * diag(1 / inv_i) * R^T * v (FUN_0016EE40 builds L = R I R^T omega with the body inertia at +0x160..0x168).
-void mul_world_inertia(const float r[9], const float inv_i[3], const float v[3], float out[3]) {
-    const float* F = r + 0;
-    const float* U = r + 3;
-    const float* R = r + 6;
-    const float lf = dot3(F, v) / inv_i[0];
-    const float lu = dot3(U, v) / inv_i[1];
-    const float lr = dot3(R, v) / inv_i[2];
-    for (int i = 0; i < 3; ++i) out[i] = F[i] * lf + U[i] * lu + R[i] * lr;
-}
-
-// Surface table grip mu (race_driving_stage2.md section 4.3).
-float surface_mu_for_kind(uint8_t kind) {
-    switch (kind) {
-        case 0: return 1.28f;
-        case 1: return 0.972f;
-        case 2: return 1.152f;
-        case 4:
-        case 5:
-        case 6:
-        case 7: return 1.216f;
-        case 3: return 1.28f;   // game mu^2 table {1.6384, 0.9448, 1.3271, 1.6384, 1.4787 x4, 0.6561}: kind 3 = 1.28^2
-        case 8: return 0.81f;   // kind 8 = 0.81^2
-        default: return 0.85f;
-    }
 }
 
 uint32_t le32(const uint8_t* p) {
@@ -148,23 +70,17 @@ float lef(const uint8_t* p) {
 
 float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-// Pacejka magic formula used by FUN_0016B8B0 (grip) and FUN_00165650 (tyre forces).
-float pacejka(float x, float b, float c, float d, float e) {
-    return d * std::sin(c * std::atan(b * ((1.0f - e) * x + (e / b) * std::atan(b * x))));
-}
-
 // Normalised engine torque curve evaluator (FUN_00167B20).
-float eval_torque_curve(const CarSpec& s, float rpm_frac) {
-    const float x = std::max(rpm_frac, s.idle_frac);
-    const float f = x * 32.0f;
+F eval_torque_curve(const CarSpec& s, F rpm_frac) {
+    if (!(rpm_frac < F(1.0f))) return 0.0f;
+    const F f = ee::fmax(rpm_frac, s.idle_frac) * F(32.0f);
     // FUN_00167B20 converts f with cvt.w.s: truncated on the PS2, rounded in the oracle (then the fraction runs -0.5..0.5;
     // measured on 637 oracle frames). See ps2_fpu.h.
-    const int i = cvt_w(f) - 1;
+    const int i = cvt_w(f.v) - 1;
     if (i >= 32) return s.torque_curve[32];
     if (i < 0) return s.torque_curve[0];
-    const float f2 = std::max(f - 1.0f, 0.0f);
-    const float fr = f2 - static_cast<float>(i);
-    return (1.0f - fr) * s.torque_curve[i] + fr * s.torque_curve[i + 1];
+    const F fr = ee::fmax(f - F(1.0f), 0.0f) - F(static_cast<float>(i));
+    return fr * F(s.torque_curve[i + 1]) + (F(1.0f) - fr) * F(s.torque_curve[i]);
 }
 
 // Chassis values the game derives from the car DB record when it builds the spec: FUN_00172D40 (copy), FUN_00174ED0 (alignment
@@ -200,13 +116,15 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, CarSpec& s) {
         const float toe = ee_mul(toe_deg, kDeg);
         const float camber = ee_mul(ee_add(db(a ? 0xA0 : 0x60), ee_mul(0.25f, static_cast<float>(camber_set))), kDeg);
         const float inertia = ee_mul(2.0f, ee_mul(0.5f, ee_mul(ax[a].radius, ee_mul(ax[a].wheel_mass, ax[a].radius))));
-        const float sn = std::sin(camber);
+        const float sn = ee::sin(camber).v;
         float* hub = a ? s.hub_r : s.hub_f;
         hub[0] = ax[a].x;
         hub[1] = ee_sub(0.0f, ee_add(ax[a].radius, ee_mul(ee_mul(0.5f, width), sn)));
         hub[2] = ee_sub(ax[a].z, ee_mul(ax[a].radius, sn));
         (a ? s.wheel_radius_r : s.wheel_radius_f) = ax[a].radius;
         (a ? s.wheel_inertia_r : s.wheel_inertia_f) = inertia;
+        s.tyre_wear_rate[a] = db(tyre + 0x38);
+        s.tyre_wear_loss[a] = db(tyre + 0x3C);
         (a ? s.tyre_grip_r : s.tyre_grip_f) = db(tyre + 0x40);
         (a ? s.toe_r : s.toe_f) = toe;
         (a ? s.camber_r_rad : s.camber_f_rad) = -camber;
@@ -216,6 +134,7 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, CarSpec& s) {
     float inertia[3];
     for (int i = 0; i < 3; ++i) {
         inertia[i] = ee_mul(0.8f, ee_mul(db(0x10 + 4 * i), s.total_mass));
+        s.body_inertia[i] = inertia[i];
         s.body_inv_inertia[i] = 1.0f / inertia[i];
     }
     // The wheelbase is symmetric around the origin, so each axle carries half of the weight.
@@ -235,6 +154,11 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, CarSpec& s) {
         x.antiroll = ee_mul(kG, ee_mul(1000.0f, db(sp + 0x10)));
         x.min_z = std::min(0.0f, std::max(-s.susp_preload / x.k, db(a ? 0xDC : 0x9C)));
     }
+    // Centre of mass (spec+0x60, FUN_001646D0): mean of the four hub points + the offset of the record.
+    F hub_sum = 0.0f;
+    for (float y : {s.hub_f[1], s.hub_f[1], s.hub_r[1], s.hub_r[1]}) hub_sum = ee::vu_add(hub_sum.v, y);
+    s.com_y = ee::vu_add(ee::vu_mul(hub_sum.v, 0.25f), db(0x34));
+
     s.susp_mass_f = ax[0].mass;          s.susp_mass_r = ax[1].mass;
     s.susp_inv_mass_f = ax[0].inv_mass;  s.susp_inv_mass_r = ax[1].inv_mass;
     s.susp_k_f = ax[0].k;                s.susp_k_r = ax[1].k;
@@ -243,6 +167,49 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, CarSpec& s) {
     s.susp_bump_f = db(0x98);            s.susp_bump_r = db(0xD8);
     s.susp_min_f = ax[0].min_z;          s.susp_min_r = ax[1].min_z;
     s.antiroll_f = ax[0].antiroll;       s.antiroll_r = ax[1].antiroll;
+}
+
+// Grip of each surface kind (spec+0x950 + 0x18 * kind, +0x0C; FUN_00170D80), from the tables of the executable:
+// (0.8 + 0.04 * grade) * factor. The grade depends on the tyre compound (save car record +0x1F) and its level (+0x20, 0..5); the
+// loose kinds 1 and 8 have their own grade table. Compound 1 at full level on course group 0; the others are not ported.
+bool load_surface_mu(const IFileSource& game, CarSpec& s, std::string& err) {
+    constexpr uint32_t kCompound = 1;
+    uint8_t road[8], loose[8], factor[36];
+    if (!cardb::elf_read(game, 0x3966F0 + 8 * kCompound, road, sizeof road, err) ||
+        !cardb::elf_read(game, 0x3967B0 + 8 * kCompound, loose, sizeof loose, err) ||
+        !cardb::elf_read(game, 0x3967D0 + 36 * kCompound, factor, sizeof factor, err))
+        return false;
+    const auto grade = [](const uint8_t* t) {
+        const F lo = lef(t), hi = lef(t + 4);
+        return F(0.8f) + F(0.04f) * (lo + F(1.0f) * (hi - lo));
+    };
+    const F mu_road = grade(road), mu_loose = grade(loose);
+    for (int k = 0; k < 9; ++k) s.surface_mu[k] = (((k == 1 || k == 8) ? mu_loose : mu_road) * F(lef(factor + 4 * k))).v;
+    return true;
+}
+
+// Collision box (FUN_0017AD80): the bounding box of the car's body model, lowered by the mean height of its four hub nodes.
+bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, CarSpec& s, std::string& err) {
+    uint16_t model = 0;
+    if (!cardb::model_id_of_car(game, car_id, 0, model, err)) return false;
+    const cardb::CarTocIds ids = cardb::toc_ids_of_model(model);
+    std::vector<uint8_t> raw;
+    modelpkg::Package body, shared;
+    if (!toc.read_entry(game, ids.lod[0], raw, err) || !modelpkg::parse_package(raw, body, err)) return false;
+    if (!toc.read_entry(game, ids.shared, raw, err) || !modelpkg::parse_package(raw, shared, err)) return false;
+    if (body.model.meshes.empty() || !body.model.meshes[0].has_geometry || shared.model.meshes.size() < 6) {
+        err = "car_physics: unexpected car model";
+        return false;
+    }
+    F sum = 0.0f;
+    for (int i = 2; i <= 5; ++i) sum += F(lef(raw.data() + shared.model.meshes[i].offset + 0x24));
+    const F drop = sum / F(4.0f);
+    const modelpkg::Mesh& m = body.model.meshes[0];
+    for (int i = 0; i < 3; ++i) {
+        s.box_min[i] = (i == 1 ? F(m.bmin[i]) - drop : F(m.bmin[i])).v;
+        s.box_max[i] = (i == 1 ? F(m.bmax[i]) - drop : F(m.bmax[i])).v;
+    }
+    return true;
 }
 
 }  // namespace
@@ -261,6 +228,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
 
     spec_ = CarSpec{};
     spec_.car_id = car_id;
+    if (!load_box(game, toc, car_id, spec_, err)) return false;
     spec_.mass = lef(rec + 0x214);
     spec_.wheelbase = lef(rec + 0x218);
     spec_.drive_layout = le32(rec + 0x164);
@@ -277,13 +245,14 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
         spec_.redline_frac = clampf(spec_.redline_rpm / spec_.max_rpm, 0.0f, 1.0f);
     }
 
+    spec_.peak_torque = lef(rec + 0x328);
     float curve_sum = 0.0f;
     for (int i = 0; i < 32; ++i) {
-        spec_.torque_curve[i] = lef(rec + 0x32C + i * 4);
+        // FUN_00173630 scales the curve to N*m and normalises it again.
+        spec_.torque_curve[i] = ((F(lef(rec + 0x32C + i * 4)) * F(spec_.peak_torque)) / F(spec_.peak_torque)).v;
         curve_sum = ee_add(curve_sum, spec_.torque_curve[i]);
     }
     spec_.torque_curve[32] = lef(rec + 0x32C + 32 * 4);
-    spec_.peak_torque = lef(rec + 0x328);
     spec_.torque_scale = lef(rec + 0x3B0);
     spec_.engine_brake_scale = lef(rec + 0x3B4);
     spec_.engine_inertia = ee_mul(ee_mul(curve_sum, spec_.peak_torque), 2.0e-5f);   // FUN_00165140
@@ -313,6 +282,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
     if (bb > 0.0f && bb < 1.0f) spec_.brake_bias = bb;
 
     derive_chassis(rec, tune, spec_);
+    if (!load_surface_mu(game, spec_, err)) return false;
 
     log_info("car_physics: loaded car %u (mass=%.0f/%.0f, layout=%u, gears=%u, max_rpm=%.0f, peak_tq=%.1f)",
              car_id, spec_.mass, spec_.total_mass, spec_.drive_layout, spec_.gear_count, spec_.max_rpm,
@@ -320,706 +290,533 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
     return true;
 }
 
-void CarPhysics::reset(const double start_pos[3], const float start_forward[3], const float* start_rot) {
+// Placement on the start slot (FUN_0016FE30): 0.3 m above the road, along the course line, then 60 steps without input in which the car
+// settles on its suspension and the engine starts from 0 rpm (FUN_0013EC20).
+void CarPhysics::reset(const float slot[3], const float ahead[3], const float behind[3], const float right[3], const float left[3]) {
     st_ = CarPhysicsState{};
-    for (int i = 0; i < 3; ++i) {
-        st_.pos[i] = start_pos[i];
-        st_.forward[i] = start_forward[i];
-    }
-    const float xz = std::hypot(st_.forward[0], st_.forward[2]);
-    if (xz > 1e-6f) {
-        st_.forward[0] /= xz;
-        st_.forward[1] = 0.0f;
-        st_.forward[2] /= xz;
-    }
-    if (start_rot) {
-        std::memcpy(st_.start_rot, start_rot, sizeof st_.start_rot);
-        std::memcpy(st_.rot, start_rot, sizeof st_.rot);
-        st_.forward[0] = start_rot[0];
-        st_.forward[1] = 0.0f;
-        st_.forward[2] = start_rot[2];
-        const float l = std::hypot(st_.forward[0], st_.forward[2]);
-        if (l > 1e-6f) {
-            st_.forward[0] /= l;
-            st_.forward[2] /= l;
-        }
-    }
-    st_.start_y = start_pos[1];
-    st_.start_yaw = std::atan2(st_.rot[0], -st_.rot[2]);
-    st_.yaw_rad = st_.start_yaw;
-    quat_from_rot(st_.rot, st_.quat);
-    std::memcpy(st_.cam_q, st_.quat, sizeof st_.cam_q);
+    const V3 p0 = ee::load3(slot);
+    const V3 along = ee::sub(ee::load3(ahead), ee::load3(behind));
+    const V3 above = ee::cross(ee::sub(ee::load3(right), ee::load3(left)), along);
+    const V3 fwd = ee::normalize(along), up = ee::normalize(above), side = ee::normalize(ee::cross(along, above));
+    const ee::Quat q = ee::quat_normalize(ee::quat_from_matrix({{fwd, up, side}}));
+    const M3 rot = ee::quat_to_matrix(q);
+    st_.quat[0] = q.x.v; st_.quat[1] = q.y.v; st_.quat[2] = q.z.v; st_.quat[3] = q.w.v;
+    for (int i = 0; i < 3; ++i) ee::store3(st_.rot + 3 * i, rot.r[i]);
+    GroundHit road;
+    if (!col_ || !col_->query_ground(p0.x.v, p0.y.v, p0.z.v, road)) road.surface_y = slot[1];
+    const V3 org = {p0.x, F(0.300000012f) + F(road.surface_y), p0.z};
+    const V3 pos = ee::add(org, ee::mul(rot, {0.0f, spec_.com_y, 0.0f}));   // FUN_0016F2C0
+    ee::store3(st_.origin, org);
+    st_.placed = true;
+    st_.pos[0] = pos.x.v; st_.pos[1] = pos.y.v; st_.pos[2] = pos.z.v;
     st_.gear = 0;
     st_.old_gear = 0;
-    st_.clutch = 0.0f;   // oracle: clutch 0 before GO (+0.05 per frame from the control release)
-    st_.rpm = spec_.idle_rpm;
-    // The oracle engine enters the race scene slightly above idle (84.2069 rad/s = 804.12 rpm at the first frame, V4277) and
-    // relaxes to idle under engine braking; the revving of the countdown amplifies this offset.
-    st_.omega_e = 84.20692f;
-    st_.rpm = st_.omega_e * kRadToRpm;
+    st_.clutch = 0.0f;   // clutch 0 before GO (+0.05 per frame from the control release)
+    st_.tyre_grip[0] = spec_.tyre_grip_f;
+    st_.tyre_grip[1] = spec_.tyre_grip_r;
+    for (int i = 0; i < 60; ++i) {
+        st_.brake = 0.0f;
+        step(CarInput{}, false);
+    }
+    st_.brake = 0.0f;
+    std::memcpy(st_.cam_q, st_.quat, sizeof st_.cam_q);
 }
 
 void CarPhysics::step(const CarInput& raw_in, bool control_active) {
-    CarInput in = control_active ? raw_in : CarInput{};
+    // Before GO the car stands in N with the brake held: the throttle revs the engine and the steering works, the gearbox does not.
+    CarInput in = raw_in;
+    if (control_active) st_.started = true;
+    else in.cross_up = in.square_down = false;
 
-    // Before GO: preserve exact settled start pose/camera, while still running pre-GO engine revving and
-    // steering input ramp (FUN_00166B40 / FUN_0016C200 run during countdown; when no steer is held, steer_s/angle stay 0).
-    if (!control_active) {
-        pre_go_engine(raw_in);
-        const float steer_target = raw_in.steer;
-        {
-            const float a = spec_.steer_rate_out * kDt;
-            const float b = spec_.steer_rate_in * kDt;
-            const float delta = st_.steer_angle - st_.slip_est;
-            const float err = steer_target - st_.steer_s;
-            float step_s = 0.0f;
-            if (err > 0.0f) {
-                const float rate = (delta <= 0.0f) ? a : b;
-                step_s = std::min(err, rate);
-            } else {
-                const float rate = (delta >= 0.0f) ? a : b;
-                step_s = std::max(err, -rate);
-            }
-            st_.steer_s = clampf(st_.steer_s + step_s, -1.0f, 1.0f);
-        }
-        {
-            const float M = spec_.max_steer_rad;
-            const float c = spec_.steer_speed_c;
-            const float L = clampf((c * M) / (c + std::max(0.0f, std::fabs(st_.speed_ms) - 1.3f)), 0.0f, M);
-            st_.steer_angle = (st_.steer_s >= 0.0f) ? (-L * st_.steer_s) : (L * (-st_.steer_s));
-            // FUN_0016C200 C+0x14C: smoothed visual front-wheel steering angle.
-            st_.steer_vis = 0.5f * (st_.steer_vis + clampf(st_.steer_angle, -M, M));
-        }
-        update_camera_filter();
-        return;
-    }
-
-    // First controlled frame: the pre-GO pose is pinned at the display height (0.365); the oracle's rigid body rests at the
-    // static suspension equilibrium 0.361144 (body origin offset by rb+0xC0 and the sag), so settle there once.
-    if (!st_.started) {
-        st_.started = true;
-        st_.pos[1] = st_.start_y - 0.003856;
-    }
-
-    // 1. Frame start (FUN_0016CF00): hub points (FUN_0016CB70) and ground query / road frame (FUN_0016C750)
-    // BEFORE suspension, gearbox, and steering so A, B, N, slip_est, yaw_rate, and body_roll are current.
+    // World step (FUN_00158960: shape update, FUN_00157340 sweep query, FUN_001574B0 response). The game runs it on the pose the previous
+    // car step left, so a frame that reaches a wall is drawn (and shown by the speedometer) before the impulse changes it.
     const float inv_mass = 1.0f / spec_.total_mass;
-    float prev_vel_fwd = dot3(st_.vel, st_.rot + 0);
-    double pos_start[3] = {st_.pos[0], st_.pos[1], st_.pos[2]};
+    st_.wall_contacts = 0;
+    st_.wall_j = 0.0f;
+    if (col_ && col_->loaded()) {
+        wall_step(inv_mass);
+        st_.speed_ms = ee::length(ee::load3(st_.vel)).v;
+    }
 
-    const float* F_body = st_.rot + 0;
-    const float* U_body = st_.rot + 3;
-    const float* R_body = st_.rot + 6;
-    const float posf[3] = {static_cast<float>(st_.pos[0]), static_cast<float>(st_.pos[1]), static_cast<float>(st_.pos[2])};
-    // Body frame origin = rigid-body position - R * (rb+0xC0), rb+0xC0 = (0, -0.00434, 0) (FUN_0016DF60).
-    float org[3];
-    for (int i = 0; i < 3; ++i) org[i] = posf[i] + 0.00434f * U_body[i];
+    // 1. Frame start (FUN_0016CF00): hub points (FUN_0016CB70) and ground query / road frame (FUN_0016C750), before the suspension, the gearbox
+    // and the steering. From here to the integration the arithmetic follows the EE FPU / VU0 bit for bit and keeps the game's order of
+    // operations (ps2_ee.h). The game's side axis is Bg = A x N; the angles and side forces below use the game's signs, the members of
+    // st_ (steering, slip, lateral forces, roll) have the opposite sign.
+    const float prev_vel_fwd = dot3(st_.vel, st_.rot + 0);
+    const double pos_start[3] = {st_.pos[0], st_.pos[1], st_.pos[2]};
+    const F dt = kDt, sdt = kSubDt;
+    const M3 rot = ee::load9(st_.rot);
+    const V3 pos = {static_cast<float>(st_.pos[0]), static_cast<float>(st_.pos[1]), static_cast<float>(st_.pos[2])};
+    V3 vel = ee::load3(st_.vel);
+    V3 omega = ee::load3(st_.omega);
+    const V3 org = body_origin();
+    st_.placed = false;
+    const auto point_velocity = [&](const V3& p) { return ee::add(vel, ee::cross(omega, ee::sub(p, pos))); };   // FUN_0016F000
 
-    // Hub points (FUN_0016CB70): +0x1F0 (anchor) and +0x200 (anchor shifted along body-local U by wheel+0x1B0),
-    // ground query at +0x200 (FUN_0016C750).
     const float kHubLocal[4][3] = {   // spec+0x380+0x60*w (x fwd, y up, z right); wheel 0 is on the right
         {spec_.hub_f[0], spec_.hub_f[1], -spec_.hub_f[2]},
         {spec_.hub_f[0], spec_.hub_f[1], spec_.hub_f[2]},
         {spec_.hub_r[0], spec_.hub_r[1], -spec_.hub_r[2]},
         {spec_.hub_r[0], spec_.hub_r[1], spec_.hub_r[2]},
     };
-    float hub1f[4][3], hub200[4][3], contact_pos[4][3];
+    V3 hub1f[4], hub200[4], contact_pos[4];
     GroundHit ghit[4];
-    float h210[4];
-    float n_sum[3] = {0.0f, 0.0f, 0.0f};
-    int n_hits = 0;
+    F h210[4];
+    V3 N{};
     for (int w = 0; w < 4; ++w) {
-        const float ly_disp = kHubLocal[w][1] + st_.susp_z[w];
-        for (int i = 0; i < 3; ++i) {
-            hub1f[w][i] = org[i] + F_body[i] * kHubLocal[w][0] + U_body[i] * kHubLocal[w][1] + R_body[i] * kHubLocal[w][2];
-            hub200[w][i] = org[i] + F_body[i] * kHubLocal[w][0] + U_body[i] * ly_disp + R_body[i] * kHubLocal[w][2];
-        }
-        if (col_ && col_->loaded()) col_->query_ground(hub200[w][0], hub200[w][1], hub200[w][2], ghit[w]);
+        const V3 loc = ee::load3(kHubLocal[w]);
+        hub1f[w] = ee::mul_point(rot, org, loc);
+        hub200[w] = ee::mul_point(rot, org, {loc.x, loc.y + F(st_.susp_z[w]), loc.z});
+        if (col_ && col_->loaded()) col_->query_ground(hub200[w].x.v, hub200[w].y.v, hub200[w].z.v, ghit[w]);
         st_.wheel_kind[w] = ghit[w].kind;
-        if (ghit[w].hit) {
-            for (int i = 0; i < 3; ++i) n_sum[i] += ghit[w].normal[i];
-            ++n_hits;
-        }
+        N = ee::add(N, ee::load3(ghit[w].normal));
         const uint8_t kind = ghit[w].kind;
-        const float surf0 = (kind == 4) ? -0.005f : (kind == 8 ? 0.05f : 0.0f);   // surface table +0x00
-        h210[w] = hub200[w][1] - ghit[w].surface_y + surf0;                       // wheel+0x210
-        contact_pos[w][0] = hub1f[w][0];
-        contact_pos[w][1] = hub1f[w][1] - h210[w];                                 // wheel+0x254
-        contact_pos[w][2] = hub1f[w][2];
+        const F surf0 = (kind == 4) ? -0.005f : (kind == 8 ? 0.05f : 0.0f);   // surface table +0x00
+        h210[w] = (hub200[w].y - F(ghit[w].surface_y)) + surf0;               // wheel+0x210
+        contact_pos[w] = {hub1f[w].x, hub1f[w].y - h210[w], hub1f[w].z};      // wheel+0x250
     }
-    if (n_hits > 0) {
-        norm3(n_sum);
-        for (int i = 0; i < 3; ++i) st_.road_normal[i] = n_sum[i];
-    }
-    float N[3] = {st_.road_normal[0], st_.road_normal[1], st_.road_normal[2]};
+    N = ee::normalize(N);
+    ee::store3(st_.road_normal, N);
 
-    // Road-plane frame from current N (FUN_0016C750): A = norm(N x R_body), B_native = -B_game = norm(N x A).
-    float A[3];
-    cross3(N, R_body, A);
-    if (dot3(A, A) < 1e-8f) {
-        A[0] = F_body[0]; A[1] = F_body[1]; A[2] = F_body[2];
-    } else {
-        norm3(A);
-    }
-    float B[3];
-    cross3(N, A, B);
-    norm3(B);
-
-    // Slip-angle estimate C+0x6C, yaw rate dot(omega, U_body), and roll C+0x68 (FUN_0016C750).
+    // Road frame (FUN_0016C750): A = norm(N x R), Bg = norm(A x N).
+    const V3 A = ee::normalize(ee::cross(N, rot.r[2]));
+    const V3 Bg = ee::normalize(ee::cross(A, N));
+    F slip_g;                                 // C+0x6C
+    const M3 road = {{A, N, Bg}};
+    const V3 v_road = ee::mul_t(road, vel);   // C+0x190
+    const F roll_g = ee::dot(ee::cross(N, rot.r[1]), A);   // C+0x68
     {
-        const float v_fwd = dot3(st_.vel, A);
-        const float v_lat = dot3(st_.vel, B);
-        const float beta = (std::fabs(v_lat) < 0.3f * std::fabs(v_fwd))
-                               ? (v_lat / std::max(std::fabs(v_fwd), 1e-4f))
-                               : std::atan2(v_lat, std::fabs(v_fwd));
-        const float v2 = dot3(st_.vel, st_.vel);
-        st_.slip_est = -(std::min(v2, 10.0f) / 10.0f) * beta;
-        // FUN_0016C200: counter-steer term uses dot(omega, U_body).
-        st_.yaw_rate = dot3(st_.omega, U_body);
-        st_.body_roll = dot3(U_body, B);
+        const F v2 = ee::fmin(ee::dot(vel, vel), 10.0f);
+        const F va = ee::fabs(ee::dot(vel, A)), vb = ee::dot(vel, Bg);
+        const F beta = (ee::fabs(vb) < F(0.3f) * va) ? vb / va : ee::atan2(vb, va);
+        slip_g = (-v2 / F(10.0f)) * beta;
+        st_.slip_est = -slip_g.v;
+        st_.yaw_rate = ee::dot(rot.r[1], omega).v;
+        st_.body_roll = -roll_g.v;
     }
+
+    // Wheel force vectors (C+0x9E0 + 0x10 * w) and the body torque, summed in the order of the game.
+    V3 Fw[4] = {}, T_tot{};
 
     // 2. Suspension (FUN_0016C5D0 / FUN_00167710 / FUN_00167880).
-    float f_susp[4] = {};
+    F f_susp[4];
     bool contact[4] = {};
     {
-        const float z_old[4] = {st_.susp_z[0], st_.susp_z[1], st_.susp_z[2], st_.susp_z[3]};
+        const F z_old[4] = {st_.susp_z[0], st_.susp_z[1], st_.susp_z[2], st_.susp_z[3]};
         for (int w = 0; w < 4; ++w) {
             const bool fr = (w < 2);
-            const float m = fr ? spec_.susp_mass_f : spec_.susp_mass_r;
-            const float im = fr ? spec_.susp_inv_mass_f : spec_.susp_inv_mass_r;
-            const float k = fr ? spec_.susp_k_f : spec_.susp_k_r;
-            const float c70 = fr ? spec_.susp_c_comp_f : spec_.susp_c_comp_r;
-            const float c74 = fr ? spec_.susp_c_reb_f : spec_.susp_c_reb_r;
-            const float bump_travel = fr ? spec_.susp_bump_f : spec_.susp_bump_r;
-            const float min_tr = fr ? spec_.susp_min_f : spec_.susp_min_r;
-            const float arb = fr ? spec_.antiroll_f : spec_.antiroll_r;
+            const F m = fr ? spec_.susp_mass_f : spec_.susp_mass_r;
+            const F im = fr ? spec_.susp_inv_mass_f : spec_.susp_inv_mass_r;
+            const F k = fr ? spec_.susp_k_f : spec_.susp_k_r;
+            const F c70 = fr ? spec_.susp_c_comp_f : spec_.susp_c_comp_r;
+            const F c74 = fr ? spec_.susp_c_reb_f : spec_.susp_c_reb_r;
+            const F bump = F(0.8f) * F(fr ? spec_.susp_bump_f : spec_.susp_bump_r);
+            const F min_tr = fr ? spec_.susp_min_f : spec_.susp_min_r;
+            const F arb = fr ? spec_.antiroll_f : spec_.antiroll_r;
+            const F preload = spec_.susp_preload, zero = 0.0f;
             const uint8_t kind = ghit[w].kind;
             // Road texture (FUN_00166570): sinusoid of the hub x/z with the surface amplitude (table +0x08).
-            const float amp = (kind == 7) ? 0.01f : (kind == 8 ? 0.02f : 0.005f);
-            const float u = hub1f[w][0] / 0.3412969f, vv = hub1f[w][2] / 0.5847953f;
-            const float tex = -((std::sin(((u - std::floor(u)) + (vv - std::floor(vv))) * 6.2831855f) + 1.0f) / 2.0f) * amp;
-            const float x = -h210[w] - tex;
-            // Hub velocity along the road normal (rigid body point velocity, w lane excluded).
-            const float rr[3] = {hub1f[w][0] - posf[0], hub1f[w][1] - posf[1], hub1f[w][2] - posf[2]};
-            float oxr[3];
-            cross3(st_.omega, rr, oxr);
-            const float v0 = -((st_.vel[0] + oxr[0]) * N[0] + (st_.vel[1] + oxr[1]) * N[1] + (st_.vel[2] + oxr[2]) * N[2]);
+            const F amp = (kind == 7) ? 0.01f : (kind == 8 ? 0.02f : 0.005f);
+            const F u = hub1f[w].x / F(0.341296911f), vv = hub1f[w].z / F(0.584795296f);
+            const F fu = u - F(std::floor(u.v)), fv = vv - F(std::floor(vv.v));
+            const F kTau = 6.28318548f;
+            const F tex = -(((F(1.0f) + ee::sin(kTau * fv + kTau * fu)) / F(2.0f)) * amp);
+            const F x = -h210[w] - tex;
+            const F v0 = ee::dot(ee::neg(point_velocity(hub1f[w])), N);   // hub velocity along the road normal
 
-            float z = st_.susp_z[w];
-            float pos_s = z + x;
-            float load = spec_.susp_preload;
-            const float A_ = (((m * 9.8f) / k + z) * k - arb * (z_old[w ^ 1] - z_old[w]) * 0.5f) * kDt / c74;
-            float c = c74;
-            bool air = false;
-            if (x > 0.0f) c = c70;
-            else if (A_ > 0.0f && x < -A_) { z -= A_; load = 0.0f; air = true; }
-            if (!air) {
-                float v = v0;
-                float P = v0 * m - c * x;
+            const F z = z_old[w];
+            F pos_s = z + x;
+            F load;
+            const F arb_d = F(0.5f) * (z_old[w ^ 1] - z);
+            const F lim = (((((F(9.8f) * m) / k) + z) * k - arb * arb_d) * dt) / c74;
+            if (!(x > zero) && zero < lim && x < -lim) {   // off the ground
+                pos_s = z - lim;
+                load = preload + (-preload);
+            } else {
+                F P = v0 * m - (x > zero ? c70 : c74) * x;
+                F v = v0;
                 for (int i = 0; i < kSubsteps; ++i) {
-                    const float bs = bump_travel * 0.8f;
-                    float F = (bs <= pos_s) ? ((0.0f - k * pos_s) - k * (pos_s - bs) * 20.0f) : (0.0f - k * pos_s);
-                    F = (v > 0.0f) ? (F - c70 * v) : (F - c74 * v);
-                    P = F * kSubDt + P;
+                    F f = (pos_s < bump) ? (zero - k * pos_s) : ((zero - k * pos_s) - F(20.0f) * (k * (pos_s - bump)));
+                    f = f - (v <= zero ? c74 : c70) * v;
+                    P = P + f * sdt;
                     v = P * im;
-                    pos_s = v * kSubDt + pos_s;
+                    pos_s = pos_s + v * sdt;
                 }
-                z = pos_s;
-                load = spec_.susp_preload + (m * (-(v - v0))) / kDt;
+                load = preload + (m * -(v - v0)) / dt;
             }
-            if (z < min_tr) { z = min_tr; load = 0.0f; }
-            if (load <= 0.0f) load = 0.0f;
-            st_.susp_z[w] = z;
+            if (pos_s < min_tr) { pos_s = min_tr; load = zero; }
+            if (load <= zero) load = zero;
+            st_.susp_z[w] = pos_s.v;
             f_susp[w] = load;
-            contact[w] = load > 0.0f;
-            st_.wheel_load[w] = load;
+            contact[w] = load > zero;
+            st_.wheel_load[w] = load.v;
         }
+        for (int w = 0; w < 4; ++w) Fw[w] = ee::scale(N, f_susp[w]);
     }
 
     // FUN_0016CF00 (0x0016CF50..0x0016CF90): collision body +0x80 = -min(wheel+0x1B0) after FUN_0016C5D0 suspension.
     st_.box_b80 = -std::min(std::min(st_.susp_z[0], st_.susp_z[1]), std::min(st_.susp_z[2], st_.susp_z[3]));
 
-    // 3. Gearbox & clutch (FUN_00167C90, MT mode).
-    if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake > 0.0f) {
-        // N with throttle and brake both held: clutch stays open, no gear is engaged (FUN_00167C90).
-        st_.clutch = 0.0f;
-    } else if (st_.shift_timer > 0.0f) {
-        st_.shift_timer -= kDt;
-        if (st_.rpm < 2000.0f && st_.throttle == 0.0f && st_.old_gear == 0) {
-            // FUN_00167C90 (0x00168354..0x001683BC): throttle released during low-RPM launch aborts back to N.
-            st_.shift_timer = 0.0f;
-            st_.clutch = 1.0f;
-            st_.gear = 0;
-        } else if (st_.shift_timer <= 0.0f) {
-            st_.shift_timer = 0.0f;
-            st_.clutch = 1.0f;
-            st_.old_gear = st_.gear;
-        } else if (st_.old_gear == 0) {
-            st_.clutch = 1.0f - st_.shift_timer * st_.shift_inv;
-        } else if (st_.old_gear < st_.gear) {
-            const float ratio_up = spec_.gear_ratios[st_.gear] * spec_.final_drive;
-            float avg_w = 0.0f;
-            if (spec_.drive_layout == 0) avg_w = 0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]);
-            else if (spec_.drive_layout == 1) avg_w = 0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]);
-            else avg_w = 0.25f * (st_.wheel_omega[0] + st_.wheel_omega[1] + st_.wheel_omega[2] + st_.wheel_omega[3]);
-            if (st_.omega_e < avg_w * ratio_up) {
-                st_.clutch = 1.0f;
-                st_.shift_timer = 0.0f;
-            }
-        }
-    } else if (st_.gear > 0 && st_.handbrake > 0.0f) {
-        st_.clutch = 0.0f;   // FUN_00167C90 (0x001686A0): the handbrake keeps the clutch open
-    } else {
-        st_.clutch = std::min(1.0f, st_.clutch + 0.05f);
-    }
+    // 3. Gearbox & clutch.
+    if (control_active) gearbox(in, v_road.x);
 
-    if (in.cross_up && st_.gear > 0 && st_.gear < static_cast<int>(spec_.gear_count)) {
-        st_.old_gear = st_.gear;
-        st_.gear += 1;
-        st_.shift_timer = spec_.shift_times[st_.old_gear] > 0.0f ? spec_.shift_times[st_.old_gear] : 0.2f;
-        st_.clutch = 0.0f;
-    } else if (in.square_down && st_.gear > 1) {
-        st_.old_gear = st_.gear;
-        st_.gear -= 1;
-        st_.shift_timer = spec_.shift_times[st_.old_gear] > 0.0f ? spec_.shift_times[st_.old_gear] : 0.2f;
-        st_.clutch = 0.0f;
-    } else if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake == 0.0f) {
-        st_.old_gear = 0;
-        st_.gear = 1;
-        // Launch clutch ramp: 0.3 s from low revs, spec shift time (0.2 s) when the engine is above half the redline
-        // (FUN_00167C90 flags 0x8F4/0x8F5; the threshold is a GUESS, only 800 and 10500 rpm were observed).
-        const bool high_rpm = (st_.rpm / spec_.max_rpm) > 0.5f * spec_.redline_frac;
-        st_.shift_timer = high_rpm ? (spec_.shift_times[0] > 0.0f ? spec_.shift_times[0] : 0.2f) : 0.3f;
-        st_.shift_inv = 1.0f / st_.shift_timer;
-    } else if (st_.gear != 0 && st_.clutch == 1.0f &&
-               (st_.rpm / spec_.max_rpm) < 1.5f * spec_.idle_frac && st_.throttle == 0.0f) {
-        // FUN_00167C90 (0x001688CC..0x00168938): auto-shift to N at idle/stop when throttle is released.
-        st_.old_gear = st_.gear;
-        st_.gear = 0;
-        st_.clutch = 0.0f;
-        st_.shift_timer = 0.0f;
-    } else if (st_.gear == 1 && dot3(st_.vel, A) < -1.0f) {
-        // FUN_00167C90 (0x00168874..0x0016889C): rolling backwards faster than 1 m/s in 1st pops to N.
-        st_.old_gear = st_.gear;
-        st_.gear = 0;
-        st_.clutch = 0.0f;
-        st_.shift_timer = 0.0f;
-    }
-
-    // 4. Steering input ramp (FUN_00166B40, used for the d-pad and the stick alike: the stick only sets a partial target) and steering geometry (FUN_0016C200), using current slip_est & yaw_rate.
-    const float steer_target = in.steer;
-
-    {
-        const float a = spec_.steer_rate_out * kDt;
-        const float b = spec_.steer_rate_in * kDt;
-        const float delta = st_.steer_angle - st_.slip_est;
-        const float err = steer_target - st_.steer_s;
-        float step_s = 0.0f;
-        if (err > 0.0f) {
-            const float rate = (delta <= 0.0f) ? a : b;
-            step_s = std::min(err, rate);
-        } else {
-            const float rate = (delta >= 0.0f) ? a : b;
-            step_s = std::max(err, -rate);
-        }
-        st_.steer_s = clampf(st_.steer_s + step_s, -1.0f, 1.0f);
-    }
-
-    {
-        const float M = spec_.max_steer_rad;
-        const float c = spec_.steer_speed_c;
-        const float L = clampf((c * M) / (c + std::max(0.0f, std::fabs(st_.speed_ms) - 1.3f)), 0.0f, M);
-        // FUN_0016C200: counter-steer term extends the opposite-lock bound.
-        const float ca = st_.slip_est * 0.6f + st_.yaw_rate * 0.4f;
-        const float lo = std::max(-kPi * 0.5f, std::min(-L, ca));
-        const float hi = std::min(+kPi * 0.5f, std::max(L, ca));
-        st_.steer_angle = (st_.steer_s >= 0.0f) ? (lo * st_.steer_s) : (hi * (-st_.steer_s));
-        // FUN_0016C200 C+0x14C: smoothed visual front-wheel steering angle.
-        st_.steer_vis = 0.5f * (st_.steer_vis + clampf(st_.steer_angle, -M, M));
-    }
+    // 4. Steering ramp and steering geometry (FUN_0016C200), using the current slip and yaw rate.
+    steer_ramp(in.steer);
+    steer_geometry();
+    const F steer_g = -st_.steer_angle;   // C+0x140
 
     // 5. Wheel frames (FUN_0016BD20, after the suspension update): toe = static + lateral-force compliance + 0.1 * roll steer
     // from the wheel travel z (atan2(z, hub lateral offset)); camber (wheel+0x1D0) is the static value, sign by side.
-    float toe[4], camber[4];
+    V3 fwd_w[4], lat_w[4];   // wheel+0x240 / +0x230
+    F camber[4];
     {
-        const float ly_f = -spec_.hub_f[2], ly_r = -spec_.hub_r[2];
-        // The game's wheel axes use B = A x N, the native B is the opposite vector (B = N x A): every angle and lateral force
-        // of the game formula changes sign here (toe_native = -toe_game, Fy_game = -Fy_native).
-        const float o0 = spec_.toe_f - st_.wheel_fy[0] * 3.5618966e-6f - 0.1f * std::atan2(st_.susp_z[0], ly_f);
-        const float o1 = -spec_.toe_f - st_.wheel_fy[1] * 3.5618966e-6f + 0.1f * std::atan2(st_.susp_z[1], ly_f);
-        const float o2 = spec_.toe_r + st_.wheel_fy[2] * 1.7809483e-6f + 0.1f * std::atan2(st_.susp_z[2], ly_r);
-        const float o3 = -spec_.toe_r + st_.wheel_fy[3] * 1.7809483e-6f - 0.1f * std::atan2(st_.susp_z[3], ly_r);
-        toe[0] = -o0; toe[1] = -o1; toe[2] = -o2; toe[3] = -o3;
+        const F lat_f = kHubLocal[0][2], lat_r = kHubLocal[2][2];
+        const F kf = 3.56189662e-06f, kr = -1.78094831e-06f;
+        const F toe_f = spec_.toe_f, toe_r = spec_.toe_r;
+        const auto fy = [&](int w) { return F(-st_.wheel_fy[w]); };   // wheel+0x2CC
+        const F r0 = F(0.1f) * -ee::atan2(st_.susp_z[0], lat_f), r1 = F(0.1f) * ee::atan2(st_.susp_z[1], lat_f);
+        const F r2 = F(-0.1f) * -ee::atan2(st_.susp_z[2], lat_r), r3 = F(-0.1f) * ee::atan2(st_.susp_z[3], lat_r);
+        const F ang[4] = {steer_g + (toe_f + (r0 + kf * fy(0))), steer_g + (-toe_f + (r1 + kf * fy(1))),
+                          toe_r + (r2 + kr * fy(2)), -toe_r + (r3 + kr * fy(3))};
+        for (int w = 0; w < 4; ++w) {
+            const F sn = ee::sin(ang[w]), cs = ee::cos(ang[w]);
+            fwd_w[w] = ee::add(ee::scale(A, cs), ee::scale(Bg, -sn));
+            lat_w[w] = ee::add(ee::scale(A, sn), ee::scale(Bg, cs));
+        }
         camber[0] = -spec_.camber_f_rad; camber[1] = spec_.camber_f_rad;
         camber[2] = -spec_.camber_r_rad; camber[3] = spec_.camber_r_rad;
     }
-    float fwd_w[4][3], lat_w[4][3];
+
+    // FUN_0016BB80: the part of the load along the world up that is tangential to the ground under the wheel only turns the body
+    // (FUN_0016E8A0: r x V). The anti-dive / squat terms (spec+0x71C..0x724) are 0 in the car DB records.
     for (int w = 0; w < 4; ++w) {
-        const float dw = ((w < 2) ? st_.steer_angle : 0.0f) + toe[w];
-        const float cs = std::cos(dw), sn = std::sin(dw);
-        for (int i = 0; i < 3; ++i) {
-            fwd_w[w][i] = cs * A[i] - sn * B[i];
-            lat_w[w][i] = sn * A[i] + cs * B[i];
-        }
+        if (!contact[w]) continue;
+        const V3 up = ee::scale({0.0f, 1.0f, 0.0f}, f_susp[w]);
+        const V3 nw = ee::load3(ghit[w].normal);
+        T_tot = ee::add(T_tot, ee::cross(ee::sub(contact_pos[w], pos), ee::sub(up, ee::scale(nw, ee::dot(nw, up)))));
     }
 
     // 6. Per-wheel peak grip (FUN_0016B8B0, spec 4.2 & 4.3)
-    float grip_peak[4] = {};
+    const auto pac = [](F x, F b, F c, F d, F e) {   // Pacejka magic formula, in the game's order
+        const F k1 = e / b;
+        return d * ee::sin(c * ee::atan(b * (k1 * ee::atan(b * x) + (F(1.0f) - e) * x)));
+    };
+    F grip_peak[4];
     for (int w = 0; w < 4; ++w) {
         if (!contact[w]) continue;
-        const float g = (f_susp[w] * 0.2f) / (6268.0f * 1.2f);
-        const float c2 = std::max(0.0f, pacejka(g, 5.4f, 1.855f, 1.0f, -0.207f));
-        const float tg = (w < 2) ? spec_.tyre_grip_f : spec_.tyre_grip_r;
-        const float align_fac = std::max(0.0f, 1.0f - std::fabs(st_.body_roll - camber[w]) / (kPi * 0.5f));
-        grip_peak[w] = tg * c2 * 6268.0f * 1.2f * surface_mu_for_kind(ghit[w].kind) * align_fac;
+        const F nominal = F(6268.0f) * F(1.2f);
+        const F align = F(1.0f) - ee::fabs((roll_g + camber[w]) / F(1.57079637f));
+        const F mu = F(spec_.surface_mu[ghit[w].kind < 9 ? ghit[w].kind : 1]) * pac((F(0.2f) * f_susp[w]) / nominal, 5.4f, 1.855f, 1.0f, -0.207f);
+        const F g = ee::fmax(align * mu, 0.0f);
+        grip_peak[w] = (F(st_.tyre_grip[w / 2]) * g) * nominal;
     }
 
     // 7. Centre diff split for 4WD (FUN_0016B5D0) and engine torque/boost (FUN_0016B3C0 / FUN_0016B070).
-    float front_share = 0.5f;
+    F front_share = 0.5f;
     if (spec_.drive_layout == 0) front_share = 1.0f;
     else if (spec_.drive_layout == 1) front_share = 0.0f;
     else if (st_.gear > 0) {
-        const float wf = std::fabs(0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]));
-        const float wr = std::fabs(0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]));
-        if (wf + wr > 0.0f) front_share = std::min(0.5f, wr / (wf + wr));
+        const F wf = ee::fabs(F(0.5f) * ee::fabs(F(st_.wheel_omega[0]) + F(st_.wheel_omega[1])));
+        const F wr = ee::fabs(F(0.5f) * ee::fabs(F(st_.wheel_omega[2]) + F(st_.wheel_omega[3])));
+        const F sum = wf + wr;
+        if (sum > F(0.0f)) front_share = ee::fmin(wr / sum, 0.5f);
     }
-    const float rear_share = 1.0f - front_share;
-    const float t_eng = engine_torque();
+    const F rear_share = F(1.0f) - front_share;
+    const F t_eng = engine_torque();
 
-    const float ratio = (st_.gear > 0) ? spec_.gear_ratios[st_.gear] * spec_.final_drive : 0.0f;
-    const float k_clutch = (st_.gear > 0) ? (st_.clutch * st_.clutch) : 0.0f;
-    const float i_e = spec_.engine_inertia + spec_.flywheel_inertia;
-    const float i_axle_f = spec_.wheel_inertia_f * 0.5f;
-    const float i_axle_r = spec_.wheel_inertia_r * 0.5f;
+    const F ratio = (st_.gear > 0) ? (F(spec_.gear_ratios[st_.gear]) * F(spec_.final_drive)) : F(0.0f);
+    const F k_clutch = (st_.gear > 0) ? (F(st_.clutch) * F(st_.clutch)) : F(0.0f);
+    const F i_e = F(spec_.engine_inertia) + F(spec_.flywheel_inertia);
+    const F i_axle_f = F(0.5f) * F(spec_.wheel_inertia_f);
+    const F i_axle_r = F(0.5f) * F(spec_.wheel_inertia_r);
 
-    float fx_acc[4] = {}, fy_acc[4] = {};
-    float v_frozen[3] = {st_.vel[0], st_.vel[1], st_.vel[2]};
+    // Standstill hold (FUN_0016ACB0): below 0.08 m/s without throttle the car is frozen, until the throttle or a speed of 1 m/s frees it.
+    // The game also frees a held car that is pushed by another one (not ported, there is no other car).
+    if (!(st_.speed_ms < 1.0f) || st_.throttle != 0.0f) st_.held = false;
+    if ((st_.throttle == 0.0f || st_.gear == 0) && (contact[0] || contact[1] || contact[2] || contact[3]) && ee::fabs(st_.speed_ms) < F(0.08f))
+        st_.held = true;
+    if (st_.held) {
+        st_.old_gear = st_.gear;
+        st_.gear = 0;
+        for (float& w : st_.wheel_omega) w = 0.0f;
+        vel = {0.0f, vel.y, 0.0f};
+        omega = V3{};
+        ee::store3(st_.vel, vel);
+        ee::store3(st_.lin_mom, ee::scale(vel, spec_.total_mass));
+        ee::store3(st_.omega, omega);
+        ee::store3(st_.ang_mom, V3{});
+    }
+
+    F fy_acc[4];
     for (int s = 0; s < kSubsteps; ++s) {
         // ABS modulation (FUN_00165DA0): active at >= 10 km/h while braking; releases per-wheel brake
         // whenever braking slip magnitude sqrt(sx^2 + sy^2) exceeds (1 - abs_factor) on a grounded wheel.
-        float wheel_brake_eff[4] = {st_.brake, st_.brake, st_.brake, st_.brake};
+        F wheel_brake_eff[4] = {st_.brake, st_.brake, st_.brake, st_.brake};
         for (int w = 0; w < 4; ++w) st_.abs_active[w] = false;
-        if (spec_.abs_enabled && st_.speed_ms * 3.6f >= 10.0f && st_.brake > 0.0f) {
+        if (spec_.abs_enabled && !(F(3.5999999f) * F(st_.speed_ms) < F(10.0f)) && st_.brake > 0.0f) {
             for (int w = 0; w < 4; ++w) {
                 if (!contact[w]) continue;
-                const float thresh = 1.0f - ((w < 2) ? spec_.abs_f : spec_.abs_r);
-                const float sx = st_.wheel_slip_x[w];
-                const float sy = st_.wheel_slip_y[w];
-                if (sx < 0.0f) {
-                    const float slip_mag = std::sqrt(sy * sy + sx * sx);
-                    if (slip_mag > thresh) {
-                        wheel_brake_eff[w] = 0.0f;
-                        st_.abs_active[w] = true;
-                    }
+                const F thresh = F(1.0f) - F((w < 2) ? spec_.abs_f : spec_.abs_r);
+                const F sx = st_.wheel_slip_x[w], sy = st_.wheel_slip_y[w];
+                if (sx < F(0.0f) && ee::vu_sqrt(sy * sy + sx * sx) > thresh) {
+                    wheel_brake_eff[w] = 0.0f;
+                    st_.abs_active[w] = true;
                 }
             }
         }
 
-        // Per-wheel brake force (FUN_00165C90): static_load * (brake_str * 2 * bias) * wheel_brake_eff.
-        float brake_force[4] = {};
-        if (st_.brake > 0.0f) {
-            const float bf_f = spec_.susp_preload * (spec_.brake_str_f * 2.0f * spec_.brake_bias);
-            const float bf_r = spec_.susp_preload * (spec_.brake_str_r * 2.0f * (1.0f - spec_.brake_bias));
-            brake_force[0] = wheel_brake_eff[0] * bf_f;
-            brake_force[1] = wheel_brake_eff[1] * bf_f;
-            brake_force[2] = wheel_brake_eff[2] * bf_r;
-            brake_force[3] = wheel_brake_eff[3] * bf_r;
+        // Per-wheel brake force (FUN_00165C90): static load * (brake_str * (2 * bias)) * wheel_brake_eff; the handbrake is added on the rear
+        // wheels, outside the ABS factor.
+        F brake_force[4];
+        if (st_.brake > 0.0f || st_.handbrake > 0.0f) {
+            const F pre = spec_.susp_preload, bias = spec_.brake_bias;
+            const F bf_f = pre * (F(spec_.brake_str_f) * (F(2.0f) * bias));
+            const F bf_r = pre * (F(spec_.brake_str_r) * (F(2.0f) * (F(1.0f) - bias)));
+            const F hand = F(st_.handbrake) * (pre * F(spec_.handbrake_str));
+            for (int w = 0; w < 4; ++w) brake_force[w] = (w < 2) ? wheel_brake_eff[w] * bf_f : wheel_brake_eff[w] * bf_r + hand;
         }
-        // The handbrake is added on the rear wheels, outside the ABS factor.
-        const float hand = st_.handbrake * (spec_.susp_preload * spec_.handbrake_str);
-        brake_force[2] += hand;
-        brake_force[3] += hand;
 
         // Tyre forces (FUN_00165650, spec 4.1): slip from the frozen rigid-body velocity at the hub point +0x200.
-        float fx[4] = {}, fy[4] = {};
+        F fx[4], fy[4];
+        const F frac = sdt / dt;
         for (int w = 0; w < 4; ++w) {
-            if (!contact[w]) {
+            const F radius = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
+            const F v_per = F(st_.wheel_omega[w]) * radius;
+            const V3 vp = point_velocity(hub200[w]);
+            const F vx = ee::dot(vp, fwd_w[w]), vlat = ee::dot(vp, lat_w[w]);
+            const F l_roll = ee::length({v_per, 0.0f, 0.0f}), l_hub = ee::length({vx, 0.0f, vlat});
+            const V3 dv = ee::sub({vx, 0.0f, vlat}, {v_per, 0.0f, 0.0f});
+            const F slip_speed = ee::length(dv);
+            F sr, sl;
+            if (slip_speed != F(0.0f)) {
+                const F low = F(0.000600000028f) / sdt;
+                const F dv_tot = ee::fmax(low, slip_speed);
+                const F den = ee::fmax(low, l_roll < l_hub ? l_hub : l_roll);
+                sr = ee::fmin(ee::fmax((v_per - vx) / den, -1.0f), 1.0f);
+                sl = ee::fmin(ee::fmax((F(0.0f) - vlat) / den, -1.0f), 1.0f);
+                F fx_n = pac(sr, 26.66f, 1.5f, 1.0f, 0.643f) * (ee::fabs(dv.x) / dv_tot);
+                F fy_n = pac(sl, 7.11f, 1.41f, 1.0f, 0.0815f) * (ee::fabs(dv.z) / dv_tot);
+                const F inv = F(1.0f) / ee::vu_sqrt(fy_n * fy_n + fx_n * fx_n);
+                if (inv <= F(1.0f)) { fx_n = fx_n * inv; fy_n = fy_n * inv; }
+                // Surface quadratic drag (table 0x00396EF0: 0.0002 on kind 8 grass/dirt).
+                const F drag = (ghit[w].kind == 8) ? 0.0002f : 0.0f;
+                fx[w] = fx_n * grip_peak[w] - (grip_peak[w] * (vx * ee::fabs(vx))) * drag;
+                fy[w] = fy_n * grip_peak[w] - (grip_peak[w] * (vlat * ee::fabs(vlat))) * drag;
+            }
+            if (contact[w]) {
+                // wheel+0x108 is negated when vx < 0, so that < 0 is always braking.
+                st_.wheel_slip_x[w] = (vx < F(0.0f)) ? -sr.v : sr.v;
+                st_.wheel_slip_y[w] = -sl.v;
+                st_.wheel_slip_speed[w] = slip_speed.v;   // wheel+0x314 (the last substep's value is what the wear reads)
+            } else {
                 st_.wheel_slip_x[w] = 0.0f;
                 st_.wheel_slip_y[w] = 0.0f;
-                continue;
             }
-            const float r_h[3] = {hub200[w][0] - posf[0], hub200[w][1] - posf[1], hub200[w][2] - posf[2]};
-            float oxr[3];
-            cross3(st_.omega, r_h, oxr);
-            const float v_patch[3] = {v_frozen[0] + oxr[0], v_frozen[1] + oxr[1], v_frozen[2] + oxr[2]};
-            const float vx = dot3(v_patch, fwd_w[w]);
-            const float vlat = dot3(v_patch, lat_w[w]);
-
-            const float rw = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
-            const float v_per = st_.wheel_omega[w] * rw;
-            const float den = std::max(0.36f, std::max(std::fabs(v_per), std::hypot(vx, vlat)));
-            const float sr = clampf((v_per - vx) / den, -1.0f, 1.0f);
-            const float sl = clampf(-vlat / den, -1.0f, 1.0f);
-            // FUN_00165650 (0x00165960..0x0016597C, 0x00165C10): wheel+0x108 negated when vx < 0 so < 0 is always braking.
-            st_.wheel_slip_x[w] = (vx < 0.0f) ? -sr : sr;
-            st_.wheel_slip_y[w] = sl;
-
-            const float mu_x = pacejka(sr, 26.66f, 1.5f, 1.0f, 0.643f);
-            const float mu_y = pacejka(sl, 7.11f, 1.41f, 1.0f, 0.0815f);
-            const float dvx = std::fabs(v_per - vx);
-            const float dvz = std::fabs(vlat);
-            const float dv_tot = std::max(0.36f, std::hypot(v_per - vx, vlat));
-            st_.wheel_slip_speed[w] = std::hypot(v_per - vx, vlat);   // wheel+0x314 (the last substep's value is what the wear reads)
-
-            float fx_n = mu_x * (dvx / dv_tot);
-            float fy_n = mu_y * (dvz / dv_tot);
-            const float f_hyp = std::hypot(fx_n, fy_n);
-            if (f_hyp > 1.0f) {
-                fx_n /= f_hyp;
-                fy_n /= f_hyp;
-            }
-            fx[w] = fx_n * grip_peak[w];
-            fy[w] = fy_n * grip_peak[w];
-            // Surface quadratic drag (FUN_00165650, table 0x00396EF0: 0.0002 on kind 8 grass/dirt).
-            const float surf_drag = (ghit[w].kind == 8) ? 0.0002f : 0.0f;
-            if (surf_drag > 0.0f) {
-                fx[w] -= surf_drag * grip_peak[w] * vx * std::fabs(vx);
-                fy[w] -= surf_drag * grip_peak[w] * vlat * std::fabs(vlat);
-            }
-            fx_acc[w] += fx[w] * (1.0f / kSubsteps);
-            fy_acc[w] += fy[w] * (1.0f / kSubsteps);
+            fy_acc[w] = fy_acc[w] + fy[w] * frac;
+            Fw[w] = ee::add(Fw[w], ee::scale(ee::add(ee::scale(fwd_w[w], fx[w]), ee::scale(lat_w[w], fy[w])), frac));
         }
 
         // Rolling resistance (FUN_0016AF40)
         for (int w = 0; w < 4; ++w) {
-            const float rw = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
-            const float iw = (w < 2) ? i_axle_f : i_axle_r;
-            const float d = kSubDt * (std::fabs(f_susp[w] * 0.015f * rw) / iw);
-            if (st_.wheel_omega[w] > 0.0f) st_.wheel_omega[w] = std::max(0.0f, st_.wheel_omega[w] - d);
-            else if (st_.wheel_omega[w] < 0.0f) st_.wheel_omega[w] = std::min(0.0f, st_.wheel_omega[w] + d);
+            if (!contact[w]) continue;
+            const F radius = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
+            const F axle_i = (w < 2) ? spec_.wheel_inertia_f : spec_.wheel_inertia_r;
+            const F d = sdt * (ee::fabs((F(0.015f) * f_susp[w]) * radius) / (axle_i / F(2.0f)));
+            const F wo = st_.wheel_omega[w];
+            if (wo > F(0.0f)) st_.wheel_omega[w] = ee::fmax(wo - d, 0.0f).v;
+            else if (wo < F(0.0f)) st_.wheel_omega[w] = ee::fmin(wo + d, 0.0f).v;
         }
 
         // Drivetrain & engine speed integration (FUN_0016A190): per-wheel load torque includes brake force opposing omega.
-        float t_wheel[4] = {};
+        F t_wheel[4];
         for (int w = 0; w < 4; ++w) {
-            const float rw = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
+            const F radius = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
             const float wo = st_.wheel_omega[w];
-            const float sgn = (wo == 0.0f) ? 0.0f : ((wo > 0.0f) ? -1.0f : 1.0f);
-            const float fb = std::fabs(brake_force[w]) * sgn;
-            t_wheel[w] = rw * (fb - fx[w]);
+            const F sgn = (wo == 0.0f) ? 0.0f : ((wo > 0.0f) ? -1.0f : 1.0f);
+            t_wheel[w] = radius * (ee::fabs(brake_force[w]) * sgn - fx[w]);
         }
-        const float t_load_f = t_wheel[0] + t_wheel[1];
-        const float t_load_r = t_wheel[2] + t_wheel[3];
+        const F t_load_f = t_wheel[0] + t_wheel[1];
+        const F t_load_r = t_wheel[2] + t_wheel[3];
+        const F k_open = F(1.0f) - k_clutch;
 
-        float dw_e = t_eng / i_e;
-        float dw_wf = t_load_f / i_axle_f;
-        float dw_wr = t_load_r / i_axle_r;
-
-        if (st_.gear > 0 && k_clutch > 0.0f && ratio > 0.0f) {
-            float dw_e_coupled = 0.0f;
-            float dw_f_coupled = dw_wf;
-            float dw_r_coupled = dw_wr;
-            if (spec_.drive_layout == 0) {
-                const float denom = i_e * ratio * ratio + 2.0f * i_axle_f;
-                const float w_axle = 0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]);
-                const float a_w = (ratio * t_eng + t_load_f) / denom;
-                dw_f_coupled = a_w;
-                dw_e_coupled = ratio * a_w + (ratio * w_axle - st_.omega_e) / kSubDt;
-            } else if (spec_.drive_layout == 1) {
-                const float denom = i_e * ratio * ratio + 2.0f * i_axle_r;
-                const float w_axle = 0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]);
-                const float a_w = (ratio * t_eng + t_load_r) / denom;
-                dw_r_coupled = a_w;
-                dw_e_coupled = ratio * a_w + (ratio * w_axle - st_.omega_e) / kSubDt;
-            } else {
-                // C+0x8A0 (FUN_0016A190): mean of the two axle means left by the previous substep (before this
-                // substep's rolling resistance); 0 at the start -> current wheels.
-                const float wf = 0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]);
-                const float wr = 0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]);
-                const float a8 = (st_.w_mean_prev != 0.0f) ? st_.w_mean_prev : 0.5f * (wf + wr);
-                const float denom =
-                    kSubDt * (i_e * ratio * ratio * (front_share / i_axle_f + rear_share / i_axle_r) + 4.0f);
-                const float num =
-                    (ratio * a8 * 4.0f +
-                     ratio * kSubDt * ((t_eng * ratio * front_share + t_load_f) / i_axle_f +
-                                       (t_eng * ratio * rear_share + t_load_r) / i_axle_r)) -
-                    st_.omega_e * 4.0f;
-                dw_e_coupled = num / denom;
-                const float t_drive = ratio * (t_eng - i_e * dw_e_coupled);
-                dw_f_coupled = (front_share * t_drive + t_load_f) / i_axle_f;
-                dw_r_coupled = (rear_share * t_drive + t_load_r) / i_axle_r;
-            }
-            dw_e = (1.0f - k_clutch) * dw_e + k_clutch * dw_e_coupled;
-            dw_wf = (1.0f - k_clutch) * dw_wf + k_clutch * dw_f_coupled;
-            dw_wr = (1.0f - k_clutch) * dw_wr + k_clutch * dw_r_coupled;
-        }
-
+        F dw_e;   // engine acceleration with the clutch closed
+        F dw_wf = t_load_f / i_axle_f, dw_wr = t_load_r / i_axle_r;
+        const F two = 2.0f, four = 4.0f;
+        const F w_mean = st_.w_mean_prev;   // C+0x8A0: mean of the two axle means left by the previous substep
         if (spec_.drive_layout >= 2) {
-            // FUN_001698D0 limited-slip differential on each axle (decoded; matches the oracle substep trace to 1e-3
-            // rad/s). a = axle acceleration sum, I = per-wheel inertia, t_w = r * (fb_signed - FX_w).
-            auto lsd = [&](int w0, float a, float I, float r, float kthr, float kcoast, float pre) {
-                const int w1 = w0 + 1;
-                if (std::fabs(a) <= 0.01f) {
-                    for (int q = 0; q < 2; ++q) {
-                        if (brake_force[w0 + q] != 0.0f) st_.wheel_omega[w0 + q] = 0.0f;
-                    }
-                    return;
-                }
-                const float t0 = t_wheel[w0], t1 = t_wheel[w1];
-                const float f0 = std::fabs(fx[w0]), f1 = std::fabs(fx[w1]);
-                const float lim = ((st_.throttle > 0.0f) ? kthr : kcoast) * std::fabs(a * I) + pre;
-                float x0, x1;
-                if (f0 == 0.0f && f1 == 0.0f) { x0 = x1 = 0.5f * a; }
-                else {
-                    // 0x00169A94..0x00169ABC, with the EE rounding: when one wheel is off the ground (fx = 0) its d is zero up to
-                    // the rounding error, and the sign test below decides which wheel gets the locking torque. Chopping
-                    // makes d0 > 0 under drive, so the left and the right wheel behave the same; rounding to nearest does not.
-                    const float acc = ee_add(ee_mul(t0, f0), ee_mul(f1, ee_mul(a, I)));
-                    x0 = (ee_sub(acc, ee_mul(t1, f1)) / I) / ee_add(f0, f1);
-                    x1 = ee_sub(a, x0);
-                }
-                float d0 = ee_sub(ee_mul(x0, I), t0), d1 = ee_sub(ee_mul(x1, I), t1);
-                const float ad0 = std::fabs(d0), ad1 = std::fabs(d1);
-                const bool b1 = ad1 < ad0;
-                if (lim <= std::max(ad0, ad1) - std::min(ad0, ad1)) {
-                    if ((b1 && d0 > 0.0f) || (!b1 && d0 <= 0.0f)) { d0 -= lim * 0.5f; d1 += lim * 0.5f; }
-                    else { d0 += lim * 0.5f; d1 -= lim * 0.5f; }
-                    x0 = (d0 + t0) / I; x1 = (d1 + t1) / I;
-                } else {
-                    x1 = ee_sub(ee_add(st_.wheel_omega[w0], ee_mul(a, kSubDt)), st_.wheel_omega[w1]) / ee_mul(2.0f, kSubDt);
-                    x0 = ee_sub(a, x1);
-                }
-                // 0x00169BB8..0x00169D24: a wheel that would cross zero (or that the brake holds) stops, and the part of its
-                // acceleration it did not use is taken from the other wheel (never past zero). Two passes, because the
-                // second wheel can stop after the first one was checked. With the EE rounding a wheel stopped this way through its
-                // partner keeps a tiny positive speed, which the centre differential split (ratio of the axle speeds) reads.
-                float xs[2] = {x0, x1};
-                bool stopped[2] = {false, false};
-                for (int pass = 0; pass < 2; ++pass) {
-                    for (int q = 0; q < 2; ++q) {
-                        if (stopped[q]) continue;
-                        const float wo = st_.wheel_omega[w0 + q];
-                        const float wn = ee_add(wo, ee_mul(kSubDt, xs[q]));
-                        if (wo * wn < 0.0f) stopped[q] = true;
-                        else if (wo == 0.0f && std::fabs(xs[q]) < ee_mul(r, std::fabs(brake_force[w0 + q])) / I) stopped[q] = true;
-                        if (!stopped[q]) continue;
-                        const float excess = ee_sub(xs[q], ee_sub(0.0f, wo) / kSubDt);
-                        const float xp = xs[1 - q];
-                        const float xn = (xp * excess <= 0.0f) ? ee_add(xp, excess) : ee_sub(xp, excess);
-                        xs[1 - q] = (xn * xp <= 0.0f) ? 0.0f : xn;
-                    }
-                }
+            const F drive = (t_load_f + t_eng * (ratio * front_share)) / i_axle_f + (t_load_r + t_eng * (ratio * rear_share)) / i_axle_r;
+            const F num = ((ratio * sdt) * drive + ratio * ((two * w_mean) * two)) - four * F(st_.omega_e);
+            const F den = sdt * (four + i_e * ((ratio * ratio) * (front_share / i_axle_f + rear_share / i_axle_r)));
+            dw_e = num / den;
+            const F t_drive = ratio * (t_eng - i_e * dw_e);
+            dw_wf = k_clutch * ((t_load_f + front_share * t_drive) / i_axle_f) + k_open * dw_wf;
+            dw_wr = k_clutch * ((t_load_r + rear_share * t_drive) / i_axle_r) + k_open * dw_wr;
+        } else {
+            // One driven axle (0x0016A500..0x0016A5B4); FUN_00169FB0 turns the other one.
+            const F i_ax = (spec_.drive_layout == 0) ? i_axle_f : i_axle_r;
+            const F t_load = (spec_.drive_layout == 0) ? t_load_f : t_load_r;
+            F& dw = (spec_.drive_layout == 0) ? dw_wf : dw_wr;
+            const F i2 = two * i_ax;
+            const F slip_acc = ((ratio * (two * w_mean)) / two - F(st_.omega_e)) / sdt;
+            const F a_w = (t_load + ratio * (t_eng - i_e * slip_acc)) / (i2 + i_e * (ratio * ratio));
+            dw_e = slip_acc + ratio * a_w;
+            dw = k_clutch * a_w + k_open * (t_load / i2);
+        }
+        dw_e = k_clutch * dw_e + k_open * (t_eng / i_e);
+        st_.w_mean_prev = 0.0f;
+
+        // FUN_001698D0 limited-slip differential on each driven axle. a = axle acceleration sum, I = per-wheel inertia,
+        // t_wheel = r * (brake - fx).
+        const auto lsd = [&](int w0, F a, F I, F r, F kthr, F kcoast, F pre) {
+            const int w1 = w0 + 1;
+            if (ee::fabs(a) <= F(0.01f)) {
                 for (int q = 0; q < 2; ++q) {
-                    float& wo = st_.wheel_omega[w0 + q];
-                    wo = stopped[q] ? 0.0f : ee_add(wo, ee_mul(kSubDt, xs[q]));
+                    if (brake_force[w0 + q] == F(0.0f)) continue;
+                    st_.wheel_omega[w0 + q] = 0.0f;
+                    st_.w_mean_prev = (F(st_.w_mean_prev) * F(0.25f)).v;
                 }
-            };
-            lsd(0, dw_wf, i_axle_f, spec_.wheel_radius_f, 0.6f, 0.0f, 32.0f);
-            lsd(2, dw_wr, i_axle_r, spec_.wheel_radius_r, 1.5f, 1.0f, 65.0f);
-            st_.w_mean_prev = 0.5f * (0.5f * (st_.wheel_omega[0] + st_.wheel_omega[1]) + 0.5f * (st_.wheel_omega[2] + st_.wheel_omega[3]));
-        }
-        for (int w = 0; w < 4; ++w) {
-            if (spec_.drive_layout < 2) {
-                // FWD/RWD (FUN_00169FB0 not ported): each tyre decelerates its own wheel (FIT).
-                float dw = (w < 2) ? dw_wf : dw_wr;
-                const float rw_ = (w < 2) ? spec_.wheel_radius_f : spec_.wheel_radius_r;
-                const float ia = (w < 2) ? i_axle_f : i_axle_r;
-                const float sum_t = (w < 2) ? t_load_f : t_load_r;
-                dw += (t_wheel[w] - 0.5f * sum_t) / (0.5f * ia);
-                const float wo = st_.wheel_omega[w];
-                float wn = wo + dw * 0.5f * kSubDt;
-                if (wo * wn < 0.0f) {
-                    wn = 0.0f;
-                } else if (wo == 0.0f && std::fabs(dw * 0.5f) <= (rw_ * std::fabs(brake_force[w])) / (0.5f * ia)) {
-                    wn = 0.0f;
-                }
-                st_.wheel_omega[w] = wn;
+                return;
             }
-        }
-
-        st_.omega_e += dw_e * kSubDt;
-        const float min_w = spec_.idle_frac * spec_.max_rpm * kRpmToRad;
-        const float max_w = spec_.redline_frac * spec_.max_rpm * kRpmToRad;
-        st_.omega_e = clampf(st_.omega_e, min_w, max_w);
-        st_.rpm = st_.omega_e * kRadToRpm;
+            const F t0 = t_wheel[w0], t1 = t_wheel[w1], zero = 0.0f;
+            const F f0 = ee::fabs(fx[w0]), f1 = ee::fabs(fx[w1]);
+            const F ai = a * I;
+            const F lim = pre + ((st_.throttle > 0.0f) ? kthr : kcoast) * ee::fabs(ai);
+            F x0, x1;
+            if (f0 == zero && f1 == zero) {
+                x0 = x1 = a / F(2.0f);
+            } else {
+                // 0x00169A94..0x00169ABC: when one wheel is off the ground (fx = 0), d of the other one below is zero up to the rounding
+                // error, and its sign decides which wheel gets the locking torque.
+                x0 = (((t0 * f0 + f1 * ai) - t1 * f1) / I) / (f0 + f1);
+                x1 = a - x0;
+            }
+            F d0 = x0 * I - t0, d1 = x1 * I - t1;
+            const F ad0 = ee::fabs(d0), ad1 = ee::fabs(d1);
+            const bool b1 = !(ad0 <= ad1);
+            const F diff = b1 ? ad0 - ad1 : ad1 - ad0;
+            if (diff < lim) {
+                x1 = ((F(st_.wheel_omega[w0]) + a * sdt) - F(st_.wheel_omega[w1])) / (F(2.0f) * sdt);
+                x0 = a - x1;
+            } else {
+                const F h = F(0.5f) * lim;
+                if (b1 == (d0 > zero)) { d0 = d0 - h; d1 = d1 + h; }
+                else { d0 = d0 + h; d1 = d1 - h; }
+                x0 = (d0 + t0) / I;
+                x1 = (d1 + t1) / I;
+            }
+            // 0x00169BB8..0x00169D24: a wheel that would cross zero (or that the brake holds) stops, and the part of its
+            // acceleration it did not use is taken from the other wheel (never past zero). Two passes, because the
+            // second wheel can stop after the first one was checked.
+            F xs[2] = {x0, x1};
+            bool stopped[2] = {false, false};
+            for (int pass = 0; pass < 2; ++pass) {
+                for (int q = 0; q < 2; ++q) {
+                    if (stopped[q]) continue;
+                    const F wo = st_.wheel_omega[w0 + q];
+                    F wn = wo + sdt * xs[q];
+                    if (wo * wn < zero) stopped[q] = true;
+                    else if (wo == zero && ee::fabs(xs[q]) < (r * ee::fabs(brake_force[w0 + q])) / I) stopped[q] = true;
+                    if (!stopped[q]) continue;
+                    const F excess = xs[q] - (zero - wo) / sdt;
+                    const F xp = xs[1 - q];
+                    const F xn = (xp * excess <= zero) ? xp + excess : xp - excess;
+                    xs[1 - q] = (xn * xp <= zero) ? zero : xn;
+                }
+            }
+            for (int q = 0; q < 2; ++q) {
+                float& wo = st_.wheel_omega[w0 + q];
+                wo = stopped[q] ? 0.0f : (F(wo) + sdt * xs[q]).v;
+            }
+            const F half = 0.5f, sum = F(st_.wheel_omega[w0]) + F(st_.wheel_omega[w1]), mean = st_.w_mean_prev;
+            st_.w_mean_prev = (mean == zero ? half * sum : half * (mean + half * sum)).v;
+        };
+        // FUN_00169FB0: undriven axle.
+        const auto roll_free = [&](int w0, F I, F r) {
+            for (int w = w0; w < w0 + 2; ++w) {
+                const F free = F(st_.wheel_omega[w]) + ((-fx[w] * r) / I) * sdt;
+                const F d = sdt * ((ee::fabs(brake_force[w]) * r) / I);
+                F wn = free;
+                if (free > F(0.0f)) wn = (free <= d) ? F(0.0f) : free - d;
+                else if (free < F(0.0f)) wn = (free < -d) ? free + d : F(0.0f);
+                st_.wheel_omega[w] = wn.v;
+            }
+        };
+        if (spec_.drive_layout == 1) roll_free(0, i_axle_f, spec_.wheel_radius_f);
+        else lsd(0, dw_wf, i_axle_f, spec_.wheel_radius_f, 0.6f, 0.0f, 32.0f);
+        if (spec_.drive_layout == 0) roll_free(2, i_axle_r, spec_.wheel_radius_r);
+        else lsd(2, dw_wr, i_axle_r, spec_.wheel_radius_r, 1.5f, 1.0f, 65.0f);
+        turn_engine(dw_e.v);
     }
-    for (int w = 0; w < 4; ++w) st_.wheel_fy[w] = fy_acc[w];   // wheel+0x2CC (mean over the substeps)
+    for (int w = 0; w < 4; ++w) st_.wheel_fy[w] = -fy_acc[w].v;   // wheel+0x2CC (mean over the substeps)
 
-    // Rigid body forces & torques (FUN_0016A810 + FUN_0016AA50 + FUN_0016E9B0, spec 4.4, 5.5), once per frame.
+    // Rigid body forces & torques (FUN_0016AA50 + FUN_0016A810 + FUN_0016E9B0, spec 4.4, 5.5), once per frame.
     {
-        float F_tot[3] = {0.0f, -spec_.total_mass * 9.8f, 0.0f};
-        float T_tot[3] = {0.0f, 0.0f, 0.0f};
-
-        // FUN_0016AA50: aero drag along the road-plane axes from the frame-start velocity components (C+0x190 = v.A,
-        // C+0x198 = v.B_game; the native B is the opposite vector, the force opposes the velocity either way), and the
-        // downforce (spec+0x714 front / 0x718 rear) * vA^2/2 along -N added to each wheel's vector (always, contact or not),
-        // plus the induced drag -v_hat * vA^2 * (0x714 + 0x718), only when vA > 0.
-        const float vA = dot3(v_frozen, A), vB = dot3(v_frozen, B);
-        {
-            const float k = spec_.drag_scale;   // spec+0x710 * C+0x96c (1.0)
-            const float fl = k * vA * vA * spec_.drag_coeff * 0.6f;
-            const float ft = k * vB * vB * spec_.drag_lat_coeff * 0.6f;
-            const float sl = (vA > 0.0f) ? -fl : fl;
-            const float st = (vB > 0.0f) ? -ft : ft;
-            for (int i = 0; i < 3; ++i) F_tot[i] += sl * A[i] + st * B[i];
-            if (vA > 0.0f) {
-                const float v_mag = std::sqrt(dot3(v_frozen, v_frozen));
-                if (v_mag > 0.0f) {
-                    const float ind = vA * vA * (spec_.downforce_f + spec_.downforce_r);
-                    for (int i = 0; i < 3; ++i) F_tot[i] -= (v_frozen[i] / v_mag) * ind;
-                }
-            }
+        // FUN_0016AA50: aero drag along the road axes from the frame-start velocity, the downforce (spec+0x714 front / 0x718 rear) *
+        // vA^2/2 along -N on each wheel (contact or not), and the induced drag along -v_hat, only when vA > 0.
+        const F vA = v_road.x, vB = v_road.z, zero = 0.0f;
+        const F vA2 = vA * vA, kd = F(spec_.drag_scale) * F(1.0f);   // spec+0x710 * C+0x96C
+        F fl = F(0.6f) * (kd * (vA2 * F(spec_.drag_coeff)));
+        F ft = F(0.6f) * (kd * ((vB * vB) * F(spec_.drag_lat_coeff)));
+        if (vA > zero) fl = -fl;
+        if (vB > zero) ft = -ft;
+        V3 F_body = ee::add(ee::scale(A, fl), ee::scale(Bg, ft));
+        if (vA > zero) {
+            const F q = F(0.5f) * vA2;
+            const V3 down = ee::scale(ee::neg(N), q);
+            const V3 df = ee::scale(down, spec_.downforce_f), dr = ee::scale(down, spec_.downforce_r);
+            const V3 ind = ee::scale(ee::scale(ee::neg(ee::normalize(vel)), q), 2.0f);
+            F_body = ee::add(F_body, ee::scale(ind, F(spec_.downforce_f) + F(spec_.downforce_r)));
+            for (int w = 0; w < 4; ++w) Fw[w] = ee::add(Fw[w], w < 2 ? df : dr);
         }
-        const float q_dyn = (vA > 0.0f) ? vA * vA * 0.5f : 0.0f;
-        for (int w = 0; w < 4; ++w) {
-            float F_w[3] = {0.0f, 0.0f, 0.0f}, t_w[3];
-            const float dfk = ((w < 2) ? spec_.downforce_f : spec_.downforce_r) * q_dyn;
-            for (int i = 0; i < 3; ++i) F_w[i] = -N[i] * dfk;
-            if (contact[w])
-                for (int i = 0; i < 3; ++i)
-                    F_w[i] += f_susp[w] * N[i] + fx_acc[w] * fwd_w[w][i] + fy_acc[w] * lat_w[w][i];
-            for (int i = 0; i < 3; ++i) F_tot[i] += F_w[i];
-            const float r_c[3] = {contact_pos[w][0] - posf[0], contact_pos[w][1] - posf[1], contact_pos[w][2] - posf[2]};
-            cross3(r_c, F_w, t_w);
-            if (contact[w]) {
-                // FUN_0016AA50 wheel loop: FUN_0016E8A0(body, V, wheel+0x250) adds only the torque r x V (no force), with
-                // V = load * (up - n_w * (n_w . up)): the world-up weight component tangential to the wheel's ground normal (wheel+0x220).
-                const float* nw = ghit[w].normal;
-                const float dn = nw[1];
-                const float tv[3] = {-nw[0] * dn * f_susp[w], (1.0f - nw[1] * dn) * f_susp[w], -nw[2] * dn * f_susp[w]};
-                float t_tan[3];
-                cross3(r_c, tv, t_tan);
-                for (int i = 0; i < 3; ++i) t_w[i] += t_tan[i];
-            }
-            for (int i = 0; i < 3; ++i) T_tot[i] += t_w[i];
+        V3 F_tot{};
+        for (int w = 0; w < 4; ++w) {   // FUN_0016E900
+            T_tot = ee::add(T_tot, ee::cross(ee::sub(contact_pos[w], pos), Fw[w]));
+            F_tot = ee::add(F_tot, Fw[w]);
+        }
+        F_tot = ee::add(F_tot, F_body);
+        if (st_.held) F_tot = ee::add(F_tot, {-F_tot.x, 0.0f, -F_tot.z});
+
+        // Tumble protection (FUN_0016A810 wheel loop): while the car's up vector has U.y < 0.9 the body angular velocity is REPLACED by U x N:
+        // FUN_0016EE40 rebuilds L = R I R^T (U x N), then the frame's accumulated torque is added on top.
+        V3 L = ee::load3(st_.ang_mom);
+        if (rot.r[1].y < F(0.9f)) {
+            const V3 b = ee::mul_t(rot, ee::cross(rot.r[1], N));
+            L = ee::mul(rot, {F(spec_.body_inertia[0]) * b.x, F(spec_.body_inertia[1]) * b.y, F(spec_.body_inertia[2]) * b.z});
         }
 
-        for (int i = 0; i < 3; ++i) st_.vel[i] += F_tot[i] * inv_mass * kDt;
-        const float v_new = std::sqrt(dot3(st_.vel, st_.vel));
-        if (v_new > 103.0f) {
-            const float sc = 103.0f / v_new;
-            for (int i = 0; i < 3; ++i) st_.vel[i] *= sc;
+        // FUN_0016E9B0: L += T * dt (no angular damping), omega = IinvWorld * L with the current rotation (the quaternion is advanced
+        // after omega), |omega| clamp (body+0x70 = 4) scales L too.
+        const V3 inv_i = ee::load3(spec_.body_inv_inertia);
+        L = ee::add(L, ee::scale(T_tot, dt));
+        V3 om = ee::mul(ee::world_inv_inertia(rot, inv_i), L);
+        clamp_spin(L, om);
+        ee::store3(st_.ang_mom, L);
+        ee::store3(st_.omega, om);
+        const F wl = ee::length(om);
+        if (wl > zero) {
+            const V3 axis = ee::scale(om, F(1.0f) / wl);
+            const F half = F(0.5f) * (wl * dt), sn = ee::sin(half);
+            const ee::Quat dq = {sn * axis.x, sn * axis.y, sn * axis.z, ee::cos(half)};
+            const ee::Quat q = ee::quat_normalize(ee::quat_mul(dq, {st_.quat[0], st_.quat[1], st_.quat[2], st_.quat[3]}));
+            st_.quat[0] = q.x.v; st_.quat[1] = q.y.v; st_.quat[2] = q.z.v; st_.quat[3] = q.w.v;
+            const M3 m = ee::quat_to_matrix(q);
+            for (int i = 0; i < 3; ++i) ee::store3(st_.rot + 3 * i, m.r[i]);
         }
-        for (int i = 0; i < 3; ++i) st_.pos[i] += static_cast<double>(st_.vel[i] * kDt);
-
-        // Tumble protection (FUN_0016A810 wheel loop, decoded from the oracle write trace): while the car's up vector has U.y < 0.9
-        // the body angular velocity is REPLACED by U x N (N = C+0x70, the ground normal): FUN_0016EE40 rebuilds L = R I R^T (U x N) and
-        // omega = Iinv L (the matrix round trip returns U x N), then the frame's accumulated torque is added on top. This is what wipes
-        // the spin in the oracle (|L| 2700 -> 33) and aligns the car with the road.
-        if (st_.rot[4] < 0.9f) {
-            float wset[3];
-            cross3(st_.rot + 3, N, wset);
-            for (int i = 0; i < 3; ++i) st_.omega[i] = wset[i];
-            mul_world_inertia(st_.rot, spec_.body_inv_inertia, st_.omega, st_.ang_mom);   // FUN_0016EE40: L = R I R^T omega
+        F_tot = ee::add(F_tot, {0.0f, F(-9.8f) * F(spec_.total_mass), 0.0f});
+        V3 p = ee::add(ee::load3(st_.lin_mom), ee::scale(F_tot, dt));
+        V3 v_new = ee::scale(p, inv_mass);
+        const F v_len = ee::length(v_new), v_max = 103.0f;
+        if (v_len > v_max) {
+            v_new = ee::scale(ee::scale(v_new, F(1.0f) / v_len), v_max);
+            p = ee::scale(v_new, spec_.total_mass);
         }
-        // FUN_0016E9B0: L += T * dt (no angular damping: body+0x180 = 0 in every dump), omega = IinvWorld * L with the matrix of the
-        // previous refresh (the current rotation here: the quaternion is advanced AFTER omega), |omega| clamp (body+0x70 = 4) scales L too.
-        for (int i = 0; i < 3; ++i) st_.ang_mom[i] += T_tot[i] * kDt;
-        mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, st_.ang_mom, st_.omega);
-        const float w_new = std::sqrt(dot3(st_.omega, st_.omega));
-        if (w_new > 4.0f) {
-            const float sc = 4.0f / w_new;
-            for (int i = 0; i < 3; ++i) { st_.omega[i] *= sc; st_.ang_mom[i] *= sc; }
-        }
-        integrate_quat(st_.quat, st_.omega, kDt);
-        rot_from_quat(st_.quat, st_.rot);
+        ee::store3(st_.lin_mom, p);
+        ee::store3(st_.vel, v_new);
+        const V3 pn = ee::add(pos, ee::scale(v_new, dt));
+        st_.pos[0] = pn.x.v; st_.pos[1] = pn.y.v; st_.pos[2] = pn.z.v;
     }
 
     for (int i = 0; i < 3; ++i) st_.vel_avg[i] = static_cast<float>((st_.pos[i] - pos_start[i]) * 60.0);
-    // 6. Wall collision world step (FUN_00158960: shape update, FUN_00157340 sweep query, FUN_001574B0 response).
-    if (col_ && col_->loaded()) wall_step(inv_mass);
-    limit_attitude();
 
     // 7. Derived scalars & camera orientation filter
     const float l = std::hypot(st_.rot[0], st_.rot[2]);
@@ -1032,10 +829,32 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     const float vel_fwd = dot3(st_.vel, st_.rot + 0);
     // phys+0x40 = rb+0xA0 = FUN_00143140(vel) = sqrt(FUN_00142C60(vel, vel)).
     // SLPM_660.22 FUN_00142C60 uses vmul.xyz + vaddy.x + vaddz.x (strictly 3-lane dot, no w lane).
-    st_.speed_ms = std::sqrt(dot3(st_.vel, st_.vel));
+    st_.speed_ms = ee::length(ee::load3(st_.vel)).v;
     st_.accel_ms2 = (vel_fwd - prev_vel_fwd) / kDt;
 
     update_camera_filter();
+
+    // Tyre wear (FUN_00169110) on the ground kinds of the new pose: every wheel gets the mean of the four, and the grip of the next
+    // step falls with the 4th power of the wear.
+    {
+        const M3 r1 = ee::load9(st_.rot);
+        const V3 o1 = body_origin();
+        F sum = 0.0f;
+        for (int w = 0; w < 4; ++w) {
+            const V3 h = ee::mul_point(r1, o1, {kHubLocal[w][0], F(kHubLocal[w][1]) + F(st_.susp_z[w]), kHubLocal[w][2]});
+            GroundHit hit;
+            if (col_ && col_->loaded()) col_->query_ground(h.x.v, h.y.v, h.z.v, hit);
+            st_.wheel_kind[w] = hit.kind;
+            const F mu = spec_.surface_mu[hit.kind < 9 ? hit.kind : 1];
+            const F work = F(9.99999975e-06f) * (F(st_.wheel_slip_speed[w]) * F(st_.wheel_load[w]));
+            const F x = F(0.1f) * ((mu * mu) * (dt * (F(spec_.tyre_wear_rate[w / 2]) * work)));
+            sum += ee::fmin(ee::fmax(x, 0.0f), 0.05f) * F(0.15625f);   // wear setting 1
+        }
+        if (st_.tyre_wear < 1.0f) st_.tyre_wear = ee::fmin(F(st_.tyre_wear) + sum / F(4.0f), 1.0f).v;
+        const F m = (F(st_.tyre_wear) + F(st_.tyre_wear)) / F(2.0f), m2 = m * m, m4 = m2 * m2;
+        for (int a = 0; a < 2; ++a)
+            st_.tyre_grip[a] = (F(a ? spec_.tyre_grip_r : spec_.tyre_grip_f) * (F(1.0f) - F(spec_.tyre_wear_loss[a]) * m4)).v;
+    }
 
     // 8. Wheel spin angle integration (FUN_00168FF0).
     for (int w = 0; w < 4; ++w) {
@@ -1050,257 +869,274 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     }
 
     // 9. Pad filtering + auto-brake hold at the end of the step.
-    pad_filter(in, false);
+    pad_filter(in, !control_active);
 }
 
-namespace {
-constexpr float kBoxHalf[3] = {2.08942f, 0.58187f, 0.914511f};  // box half extents (F, U, R) from the car shape object; U at body +0x80 = 0 (FUN_00159720: bottom lowered by +0x80)
-constexpr float kBoxTop = 0.97663f;                              // top face above the rigid-body position along U (fixed)
-// Oracle shape objects 0xB80F90 / 0xB811A0 (children of the collision body C+0x15C = 0xB723B0): the box centre sits 0.03988 behind the
-// rigid-body origin along F (constant to 1e-5 over the whole run) and 0.0 along R; its top face is fixed at +0.97663 along U, the bottom
-// face follows the lowest wheel (half U = 0.58187 + 0.5 * body+0x80, exact to 1e-6 on the oracle shapes; it sets the clipped contact polygon).
-constexpr float kBoxFwd = -0.03988f;
-}  // namespace
-
-void CarPhysics::box_pose(Obb& b) const {
-    for (int k = 0; k < 3; ++k)
-        for (int i = 0; i < 3; ++i) b.ax[k][i] = st_.rot[k * 3 + i];
-    for (int i = 0; i < 3; ++i) {
-        b.h[i] = kBoxHalf[i];
-    }
-    // The box bottom follows the lowest wheel: half height = base + 0.5 * body+0x80 (the swept shape of FUN_00159720/FUN_0015B4E0 keeps the top).
-    b.h[1] = kBoxHalf[1] + 0.5f * st_.box_b80;
-    const float lift = kBoxTop - b.h[1];
-    for (int i = 0; i < 3; ++i)
-        b.c[i] = static_cast<float>(st_.pos[i]) + lift * st_.rot[3 + i] + kBoxFwd * st_.rot[i];
+// Body frame origin (FUN_0016DF60). Right after the placement it is the given point, which can differ from this in the last bit.
+V3 CarPhysics::body_origin() const {
+    if (st_.placed) return ee::load3(st_.origin);
+    return ee::sub(ee::load3f(st_.pos), ee::mul(ee::load9(st_.rot), {0.0f, spec_.com_y, 0.0f}));
 }
 
-// Attitude guard (not in the game, never active in the oracle runs: its roll/pitch stay below 0.47 rad): the chaotic divergence
-// of the wall/landing impulses can otherwise tumble the native car (oracle wall4 recovers from the same kicks). Roll and pitch
-// (world-up based: asin(R.y), asin(F.y)) are held at kAttitudeLimit by rotating the body about its F / R axis and cancelling
-// the angular velocity component that drives it further out.
-void CarPhysics::limit_attitude() {
-    // DISABLED: the tumble protection rule (U.y < 0.9 -> omega = U x N) replaces it; this guard is kept as a safety net (roll/pitch 0.55) and
-    // see fix13.md. guard_hits() counts the corrections when it is enabled.
-    constexpr bool kAttitudeGuard = false;   // off: the game rule above (tumble protection) replaces it; set true to re-enable
-    if (!kAttitudeGuard) return;
-    constexpr float kAttitudeLimit = 0.55f;
-    const float s_lim = std::sin(kAttitudeLimit);
-    for (int pass = 0; pass < 2; ++pass) {
-        const float* F = st_.rot + 0;
-        const float* U = st_.rot + 3;
-        const float* R = st_.rot + 6;
-        // pass 0: roll about F (the quantity is R.y); pass 1: pitch about R (the quantity is F.y).
-        const float* ax = (pass == 0) ? F : R;
-        const float* tv = (pass == 0) ? R : F;   // vector whose y component is limited
-        const float a = tv[1];
-        if (std::fabs(a) <= s_lim) continue;
-        ++guard_hits_;
-        float c[3];
-        cross3(ax, tv, c);                        // ax x tv: tv' = tv cos(d) + c sin(d)
-        const float t = (a > 0.0f) ? s_lim : -s_lim;
-        const float amp = std::sqrt(a * a + c[1] * c[1]);
-        if (amp < std::fabs(t) || amp < 1e-6f) continue;
-        const float phi = std::atan2(c[1], a);
-        const float acs = std::acos(clampf(t / amp, -1.0f, 1.0f));
-        float d1 = phi + acs, d2 = phi - acs;
-        auto wrap = [](float x) { while (x > kPi) x -= kTwoPi; while (x < -kPi) x += kTwoPi; return x; };
-        d1 = wrap(d1);
-        d2 = wrap(d2);
-        const float delta = (std::fabs(d1) < std::fabs(d2)) ? d1 : d2;
-        const float axis[3] = {ax[0], ax[1], ax[2]};
-        const float rotv[3] = {axis[0] * delta, axis[1] * delta, axis[2] * delta};
-        integrate_quat(st_.quat, rotv, 1.0f);
-        rot_from_quat(st_.quat, st_.rot);
-        // remove the angular velocity along the axis when it still drives the angle outward (the correction opposes it)
-        const float wa = dot3(st_.omega, axis);
-        if (wa * delta < 0.0f)
-            for (int i = 0; i < 3; ++i) st_.omega[i] -= wa * axis[i];
-        (void)U;
+// Collision box at the current pose (FUN_00159720, FUN_0015B4E0): its bottom follows the lowest wheel.
+Obb CarPhysics::box_pose() const {
+    V3 lo = ee::load3(spec_.box_min);
+    const V3 hi = ee::load3(spec_.box_max);
+    lo.y = lo.y - F(st_.box_b80);
+    const V3 centre = ee::scale(ee::add(lo, hi), 0.5f), half = ee::scale(ee::sub(hi, lo), 0.5f);
+    const M3 rot = ee::load9(st_.rot);
+    const V3 org = body_origin();
+    Obb b;
+    b.c = ee::mul_point(rot, org, centre);
+    b.corner0 = ee::mul_point(rot, org, hi);
+    const F h[3] = {half.x, half.y, half.z};
+    for (int k = 0; k < 3; ++k) {
+        b.ax[k] = rot.r[k];
+        const F d = ee::dot(rot.r[k], b.corner0);        // the six planes of the box, from which the query takes its half extents
+        b.h[k] = F(0.5f) * (d + (F(2.0f) * h[k] - d));
     }
+    return b;
 }
 
-void CarPhysics::wall_step(float inv_mass) {
-    Obb cur;
-    box_pose(cur);
-    if (!st_.box_valid) {
-        st_.box_prev = cur;
-        st_.box_valid = true;
+// World step: wall contacts of the box swept from the previous frame's pose (FUN_00157340) and their response (FUN_001574B0).
+void CarPhysics::wall_step(F inv_mass) {
+    Obb cur = box_pose();
+    if (!st_.box_valid) st_.box_prev = cur;
+    st_.box_valid = true;
+    std::vector<WallContact> raw, contacts;
+    col_->query_walls(cur, st_.box_prev, raw);
+    const WallContact* deepest = merge_wall_contacts(raw, contacts);
+    st_.wall_contacts = static_cast<int>(contacts.size());
+
+    V3 pos = ee::load3f(st_.pos);
+    if (deepest) {   // push the car out of the wall
+        const V3 d = ee::scale(deepest->normal, deepest->depth);
+        pos = ee::add(pos, d);
+        st_.pos[0] = pos.x.v; st_.pos[1] = pos.y.v; st_.pos[2] = pos.z.v;
+        cur.c = ee::add(cur.c, d);
+        cur.corner0 = ee::add(cur.corner0, d);
+        st_.placed = false;
     }
-    // FUN_00157340: post-decrement loops with initial count 1 (while (n--) for s6, s3, s0), so the static
-    // wall query + FUN_001574B0 impulse/push-out executes at most once per frame.
-    std::vector<WallContact> raw;
-    std::vector<WallContact> cts;
-    st_.wall_contacts = 0;
-    st_.wall_j = 0.0f;
-
-    auto resolve_contacts = [&]() -> bool {
-        // FUN_00194D00: swept SAT uses centre displacement disp_c = cur.c - prev.c,
-        // while depth/incidence use mean displacement disp_avg = 0.5 * (disp_c + (corner0 - prev_corner0)).
-        float disp_c[3], disp_avg[3];
-        for (int i = 0; i < 3; ++i) {
-            const float dc = cur.c[i] - st_.box_prev.c[i];
-            const float c0 = cur.c[i] + cur.h[0] * cur.ax[0][i] + cur.h[1] * cur.ax[1][i] + cur.h[2] * cur.ax[2][i];
-            const float p0 = st_.box_prev.c[i] + st_.box_prev.h[0] * st_.box_prev.ax[0][i] +
-                             st_.box_prev.h[1] * st_.box_prev.ax[1][i] + st_.box_prev.h[2] * st_.box_prev.ax[2][i];
-            disp_c[i] = dc;
-            disp_avg[i] = 0.5f * (dc + (c0 - p0));
-        }
-        col_->query_walls(cur, disp_c, disp_avg, raw);
-        if (raw.empty()) return false;
-
-        WallContact deepest_raw;
-        float dmax_raw = 0.01f;
-        const bool has_deepest = merge_wall_contacts(raw, cts, deepest_raw, dmax_raw);
-        // FUN_001574B0 iterates in the merged list order returned by FUN_001579E0 (no depth sort).
-        st_.wall_contacts += static_cast<int>(cts.size());
-        if (cts.empty()) return false;
-
-        // Position correction along the deepest contact normal (SLPM_660.22 FUN_001574B0 / FUN_001579E0 / FUN_0016F390):
-        // use strictly FUN_001579E0's deepest contact (c.depth > 0.01f), without infinite-plane c.pen push-out which
-        // otherwise pins the car against short wall end-caps (such as the 0.25 m pit-wall nose).
-        const WallContact* deepest = has_deepest ? &deepest_raw : nullptr;
-        const float dmax = has_deepest ? dmax_raw : 0.01f;
-        if (deepest) {
-            for (int i = 0; i < 3; ++i) st_.pos[i] += static_cast<double>(deepest->normal[i] * dmax);
-            box_pose(cur);   // FUN_00159520: shape follows the corrected position before subsequent queries
-        }
-
-        // SLPM_660.22 FUN_00142C60 is a 3-lane dot product (vmul.xyz + vaddy.x + vaddz.x); rb+0x2C (w) never enters
-        // speed_rb, vn, or vn2 on real PS2 / PCSX2.
-        const float speed_rb = std::sqrt(dot3(st_.vel, st_.vel));   // rb+0xA0 (3-lane length)
-        const float mu_total = 0.75f + 0.5f;                 // material friction +0x10 (0.75) + flag 0x1000000 term (0.5)
-        const float pow_c = std::pow(0.85f, speed_rb);       // FUN_00122E68(0.85, rigid body +0xA0)
-        const float dtw = 1.0f / 60.0f;
-        for (const auto& c : cts) {
-            const float* n = c.normal;
-            // FIT / discrepancy vs FUN_00194D00: FUN_00194D00 writes c.point[1] = 0.5f * (box.c.y + min(v0.y, v1.y) - 1.0f),
-            // which sits ~0.5 m below the CoG, whereas oracle wall impulses match P.y == st_.pos[1] (r.y = 0). Using c.point[1]
-            // adds roll-inertia coupling to eff_mass() and regresses step 5252-5500 from 1 bad frame (max 0.016 m/s) to 29 bad
-            // frames (max 1.174 m/s at V5252). Keep st_.pos[1] until the exact Y-projection in FUN_001574B0 / FUN_0016DE60 is
-            // confirmed.
-            const float P[3] = {c.point[0], static_cast<float>(st_.pos[1]), c.point[2]};
-            float r[3] = {P[0] - static_cast<float>(st_.pos[0]), P[1] - static_cast<float>(st_.pos[1]), P[2] - static_cast<float>(st_.pos[2])};
-            auto rel_vel = [&](float out[3]) {
-                float wxr[3];
-                cross3(st_.omega, r, wxr);
-                for (int i = 0; i < 3; ++i) out[i] = st_.vel[i] + wxr[i];
-            };
-            auto eff_mass = [&](const float dir[3]) {
-                float rxn[3], irxn[3], t[3];
-                cross3(r, dir, rxn);
-                mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, rxn, irxn);
-                cross3(irxn, r, t);
-                return 1.0f / (inv_mass + dot3(t, dir));
-            };
-            float vrel[3];
-            rel_vel(vrel);
-            const float vn3 = dot3(vrel, n);
-            const float vn = vn3;                                // 3-lane dot (FUN_00142C60)
-            if (!(0.0f <= -vn)) continue;
-            float k = eff_mass(n);
-            const float j = -vn * k;
-            if (!(j > 0.0f)) continue;
-            const float e = 0.05f;   // clamp((table 0 + 0.1) * 0.5, 0, 1)
-            const float Jn = j * (1.0f + e);
-            float F[3] = {n[0] * Jn, n[1] * Jn, n[2] * Jn};            // linear impulse
-            float Tv[3] = {pow_c * F[0], pow_c * F[1], pow_c * F[2]};   // vector whose moment about the point is the angular impulse
-            // Coulomb friction (FUN_0016E0F0): tangent opposes the tangential relative velocity (3-lane cross products, w = 0).
-            {
-                float vt[3] = {vrel[0] - vn3 * n[0], vrel[1] - vn3 * n[1], vrel[2] - vn3 * n[2]};
-                const float vt2 = dot3(vt, vt);
-                if (vt2 > 0.01f) {
-                    const float vtl = std::sqrt(vt2);
-                    const float tdir[3] = {-vt[0] / vtl, -vt[1] / vtl, -vt[2] / vtl};
-                    const float kt = eff_mass(tdir);
-                    k = kt;                                          // body +0x200 is overwritten
-                    const float jt = std::min(Jn * mu_total, vtl * kt);
-                    for (int i = 0; i < 3; ++i) F[i] += jt * tdir[i];
-                    // table FUN_0015D170 is 0: no angular part from the friction impulse
-                }
-            }
-            auto apply = [&](const float lin[3], float lin_w, const float ang[3]) {
-                for (int i = 0; i < 3; ++i) st_.vel[i] += lin[i] * inv_mass;
-                st_.vel_w += lin_w * inv_mass;
-                float mom[3];
-                cross3(r, ang, mom);
-                // FUN_0016E8A0 accumulates r x J, FUN_0016EC70(1.0): L += T, omega = IinvWorld * L, |omega| clamp.
-                for (int i = 0; i < 3; ++i) st_.ang_mom[i] += mom[i];
-                mul_world_inv_inertia(st_.rot, spec_.body_inv_inertia, st_.ang_mom, st_.omega);
-                const float wn = std::sqrt(dot3(st_.omega, st_.omega));
-                if (wn > 4.0f) {
-                    const float sc = 4.0f / wn;
-                    for (int i = 0; i < 3; ++i) { st_.omega[i] *= sc; st_.ang_mom[i] *= sc; }
-                }
-            };
-            apply(F, Jn, Tv);
-            st_.wall_j += Jn;
-            // Separation boost (FUN_0016E000): 3-lane vn after the impulse within [0, vlim] gets k * vlim more, applied with
-            // its full lever arm (FUN_0016E900). vlim = sqrt(2) * |a.n| * dt with a = -9.8 * n -> a.n = -9.8 (3-lane dot).
-            if (deepest) {
-                float v2[3];
-                rel_vel(v2);
-                const float vn2 = dot3(v2, n);
-                const float vlim = std::sqrt(2.0f * (9.8f * dtw) * (9.8f * dtw));
-                if (!(vn2 < 0.0f || vlim < vn2)) {
-                    const float jx = vlim * k;
-                    const float ex[3] = {n[0] * jx, n[1] * jx, n[2] * jx};
-                    apply(ex, jx, ex);
-                }
-            }
-        }
-        return true;
-    };
-
-    resolve_contacts();
     st_.box_prev = cur;
+    if (contacts.empty()) return;
+
+    const F zero = 0.0f, one = 1.0f;
+    const M3 inv_i = ee::world_inv_inertia(ee::load9(st_.rot), ee::load3(spec_.body_inv_inertia));
+    V3 vel = ee::load3(st_.vel), mom = ee::load3(st_.lin_mom), omega = ee::load3(st_.omega), L = ee::load3(st_.ang_mom);
+    const F spin_part = ee::pow(0.850000024f, ee::length(vel));   // the faster the car, the less a hit turns it
+    const F restitution = F(0.5f) * F(0.100000001f), mu = F(0.75f) + F(0.5f);
+    for (const WallContact& c : contacts) {
+        const V3& n = c.normal;
+        const V3 r = ee::sub({c.point.x, pos.y, c.point.z}, pos);
+        const auto point_vel = [&] { return ee::add(vel, ee::cross(omega, r)); };
+        const auto eff_mass = [&](const V3& dir) {   // FUN_0016E540
+            const V3 t = ee::cross(ee::mul(inv_i, ee::cross(r, dir)), r);
+            return one / (inv_mass + ee::dot(t, dir));
+        };
+        const auto apply = [&](const V3& force, const V3& torque) {   // FUN_0016EC70
+            L = ee::add(L, torque);
+            omega = ee::mul(inv_i, L);
+            clamp_spin(L, omega);
+            mom = ee::add(mom, force);
+            vel = ee::scale(mom, inv_mass);
+        };
+
+        const V3 v = point_vel();
+        const F vn = -ee::dot(v, n);
+        if (vn < zero) continue;
+        F k = eff_mass(n);
+        const F j = vn * k;
+        if (j <= zero) continue;
+        const F jn = j * (one + restitution);
+        V3 force = ee::scale(n, jn);
+        const V3 torque = ee::cross(r, ee::scale(force, spin_part));
+        if (ee::dot(v, v) != zero) {   // friction (FUN_0016E0F0): no torque
+            V3 t = ee::cross(n, ee::cross(n, v));
+            if (ee::dot(t, t) > F(0.00999999978f)) {
+                t = ee::normalize(t);
+                const F vt = -ee::dot(v, t);
+                F jt = zero;
+                if (!(vt < zero)) {
+                    k = eff_mass(t);
+                    jt = vt * k;
+                }
+                force = ee::add(force, ee::scale(t, ee::fmin(jn * mu, jt)));
+            }
+        }
+        apply(force, torque);
+        st_.wall_j += jn.v;
+        if (deepest) {   // FUN_0016E000: a car that leaves the wall slower than this gets a push along the normal
+            const F v2 = ee::dot(point_vel(), n);
+            const F an = ee::dot(ee::scale(n, -9.80000019f), n);
+            const F lim = ee::vu_sqrt((F(2.0f) * an) * (F(kDt) * (an * F(kDt))));
+            if (zero <= v2 && v2 <= lim && lim * k != zero) {
+                const V3 push = ee::scale(n, lim * k);
+                apply(push, ee::cross(r, push));
+            }
+        }
+    }
+    ee::store3(st_.vel, vel);
+    ee::store3(st_.lin_mom, mom);
+    ee::store3(st_.omega, omega);
+    ee::store3(st_.ang_mom, L);
+}
+
+// Gearbox and clutch (FUN_00167C90, manual mode; reverse is not ported). v_fwd: speed along the road's forward axis (C+0x190).
+void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
+    const F one = 1.0f, step = 0.05f, frac = st_.rpm_frac;
+    const auto close_clutch = [&] { st_.clutch = ee::fmin(F(st_.clutch) + step, one).v; };
+
+    if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake > 0.0f) {   // N with throttle and brake: the clutch stays open
+        st_.clutch = 0.0f;
+        return;
+    }
+    if (st_.shift_timer > 0.0f) {   // a gear change is running: nothing else happens until it ends
+        st_.shift_timer = (F(st_.shift_timer) - F(kDt)).v;
+        if (st_.rpm < 2000.0f && st_.throttle == 0.0f && st_.old_gear == 0) {   // throttle released during a launch: back to N
+            st_.shift_timer = 0.0f;
+            st_.clutch = 1.0f;
+            st_.gear = 0;
+            return;
+        }
+        if (st_.shift_timer > 0.0f) {
+            bool done = false;
+            if (st_.old_gear == 0) {
+                st_.clutch = (one - F(st_.shift_timer) * F(st_.shift_inv)).v;
+            } else if (st_.gear < st_.old_gear) {   // down: the revs have risen
+                done = F(st_.omega_e) > F(kRpmToRad) * (F(0.8f) * F(spec_.redline_rpm));
+            } else if (st_.gear > st_.old_gear) {   // up: the revs have fallen to the new gear
+                done = F(st_.omega_e) < F(st_.w_mean_prev) * (F(spec_.gear_ratios[st_.gear]) * F(spec_.final_drive));
+            }
+            if (done) {
+                st_.clutch = 1.0f;
+                st_.shift_timer = 0.0f;
+            }
+            return;
+        }
+        st_.shift_timer = 0.0f;
+        st_.clutch = 1.0f;
+    }
+
+    // Braking in 2nd or higher at low revs opens the clutch.
+    if (st_.brake != 0.0f && st_.gear >= 2 && frac <= F(2.0f) * F(spec_.idle_frac)) st_.clutch = 0.0f;
+    else close_clutch();
+
+    const auto shift = [&](int gear) {
+        st_.old_gear = st_.gear;
+        st_.gear = gear;
+        st_.clutch = 0.0f;
+        st_.shift_timer = gear != 0 ? spec_.shift_times[st_.old_gear] : 0.0f;
+        if (gear != 0) st_.shift_inv = 1.0f / st_.shift_timer;
+    };
+    if (in.cross_up && st_.gear > 0) {
+        if (st_.gear < static_cast<int>(spec_.gear_count)) return shift(st_.gear + 1);
+    } else if (in.square_down && st_.gear > 1) {
+        return shift(st_.gear - 1);
+    } else if (st_.gear == 0 && st_.throttle != 0.0f) {
+        // Launch: 0.3 s from low revs, the shift time of the record above half the redline. The clutch keeps its value.
+        st_.old_gear = 0;
+        st_.gear = 1;
+        st_.shift_timer = frac <= F(0.5f) * F(spec_.redline_frac) ? 0.3f : spec_.shift_times[0];
+        st_.shift_inv = 1.0f / st_.shift_timer;
+        return;
+    } else if (st_.gear != 0 && st_.clutch == 1.0f && frac < F(1.5f) * F(spec_.idle_frac) && st_.throttle == 0.0f) {
+        return shift(0);   // idling in gear
+    } else if (st_.gear == 1 && v_fwd < F(-1.0f)) {
+        return shift(0);   // rolling backwards
+    }
+    if (spec_.drive_layout != 0 && st_.gear > 0) {
+        if (st_.handbrake > 0.0f) st_.clutch = 0.0f;
+        else close_clutch();
+    }
+}
+
+// Steering input ramp (FUN_00166B40, used for the d-pad and the stick alike: the stick only sets a partial target).
+void CarPhysics::steer_ramp(float target) {
+    const F dt = kDt, zero = 0.0f;
+    const F a = F(spec_.steer_rate_out) * dt, b = F(spec_.steer_rate_in) * dt;
+    const F delta = F(st_.steer_angle) - F(st_.slip_est);
+    const F err = F(target) - F(st_.steer_s);
+    const F d = (err > zero) ? ee::fmin(err, delta <= zero ? a : b) : ee::fmax(err, -(delta >= zero ? a : b));
+    st_.steer_s = clampf((F(st_.steer_s) + d).v, -1.0f, 1.0f);
+}
+
+// Steering geometry (FUN_0016C200): speed-dependent lock, extended towards the slip direction (counter-steer).
+void CarPhysics::steer_geometry() {
+    const F M = spec_.max_steer_rad, c = spec_.steer_speed_c, half_pi = 1.57079637f;
+    const F over = ee::fmax(ee::fabs(st_.speed_ms) - F(1.29999995f), 0.0f);
+    const F L = ee::fmin(ee::fmax(c * (M / (c + over)), 0.0f), M);
+    const F ca = F(st_.slip_est) * F(0.6f) + F(st_.yaw_rate) * F(0.4f);
+    F lo = -L, hi = L;
+    if (ca < lo) lo = ee::fmax(ca, -half_pi);
+    else if (ca > hi) hi = ee::fmin(ca, half_pi);
+    st_.steer_angle = (st_.steer_s >= 0.0f) ? (lo * F(st_.steer_s)).v : (hi * F(-st_.steer_s)).v;
+    // C+0x14C: smoothed visual front-wheel steering angle.
+    st_.steer_vis = ((F(st_.steer_vis) + ee::fmin(ee::fmax(st_.steer_angle, -M), M)) * F(0.5f)).v;
 }
 
 // Rev limiter, engine torque (FUN_0016B3C0 + FUN_00167B20) and boost update (FUN_0016B070).
-float CarPhysics::engine_torque() {
-    const float rpm_frac = clampf(st_.rpm / spec_.max_rpm, spec_.idle_frac, spec_.redline_frac);
-    float thr_eff = st_.throttle;
+ee::F CarPhysics::engine_torque() {
+    const F one = 1.0f, zero = 0.0f;
+    const F frac = st_.rpm_frac, idle = spec_.idle_frac, redline = spec_.redline_frac;
+    F thr = st_.throttle;
     if (st_.rev_cut_timer > 0.0f) {
-        st_.rev_cut_timer -= kDt;
-        thr_eff = 0.0f;
-    } else if (rpm_frac >= spec_.redline_frac) {
-        st_.rev_cut_timer = 0.05f;
+        st_.rev_cut_timer = (F(st_.rev_cut_timer) - F(kDt)).v;
+        if (st_.rev_cut_timer < 0.0f) st_.rev_cut = false;
+        thr = zero;
+    } else {
+        st_.rev_cut = !(frac < redline);
+        st_.rev_cut_timer = st_.rev_cut ? 0.05f : 0.0f;
     }
-    const bool shift_cut = st_.clutch != 1.0f && st_.handbrake == 0.0f && st_.old_gear != 0 && st_.old_gear < st_.gear;
-    if (shift_cut) {
-        thr_eff = 0.0f;
+    // While the clutch is open for a shift: throttle closed on the way up, fully open on the way down.
+    if (st_.clutch != 1.0f && st_.handbrake == 0.0f && st_.old_gear != 0 && st_.gear != 0) {
+        if (st_.gear < st_.old_gear) thr = one;
+        else if (st_.gear > st_.old_gear) thr = zero;
     }
-    const float thr_boost = shift_cut ? 0.0f : st_.throttle;
 
-    // (the former low-rpm FIT is the same oracle rounding of the table index, see eval_torque_curve)
-    const float t_full = eval_torque_curve(spec_, rpm_frac) * spec_.peak_torque * st_.boost_fac * spec_.torque_scale;
-    const float t_eng =
-        t_full * thr_eff -
-        (t_full * spec_.engine_brake_scale * (1.0f - thr_eff) * (rpm_frac - spec_.idle_frac)) /
-            std::max(spec_.redline_frac - spec_.idle_frac, 1e-4f);
+    const F t_full = F(spec_.torque_scale) * (eval_torque_curve(spec_, frac) * (F(spec_.peak_torque) * F(st_.boost_fac)));
+    const F t_brake = ((t_full * (F(spec_.engine_brake_scale) * (one - thr))) * (frac - idle)) / (redline - idle);
+    const F t_eng = t_full * thr - t_brake;
 
     if (spec_.turbo) {
-        // Boost follows the pad throttle, not the rev-cut/shift-cut throttle (oracle: bar stays 1.80 through the limiter cut).
-        float b_thr = thr_boost;
-        if (st_.gear > 1 && st_.shift_timer != 0.0f) b_thr = 0.0f;
-        const float b_base = spec_.boost_time_inv * (rpm_frac / spec_.idle_frac);
-        if (b_thr == 0.0f) {
-            st_.boost_bar = clampf(b_base * thr_boost, 0.6f, spec_.boost_max);
-        } else {
-            st_.boost_bar = clampf(b_base * thr_boost, 1.0f, spec_.boost_max);
-            if (b_thr == 1.0f) {
-                const float floor_b = (spec_.boost_max - 1.0f) * 0.7f + 1.0f;
-                st_.boost_bar = clampf(b_base + 1.0f, floor_b, spec_.boost_max);
-            }
-            const float xf = rpm_frac / spec_.redline_frac;
-            if (xf > 0.8f) st_.boost_bar -= st_.boost_bar * (xf - 0.8f) * 0.5f;
+        F thr_b = st_.throttle, thr_s = thr_b;
+        if (st_.gear > 1 && st_.shift_timer != 0.0f) thr_s = zero;
+        if (st_.gear != 0 && ((st_.old_gear != 0 && st_.clutch < 1.0f) || st_.rev_cut)) thr_b = zero;
+        const F bmax = spec_.boost_max;
+        const F base = F(spec_.boost_time_inv) * (frac / idle);
+        F bar = ee::fmin(ee::fmax(base * thr_b, thr_s == zero ? 0.6f : 1.0f), bmax);
+        if (thr_s != zero) {
+            if (thr_s == one) bar = ee::fmin(ee::fmax(one + base, one + F(0.7f) * (bmax - one)), bmax);
+            const F xf = frac / redline;
+            if (!(xf <= F(0.8f))) bar = bar - bar * (F(0.5f) * (xf - F(0.8f)));
         }
-        st_.boost_fac = 1.0f - spec_.boost_drop * ((spec_.boost_max - st_.boost_bar) / (spec_.boost_max - 0.6f));
+        st_.boost_bar = bar.v;
+        st_.boost_fac = (one - F(spec_.boost_drop) * ((bmax - bar) / (bmax - F(0.6f)))).v;
         if (spec_.turbo_alt) st_.boost_fac = 1.0f;
     } else {
         st_.boost_fac = 1.0f;
     }
     return t_eng;
+}
+
+// Engine speed after one substep (end of FUN_0016A190). The game keeps the rev fraction and rebuilds the speed from it.
+void CarPhysics::turn_engine(ee::F dw) {
+    const F to_rad = kRpmToRad, max_rpm = spec_.max_rpm, idle = spec_.idle_frac;
+    const F lo = to_rad * (idle * max_rpm), hi = to_rad * max_rpm;
+    const F w = ee::fmin(ee::fmax(F(st_.omega_e) + dw * F(kSubDt), lo), hi);
+    const F frac = ee::fmin(ee::fmax((F(kRadToRpm) * w) / max_rpm, idle), spec_.redline_frac);
+    const F rpm = frac * max_rpm;
+    st_.rpm_frac = frac.v;
+    st_.rpm = rpm.v;
+    st_.omega_e = (to_rad * rpm).v;
+}
+
+// |omega| limit of the rigid body (body+0x70 = 4), applied to L as well (FUN_0016E9B0 / FUN_0016EC70).
+void CarPhysics::clamp_spin(ee::V3& L, ee::V3& om) {
+    const F w2 = ee::dot(om, om);
+    if (!(w2 > F(4.0f) * F(4.0f))) return;
+    const F s = F(4.0f) / ee::vu_sqrt(w2);
+    L = ee::scale(L, s);
+    om = ee::scale(om, s);
 }
 
 // Pad filtering at the end of a frame (FUN_001BF180 -> 15-tap FIR throttle, 4-tap FIR brake, u8/255) and the auto-brake
@@ -1320,21 +1156,6 @@ void CarPhysics::pad_filter(const CarInput& in, bool force_brake) {
     st_.brake = static_cast<float>(cvt_w((brk_sum / 4.0f) * 255.0f)) / 255.0f;
     st_.handbrake = static_cast<float>(cvt_w(in.handbrake * 255.0f)) / 255.0f;
     if (force_brake || (st_.throttle <= 0.0f && st_.speed_ms * 3.6f < 3.0f)) st_.brake = 1.0f;
-}
-
-// Engine only, gear N, before the control release: the throttle revs the engine against the rev limiter while the
-// brake byte is held (oracle wall1 trace V4320..4487).
-void CarPhysics::pre_go_engine(const CarInput& in) {
-    const float t_eng = engine_torque();
-    const float i_e = spec_.engine_inertia + spec_.flywheel_inertia;
-    const float min_w = spec_.idle_frac * spec_.max_rpm * kRpmToRad;
-    const float max_w = spec_.redline_frac * spec_.max_rpm * kRpmToRad;
-    for (int sub = 0; sub < 10; ++sub) {
-        st_.omega_e += (t_eng / i_e) * kSubDt;
-        st_.omega_e = clampf(st_.omega_e, min_w, max_w);
-    }
-    st_.rpm = st_.omega_e * kRadToRpm;
-    pad_filter(in, true);
 }
 
 void CarPhysics::update_camera_filter() {
