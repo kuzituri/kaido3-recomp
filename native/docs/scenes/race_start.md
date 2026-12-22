@@ -779,9 +779,9 @@ FACT = read from the ELF / VU1 microcode, checked in PCSX2_ref display lists.
 - **Plane** (FUN_001808A0): through the road points under the four wheels (contact records C+0x1460 + 0x60 w, copied by FUN_0013AE20): n = normalize(n1 + n2) of the
   two triangles. The car rotation, `n . (body - point)` above the origin, is projected along L = normalize(normalize(dir) + (0, -1, 0)) onto the plane, then moved
   to the mean of the four points + 0.01 n. dir = straight down for layer 1 (mesh 0), away from the sun for layer 2 (mesh 1). Native: `shadow_matrix` (garage3d.cpp).
-- **Depth**: both layers use a projection with the near plane x 1.1 (matrix rows 2 / 3), so a shadow pixel wins against ground up to 10 % closer to the camera. This is what
+- **Depth**: both layers use a projection with the near plane x 1.1 (immediate at 0x183088 in FUN_00182FB0), so a shadow pixel wins against ground up to 10 % closer to the camera. This is what
   keeps the shadow visible on a kerb: the drawn kerb rises above the plane, and the collision road under it is flat.
-- **Strength** (FUN_00182FB0): 0.587 c0 + 0.114 c1 + 0.29 c2 of the mean baked road colour under the wheels (FUN_00190C80), limited to 0.5 .. 0.9. With race flags
+- **Strength** (FUN_00182FB0): 0.587 c0 + 0.114 c1 + 0.29 c2 of the mean baked road colour under the wheels (FUN_00190C80), limited to 0.5 .. 0.9 (immediates at 0x13B7EC). With race flags
   (P+0x190 block, bytes +2 / +3) the limits are 0.7 .. 1.0 (not in native). The third shadow set for point lights is not in native.
 - Both layers have the back-face test (the code sets vi09 | 0x18).
 - **vi09 bit 0x10 = back-face test** in the VU1 programs. The race tyre TOC 2578 / 2579 meshes 8..10 sub 2 (sidewall and tread) have it clear and contain
