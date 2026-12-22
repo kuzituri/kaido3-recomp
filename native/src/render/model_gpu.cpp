@@ -165,8 +165,8 @@ bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, fl
 
     const uint32_t vbytes = static_cast<uint32_t>(verts.size() * sizeof(ModelVertex));
     const uint32_t ibytes = static_cast<uint32_t>(idx.size() * sizeof(uint32_t));
-    if (!r.create_static_buffer(verts.data(), vbytes, SDL_GPU_BUFFERUSAGE_VERTEX, vb_, err)) return false;
-    if (!r.create_static_buffer(idx.data(), ibytes, SDL_GPU_BUFFERUSAGE_INDEX, ib_, err)) return false;
+    if (!r.create_static_buffer(verts.data(), vbytes, BufferUsage::kVertex, vb_, err)) return false;
+    if (!r.create_static_buffer(idx.data(), ibytes, BufferUsage::kIndex, ib_, err)) return false;
     vcount_ = static_cast<uint32_t>(verts.size());
     icount_ = static_cast<uint32_t>(idx.size());
     return true;

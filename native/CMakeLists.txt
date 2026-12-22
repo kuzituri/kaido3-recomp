@@ -44,7 +44,9 @@ add_executable(kaido_native
     src/vfs/folder_source.cpp
     src/vfs/iso_source.cpp
     src/vfs/game_source.cpp
-    src/render/renderer.cpp
+    src/render/renderer_sdl.cpp
+    src/render/renderer_factory.cpp
+    src/render/present_common.cpp
     src/render/model_gpu.cpp
     src/formats/toc.cpp
     src/formats/save_data.cpp

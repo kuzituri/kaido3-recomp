@@ -2,14 +2,7 @@
 #include <cstdint>
 #include <vector>
 
-#include <SDL3/SDL_gpu.h>
-
-// A texture uploaded to the GPU. Pixels are RGBA8, rows top to bottom.
-struct GpuTexture {
-    SDL_GPUTexture* tex = nullptr;
-    int w = 0;
-    int h = 0;
-};
+#include "render/gpu_types.h"
 
 struct Color {
     float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
@@ -32,7 +25,7 @@ struct SpriteVertex {
 
 // Consecutive vertices drawn with one texture and one sampler.
 struct SpriteDraw {
-    SDL_GPUTexture* tex;
+    GpuTextureObj* tex;
     bool linear;
     uint32_t first;
     uint32_t count;

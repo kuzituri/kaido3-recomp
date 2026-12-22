@@ -3,7 +3,7 @@
 #include <string>
 
 // Command line: kaido_native.exe [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]
-//                                [--fixed-step] [--stats] [--driver <sdl gpu driver name>]
+//                                [--fixed-step] [--stats] [--renderer NAME] [--driver <sdl gpu driver name>]
 //                                [--scene boot|test] [--show-fps]
 //                                [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]
 //                                [--disable-mode-select] [--log-scene] [--selftest-mode-select]
@@ -15,7 +15,8 @@ struct Options {
     bool fixed_step = false;  // one logic tick per rendered frame, no vsync wait
     bool stats = false;       // print fps and tick rate once per second
     bool show_fps = false;    // --show-fps: FPS overlay on the window (F3 toggles it at run time)
-    std::string driver;       // optional SDL_GPU driver name (e.g. "direct3d12")
+    std::string renderer = "sdlgpu";  // --renderer NAME: renderer backend (validated by create_renderer)
+    std::string driver;       // GPU API: direct3d12 or vulkan; empty = the renderer's choice
     bool prefer_low_power = false;  // --prefer-low-power: ask SDL for the low-power GPU (iGPU) if there is one
     std::string scene = "boot";  // "boot" (default) or "test"
     // Hidden developer options (unit checks against native/tools/kaido_extract.py): write the

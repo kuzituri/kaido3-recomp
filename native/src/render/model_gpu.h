@@ -79,16 +79,16 @@ public:
     const GpuTexture* block_texture(uint32_t block) const;
     uint32_t vertex_count() const { return vcount_; }
     uint32_t index_count() const { return icount_; }
-    SDL_GPUBuffer* vertex_buffer() const { return vb_; }
-    SDL_GPUBuffer* index_buffer() const { return ib_; }
+    GpuBufferObj* vertex_buffer() const { return vb_; }
+    GpuBufferObj* index_buffer() const { return ib_; }
 
     // Appends the draw of sub-part run `s`, and for the reflection programs the env draw that follows it. `bank` is the
     // package index (0 shared, 1 LOD0, 2 LOD1) of this package, used for the LOD1 -> LOD0 block fallback.
     void append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw& s, const TextureBanks& banks) const;
 
 private:
-    SDL_GPUBuffer* vb_ = nullptr;
-    SDL_GPUBuffer* ib_ = nullptr;
+    GpuBufferObj* vb_ = nullptr;
+    GpuBufferObj* ib_ = nullptr;
     uint32_t vcount_ = 0;
     uint32_t icount_ = 0;
     std::vector<GpuTexture> textures_;   // one per bank block (tex == nullptr without pixels)

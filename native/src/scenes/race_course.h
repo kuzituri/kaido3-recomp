@@ -89,8 +89,8 @@ private:
     ModelPass env_pass_;      // the rear-view picture (128 x 128): the car's reflection map (race_start.md 14)
     GpuTexture env_color_, env_depth_, glow_;   // glow_: the sun glare added to the rear-view picture
     GpuTexture lamp_;                           // tail-lamp glow picture (race_start.md 17: analytic stand-in)
-    SDL_GPUBuffer* lamp_vb_ = nullptr;
-    SDL_GPUBuffer* lamp_ib_ = nullptr;
+    GpuBufferObj* lamp_vb_ = nullptr;
+    GpuBufferObj* lamp_ib_ = nullptr;
     float brake_lamp_ = 1.0f;                   // brake-lamp intensity 0..1 (glow alpha = 0.5 * brake_lamp_)
     bool car_built_ = false;
     // Tyre smoke (fx3), tail-lamp glow, and skid marks: drawn into the race target (depth test, no depth write).
@@ -98,10 +98,10 @@ private:
     GpuTexture smoke_tex_;   // TOC 19740 pic[13] (asphalt tyre smoke / wet spray)
     GpuTexture dirt_tex_;    // TOC 19740 pic[6] (dirt/grass billowing dust, types 5 & 8)
     GpuTexture skid_tex_;    // TOC 19740 pic[2] (tyre mark tread, black)
-    SDL_GPUBuffer* smoke_vb_ = nullptr;
-    SDL_GPUBuffer* smoke_ib_ = nullptr;
-    SDL_GPUBuffer* skid_vb_ = nullptr;
-    SDL_GPUBuffer* skid_ib_ = nullptr;
+    GpuBufferObj* smoke_vb_ = nullptr;
+    GpuBufferObj* smoke_ib_ = nullptr;
+    GpuBufferObj* skid_vb_ = nullptr;
+    GpuBufferObj* skid_ib_ = nullptr;
     void build_skid_marks(const garage::Garage3D::RaceView& v, const game::RaceSkidMarks& skids, int64_t display_tick);
     void build_tail_lamps(const garage::Garage3D& g, const garage::Garage3D::RaceView& v, const double eye[3]);
     void build_smoke(const garage::Garage3D::RaceView& v, const std::vector<game::SmokeParticle>& smoke);
@@ -109,8 +109,8 @@ private:
     size_t sky_draws_ = 0;      // the first sky_draws_ draws of pass_ use the camera-centred sky matrix
     size_t tri_count_ = 0;
     GpuTexture color_, depth_;
-    SDL_GPUBuffer* vb_ = nullptr;
-    SDL_GPUBuffer* ib_ = nullptr;
+    GpuBufferObj* vb_ = nullptr;
+    GpuBufferObj* ib_ = nullptr;
     std::vector<GpuTexture> pics_;
 };
 

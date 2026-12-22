@@ -575,8 +575,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
 
     // GPU resources.
     if (!r.create_static_buffer(bld.verts.data(), static_cast<uint32_t>(bld.verts.size() * sizeof(ModelVertex)),
-                                SDL_GPU_BUFFERUSAGE_VERTEX, vb_, err) ||
-        !r.create_static_buffer(bld.idx.data(), static_cast<uint32_t>(bld.idx.size() * 4), SDL_GPU_BUFFERUSAGE_INDEX, ib_, err))
+                                BufferUsage::kVertex, vb_, err) ||
+        !r.create_static_buffer(bld.idx.data(), static_cast<uint32_t>(bld.idx.size() * 4), BufferUsage::kIndex, ib_, err))
         return false;
     pics_.resize(texs.size());
     for (size_t i = 0; i < texs.size(); ++i)
@@ -950,8 +950,8 @@ void RaceCourse::build_skid_marks(const garage::Garage3D::RaceView& v, const gam
     r_->release_buffer(skid_ib_);
     if (idx.empty()) return;
     std::string err;
-    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), SDL_GPU_BUFFERUSAGE_VERTEX, skid_vb_, err) ||
-        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), SDL_GPU_BUFFERUSAGE_INDEX, skid_ib_, err)) {
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), BufferUsage::kVertex, skid_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), BufferUsage::kIndex, skid_ib_, err)) {
         log_info("race course: skid buffers: %s", err.c_str());
         return;
     }
@@ -1044,8 +1044,8 @@ void RaceCourse::build_tail_lamps(const garage::Garage3D& g, const garage::Garag
     r_->release_buffer(lamp_ib_);
     if (idx.empty()) return;
     std::string err;
-    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), SDL_GPU_BUFFERUSAGE_VERTEX, lamp_vb_, err) ||
-        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), SDL_GPU_BUFFERUSAGE_INDEX, lamp_ib_, err)) {
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), BufferUsage::kVertex, lamp_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), BufferUsage::kIndex, lamp_ib_, err)) {
         log_info("race course: lamp buffers: %s", err.c_str());
         return;
     }
@@ -1098,12 +1098,12 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         order.push_back({p[0] * depth[0] + p[1] * depth[1] + p[2] * depth[2] + v.view.m[3][2], i});
     }
     std::sort(order.begin(), order.end(), [](const Item& a, const Item& b) { return a.d > b.d; });   // far to near
-    auto tex_for = [&](uint8_t type) -> SDL_GPUTexture* {
+    auto tex_for = [&](uint8_t type) -> GpuTextureObj* {
         if ((type == 5 || type == 8) && dirt_tex_.tex) return dirt_tex_.tex;
         return smoke_tex_.tex;
     };
     struct FxRun {
-        SDL_GPUTexture* tex;
+        GpuTextureObj* tex;
         uint32_t first;
         uint32_t count;
     };
@@ -1119,7 +1119,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         // The descriptor alpha goes above 128: the vertex byte holds half of it, the material doubles it again (mat below).
         const uint8_t va = static_cast<uint8_t>(std::min(255.0f, std::ceil(a * 255.0f / 256.0f)));
         if (va == 0) continue;
-        SDL_GPUTexture* tx = tex_for(s.type);
+        GpuTextureObj* tx = tex_for(s.type);
         if (!tx) continue;
         const float cs = std::cos(s.rot), sn = std::sin(s.rot);
         const uint32_t base = static_cast<uint32_t>(verts.size());
@@ -1152,8 +1152,8 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     r_->release_buffer(smoke_ib_);
     if (idx.empty()) return;
     std::string err;
-    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), SDL_GPU_BUFFERUSAGE_VERTEX, smoke_vb_, err) ||
-        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), SDL_GPU_BUFFERUSAGE_INDEX, smoke_ib_, err)) {
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), BufferUsage::kVertex, smoke_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), BufferUsage::kIndex, smoke_ib_, err)) {
         log_info("race course: smoke buffers: %s", err.c_str());
         return;
     }

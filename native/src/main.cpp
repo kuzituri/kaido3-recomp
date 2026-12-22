@@ -46,7 +46,7 @@ constexpr int kWindowH = 960;
 struct App {
     Options opt;
     SDL_Window* window = nullptr;
-    Renderer renderer;
+    std::unique_ptr<Renderer> renderer;
     std::unique_ptr<IFileSource> game;
     std::unique_ptr<Scene> scene;
     FrameClock clock;
@@ -345,8 +345,14 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         log_error("SDL_Init failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
+    app->renderer = create_renderer(app->opt.renderer, err);
+    if (!app->renderer) {
+        log_error("renderer: %s", err.c_str());
+        return SDL_APP_FAILURE;
+    }
     app->window = SDL_CreateWindow("KAIDO native", kWindowW, kWindowH,
-                                   SDL_WINDOW_RESIZABLE | (app->opt.fixed_step ? SDL_WINDOW_HIDDEN : 0));
+                                   SDL_WINDOW_RESIZABLE | (app->opt.fixed_step ? SDL_WINDOW_HIDDEN : 0) |
+                                       app->renderer->window_flags(app->opt.driver.c_str()));
     if (!app->window) {
         log_error("SDL_CreateWindow failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
@@ -361,16 +367,17 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
 #endif
     }
 
-    if (!app->renderer.init(app->window, app->opt.fixed_step, app->opt.driver.c_str(), app->opt.prefer_low_power, err)) {
+    if (!app->renderer->init(app->window, app->opt.fixed_step, app->opt.driver.c_str(), app->opt.prefer_low_power, err)) {
         log_error("renderer: %s", err.c_str());
         return SDL_APP_FAILURE;
     }
     log_info("renderer: GPU driver %s, offscreen %dx%d RGBA8, fixed-step=%d",
-             app->renderer.driver_name(), Renderer::kTargetW, Renderer::kTargetH, app->opt.fixed_step ? 1 : 0);
+             app->renderer->driver_name(), Renderer::kTargetW, Renderer::kTargetH, app->opt.fixed_step ? 1 : 0);
     {
         // Window title names the rendering path so it is never confused with the emulated runner.
         const std::string title =
-            std::string("KAIDO native [native port, no emulation | SDL_GPU / ") + app->renderer.api_name() + "]";
+            std::string("KAIDO native [native port, no emulation | ") + app->renderer->backend_name() + " / " +
+            app->renderer->api_name() + "]";
         SDL_SetWindowTitle(app->window, title.c_str());
     }
     app->show_fps = app->opt.show_fps;
@@ -438,7 +445,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         flow.log_phys = app->opt.log_phys;
         app->scene = std::make_unique<MainScene>(*app->game, mo, flow);
     }
-    if (!app->scene->load(app->renderer, err)) {
+    if (!app->scene->load(*app->renderer, err)) {
         log_error("scene: %s", err.c_str());
         return SDL_APP_FAILURE;
     }
@@ -488,7 +495,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         } else {
             std::snprintf(line1, sizeof line1, "-- FPS  -- ms");
         }
-        app->renderer.set_overlay(app->show_fps, line1, app->renderer.api_name());
+        app->renderer->set_overlay(app->show_fps, line1, app->renderer->api_name());
     }
 
     SpriteBatch batch;
@@ -500,8 +507,8 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     std::string err;
     MoviePass movie;
     app->scene->movie(movie);
-    if (!app->renderer.render(batch, gs, movie.active ? &movie : nullptr, app->scene->model_pass(),
-                              want_capture ? &app->capture : nullptr, err)) {
+    if (!app->renderer->render(batch, gs, movie.active ? &movie : nullptr, app->scene->model_pass(),
+                               want_capture ? &app->capture : nullptr, err)) {
         log_error("render: %s", err.c_str());
         return SDL_APP_FAILURE;
     }
@@ -555,9 +562,9 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
     auto* app = static_cast<App*>(appstate);
     if (!app) return;
     if (app->scene && app->opt.stats) app->scene->report();
-    if (app->scene) app->scene->unload(app->renderer);
+    if (app->scene && app->renderer) app->scene->unload(*app->renderer);
     app->live.shutdown();
-    app->renderer.shutdown();
+    if (app->renderer) app->renderer->shutdown();
     if (app->window) SDL_DestroyWindow(app->window);
     delete app;
 }

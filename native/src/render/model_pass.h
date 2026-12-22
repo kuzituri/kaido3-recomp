@@ -16,7 +16,7 @@
 #include <cstdint>
 #include <vector>
 
-#include <SDL3/SDL_gpu.h>
+#include "render/gpu_types.h"
 
 #include "render/sprite_batch.h"
 
@@ -63,11 +63,11 @@ struct CoursePsUniform {
 
 // One draw: a triangle-list range of a vertex / index buffer pair, with its own texture and GS state.
 struct ModelDraw {
-    SDL_GPUBuffer* vb = nullptr;      // vertex buffer (40-byte vertices)
-    SDL_GPUBuffer* ib = nullptr;      // index buffer (uint32)
+    GpuBufferObj* vb = nullptr;      // vertex buffer (40-byte vertices)
+    GpuBufferObj* ib = nullptr;      // index buffer (uint32)
     uint32_t first_index = 0;
     uint32_t index_count = 0;
-    SDL_GPUTexture* tex = nullptr;    // nullptr = untextured (the renderer binds a white texel)
+    GpuTextureObj* tex = nullptr;    // nullptr = untextured (the renderer binds a white texel)
     ModelBlend blend = ModelBlend::kOpaque;
     ModelDepth depth = ModelDepth::kWrite;
     ModelCull cull = ModelCull::kBack;   // upright: back faces culled, mirror pass: front faces (audit 11.7)

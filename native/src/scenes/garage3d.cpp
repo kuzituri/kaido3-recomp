@@ -430,8 +430,8 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         };
         const ModelVertex v[4] = {mv(-0.5f, 223.0f, 0, 0), mv(639.5f, 223.0f, 1, 0), mv(-0.5f, 415.0f, 0, 1), mv(639.5f, 415.0f, 1, 1)};
         const uint32_t idx[6] = {0, 1, 2, 1, 3, 2};
-        if (!r.create_static_buffer(v, sizeof v, SDL_GPU_BUFFERUSAGE_VERTEX, quad_vb_, err) ||
-            !r.create_static_buffer(idx, sizeof idx, SDL_GPU_BUFFERUSAGE_INDEX, quad_ib_, err)) {
+        if (!r.create_static_buffer(v, sizeof v, BufferUsage::kVertex, quad_vb_, err) ||
+            !r.create_static_buffer(idx, sizeof idx, BufferUsage::kIndex, quad_ib_, err)) {
             return false;
         }
     }

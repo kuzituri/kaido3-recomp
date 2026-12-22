@@ -105,8 +105,8 @@ private:
     GpuTexture env_a_;        // room 2858 picture (environment layer A)
     GpuTexture env_b_;        // generated reflection map (environment layer B)
     GpuTexture floor_tex_;    // TOC 19614
-    SDL_GPUBuffer* quad_vb_ = nullptr;
-    SDL_GPUBuffer* quad_ib_ = nullptr;
+    GpuBufferObj* quad_vb_ = nullptr;
+    GpuBufferObj* quad_ib_ = nullptr;
     bool env_built_ = false;
     ModelDrawSpec::RaceLight race_light_{};
     float tail_lamp_local_[2][3] = {{-1.938f, 0.415f, -0.595f}, {-1.938f, 0.415f, 0.595f}};

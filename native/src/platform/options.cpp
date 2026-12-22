@@ -41,6 +41,8 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.stats = true;
         } else if (a == "--show-fps") {
             out.show_fps = true;
+        } else if (a == "--renderer") {
+            if (!next(out.renderer)) return false;
         } else if (a == "--driver") {
             if (!next(out.driver)) return false;
         } else if (a == "--prefer-low-power") {
@@ -143,7 +145,7 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
 
 const char* usage_text() {
     return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
-           "                    [--fixed-step] [--stats] [--driver NAME] [--prefer-low-power] [--scene boot|test]\n"
+           "                    [--fixed-step] [--stats] [--renderer NAME] [--driver NAME] [--prefer-low-power] [--scene boot|test]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"
