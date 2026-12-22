@@ -472,6 +472,9 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         }
         app->scene->set_pad(pad);
         app->scene->tick();
+        // Only for a person who plays: automated runs never touch the pad, and a window in the background does not get its input.
+        if (!app->opt.fixed_step && !app->opt.input_script_set)
+            app->live.set_vibration(SDL_GetKeyboardFocus() ? app->scene->vibration() : uint8_t{0});
         ++app->ticks;
         ++app->stat_ticks;
     }

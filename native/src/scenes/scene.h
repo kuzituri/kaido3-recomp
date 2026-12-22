@@ -24,6 +24,9 @@ public:
     virtual const ModelPass* model_pass() const { return nullptr; }
     virtual void report() const {}  // end-of-run statistics (--stats)
 
+    // Strength of the pad's large motor after the last tick, 0 (off) .. 255.
+    virtual uint8_t vibration() const { return 0; }
+
     // Pad state of the tick being run. The main loop calls set_pad() before each tick(). No scene reads it yet.
     void set_pad(const PadFrame& pad) { pad_ = pad; }
     const PadFrame& pad() const { return pad_; }

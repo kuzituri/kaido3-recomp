@@ -143,6 +143,8 @@ void MainScene::flow_tick(uint64_t t) {
     }
 }
 
+uint8_t MainScene::vibration() const { return phase_ == Phase::kGarage ? garage_->vibration() : 0; }
+
 bool MainScene::movie(MoviePass& out) const {
     // The movie is drawn until the black fade is complete; under the black and on the select screen it is off.
     if (flow_.enabled && phase_ != Phase::kMovie && phase_ != Phase::kSkipFade) return false;

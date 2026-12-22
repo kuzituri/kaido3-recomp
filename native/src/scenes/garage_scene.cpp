@@ -58,6 +58,7 @@ void GarageScene::tick() {
     if (!started_) return;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;  // press label Lp = V + 1
     const PadFrame in = pad();
+    vibration_ = 0;
     if (race_ready_ && race_first_ >= 0 && L >= race_first_) {
         const int64_t n = L - race_first_;
         // Release of the car (N -> 1st) at rule counter 210 (= GO). The needle of the PCSX2 recording starts to fall on the
@@ -78,6 +79,7 @@ void GarageScene::tick() {
             const float thr_before = car_phys_.state().throttle;   // filtered throttle of the previous step
             car_phys_.step(cin, go);
             step_smoke();
+            if (go && vibration_on_) vibration_ = race_vibration_.step(car_phys_.state(), car_phys_.body_origin());
 
             const game::CarPhysicsState& st = car_phys_.state();
             // phys+0x40 (length of the displacement velocity), truncated to km/h.
@@ -136,11 +138,11 @@ void GarageScene::tick() {
                 }
                 if (log_phys_fp_) {
                     std::fprintf(log_phys_fp_,
-                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f smk%zu sl%.1f,%.1f,%.1f,%.1f\n",
+                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f smk%zu sl%.1f,%.1f,%.1f,%.1f vib%u\n",
                                  static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                  st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
                                  st.boost_bar, st.tyre_wear, brake_heat_, smoke_.particles().size(), st.wheel_slip_speed[0],
-                                 st.wheel_slip_speed[1], st.wheel_slip_speed[2], st.wheel_slip_speed[3]);
+                                 st.wheel_slip_speed[1], st.wheel_slip_speed[2], st.wheel_slip_speed[3], static_cast<unsigned>(vibration_));
                 }
             }
             push_history();
@@ -347,6 +349,9 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                     const race::RaceCamera& sc = course_.start_camera();
                     car_phys_.reset(sc.slot, sc.slot_ahead, sc.slot_behind, sc.slot_right, sc.slot_left);
                     race_hud_state_.tire_frac = 0.0;
+                    race_vibration_.reset();
+                    // FUN_00313B20(0) + 0x21D64, a 32-bit value.
+                    vibration_on_ = !save.usable() || (save.u8(0x21D64) | save.u8(0x21D65) | save.u8(0x21D66) | save.u8(0x21D67)) != 0;
                     for (float& t : brake_disc_t_) t = 20.0f;
                     brake_heat_ = 0.0f;
                     race_hud_state_.brake_frac = 0.0;

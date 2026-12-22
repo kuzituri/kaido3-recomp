@@ -59,7 +59,7 @@ GT3: `docs/ARCHITECTURE.md` (diagram and "Modules" table), directory listing of 
 | `formats/` | decoders: textures (`Tex1` + GS memory model), music (`.ads`), sound banks, models, courses, menus, text, databases, movies, saves | KAIDO formats are documented in our `docs/FORMATS.md` (other agent). GT3's code is a model for structure only. |
 | `video/` | own MPEG-2 decoder, PSS demux, movie player on a worker thread (~2,557 lines) | See 2.5 and section 8: we use FFmpeg, GT3's decoder is only a reference. |
 | `audio/` | SDL audio streams; SPU2-style voice mixer, reverb, sequencer, ADS music streaming | Pattern: the audio thread pulls from a copy of the voice state (ARCHITECTURE.md, "Threading"). |
-| `input/` | virtual DualShock 2, bindings, rumble, touch | Implemented for the pad only (section 16). Rumble and touch not needed. |
+| `input/` | virtual DualShock 2, bindings, rumble, touch | Implemented for the pad, with vibration while driving (section 16). Touch not needed. |
 | `render/`, `scene/` | SDL_GPU device, shaders, model upload, showroom, views | Section 2.3 and 2.4. |
 | `platform/` | tilt, display insets, render scale, recent discs, Discord status | Only the parts we need (window/user dirs). |
 | `menu/`, `race/`, `sim/`, `track/`, `game/`, `net/` | game flow and gameplay | Not relevant to our milestones; they show the scope of the original rewrite. |
@@ -823,6 +823,10 @@ bit, so they are ORed.
 | R2 | 2 | RIGHT_TRIGGER past 50% |
 
 L3 and R3 (stick clicks) are not mapped; the oracle maps them but no scene needs them yet.
+
+Vibration: `Scene::vibration()` gives the strength of the large motor after each tick and `LiveInput::set_vibration` sends it to the
+gamepad (rules of the game: scenes/race_driving_stage2.md section 11). It is off in `--fixed-step` and `--input-script` runs, and while
+the window has no focus. Each command lasts 500 ms and is repeated while the value stays, so the motor cannot stay on after a stall.
 
 ### 16.4 `--input-script` syntax and timing (same as the oracle)
 

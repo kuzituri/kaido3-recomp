@@ -240,4 +240,15 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 * **Tyre wear** (`FUN_00169110`): from the slip speed and the ground, the same value on the four wheels (their mean); the grip falls with its 4th power.
 * **Standstill** (phys+0xB80): a braked car without throttle is held in place.
 * Checked: with full throttle and full left lock from before the start, every value (position, velocity, spin, wheels, engine, suspension, steering) is equal to PCSX2, bit for bit, on all
-  frames of the settling phase, the countdown and the first 22 s of driving, including the frames with wall contact.
+  frames of the settling phase, the countdown and the first 43 s of driving, including the frames with wall contact.
+
+## 11. Controller vibration (read from the code; the strengths were not compared with PCSX2)
+* Builder `FUN_001BAB50`, once per frame for the player's car; sender `FUN_001BD9A0` -> `FUN_0014BB50` (sceVibSetActParam). Only the large motor is used (0..255, the absolute value of the strength).
+  Native: `native/src/game/race_vibration.h`, `LiveInput::set_vibration` (SDL low-frequency motor).
+* The first cause that applies in a frame wins:
+  1. landing after 10 or more frames with no wheel on the ground (C+0x18D8, `FUN_003298A0`), stronger with the time in the air;
+  2. wall contact: the largest normal impulse of the contact list;
+  3. rough ground (surface kinds 3, 4, 7, 8 of the wheels): grows with the speed up to 100 km/h, then falls. The game flips the sign of odd values and drops everything up to 8, so the motor pulses.
+* The self-aligning force of the steering is the last entry of the list. It drives a steering-wheel controller; on a pad it switches the motor off. The steering wheel is not ported.
+* The word at `FUN_00313B20(0)` + 0x21D64 of the system save = 0 drops all entries but the last: this is taken as the vibration setting.
+* Native sends vibration only in live play with the window focused, never with `--fixed-step` or `--input-script`. `--log-phys` writes the strength as `vib`. The game sends each value one frame later; native sends it at once.

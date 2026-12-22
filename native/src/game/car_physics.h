@@ -122,6 +122,12 @@ struct CarInput {
     bool square_down = false;  // SQUARE edge-triggered (shift down)
 };
 
+// One wall contact that pushed the car (contact node of FUN_001574B0).
+struct WallHit {
+    float impulse = 0.0f;   // along the normal, without the restitution
+    ee::V3 normal, point;
+};
+
 struct CarPhysicsState {
     // World pose and rigid-body state
     double pos[3] = {0.0, 0.0, 0.0};
@@ -184,8 +190,8 @@ struct CarPhysicsState {
     Obb box_prev;
     bool box_valid = false;
     float box_b80 = 0.0f;   // collision-body +0x80 = -min over the wheels of wheel+0x1B0 at the start of the step (FUN_0016CF00); sets the box bottom
-    int wall_contacts = 0;
-    float wall_j = 0.0f;
+    WallHit wall_hits[4];
+    int wall_hit_count = 0;
 
     // Filtered inputs
     float thr_hist[15] = {};
@@ -212,6 +218,7 @@ public:
 
     const CarSpec& spec() const { return spec_; }
     const CarPhysicsState& state() const { return st_; }
+    ee::V3 body_origin() const;
 
 private:
     CarSpec spec_;
@@ -219,7 +226,6 @@ private:
     const CourseCollision* col_ = nullptr;
     void update_camera_filter();
     Obb box_pose() const;
-    ee::V3 body_origin() const;
     ee::F engine_torque();
     void turn_engine(ee::F dw);
     void gearbox(const CarInput& in, ee::F v_fwd);

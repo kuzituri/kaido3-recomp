@@ -12,6 +12,7 @@
 #include "game/car_physics.h"
 #include "game/course_collision.h"
 #include "game/race_skid.h"
+#include "game/race_vibration.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "scenes/garage3d.h"
@@ -44,6 +45,7 @@ public:
     void unload(Renderer& r) override;
     void tick() override;  // input: LEFT / RIGHT / CANCEL (UP, DOWN, OK are no-ops for now)
     void draw(SpriteBatch& batch) override { (void)batch; }  // the picture is drawn by draw_gs(gs, frame)
+    uint8_t vibration() const override { return vibration_; }
     void draw_gs(GsBatch& gs) override { (void)gs; }
 
     // Clock of the tick being run (the input clock: the pad tick). Called before tick().
@@ -127,6 +129,9 @@ private:
     bool hud_ready_ = false;
     int64_t race_first_ = -1;
     game::CarPhysics car_phys_;
+    game::RaceVibration race_vibration_;
+    bool vibration_on_ = true;   // OPTION setting in the system save
+    uint8_t vibration_ = 0;
     game::CourseCollision course_col_;
     bool phys_ready_ = false;
     bool phys_go_logged_ = false;

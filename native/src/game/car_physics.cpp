@@ -331,8 +331,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     // World step (FUN_00158960: shape update, FUN_00157340 sweep query, FUN_001574B0 response). The game runs it on the pose the previous
     // car step left, so a frame that reaches a wall is drawn (and shown by the speedometer) before the impulse changes it.
     const float inv_mass = 1.0f / spec_.total_mass;
-    st_.wall_contacts = 0;
-    st_.wall_j = 0.0f;
+    st_.wall_hit_count = 0;
     if (col_ && col_->loaded()) {
         wall_step(inv_mass);
         st_.speed_ms = ee::length(ee::load3(st_.vel)).v;
@@ -906,7 +905,6 @@ void CarPhysics::wall_step(F inv_mass) {
     std::vector<WallContact> raw, contacts;
     col_->query_walls(cur, st_.box_prev, raw);
     const WallContact* deepest = merge_wall_contacts(raw, contacts);
-    st_.wall_contacts = static_cast<int>(contacts.size());
 
     V3 pos = ee::load3f(st_.pos);
     if (deepest) {   // push the car out of the wall
@@ -964,7 +962,7 @@ void CarPhysics::wall_step(F inv_mass) {
             }
         }
         apply(force, torque);
-        st_.wall_j += jn.v;
+        if (st_.wall_hit_count < static_cast<int>(std::size(st_.wall_hits))) st_.wall_hits[st_.wall_hit_count++] = {j.v, n, c.point};
         if (deepest) {   // FUN_0016E000: a car that leaves the wall slower than this gets a push along the normal
             const F v2 = ee::dot(point_vel(), n);
             const F an = ee::dot(ee::scale(n, -9.80000019f), n);

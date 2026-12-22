@@ -40,6 +40,7 @@ void LiveInput::init() {
 
 void LiveInput::shutdown() {
     if (gamepad_) {
+        set_vibration(0);
         SDL_CloseGamepad(gamepad_);
         gamepad_ = nullptr;
     }
@@ -75,6 +76,19 @@ void LiveInput::handle_event(const SDL_Event& event) {
             open_first_available();  // another pad may still be connected
         }
     }
+}
+
+void LiveInput::set_vibration(uint8_t large) {
+    constexpr int kRefreshTicks = 15;       // a constant value is sent again before kDurationMs ends
+    constexpr Uint32 kDurationMs = 500;
+    if (!gamepad_) {
+        vibration_ = 0;
+        return;
+    }
+    if (large == vibration_ && (large == 0 || ++vibration_age_ < kRefreshTicks)) return;
+    vibration_ = large;
+    vibration_age_ = 0;
+    SDL_RumbleGamepad(gamepad_, static_cast<Uint16>(large * 257), 0, large ? kDurationMs : 0);
 }
 
 PadInput LiveInput::sample() const {

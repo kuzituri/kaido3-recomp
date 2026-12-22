@@ -38,6 +38,7 @@ public:
     void draw(SpriteBatch& batch) override;
     void draw_gs(GsBatch& gs) override;
     bool movie(MoviePass& out) const override;
+    uint8_t vibration() const override;
     void report() const override { movie_.report(); }
 
 private:
