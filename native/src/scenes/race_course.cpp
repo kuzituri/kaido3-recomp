@@ -797,7 +797,7 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
 }
 
 void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4],
-                                 const float wheel_spin[4], float brake_lamp, const float* ground,
+                                 const float wheel_spin[4], float brake_lamp, const float* ground, const float* shade,
                                  const std::vector<game::SmokeParticle>* smoke,
                                  float steer_vis, const float* wheel_susp,
                                  const game::RaceSkidMarks* skids, int64_t display_tick,
@@ -881,9 +881,10 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     v.brake_lamp = brake_lamp_;
     if (ground) {
         v.have_ground = true;
-        v.ground_y = ground[0];
-        for (int i = 0; i < 3; ++i) v.ground_n[i] = ground[1 + i];
+        for (int i = 0; i < 12; ++i) v.ground[i / 3][i % 3] = ground[i];
     }
+    // FUN_00182FB0: strength of the shadow from the brightness of the road (the weights are in this order in the game).
+    if (shade) v.shadow_alpha = std::clamp(0.587f * shade[0] + 0.114f * shade[1] + 0.29f * shade[2], 0.5f, 0.9f);
 
     car_pass_.draws.clear();
     if (skids && !skids->empty()) build_skid_marks(v, *skids, display_tick);

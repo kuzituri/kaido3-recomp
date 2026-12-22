@@ -138,11 +138,12 @@ void GarageScene::tick() {
                 }
                 if (log_phys_fp_) {
                     std::fprintf(log_phys_fp_,
-                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f smk%zu sl%.1f,%.1f,%.1f,%.1f vib%u\n",
+                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f smk%zu sl%.1f,%.1f,%.1f,%.1f vib%u k%u%u%u%u\n",
                                  static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                  st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
                                  st.boost_bar, st.tyre_wear, brake_heat_, smoke_.particles().size(), st.wheel_slip_speed[0],
-                                 st.wheel_slip_speed[1], st.wheel_slip_speed[2], st.wheel_slip_speed[3], static_cast<unsigned>(vibration_));
+                                 st.wheel_slip_speed[1], st.wheel_slip_speed[2], st.wheel_slip_speed[3], static_cast<unsigned>(vibration_),
+                                 st.wheel_kind[0], st.wheel_kind[1], st.wheel_kind[2], st.wheel_kind[3]);
                 }
             }
             push_history();
@@ -385,18 +386,12 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 if (phys_ready_) {
                     const RaceSnap* sn = snap_at(static_cast<int64_t>(frame) - modesel::kDisplayLag);
                     const game::CarPhysicsState& st = sn ? sn->st : car_phys_.state();
-                    // Road plane under the car for the ground shadow: surface height at the car's (x, z) + the physics road normal.
-                    float ground[4] = {0.0f, st.road_normal[0], st.road_normal[1], st.road_normal[2]};
-                    game::GroundHit gh;
-                    const bool have_gh = course_col_.loaded() &&
-                        course_col_.query_ground(static_cast<float>(st.pos[0]), static_cast<float>(st.pos[1]), static_cast<float>(st.pos[2]), gh);
-                    if (have_gh) ground[0] = gh.surface_y;
                     // The drawn car and camera use the body origin; st.pos is the centre of mass (FUN_0016DF60).
                     const double com = -car_phys_.spec().com_y;
                     const double body_pos[3] = {st.pos[0] + com * st.rot[3], st.pos[1] + com * st.rot[4], st.pos[2] + com * st.rot[5]};
                     const int64_t display_tick = sn ? sn->tick : static_cast<int64_t>(clock_);
                     course_.update_car_pose(g3d_, body_pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamp : brake_lamp_,
-                                            have_gh ? ground : nullptr, sn ? &sn->smoke : &smoke_.particles(),
+                                            &st.ground_point[0][0], st.ground_shade, sn ? &sn->smoke : &smoke_.particles(),
                                             st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega);
                 }
             }

@@ -111,6 +111,9 @@ bool CourseCollision::load(const IFileSource& game, std::string& err) {
         road_verts_[i] = {lef(p), lef(p + 4), lef(p + 8)};
     }
 
+    road_colours_.resize(nv, 0x7FFF);
+    for (size_t i = 0; i < nv && S + coff + i * 2 + 2 <= d.size(); ++i) road_colours_[i] = le16(d.data() + S + coff + i * 2);
+
     const size_t nt = (o50 - trioff) / 12;
     road_tris_.resize(nt);
     for (size_t i = 0; i < nt; ++i) {
@@ -275,11 +278,31 @@ bool CourseCollision::query_ground(float x, float y, float z, GroundHit& out) co
     const Hit* road = (out.kind == 4) ? first(true) : hit;
     F sy = (road ? road : hit)->h + F(kSurfaceOffset);
     if (!road) sy = sy + F(-0.0199999996f);
+    out.draw_y = sy.v;
     if (out.kind == 4) sy = sy + F(0.00499999989f);
     out.surface_y = sy.v;
     ee::store3(out.normal, ee::normalize((road ? road : hit)->n));
+    road_shade(*(road ? road : hit)->t, x, z, out.shade);
     out.hit = true;
     return out.hit;
+}
+
+// Colour of the triangle (of a quad: the half on the point's side of the diagonal v0-v2) interpolated at (x, z).
+void CourseCollision::road_shade(const Tri& t, float x, float z, float out[3]) const {
+    int k[3] = {0, 1, 2};
+    if (t.v[3] != 0xFFFF) {
+        const Vec3 &a = road_verts_[t.v[0]], &c = road_verts_[t.v[2]];
+        if ((z - c.z) * (a.x - c.x) - (x - c.x) * (a.z - c.z) < 0.0f) k[0] = 2, k[1] = 3, k[2] = 0;
+    }
+    const Vec3 &a = road_verts_[t.v[k[0]]], &b = road_verts_[t.v[k[1]]], &c = road_verts_[t.v[k[2]]];
+    const float det = (a.x - c.x) * (b.z - c.z) - (b.x - c.x) * (a.z - c.z);
+    if (det == 0.0f) return;
+    const float wa = ((x - c.x) * (b.z - c.z) - (b.x - c.x) * (z - c.z)) / det;
+    const float wb = ((a.x - c.x) * (z - c.z) - (x - c.x) * (a.z - c.z)) / det;
+    for (int i = 0; i < 3; ++i) {
+        const auto lane = [&](int j) { return static_cast<float>((road_colours_[t.v[k[j]]] >> (10 - 5 * i)) & 31); };
+        out[i] = (wa * lane(0) + wb * lane(1) + (1.0f - wa - wb) * lane(2)) / 31.0f;
+    }
 }
 
 namespace {

@@ -169,6 +169,8 @@ struct CarPhysicsState {
     float wheel_slip_x[4] = {};      // wheel+0x108: signed longitudinal slip ratio (negated when vx < 0; < 0 = braking slip)
     float wheel_slip_y[4] = {};      // wheel+0x104: lateral slip ratio (-vlat / den)
     bool abs_active[4] = {};         // per-wheel ABS release active on last substep (FUN_00165DA0)
+    float ground_point[4][3] = {};   // road under each wheel (C+0x1460 + 0x60 * w)
+    float ground_shade[3] = {1.0f, 1.0f, 1.0f};   // mean road colour under the wheels
     uint8_t wheel_kind[4] = {};
     float boost_bar = 0.0f;     // phys+0xB90
     float boost_fac = 1.0f;     // phys+0xB98

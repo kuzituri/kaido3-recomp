@@ -14,6 +14,8 @@ struct GroundHit {
     float surface_y = 0.05f;               // road height + 0.05 m surface offset
     float normal[3] = {0.0f, 1.0f, 0.0f};  // unit surface normal
     uint8_t kind = 0;                      // surface kind (0=asphalt, 7=kerb, 8=off-road, etc.)
+    float draw_y = 0.05f;                  // surface_y without the extra 5 mm of a kerb: the height the game's draw code gets
+    float shade[3] = {1.0f, 1.0f, 1.0f};   // baked road colour, 0..1 (FUN_00190C80)
     bool hit = false;
 };
 
@@ -69,8 +71,11 @@ private:
         uint16_t wall_count = 0;
     };
 
+    void road_shade(const Tri& t, float x, float z, float out[3]) const;
+
     bool loaded_ = false;
     std::vector<Vec3> road_verts_;
+    std::vector<uint16_t> road_colours_;   // 5:5:5 per vertex
     std::vector<Tri> road_tris_;
 
     // Uniform XZ grid for fast road triangle lookup.

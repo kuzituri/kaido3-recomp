@@ -11,6 +11,7 @@
 #include "formats/plate.h"
 #include "formats/toc.h"
 #include "formats/tyre_rewrite.h"
+#include "game/ps2_ee.h"
 #include "platform/log.h"
 #include "render/model_xform.h"
 #include "scenes/env_layer_b.h"
@@ -702,8 +703,33 @@ void Garage3D::ensure_env(GsBatch& gs) {
     env_built_ = true;
 }
 
-constexpr float kShadowAbove = 0.01f;   // shadow plane above the road surface (start slot: surface 0.05, traced plane 0.06)
-constexpr float kShadow2Slant = 0.6f;   // shadow projection of layer 2: row1 = -k (L0.x, 0, L0.z) (traced k 0.6087 / 0.6006)
+namespace {
+
+// Object matrix of a ground shadow (FUN_001808A0): the car, moved over the origin, is projected along `dir` onto the plane through the
+// four road points under the wheels; the result lies 0.01 above their centre.
+modelxf::Mat4 shadow_matrix(const modelxf::Mat4& car, const float g[4][3], const float dir[3]) {
+    using game::ee::V3;
+    namespace ee = game::ee;
+    const V3 p[4] = {{g[0][0], g[0][1], g[0][2]}, {g[1][0], g[1][1], g[1][2]}, {g[2][0], g[2][1], g[2][2]}, {g[3][0], g[3][1], g[3][2]}};
+    const V3 left = ee::sub(p[3], p[1]), across = ee::sub(p[0], p[3]), right = ee::sub(p[2], p[0]);
+    V3 n = ee::normalize(ee::add(ee::normalize(ee::cross(left, across)), ee::normalize(ee::cross(right, across))));
+    if (n.y.v < 0.0f) n = ee::neg(n);
+    V3 l = ee::normalize({dir[0], dir[1], dir[2]});
+    l = ee::normalize({l.x, l.y - 1.0f, l.z});
+    const V3 centre = ee::scale(ee::add(ee::add(p[0], p[1]), ee::add(p[2], p[3])), 0.25f);
+    const float height = ee::dot(n, ee::sub({car.m[3][0], car.m[3][1], car.m[3][2]}, p[1])).v;
+    const float ln = ee::dot(l, n).v;
+    modelxf::Mat4 o = car;
+    for (int r = 0; r < 4; ++r) {
+        const V3 v = r < 3 ? V3{car.m[r][0], car.m[r][1], car.m[r][2]} : V3{0.0f, height, 0.0f};
+        V3 q = ee::sub(v, ee::scale(l, ee::dot(v, n).v / ln));
+        if (r == 3) q = ee::add(ee::add(q, ee::scale(n, 0.01f)), centre);
+        o.m[r][0] = q.x.v; o.m[r][1] = q.y.v; o.m[r][2] = q.z.v;
+    }
+    return o;
+}
+
+}  // namespace
 
 bool Garage3D::wheel_contact_local(int w, float radius, float out[3]) const {
     if (!loaded_) return false;
@@ -760,48 +786,34 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
     ModelPass pass;
     {
         ModelDrawSpec sh;
-        modelxf::Mat4 obj_shadow = modelxf::mul(modelxf::shadow_obj(0.0f), ground);
-        sh.screen = modelxf::mul(modelxf::mul(obj_shadow, view), proj);
-        sh.mv = modelxf::mul(obj_shadow, view);
         sh.rot = v.car;
         sh.cull = ModelCull::kBack;
         sh.force_shadow = true;
         sh.env = false;
-        // Two shadow layers (race_start.md 15.5, 20.3) = TOC 2479 meshes 0 and 1 (batches matched against the trace: runs 1113/1114 =
-        // mesh 0, 1117..1120 = mesh 1, both with the EE offset (0, -0.1756, 0)). Layer 1 object matrix: flattened car yaw, plane 0.06.
-        // Layer 2 (traced, FACT for this start): the Y row is the shadow projection direction (-0.42922, 0, -0.17977) = -0.6 x
-        // (L0.x, 0, L0.z) [GUESS: the light vector], translation = layer 1 + body_y x that row (traced 0.3155 / 0.3198 vs 0.3179).
+        // Two layers = TOC 2479 meshes 0 (projected straight down) and 1 (projected away from the sun).
+        float g[4][3];
+        for (int w = 0; w < 4; ++w)
+            for (int i = 0; i < 3; ++i) {
+                const float lx = w < 2 ? 1.2f : -1.2f, lz = (w & 1) ? -0.73f : 0.73f;
+                const float flat = i == 1 ? 0.05f : v.car.m[3][i] + lx * v.car.m[0][i] + lz * v.car.m[2][i];
+                g[w][i] = v.have_ground ? v.ground[w][i] : flat;
+            }
+        const float down[3] = {0.0f, -1.0f, 0.0f};
+        const float sun[3] = {-race_light_.dir[0][0], -race_light_.dir[0][1], -race_light_.dir[0][2]};
+        // The game draws the shadow with its near plane 1.1 times further out: the depth is as if the shadow were 10 % closer to the
+        // camera, so a kerb or bump that rises above the plane does not hide it.
+        modelxf::Mat4 near_proj = proj;
+        near_proj.m[3][2] *= 1.1f;
         for (int layer = 0; layer < 2; ++layer) {
-            modelxf::Mat4 o2 = obj_shadow;
-            o2.m[0][1] = o2.m[2][1] = 0.0f;   // traced: rows 0 / 2 have no world Y component, plane y = 0.06 (qw41..44 of runs 1113 / 1117)
-            o2.m[1][1] = 0.0f;
-            o2.m[3][1] = 0.06f;
-            if (layer == 1) {
-                const float k = kShadow2Slant;
-                o2.m[1][0] = -k * race_light_.dir[0][0];
-                o2.m[1][1] = 0.0f;
-                o2.m[1][2] = -k * race_light_.dir[0][2];
-                for (int i = 0; i < 3; ++i) o2.m[3][i] += setup_.body_y * o2.m[1][i];
-            }
-            if (v.have_ground) {
-                // The shadow lies on the road plane under the car (through the surface height at the car (x, z), normal N, plus the
-                // plane offset kShadowAbove): the mesh axes are projected straight down onto it (world Y = -(x Nx + z Nz) / Ny).
-                // At the start slot (flat road y 0.05, plane 0.06) this is the traced matrix.
-                const float nl = std::sqrt(v.ground_n[0] * v.ground_n[0] + v.ground_n[1] * v.ground_n[1] + v.ground_n[2] * v.ground_n[2]);
-                const float ny = std::max(v.ground_n[1] / nl, 0.2f);
-                const float nx = v.ground_n[0] / nl, nz = v.ground_n[2] / nl;
-                for (int r = 0; r < 3; ++r) o2.m[r][1] = -(o2.m[r][0] * nx + o2.m[r][2] * nz) / ny;
-                o2.m[3][1] = v.ground_y + kShadowAbove - ((o2.m[3][0] - v.car.m[3][0]) * nx + (o2.m[3][2] - v.car.m[3][2]) * nz) / ny;
-            }
+            const modelxf::Mat4 obj = shadow_matrix(v.car, g, layer == 0 ? down : sun);
             ModelDrawSpec sl = sh;
-            sl.cull = layer == 1 ? ModelCull::kBack : ModelCull::kNone;   // layer 2: the VU back-face test removes the walls seen from behind (race_start.md 22.2)
-            sl.screen = modelxf::mul(modelxf::mul(o2, view), proj);
-            sl.mv = modelxf::mul(o2, view);
+            sl.screen = modelxf::mul(modelxf::mul(obj, view), near_proj);
+            sl.mv = modelxf::mul(obj, view);
             for (const ModelGpu::SubDraw* s : mesh_subs(shared_, static_cast<uint32_t>(layer))) {
                 if (s->sub != 0) continue;   // the trace draws sub 0 of both meshes only
                 const size_t first = pass.draws.size();
                 shared_.append(pass, sl, *s, banks_);
-                for (size_t i = first; i < pass.draws.size(); ++i) pass.draws[i].vs.mat[3] = 0.9f;
+                for (size_t i = first; i < pass.draws.size(); ++i) pass.draws[i].vs.mat[3] = v.shadow_alpha;
             }
         }
 

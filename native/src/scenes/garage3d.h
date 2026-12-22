@@ -56,10 +56,10 @@ public:
         float wheel_susp[4] = {0.0f, 0.0f, 0.0f, 0.0f};   // per-wheel vertical suspension travel (m, FR/FL/RR/RL)
         float steer_angle = 0.0f;                         // front-wheel visual steering angle (rad, positive = right turn, FUN_0016C200 C+0x14C)
         float brake_lamp = 1.0f;                         // brake-lamp intensity 0..1 (FUN_0013AE20)
-        // Road under the car (course ground query + the physics road normal): the ground shadow lies on this plane.
+        // Road points under the wheels (FR, FL, RR, RL): the ground shadow lies on the plane through them. Without them: a flat road.
         bool have_ground = false;
-        float ground_y = 0.0f;                           // road surface height under the car (m)
-        float ground_n[3] = {0.0f, 1.0f, 0.0f};          // unit road normal
+        float ground[4][3] = {};
+        float shadow_alpha = 0.9f;
     };
     // Builds the environment maps once (call before the pass that holds the race draws; no-op when already built).
     void ensure_env(GsBatch& gs);

@@ -60,3 +60,7 @@ interlaced picture.
 The 4-tap filter of distant road texels (`course_ps.hlsl`) is not in the game. It is off by default and turned on with
 `--road-filter` (user decision 2026-12-22). NVRHI and SDL_GPU, Direct3D 12 and
 Vulkan: GARAGE 9 frames and TEST COURSE 10 frames (7 after the filter change), renderers identical per driver, drivers differ by at most 1 of 255.
+
+## Same driving in both (2026-12-22)
+Native `--input-script` time t (s) against pad counts, TEST COURSE: R2 and CROSS at 60 t + 164, left / right at 60 t + 163 (inclusive end). Then the car state agrees within a few
+cm and picture frame = count - 176. Put combined entries (`a-b:r2+cross`) before the long hold: the first matching table entry wins.

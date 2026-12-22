@@ -839,11 +839,14 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         const M3 r1 = ee::load9(st_.rot);
         const V3 o1 = body_origin();
         F sum = 0.0f;
+        for (float& c : st_.ground_shade) c = 0.0f;
         for (int w = 0; w < 4; ++w) {
             const V3 h = ee::mul_point(r1, o1, {kHubLocal[w][0], F(kHubLocal[w][1]) + F(st_.susp_z[w]), kHubLocal[w][2]});
             GroundHit hit;
             if (col_ && col_->loaded()) col_->query_ground(h.x.v, h.y.v, h.z.v, hit);
             st_.wheel_kind[w] = hit.kind;
+            ee::store3(st_.ground_point[w], {h.x, hit.hit ? F(hit.draw_y) : h.y, h.z});
+            for (int i = 0; i < 3; ++i) st_.ground_shade[i] += 0.25f * hit.shade[i];
             const F mu = spec_.surface_mu[hit.kind < 9 ? hit.kind : 1];
             const F work = F(9.99999975e-06f) * (F(st_.wheel_slip_speed[w]) * F(st_.wheel_load[w]));
             const F x = F(0.1f) * ((mu * mu) * (dt * (F(spec_.tyre_wear_rate[w / 2]) * work)));

@@ -194,7 +194,9 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
     d.ib = ib_;
     d.first_index = s.first_index;
     d.index_count = s.index_count;
-    d.cull = spec.cull;
+    // vi09 bit 0x10 turns the back-face test of the VU programs on; the sidewall and tread of the race tyre (TOC 2578 mesh 8) are without it. The game sets the
+    // bit for the ground shadows (FUN_00182FB0).
+    d.cull = ((m.vi09 & 0x10) || spec.force_shadow) ? spec.cull : ModelCull::kNone;
 
     // Texture: block `block` of bank `bank` (FORMATS 10.8.3); a LOD1 block without pixels is LOD0's (FUN_0017AD80).
     if (m.textured) {

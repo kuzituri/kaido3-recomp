@@ -773,3 +773,19 @@ FACT = reproduced from traced VU1 memory / GS draw list; GUESS = inferred.
 - Oracle race wheels draw TOC 2578 mesh 8 (LOD1 tyre design) and TOC 2780 mesh 2 (face), with no 2582 rim draw and no 2579 draw in the main view.
 - Native (`garage3d.cpp`): in `Garage3D::load`, `tyre::rewrite_tyre_mesh(*tp, 8, *P[ax], 0)` is called alongside meshes 0 and 1. In `Garage3D::append_wheels`, the race branch (`race_car != nullptr`) draws `ws.tyre_a` mesh 8 with `spec_for(wh.right)` (flipped object matrix for right wheels, as traced) instead of the GARAGE tyre/rim set (`2578`/`2579` meshes 0/1 + `2582` rim). The non-race GARAGE branch is untouched.
 - Open: the mesh-selection rule is a GUESS (distance LOD); TOC 2780 mesh 2 face and wheel spin angle are not implemented.
+
+## 26. Ground shadow on kerbs, tyre sidewall (2026-12-22, replaces the plane rules of 15.5, 20.3 and `kShadow2Slant`)
+FACT = read from the ELF / VU1 microcode, checked in PCSX2_ref display lists.
+- **Plane** (FUN_001808A0): through the road points under the four wheels (contact records C+0x1460 + 0x60 w, copied by FUN_0013AE20): n = normalize(n1 + n2) of the
+  two triangles. The car rotation, `n . (body - point)` above the origin, is projected along L = normalize(normalize(dir) + (0, -1, 0)) onto the plane, then moved
+  to the mean of the four points + 0.01 n. dir = straight down for layer 1 (mesh 0), away from the sun for layer 2 (mesh 1). Native: `shadow_matrix` (garage3d.cpp).
+- **Depth**: both layers use a projection with the near plane x 1.1 (matrix rows 2 / 3), so a shadow pixel wins against ground up to 10 % closer to the camera. This is what
+  keeps the shadow visible on a kerb: the drawn kerb rises above the plane, and the collision road under it is flat.
+- **Strength** (FUN_00182FB0): 0.587 c0 + 0.114 c1 + 0.29 c2 of the mean baked road colour under the wheels (FUN_00190C80), limited to 0.5 .. 0.9. With race flags
+  (P+0x190 block, bytes +2 / +3) the limits are 0.7 .. 1.0 (not in native). The third shadow set for point lights is not in native.
+- Both layers have the back-face test (the code sets vi09 | 0x18).
+- **vi09 bit 0x10 = back-face test** in the VU1 programs. The race tyre TOC 2578 / 2579 meshes 8..10 sub 2 (sidewall and tread) have it clear and contain
+  triangles of both windings; culling them made holes in the sidewall. Car mesh 12 sub 0 (TOC 2474 / 2475) is the other part without it. `ModelGpu::append` follows the bit.
+- Check: same inputs in PCSX2_ref and native, right turn across a kerb; shadow outline and tyres agree by eye; before the start and GARAGE the score is unchanged.
+- **Open**: types 0..3 are drawn in PCSX2 with ALPHA 0x18 (Cs + Cs Ad); near kerbs the sections hold the same objects twice, and the PCSX2 kerb is much brighter than the
+  native one (GUESS: the second copy adds the alpha of the first; 16.5 item 5 says no ABE at the start view). The carbon roof / rear glass reflections while turning are brighter too.

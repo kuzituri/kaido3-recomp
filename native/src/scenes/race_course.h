@@ -74,12 +74,12 @@ public:
     // Stage 1/2: updates car world position, chase camera, tail-lamp quads, wheel spin/steer/suspension, skid marks, and smoke.
     // rot: rows F, U, Right of the body matrix; cam_q: filtered camera quaternion (x, y, z, w), see race_camera_model.md.
     void update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4], const float wheel_spin[4],
-                         float brake_lamp = 1.0f, const float* ground = nullptr,
+                         float brake_lamp = 1.0f, const float* ground = nullptr, const float* shade = nullptr,
                          const std::vector<game::SmokeParticle>* smoke = nullptr,
                          float steer_vis = 0.0f, const float* wheel_susp = nullptr,
                          const game::RaceSkidMarks* skids = nullptr, int64_t display_tick = -1,
                          const float* wheel_omega = nullptr);
-    // ground (optional): {surface y, normal x, y, z} of the road under the car, for the ground shadow plane.
+    // ground, shade (optional): points {x, y, z} of the road under the four wheels and the mean road colour, for the ground shadow.
 
     // Adds the course pass to `gs`.
     void emit(GsBatch& gs);
