@@ -1,0 +1,89 @@
+#include "game/race_fx_params.h"
+
+#include <cstring>
+
+#include "formats/car_db.h"
+
+namespace game {
+namespace {
+
+constexpr uint32_t kEmitterTable = 0x3CB570;
+constexpr uint32_t kSkidDesc = 0x3CB550;
+constexpr uint32_t kDescTable = 0x3CC700;   // {descriptor address, picture number} per particle type
+constexpr size_t kMaxKeys = 16;
+
+RaceFxParams g_fx;
+
+template <typename T>
+T at(const uint8_t* p, size_t off) {
+    T v;
+    std::memcpy(&v, p + off, sizeof v);
+    return v;
+}
+
+bool read_curve(const IFileSource& game, uint32_t va, bool integer, std::vector<FxKey>& out, std::string& err) {
+    out.clear();
+    for (size_t i = 0; i < kMaxKeys; ++i) {
+        uint8_t b[8];
+        if (!cardb::elf_read(game, va + static_cast<uint32_t>(8 * i), b, sizeof b, err)) return false;
+        const float t = at<float>(b, 0);
+        if (t < 0.0f) break;
+        out.push_back({t, integer ? static_cast<float>(at<int32_t>(b, 4)) : at<float>(b, 4)});
+    }
+    if (out.empty()) err = "race effects: empty curve";
+    return !out.empty();
+}
+
+bool read_desc(const IFileSource& game, uint32_t type, FxDesc& d, std::string& err) {
+    uint8_t e[4], b[0xD0];
+    if (!cardb::elf_read(game, kDescTable + 8 * type, e, sizeof e, err)) return false;
+    if (!cardb::elf_read(game, at<uint32_t>(e, 0), b, sizeof b, err)) return false;
+    d.mass = at<float>(b, 0x04);
+    d.mass_var = at<float>(b, 0x08);
+    for (int i = 0; i < 3; ++i) d.col[i] = at<float>(b, 0x18 + 4 * i);
+    d.lift = at<float>(b, 0x64);
+    d.lift_scale = at<float>(b, 0x6C);
+    d.cone = at<float>(b, 0x7C);
+    d.cone_var = at<float>(b, 0x80);
+    d.speed = at<float>(b, 0x84);
+    d.speed_var = at<float>(b, 0x88);
+    d.box = b[0x70] ? at<float>(b, 0x8C) : 0.0f;   // +0x70 selects the spawn function: 0 = from a point
+    d.life = at<float>(b, 0x94);
+    d.life_var = at<float>(b, 0x98);
+    return read_curve(game, at<uint32_t>(b, 0xBC), true, d.alpha, err) && read_curve(game, at<uint32_t>(b, 0xC0), false, d.size, err);
+}
+
+}  // namespace
+
+const RaceFxParams& race_fx() { return g_fx; }
+
+bool load_race_fx(const IFileSource& game, std::string& err) {
+    if (g_fx.loaded) return true;
+    RaceFxParams p;
+    uint8_t e[0xB0], s[0x14];
+    if (!cardb::elf_read(game, kEmitterTable, e, sizeof e, err) || !cardb::elf_read(game, kSkidDesc, s, sizeof s, err)) return false;
+    p.rate_base = at<float>(e, 0x08);
+    p.rate_slip = at<float>(e, 0x0C);
+    p.smoke_scale = at<float>(e, 0x10);
+    p.slip_min_kmh = at<float>(e, 0x14);
+    p.dirt_rate = at<float>(e, 0x18);
+    p.dirt_left_rate = at<float>(e, 0x1C);
+    p.dirt_scale = at<float>(e, 0x2C);
+    p.wet_rate = at<float>(e, 0x44);
+    p.wet_scale = at<float>(e, 0x50);
+    p.skid_nodes = at<uint32_t>(e, 0x94);
+    p.skid_slip_kmh = at<float>(e, 0x98);
+    p.skid_frames_min = at<int32_t>(e, 0x9C);
+    p.skid_frames_max = at<int32_t>(e, 0xA0);
+    p.skid_life = at<int32_t>(s, 0x00);
+    p.skid_width = at<float>(s, 0x04);
+    p.skid_alpha = at<float>(s, 0x08);
+    p.skid_fade = at<int32_t>(s, 0x0C);
+    p.skid_far = at<float>(s, 0x10);
+    if (!read_desc(game, 0, p.smoke, err) || !read_desc(game, 5, p.dust, err) || !read_desc(game, 8, p.plume, err)) return false;
+    p.loaded = true;
+    g_fx = p;
+    return true;
+}
+
+}  // namespace game

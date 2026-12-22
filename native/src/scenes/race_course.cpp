@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "formats/car_db.h"
+#include "game/race_fx_params.h"
 #include "formats/tim2.h"
 #include "platform/log.h"
 
@@ -65,7 +66,6 @@ struct FogWin {
     float nearv, farv;
 };
 constexpr float kNear = 0.5f;
-constexpr float kSkidFar = 50.0f;     // 0x3CB550 +0x10: tyre marks farther than this are not drawn
 constexpr float kSmokeSide = 2.0f;   // smoke quad side / particle size (GUESS, fitted on the oracle)
 constexpr float kBackground[3] = {150.0f / 255.0f, 175.0f / 255.0f, 210.0f / 255.0f};
 
@@ -412,6 +412,10 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
     BuildToc toc;
     if (!toc.load(game, err)) return false;
     r_ = &r;
+    {
+        std::string es;
+        if (!game::load_race_fx(game, es)) log_info("race course: effect parameters not read (%s)", es.c_str());
+    }
     {   // FX particle textures from TOC 19740 (SLPM_660.22 particle descriptor table 0x003CC700):
         //   pic[13] @0x8780 / CLUT 0x8B80 -> asphalt tyre smoke (type 0) & wet spray (type 9)
         //   pic[6]  @0x4C00 / CLUT 0x5000 -> dirt/grass dust (types 5 & 8)
@@ -881,14 +885,15 @@ void RaceCourse::build_skid_marks(const garage::Garage3D::RaceView& v, const gam
     const float* V = &v.view.m[0][0];
     const float depth[3] = {V[2], V[6], V[10]};
     const float depth_t = v.view.m[3][2];
-    const float hw = 0.5f * game::RaceSkidMarks::kWidthM;
+    const game::RaceFxParams& fx = game::race_fx();
+    const float hw = 0.5f * fx.skid_width;
     std::vector<ModelVertex> verts;
     std::vector<uint32_t> idx;
-    auto node_alpha = [display_tick](const game::SkidNode& n) -> uint8_t {
-        const int life = display_tick >= 0 ? (game::RaceSkidMarks::kLifeFrames - static_cast<int>(display_tick - n.tick)) : n.life;
+    auto node_alpha = [display_tick, &fx](const game::SkidNode& n) -> uint8_t {
+        const int life = display_tick >= 0 ? (fx.skid_life - static_cast<int>(display_tick - n.tick)) : n.life;
         if (life <= 0) return 0;
-        const float fade = (life < game::RaceSkidMarks::kFadeFrames)
-                               ? std::max(0.0f, static_cast<float>(life) / static_cast<float>(game::RaceSkidMarks::kFadeFrames))
+        const float fade = (life < fx.skid_fade)
+                               ? std::max(0.0f, static_cast<float>(life) / static_cast<float>(fx.skid_fade))
                                : 1.0f;
         const float a = n.alpha * fade;
         return static_cast<uint8_t>(std::min(255.0f, std::ceil(a * 255.0f / 128.0f)));
@@ -905,7 +910,7 @@ void RaceCourse::build_skid_marks(const garage::Garage3D::RaceView& v, const gam
             const float d0 = p0.pos[0] * depth[0] + p0.pos[1] * depth[1] + p0.pos[2] * depth[2] + depth_t;
             const float d1 = p1.pos[0] * depth[0] + p1.pos[1] * depth[1] + p1.pos[2] * depth[2] + depth_t;
             if (d0 < kNear || d1 < kNear) continue;
-            if (std::min(d0, d1) > kSkidFar) continue;   // FUN_0037AC00
+            if (std::min(d0, d1) > fx.skid_far) continue;   // FUN_0037AC00
             const uint8_t a0 = node_alpha(p0);
             const uint8_t a1 = node_alpha(p1);
             if (a0 == 0 && a1 == 0) continue;
@@ -1099,7 +1104,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         const game::SmokeParticle& s = smoke[it.i];
         const float h = 0.5f * game::RaceSmoke::size(s) * kSmokeSide;
         const float a = game::RaceSmoke::alpha(s);
-        // The descriptor alpha goes above 128 (229): the vertex byte holds half of it, the material doubles it again (mat below).
+        // The descriptor alpha goes above 128: the vertex byte holds half of it, the material doubles it again (mat below).
         const uint8_t va = static_cast<uint8_t>(std::min(255.0f, std::ceil(a * 255.0f / 256.0f)));
         if (va == 0) continue;
         SDL_GPUTexture* tx = tex_for(s.type);

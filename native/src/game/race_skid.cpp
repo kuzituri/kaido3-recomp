@@ -3,12 +3,11 @@
 #include <algorithm>
 #include <cmath>
 
+#include "game/race_fx_params.h"
+
 namespace game {
 namespace {
 
-constexpr float kSlipThresholdMs = 30.0f / 3.6f;  // 0x3CB570 +0x98 = 30 km/h (8.3333 m/s)
-constexpr int kSlipFramesMin = 15;                // +0x9C: the mark starts after this many slipping frames in a row
-constexpr int kSlipFramesMax = 250;               // +0xA0: and stops after this many
 constexpr float kMinStepDistSq = 0.02f * 0.02f;   // the game stores one node per frame; only skip a standing wheel
 constexpr float kSurfaceLiftM = 0.015f;           // lift along road normal to prevent Z-fighting with asphalt
 
@@ -45,6 +44,9 @@ bool RaceSkidMarks::empty() const {
 
 void RaceSkidMarks::step(int64_t tick, const float contact[4][3], const float slip[4], const bool grounded[4],
                          const uint8_t kind[4], const float car_right[3], const float road_n[3]) {
+    const RaceFxParams& fx = race_fx();
+    if (!fx.loaded) return;
+    const float slip_min = fx.skid_slip_kmh / 3.6f;
     // Decrement lifetime of existing nodes (FUN_0037b2b0); keep a 64-frame tail so display-lagged rendering never
     // loses nodes before they expire on screen.
     for (int w = 0; w < 4; ++w) {
@@ -63,26 +65,26 @@ void RaceSkidMarks::step(int64_t tick, const float contact[4][3], const float sl
         nrm[2] = 0.0f;
     }
 
-    // Emitter (FUN_00371cf0): grounded + asphalt (kind != 1, 2, 8) + |slip| > 30 km/h.
+    // Emitter (FUN_00371cf0): grounded + asphalt (kind != 1, 2, 8) + |slip| above the threshold.
     for (int w = 0; w < 4; ++w) {
         const uint8_t k = kind[w];
         const bool is_asphalt = (k != 1 && k != 2 && k != 8);
-        const bool slipping = grounded[w] && is_asphalt && (std::fabs(slip[w]) > kSlipThresholdMs);
+        const bool slipping = grounded[w] && is_asphalt && (std::fabs(slip[w]) > slip_min);
         if (!slipping) {
             slip_frames_[w] = 0;
             active_[w] = false;
             continue;
         }
         const int held = slip_frames_[w];
-        slip_frames_[w] = std::min(held + 1, 2 * kSlipFramesMax);
-        if (held < kSlipFramesMin || held > kSlipFramesMax) {
+        slip_frames_[w] = std::min(held + 1, 2 * fx.skid_frames_max);
+        if (held < fx.skid_frames_min || held > fx.skid_frames_max) {
             active_[w] = false;
             continue;
         }
         // The ring takes no new node while it is full (FUN_0037B1D0).
         size_t alive = 0;
         for (const SkidNode& n : wheels_[w]) alive += n.life > 0;
-        if (alive >= kMaxNodesPerWheel) {
+        if (alive >= fx.skid_nodes) {
             active_[w] = false;
             continue;
         }
@@ -144,9 +146,9 @@ void RaceSkidMarks::step(int64_t tick, const float contact[4][3], const float sl
             node.pos[i] = pos[i];
             node.right[i] = lat[i];
         }
-        node.alpha = kPeakAlpha;
+        node.alpha = fx.skid_alpha;
         node.tick = tick;
-        node.life = kLifeFrames;
+        node.life = fx.skid_life;
         node.start = start_new;
 
         q.push_back(node);

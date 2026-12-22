@@ -30,7 +30,7 @@ public:
     const std::vector<SmokeParticle>& particles() const { return p_; }
     bool empty() const { return p_.empty(); }
 
-    // Descriptor curves (size = curve * scale, alpha in GS units, up to 229, incl. the (1 - u^3) fade of FUN_00377210).
+    // Descriptor curves (size = curve * scale, alpha in GS units, can exceed 128, incl. the (1 - u^3) fade of FUN_00377210).
     static float size(const SmokeParticle& s);
     static float alpha(const SmokeParticle& s);
     // Descriptor base RGB colour (desc +0x18) in GS vertex colour units.
