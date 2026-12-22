@@ -591,7 +591,7 @@ void SdlGpuRenderer::draw_gs(SDL_GPUCommandBuffer* cmd, const GsBatch& gs, uint3
 
 SDL_GPUGraphicsPipeline* SdlGpuRenderer::model_pipeline(const ModelDraw& d) {
     SDL_GPUGraphicsPipeline*& slot =
-        d.program == 1 ? pipe_course_[static_cast<int>(d.depth)]
+        d.program == 1 ? pipe_course_[static_cast<int>(d.depth)][static_cast<int>(d.cull)]
                        : pipe_model_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)];
     if (!slot) {
         std::string err;
@@ -605,9 +605,8 @@ SDL_GPUGraphicsPipeline* SdlGpuRenderer::model_pipeline(const ModelDraw& d) {
 
 bool SdlGpuRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program,
                                    SDL_GPUGraphicsPipeline*& out, std::string& err) {
-    if (program == 1) {   // race course: opaque, no cull; kWrite GREATER + write, kAlwaysWrite no test and no write
+    if (program == 1) {   // race course: opaque; kWrite GREATER + write, kAlwaysWrite no test and no write
         blend = ModelBlend::kOpaque;
-        cull = ModelCull::kNone;
     }
     SDL_GPUVertexBufferDescription vb{};
     vb.slot = 0;
@@ -992,7 +991,7 @@ void SdlGpuRenderer::shutdown() {
             }
         }
     }
-    for (SDL_GPUGraphicsPipeline*& p : pipe_course_) {
+    for (auto& plane : pipe_course_) for (SDL_GPUGraphicsPipeline*& p : plane) {
         SDL_ReleaseGPUGraphicsPipeline(device_, p);
         p = nullptr;
     }

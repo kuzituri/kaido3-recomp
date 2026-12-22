@@ -7,11 +7,14 @@
 // - 19272: top-left label package (part 3 car icon, text boxes 0..2)
 // - 19122: tachometer dial face (112x112 TIM2)
 // - 19101: boost dial face (64x64 TIM2)
+// - 19193: arrows of the corners ahead (race_courses.md)
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "game/corner_arrows.h"
 #include "render/renderer.h"
 #include "scenes/home_art.h"
 #include "scenes/mode_select_art.h"
@@ -30,6 +33,7 @@ struct HudState {
     double boost_deg = -126.0; // prop 14 deg (0 up, +clockwise): idle -126 at start
     double tire_frac = 0.0;    // 0..1 consumption overlay fraction (0 = no wear, hidden)
     double brake_frac = 0.0;   // 0..1 consumption overlay fraction (0 = no fade, hidden)
+    std::array<game::CornerArrow, 2> arrows;   // corners ahead
 };
 
 // FUN_001DAFB0 meter formula: linear map [lo, hi] -> [min_deg, max_deg], slew-limited to +-step_deg, clamped.
@@ -45,6 +49,7 @@ public:
     void draw_countdown(const home::HomeArt& kit, int64_t n, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
 private:
+    void draw_arrows(const home::HomeArt& kit, const std::array<game::CornerArrow, 2>& arrows, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     bool loaded_ = false;
     uint32_t car_model_ = 0;
     uint8_t maker_id_ = 0;

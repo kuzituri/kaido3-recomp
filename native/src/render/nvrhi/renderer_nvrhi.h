@@ -128,7 +128,7 @@ private:
     nvrhi::GraphicsPipelineHandle pipe_movie_;
     nvrhi::GraphicsPipelineHandle pipe_gs_[4];
     nvrhi::GraphicsPipelineHandle pipe_model_[static_cast<int>(ModelBlend::kCount)][3][3];
-    nvrhi::GraphicsPipelineHandle pipe_course_[3];
+    nvrhi::GraphicsPipelineHandle pipe_course_[3][3];   // [ModelDepth][ModelCull]
 
     // Samplers.
     nvrhi::SamplerHandle sampler_nearest_;

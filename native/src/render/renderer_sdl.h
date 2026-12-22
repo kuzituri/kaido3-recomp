@@ -65,7 +65,7 @@ private:
     SDL_GPUGraphicsPipeline* pipe_model_[static_cast<int>(ModelBlend::kCount)][3][3] = {};
     SDL_GPUShader* course_vs_ = nullptr;         // course_vs.hlsl / course_ps.hlsl (race course program, ModelDraw::program 1)
     SDL_GPUShader* course_ps_ = nullptr;
-    SDL_GPUGraphicsPipeline* pipe_course_[3] = {};   // [ModelDepth]
+    SDL_GPUGraphicsPipeline* pipe_course_[3][3] = {};   // [ModelDepth][ModelCull]
     const uint8_t* course_vs_code_ = nullptr;
     size_t course_vs_size_ = 0;
     const uint8_t* course_ps_code_ = nullptr;

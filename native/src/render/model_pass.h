@@ -79,8 +79,8 @@ struct ModelDraw {
     uint8_t sampler = 0;                  // bit 0: magnification linear (else nearest), bit 1: repeat (else clamp)
     ModelVsUniform vs{};
     ModelPsUniform ps{};
-    // program 1 = race course: no blend, no cull; kWrite = depth GREATER + write, kAlwaysWrite = no depth test and no write
-    // (the sky). blend / cull are ignored. The uniforms are cvs / cps instead of vs / ps.
+    // program 1 = race course: no blend; kWrite = depth GREATER + write, kAlwaysWrite = no depth test and no write
+    // (the sky). blend is ignored. The uniforms are cvs / cps instead of vs / ps.
     uint8_t program = 0;
     CourseVsUniform cvs{};
     CoursePsUniform cps{};

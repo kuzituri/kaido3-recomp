@@ -432,7 +432,7 @@ bool NvrhiRenderer::make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandl
 
 nvrhi::IGraphicsPipeline* NvrhiRenderer::model_pipeline(const ModelDraw& d) {
     nvrhi::GraphicsPipelineHandle& slot =
-        d.program == 1 ? pipe_course_[static_cast<int>(d.depth)]
+        d.program == 1 ? pipe_course_[static_cast<int>(d.depth)][static_cast<int>(d.cull)]
                        : pipe_model_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)];
     if (!slot) {
         std::string err;
@@ -448,7 +448,6 @@ bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mode
                                         nvrhi::GraphicsPipelineHandle& out, std::string& err) {
     if (program == 1) {
         blend = ModelBlend::kOpaque;
-        cull = ModelCull::kNone;
     }
 
     nvrhi::BlendState::RenderTarget rt;
@@ -1126,7 +1125,8 @@ void NvrhiRenderer::shutdown() {
             for (auto& p : row) p = nullptr;
         }
     }
-    for (auto& p : pipe_course_) p = nullptr;
+    for (auto& plane : pipe_course_)
+        for (auto& p : plane) p = nullptr;
 
     bl_2d_ = nullptr;
     bl_movie_ = nullptr;

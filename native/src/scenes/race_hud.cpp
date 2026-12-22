@@ -15,11 +15,15 @@ namespace {
 constexpr uint32_t kTocHud = 19190;
 constexpr uint32_t kTocCountdown = 19191;
 constexpr uint32_t kTocLabel = 19272;
+constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
 constexpr uint32_t kTocTachFace = 19122;
 constexpr uint32_t kTocBoostFace = 19101;
 constexpr int kSeqCountdown = 27;
 
+constexpr int kPropX = 2;
+constexpr int kPropY = 3;
+constexpr int kPropSy = 13;
 constexpr int kPropSx = 12;   // HomeArt prop 12 = scale x (was 4, which is not the scale: the TIRE / BRAKE overlays stayed full width)
 constexpr int kPropRot = 14;
 constexpr int kPropAlpha = 15;
@@ -66,7 +70,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, std
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocArrow}) {
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
             if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
@@ -165,6 +169,49 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     draw_label(1, kit.msg(maker_id_));
     draw_label(0, kit.msg(0x16u + car_model_));
     draw_label(2, kit.msg(0x142u + car_model_));
+
+    draw_arrows(kit, st.arrows, fb, out);
+}
+
+// FUN_001F6B6C (one player). Part 0 is the place of the arrow, part 1 gives the slide distances and the smallest scale. The second
+// arrow stands kGap above the first one, small and pale.
+void RaceHud::draw_arrows(const home::HomeArt& kit, const std::array<game::CornerArrow, 2>& arrows, const GpuTexture& fb,
+                          std::vector<GsDraw>& out) const {
+    static constexpr uint32_t kFrame[11] = {2, 4, 6, 8, 1, 3, 5, 7, 0, 10, 9};   // jump table 0x3D64A0
+    constexpr double kGap = 48.0;
+    const auto def = [&](uint32_t part, int prop) { return kit.node_default(kTocArrow, part, prop); };
+    const double base_x = def(0, kPropX), base_y = def(0, kPropY);
+    const double slide_x = base_x - def(1, kPropX), slide_y = base_y - def(1, kPropY);
+    const double small_x = def(1, kPropSx), small_y = def(1, kPropSy);
+    if (slide_y <= 0.0) return;
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    for (uint32_t i : {0u, 1u, 2u}) cx.ov[{kTocArrow, i}][kPropAlpha] = 0.0;
+    bool any = false;
+    double prev_y = 448.0;
+    for (uint32_t i = 0; i < 2; ++i) {
+        const game::CornerArrow& a = arrows[i];
+        if (a.id < 0 || a.kind < 0 || a.kind > 10) continue;
+        double x = base_x, y = base_y;
+        if (a.t < 0.1f) y = base_y - slide_y + slide_y * a.t / 0.1;
+        else if (a.t > 0.9f) y = base_y + slide_y * (a.t - 0.9) / 0.1;
+        y = std::min(y, prev_y - kGap);
+        const double s = 1.0 - std::abs(static_cast<int>(base_y - y)) / slide_y;
+        if (y < base_y && a.kind < 8) x += (a.kind < 4 ? 1.0 : -1.0) * (1.0 - s) * slide_x;
+        double alpha = y <= base_y ? s : s / 3.0;
+        if (y <= base_y && i > 0) alpha += 1.0 / (i + 2);
+        cx.frame_ov[{kTocArrow, i}] = kFrame[a.kind];
+        auto& p = cx.ov[{kTocArrow, i}];
+        p[kPropX] = x;
+        p[kPropY] = y;
+        p[kPropSx] = small_x + s * (1.0 - small_x);
+        p[kPropSy] = small_y + s * (1.0 - small_y);
+        p[kPropAlpha] = std::clamp(alpha, 0.0, 1.0);
+        prev_y = y;
+        any = true;
+    }
+    if (any) kit.walk(cx, kTocArrow, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 }
 
 void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, const GpuTexture& fb,

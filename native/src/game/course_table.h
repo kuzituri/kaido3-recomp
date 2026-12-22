@@ -44,6 +44,8 @@ struct CourseInfo {
     uint32_t scene_record = 0;     // address of the scene record (sun, fog)
     std::vector<CourseClass> classes;
     int start_section = 0, start_point = 0;   // start slot on the course line
+    std::vector<uint32_t> gates;              // models of the START and the GOAL gate (none on the test course)
+    uint32_t banner_places = 0, banner_models = 0, banner_pictures = 0;   // banners over the road (0 = none)
 };
 
 // FUN_0022A0C0: course id of an entry of the TEST RUN lists (0..10 LONG COURSE, 11..18 SHORT COURSE).
@@ -103,6 +105,23 @@ inline bool load_course_info(const IFileSource& game, const CourseSelect& sel, C
     if (!word(lists + (sel.dir ? 0u : 16u) + 4u, list) || !word(list + 16u * which, sec) || !word(list + 16u * which + 4u, pt)) return false;
     out.start_section = static_cast<int>(sec);
     out.start_point = static_cast<int>(pt) + (sel.dir ? -3 : 3);
+    // Entry = {section, point, number, model}. The START gate is the one of the start entry, the GOAL gate comes from the next list, at
+    // its other end.
+    const uint32_t last = course_has_variants(sel.course) ? 9u : 1u;
+    uint32_t start_gate = 0, goal_gate = 0, goals = 0;
+    if (!word(list + 16u * which + 12u, start_gate) || !word(lists + (sel.dir ? 0u : 16u) + 12u, goals) ||
+        !word(goals + 16u * (sel.dir ? last : 0u) + 12u, goal_gate))
+        return false;
+    for (uint32_t g : {start_gate, goal_gate})
+        if (g != 0 && g != 0xFFFFFFFFu) out.gates.push_back(g);
+    // Banners (FUN_0013A3D0): places by course, models by weather and night, pictures by race event (the first one without an event).
+    uint32_t places = 0;
+    if (!word(0x3B1510u + 4u * static_cast<uint32_t>(sel.course), places)) return false;
+    if (places != 0 && places != 0xFFFFFFFFu) {
+        const uint32_t look = static_cast<uint32_t>(std::clamp(sel.weather, 0, 5) + (sel.night ? 6 : 0));
+        if (!word(0x3B1570u + 4u * look, out.banner_models) || !word(0x3B15A0u, out.banner_pictures)) return false;
+        out.banner_places = places;
+    }
     return true;
 }
 

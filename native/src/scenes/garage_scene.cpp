@@ -91,6 +91,8 @@ void GarageScene::tick() {
             race_hud_state_.gear = st.gear;
             race_hud_state_.has_boost = car_phys_.spec().turbo;
             race_hud_state_.throttle = st.throttle;
+            arrows_.step(org.x.v, org.z.v, st.speed_ms * 3.6f);
+            race_hud_state_.arrows = arrows_.shown();
             race_hud_state_.tach_deg = race::step_meter(race_hud_state_.tach_deg, st.rpm, 0.0, 11000.0, -114.0, 127.0, 10.0);
             race_hud_state_.boost_deg =
                 race::step_meter(race_hud_state_.boost_deg, st.boost_bar - 1.0f, -1.0, 2.0, -180.0, 90.0, 10.0);
@@ -375,6 +377,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                     } else if (log_) {
                         log_info("race: course_collision not loaded: %s", ec.c_str());
                     }
+                    if (!arrows_.load(*game_, ci, ec)) log_info("race: %s", ec.c_str());
                     const race::RaceCamera& sc = course_.start_camera();
                     car_phys_.reset(sc.slot, sc.slot_ahead, sc.slot_behind, sc.slot_right, sc.slot_left);
                     race_hud_state_.tire_frac = 0.0;

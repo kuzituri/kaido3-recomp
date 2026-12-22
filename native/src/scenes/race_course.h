@@ -148,6 +148,21 @@ private:
     ModelDrawSpec::RaceLight car_light_{};
     void update_env(const RaceCamera& cam);
     void set_glow(const RaceCamera& cam);
+    // Banners over the road (race_courses.md): one geometry for all places, moved by the wind on the CPU (FUN_0018A7B0).
+    struct BannerPlace {
+        float world[16];                    // row vectors
+        int look = 0;                       // draw of banner_draws_: size * 2 + picture
+        Box box;
+    };
+    std::vector<BannerPlace> banners_;
+    std::vector<ModelDraw> banner_draws_;
+    std::vector<ModelVertex> banner_rest_;  // rest pose, banner_first_[k]..banner_first_[k + 1] = vertices of draw k
+    size_t banner_first_[5] = {};
+    GpuBufferObj* banner_vb_ = nullptr;
+    GpuBufferObj* banner_ib_ = nullptr;
+    int64_t banner_tick_ = 0;
+    void move_banners(int64_t tick);
+    void add_banners(ModelPass& pass, const float course[16], float half_w, float half_h, bool env);
     std::vector<GpuTexture> road_pics_;     // road pictures with their raw alpha, the glow picture below
     std::vector<size_t> road_draws_;        // draws of all_draws_ that receive the glow
 };
