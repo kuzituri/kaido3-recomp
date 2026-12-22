@@ -20,6 +20,8 @@ struct CarSpec {
     float mass = 908.0f;           // spec+0x000 (DB+0x524)
     float total_mass = 0.0f;       // C+0x44 = mass + 2 * (front wheel + rear wheel mass) (FUN_001646D0)
     uint32_t drive_layout = 4;     // phys+0x950 (DB+0x474): 0=FWD, 1=RWD, else 4WD
+    float front_share = 0.5f;      // spec+0x0B4 (DB+0x47C or the setting): front torque share of a 4WD car in N and reverse
+    float rev_ramp = 0.0f;         // spec+0x4F0 = 1 / DB+0x53C: ramp of the reverse throttle (/s)
     uint32_t gear_count = 6;       // spec+0x4F4 (DB+0x480)
     float gear_ratios[9] = {};     // spec+0x61C.. (DB+0x490..): 0=R, 1=N(dup), 2..=1..6 (or idx=gear)
     float final_drive = 4.756f;    // spec+0x640 (DB+0x484)
@@ -107,10 +109,11 @@ struct CarSpec {
     float com_y = 0.0f;              // spec+0x64 = rb+0xC4: centre of mass above the body origin
 };
 
-// Alignment settings of the save car record (record+0x58..0x5B), used by FUN_00174ED0.
+// Alignment settings of the save car record (record+0x58..0x5B, 0x68, 0x69), used by FUN_00174ED0.
 struct CarTune {
     int8_t toe_f = 0, toe_r = 0;        // 0.5 mm steps at the tyre edge
     int8_t camber_f = 0, camber_r = 0;  // 0.25 deg steps
+    int8_t split_set = 0, split_rear = 0;  // record+0x68 / 0x69: torque split setting of a 4WD car, rear share in 1/20
 };
 
 struct CarInput {
@@ -118,6 +121,7 @@ struct CarInput {
     float brake = 0.0f;        // 0..1
     float handbrake = 0.0f;    // 0..1 (phys+0x138: rear brakes, opens the clutch)
     float steer = 0.0f;        // in[2], +1 = left, -1 = right
+    bool reverse = false;      // L1 held (button word 0x200)
     bool cross_up = false;     // CROSS edge-triggered (shift up)
     bool square_down = false;  // SQUARE edge-triggered (shift down)
 };
@@ -199,6 +203,8 @@ struct CarPhysicsState {
     float thr_hist[15] = {};
     int thr_idx = 0;
     float throttle = 0.0f;      // phys+0x12C (quantised u8/255)
+    float rev_throttle = 0.0f;  // phys+0x130
+    int idle_frames = 0;        // frames below 3 km/h without a throttle (60 = brake hold)
     float brk_hist[4] = {};
     int brk_idx = 0;
     float brake = 0.0f;         // phys+0x134 (quantised u8/255)

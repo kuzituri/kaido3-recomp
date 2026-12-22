@@ -910,7 +910,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
                                  const std::vector<game::SmokeParticle>* smoke,
                                  float steer_vis, const float* wheel_susp,
                                  const game::RaceSkidMarks* skids, int64_t display_tick,
-                                 const float* wheel_omega) {
+                                 const float* wheel_omega, float reverse_lamp) {
     if (!loaded_ || !car_built_ || !g.loaded()) return;
     brake_lamp_ = std::clamp(brake_lamp, 0.0f, 1.0f);
     RaceCamera cam = start_cam_;
@@ -989,6 +989,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     }
     v.steer_angle = steer_vis;
     v.brake_lamp = brake_lamp_;
+    v.reverse_lamp = std::clamp(reverse_lamp, 0.0f, 1.0f);
     if (ground) {
         v.have_ground = true;
         for (int i = 0; i < 12; ++i) v.ground[i / 3][i % 3] = ground[i];

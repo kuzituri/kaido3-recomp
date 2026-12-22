@@ -41,7 +41,7 @@ Steer FIR length N=1 (no filtering). One-frame delay: a 1-tick pad press at tick
   Curves {lo, mid, hi} in the ELF, read at run time: throttle 0x3D5450, brake 0x3D545C, handbrake 0x3D5468, d-pad 0x3D5474, stick 0x3D54A4. The throttle and the brake use the
   button pressure. Per side the stronger of d-pad and stick counts; in[2] = right - left, stored as a byte.
 * Default buttons: R2 throttle, L2 brake, CIRCLE in[3] = **handbrake** (phys+0x138: FUN_00165C90 adds aux * preload * spec+0x110 (= spec+0x94, DB+0x138) on the rear wheels outside
-  the ABS factor; FUN_00167C90 holds the clutch open while it is pressed), L1 bit 0x200 = reverse throttle (phys+0x130, not ported yet), CROSS / SQUARE shift.
+  the ABS factor; FUN_00167C90 holds the clutch open while it is pressed), L1 bit 0x200 = reverse throttle (phys+0x130, section 12), CROSS / SQUARE shift.
 * Holding throttle and full lock from the countdown puts the car against the wall nearly head-on. The way it comes off the wall is chaotic: a few frames of difference in the
   start of the throttle, or one frame in the N -> 1st release (phase of the rev limiter at GO), change the rest of the run. Hold the input from before the countdown to
   compare with such a recording.
@@ -252,3 +252,18 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 * The self-aligning force of the steering is the last entry of the list. It drives a steering-wheel controller; on a pad it switches the motor off. The steering wheel is not ported.
 * The word at `FUN_00313B20(0)` + 0x21D64 of the system save = 0 drops all entries but the last: this is taken as the vibration setting.
 * Native sends vibration only in live play with the window focused, never with `--fixed-step` or `--input-script`. `--log-phys` writes the strength as `vib`. The game sends each value one frame later; native sends it at once.
+
+## 12. Reverse (L1) (2026-12-23, read from the game code, checked against PCSX2_ref)
+- Reverse throttle C+0x130 (setter 0x00166A08): while L1 is held it rises by dt * spec+0x4F0 (= 1 / DB+0x53C) up to 1, on release it is 0 at once. No FIR, unlike R2.
+- Gearbox (FUN_00167C90), in this order:
+  1. L1 held, gear -1 and clutch 1: return at once. The shift timer is not touched, so a rounding rest of it can survive; when L1 is released below 2000 rpm without R2 the "launch aborted" rule then puts the car into N, otherwise the car stays in R.
+  2. The launch abort (rpm < 2000) needs both throttles at 0.
+  3. L1 with the speed along the road below 1 m/s, or in N: shift to -1 with the normal shift time of the old gear. Faster forward: nothing happens until the car is slow enough. R2 in N wins over L1.
+  4. R goes to N when the clutch is closed, the revs are below 1.5 x idle and either R2 is 0 or L1 is up. R2 pressed while rolling backwards therefore keeps R (engine braking) until the revs are down, then N for one frame, then the launch into 1st.
+- Drivetrain (FUN_0016A190): the ratio is negative in gear -1; the torque curve, rev limiter and boost use C+0x130 (FUN_0016B3C0, FUN_0016B070: the boost input is also scaled by the clutch). The differential lock still looks at R2 only.
+- Torque split in N and R (FUN_0016B5D0): the fixed share spec+0xB4, from DB+0x47C or, when record+0x68 is set, 1 - record+0x69 / 20 (FUN_00174ED0). The speed-dependent split is for the forward gears.
+- Standstill hold (FUN_0016ACB0): L1 frees the car like R2.
+- Brake hold (FUN_001BDCF0): applied after 60 frames below 3 km/h without R2 or L1, not at once.
+- Reversing lamps: bit 0x80, ramp 0.2 per frame, slot 6 = mesh 89 of the shared package, drawn after the brake lens (slot 7 = mesh 90).
+- Check: six PCSX2_ref runs (standstill to the limiter, L2 and R2 while rolling backwards, L1 while rolling forwards, steering, short presses, L1 + R2). All gear changes seen in the frame-by-frame parts fall on the same frame. Speed, position and revs agree up to small differences that start when single wheels lock and slip during the launch. Driving backwards is unstable: pressing L1 one frame earlier or later moves the native car sideways by metres after 200 m, so the sideways position of a long reverse run is not a useful measure.
+- Runs without L1: physics log byte-identical to the build before.

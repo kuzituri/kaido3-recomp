@@ -76,7 +76,7 @@ void GarageScene::tick() {
             cin.cross_up = (shift_edges_prev_ & pad::kCross) != 0;
             cin.square_down = (shift_edges_prev_ & pad::kSquare) != 0;
             shift_edges_prev_ = in.triggered;
-            const float thr_before = car_phys_.state().throttle;   // filtered throttle of the previous step
+            const bool hold = car_phys_.state().idle_frames >= 60;   // brake hold of the previous step
             car_phys_.step(cin, go);
             step_smoke();
             if (go && vibration_on_) vibration_ = race_vibration_.step(car_phys_.state(), car_phys_.body_origin());
@@ -91,13 +91,13 @@ void GarageScene::tick() {
             race_hud_state_.boost_deg =
                 race::step_meter(race_hud_state_.boost_deg, st.boost_bar - 1.0f, -1.0, 2.0, -180.0, 90.0, 10.0);
             // Tail-lamp brake intensity (FUN_0013AE20): +0.2/frame while the brake input byte is nonzero, -0.2 when zero.
-            // The input byte is L2, or the auto-brake hold (FUN_001BDCF0: throttle 0 and speed < 3 km/h -> brake 1.0, also
+            // The input byte is L2, or the auto-brake hold (FUN_001BDCF0: 60 frames without a throttle below 3 km/h -> brake 1.0, also
             // after GO, so the lamps stay lit at a standstill); the previous step's throttle releases it (oracle: throttle 0.07
             // at vsync 4501, brake byte 0 at 4502). Before GO the hold brake is on.
-            // TODO(lamps): reverse (0x80 at gear == -1) and night/headlight tail-lamp bits.
-            const bool hold = thr_before <= 0.0f && std::fabs(st.speed_ms) * 3.6f < 3.0f;
+            // The reversing lamps (bit 0x80, gear -1) use the same ramp. TODO(lamps): night/headlight tail-lamp bits.
             const bool brake_on = !go || cin.brake > 0.0f || hold;
             brake_lamp_ = std::clamp(brake_lamp_ + (brake_on ? 0.2f : -0.2f), 0.0f, 1.0f);
+            reverse_lamp_ = std::clamp(reverse_lamp_ + (st.gear < 0 ? 0.2f : -0.2f), 0.0f, 1.0f);
             // hud+0x5C = mean tyre wear (CarPhysics). The BRAKE bar is the brake-disc heat below.
             race_hud_state_.tire_frac = st.tyre_wear;
             // Brake-disc heat (FUN_00169670; FACT: reproduces the oracle's car+0xCA0 to 4 digits on every frame of the V8014..8134
@@ -238,6 +238,7 @@ void GarageScene::push_history() {
     sn.st = car_phys_.state();
     sn.hud = race_hud_state_;
     sn.lamp = brake_lamp_;
+    sn.reverse_lamp = reverse_lamp_;
     sn.smoke = smoke_.particles();
     hist_.push_back(sn);
     while (hist_.size() > 64) hist_.pop_front();
@@ -329,6 +330,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
             race_hud_state_ = race::HudState{};
             race_hud_state_.mt = !r.shift_assist;
             brake_lamp_ = 1.0f;
+            reverse_lamp_ = 0.0f;
             race_first_ = L + kRaceShowAfterPress;
             phys_go_logged_ = false;
             if (race_ready_) {
@@ -336,7 +338,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                 const saveio::SaveData& save = art_.kit().save();
                 const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
                 const game::CarTune tune = save.usable()
-                    ? game::CarTune{save.car_s8(0x58), save.car_s8(0x59), save.car_s8(0x5A), save.car_s8(0x5B)}
+                    ? game::CarTune{save.car_s8(0x58), save.car_s8(0x59), save.car_s8(0x5A), save.car_s8(0x5B), save.car_s8(0x68), save.car_s8(0x69)}
                     : game::CarTune{};
                 phys_ready_ = car_phys_.load_spec(*game_, car_id, tune, ep);
                 if (phys_ready_) {
@@ -392,7 +394,8 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     const int64_t display_tick = sn ? sn->tick : static_cast<int64_t>(clock_);
                     course_.update_car_pose(g3d_, body_pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamp : brake_lamp_,
                                             &st.ground_point[0][0], st.ground_shade, sn ? &sn->smoke : &smoke_.particles(),
-                                            st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega);
+                                            st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega,
+                                            sn ? sn->reverse_lamp : reverse_lamp_);
                 }
             }
             course_.emit(gs);

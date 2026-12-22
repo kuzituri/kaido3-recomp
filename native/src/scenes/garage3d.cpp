@@ -832,17 +832,20 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         // the picture the oracle samples (PSMT8 128 x 128, TBP 12256) is block 3 of the LOD0 package.
         const std::function<void(uint32_t)> lamps = [&](uint32_t mesh) {
             if (mesh != 11) return;
-            // GUESS: mesh 90 additive lens decal = FUN_00181C00 slot 7 (brake lens, alpha = intensity; TODO: reverse/night bits).
-            if (v.brake_lamp <= 0.0f) return;
+            // FUN_00181C00 slot 7 = mesh 90 (brake lens), then slot 6 = mesh 89 (reversing lens); alpha = intensity. TODO: night bits.
             const GpuTexture* lamp = lod0_.block_texture(3);
             if (!lamp) return;
-            for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 90)) {
-                const size_t first = pass.draws.size();
-                shared_.append(pass, u, *s, banks_);
-                for (size_t i = first; i < pass.draws.size(); ++i) {
-                    if (!pass.draws[i].tex) pass.draws[i].tex = lamp->tex;
-                    pass.draws[i].ps.flags[0] = 1.0f;
-                    pass.draws[i].vs.mat[3] *= v.brake_lamp;
+            const struct { uint32_t mesh; float level; } lenses[] = {{90, v.brake_lamp}, {89, v.reverse_lamp}};
+            for (const auto& lens : lenses) {
+                if (lens.level <= 0.0f) continue;
+                for (const ModelGpu::SubDraw* s : mesh_subs(shared_, lens.mesh)) {
+                    const size_t first = pass.draws.size();
+                    shared_.append(pass, u, *s, banks_);
+                    for (size_t i = first; i < pass.draws.size(); ++i) {
+                        if (!pass.draws[i].tex) pass.draws[i].tex = lamp->tex;
+                        pass.draws[i].ps.flags[0] = 1.0f;
+                        pass.draws[i].vs.mat[3] *= lens.level;
+                    }
                 }
             }
         };

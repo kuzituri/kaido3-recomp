@@ -78,7 +78,7 @@ public:
                          const std::vector<game::SmokeParticle>* smoke = nullptr,
                          float steer_vis = 0.0f, const float* wheel_susp = nullptr,
                          const game::RaceSkidMarks* skids = nullptr, int64_t display_tick = -1,
-                         const float* wheel_omega = nullptr);
+                         const float* wheel_omega = nullptr, float reverse_lamp = 0.0f);
     // ground, shade (optional): points {x, y, z} of the road under the four wheels and the mean road colour, for the ground shadow.
 
     // Adds the course pass to `gs`.

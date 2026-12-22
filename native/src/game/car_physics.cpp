@@ -232,6 +232,8 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
     spec_.mass = lef(rec + 0x214);
     spec_.wheelbase = lef(rec + 0x218);
     spec_.drive_layout = le32(rec + 0x164);
+    spec_.front_share = lef(rec + 0x16C);
+    if (spec_.drive_layout > 1 && tune.split_set != 0) spec_.front_share = (F(1.0f) - F(static_cast<float>(tune.split_rear)) / F(20.0f)).v;
     spec_.gear_count = std::min<uint32_t>(le32(rec + 0x170), 8u);
 
     for (int i = 0; i < 9; ++i) spec_.gear_ratios[i] = std::fabs(lef(rec + 0x180 + i * 4));
@@ -266,6 +268,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
     spec_.boost_drop = lef(rec + 0x3CC);
 
     for (int i = 0; i < 9; ++i) spec_.shift_times[i] = lef(rec + 0x1EC + i * 4);
+    spec_.rev_ramp = 1.0f / lef(rec + 0x22C);
     spec_.drag_scale = lef(rec + 0x23C);
     spec_.downforce_f = ee_mul(lef(rec + 0x230), 0.00092774292f);
     spec_.downforce_r = ee_mul(lef(rec + 0x234), 0.00092774292f);
@@ -511,7 +514,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     }
 
     // 7. Centre diff split for 4WD (FUN_0016B5D0) and engine torque/boost (FUN_0016B3C0 / FUN_0016B070).
-    F front_share = 0.5f;
+    F front_share = 0.5f;   // in N and in reverse the fixed share of the record
     if (spec_.drive_layout == 0) front_share = 1.0f;
     else if (spec_.drive_layout == 1) front_share = 0.0f;
     else if (st_.gear > 0) {
@@ -519,20 +522,24 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         const F wr = ee::fabs(F(0.5f) * ee::fabs(F(st_.wheel_omega[2]) + F(st_.wheel_omega[3])));
         const F sum = wf + wr;
         if (sum > F(0.0f)) front_share = ee::fmin(wr / sum, 0.5f);
+    } else {
+        front_share = spec_.front_share;
     }
     const F rear_share = F(1.0f) - front_share;
     const F t_eng = engine_torque();
 
-    const F ratio = (st_.gear > 0) ? (F(spec_.gear_ratios[st_.gear]) * F(spec_.final_drive)) : F(0.0f);
-    const F k_clutch = (st_.gear > 0) ? (F(st_.clutch) * F(st_.clutch)) : F(0.0f);
+    F ratio = 0.0f;   // negative in reverse (0x0016A220)
+    if (st_.gear > 0) ratio = F(spec_.gear_ratios[st_.gear]) * F(spec_.final_drive);
+    else if (st_.gear < 0) ratio = -(F(spec_.gear_ratios[0]) * F(spec_.final_drive));
+    const F k_clutch = (st_.gear != 0) ? (F(st_.clutch) * F(st_.clutch)) : F(0.0f);
     const F i_e = F(spec_.engine_inertia) + F(spec_.flywheel_inertia);
     const F i_axle_f = F(0.5f) * F(spec_.wheel_inertia_f);
     const F i_axle_r = F(0.5f) * F(spec_.wheel_inertia_r);
 
-    // Standstill hold (FUN_0016ACB0): below 0.08 m/s without throttle the car is frozen, until the throttle or a speed of 1 m/s frees it.
+    // Standstill hold (FUN_0016ACB0): below 0.08 m/s without throttle the car is frozen, until a throttle or a speed of 1 m/s frees it.
     // The game also frees a held car that is pushed by another one (not ported, there is no other car).
-    if (!(st_.speed_ms < 1.0f) || st_.throttle != 0.0f) st_.held = false;
-    if ((st_.throttle == 0.0f || st_.gear == 0) && (contact[0] || contact[1] || contact[2] || contact[3]) && ee::fabs(st_.speed_ms) < F(0.08f))
+    if (!(st_.speed_ms < 1.0f) || st_.throttle != 0.0f || st_.rev_throttle != 0.0f) st_.held = false;
+    if (((st_.throttle == 0.0f && st_.rev_throttle == 0.0f) || st_.gear == 0) && (contact[0] || contact[1] || contact[2] || contact[3]) && ee::fabs(st_.speed_ms) < F(0.08f))
         st_.held = true;
     if (st_.held) {
         st_.old_gear = st_.gear;
@@ -982,18 +989,20 @@ void CarPhysics::wall_step(F inv_mass) {
     ee::store3(st_.ang_mom, L);
 }
 
-// Gearbox and clutch (FUN_00167C90, manual mode; reverse is not ported). v_fwd: speed along the road's forward axis (C+0x190).
+// Gearbox and clutch (FUN_00167C90, manual mode). v_fwd: speed along the road's forward axis (C+0x190).
 void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
     const F one = 1.0f, step = 0.05f, frac = st_.rpm_frac;
     const auto close_clutch = [&] { st_.clutch = ee::fmin(F(st_.clutch) + step, one).v; };
 
+    const bool rev = st_.rev_throttle != 0.0f;
+    if (rev && st_.gear == -1 && st_.clutch == 1.0f) return;   // driving backwards
     if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake > 0.0f) {   // N with throttle and brake: the clutch stays open
         st_.clutch = 0.0f;
         return;
     }
     if (st_.shift_timer > 0.0f) {   // a gear change is running: nothing else happens until it ends
         st_.shift_timer = (F(st_.shift_timer) - F(kDt)).v;
-        if (st_.rpm < 2000.0f && st_.throttle == 0.0f && st_.old_gear == 0) {   // throttle released during a launch: back to N
+        if (st_.rpm < 2000.0f && st_.throttle == 0.0f && !rev && st_.old_gear == 0) {   // throttle released during a launch: back to N
             st_.shift_timer = 0.0f;
             st_.clutch = 1.0f;
             st_.gear = 0;
@@ -1040,7 +1049,9 @@ void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
         st_.shift_timer = frac <= F(0.5f) * F(spec_.redline_frac) ? 0.3f : spec_.shift_times[0];
         st_.shift_inv = 1.0f / st_.shift_timer;
         return;
-    } else if (st_.gear != 0 && st_.clutch == 1.0f && frac < F(1.5f) * F(spec_.idle_frac) && st_.throttle == 0.0f) {
+    } else if (rev && (v_fwd < one || st_.gear == 0)) {
+        if (st_.gear != -1) return shift(-1);   // from a standstill, or from a slow forward roll in gear
+    } else if (st_.gear != 0 && st_.clutch == 1.0f && frac < F(1.5f) * F(spec_.idle_frac) && (st_.throttle == 0.0f || (st_.gear == -1 && !rev))) {
         return shift(0);   // idling in gear
     } else if (st_.gear == 1 && v_fwd < F(-1.0f)) {
         return shift(0);   // rolling backwards
@@ -1079,7 +1090,7 @@ void CarPhysics::steer_geometry() {
 ee::F CarPhysics::engine_torque() {
     const F one = 1.0f, zero = 0.0f;
     const F frac = st_.rpm_frac, idle = spec_.idle_frac, redline = spec_.redline_frac;
-    F thr = st_.throttle;
+    F thr = st_.gear == -1 ? st_.rev_throttle : st_.throttle;
     if (st_.rev_cut_timer > 0.0f) {
         st_.rev_cut_timer = (F(st_.rev_cut_timer) - F(kDt)).v;
         if (st_.rev_cut_timer < 0.0f) st_.rev_cut = false;
@@ -1100,8 +1111,12 @@ ee::F CarPhysics::engine_torque() {
 
     if (spec_.turbo) {
         F thr_b = st_.throttle, thr_s = thr_b;
+        if (st_.gear == -1) {
+            thr_s = st_.rev_throttle;
+            thr_b = F(st_.clutch) * thr_s;
+        }
         if (st_.gear > 1 && st_.shift_timer != 0.0f) thr_s = zero;
-        if (st_.gear != 0 && ((st_.old_gear != 0 && st_.clutch < 1.0f) || st_.rev_cut)) thr_b = zero;
+        if (st_.gear > 0 && ((st_.old_gear != 0 && st_.clutch < 1.0f) || st_.rev_cut)) thr_b = zero;
         const F bmax = spec_.boost_max;
         const F base = F(spec_.boost_time_inv) * (frac / idle);
         F bar = ee::fmin(ee::fmax(base * thr_b, thr_s == zero ? 0.6f : 1.0f), bmax);
@@ -1141,8 +1156,8 @@ void CarPhysics::clamp_spin(ee::V3& L, ee::V3& om) {
 }
 
 // Pad filtering at the end of a frame (FUN_001BF180 -> 15-tap FIR throttle, 4-tap FIR brake, u8/255) and the auto-brake
-// hold of FUN_001BDCF0: the brake byte is forced to 1.0 before GO, and while the filtered throttle is 0 and the car
-// is slower than 3 km/h (oracle: brake 1.0 at standstill, 0 on the frame the throttle byte becomes non-zero).
+// hold of FUN_001BDCF0: the brake byte is forced to 1.0 before GO, and once neither throttle has been pressed for 60 frames
+// below 3 km/h (the counter also runs before GO). The reverse button ramps its own throttle (0x00166A08).
 void CarPhysics::pad_filter(const CarInput& in, bool force_brake) {
     st_.thr_hist[st_.thr_idx] = in.throttle;
     st_.thr_idx = (st_.thr_idx + 1) % 15;
@@ -1156,7 +1171,11 @@ void CarPhysics::pad_filter(const CarInput& in, bool force_brake) {
     for (float v : st_.brk_hist) brk_sum += v;
     st_.brake = static_cast<float>(cvt_w((brk_sum / 4.0f) * 255.0f)) / 255.0f;
     st_.handbrake = static_cast<float>(cvt_w(in.handbrake * 255.0f)) / 255.0f;
-    if (force_brake || (st_.throttle <= 0.0f && st_.speed_ms * 3.6f < 3.0f)) st_.brake = 1.0f;
+    st_.rev_throttle = in.reverse ? ee::fmin(F(st_.rev_throttle) + F(spec_.rev_ramp) * F(kDt), 1.0f).v : 0.0f;
+    if (force_brake) st_.idle_frames = 60;
+    else if (in.throttle > 0.0f || in.reverse || !(st_.speed_ms * 3.6f < 3.0f)) st_.idle_frames = 0;
+    else st_.idle_frames = std::min(st_.idle_frames + 1, 60);
+    if (st_.idle_frames >= 60) st_.brake = 1.0f;
 }
 
 void CarPhysics::update_camera_filter() {

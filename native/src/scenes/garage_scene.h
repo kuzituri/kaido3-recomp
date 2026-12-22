@@ -101,6 +101,7 @@ private:
     race::RaceHud race_hud_;
     race::HudState race_hud_state_;
     float brake_lamp_ = 1.0f;  // tail-lamp brake intensity 0..1 (standstill hold brake = 1 before GO)
+    float reverse_lamp_ = 0.0f;  // reversing-lamp intensity 0..1
     float brake_disc_t_[4] = {20.0f, 20.0f, 20.0f, 20.0f};   // brake disc temperatures (wheel+0x288), C
     float brake_heat_ = 0.0f;  // car+0xCA0 (0..100), HUD BRAKE bar = heat / 100
     // Per-tick snapshots (physics state, HUD state, lamp): frame F shows the snapshot of tick F - kDisplayLag (= oracle trace row
@@ -110,6 +111,7 @@ private:
         game::CarPhysicsState st;
         race::HudState hud;
         float lamp = 1.0f;
+        float reverse_lamp = 0.0f;
         std::vector<game::SmokeParticle> smoke;   // tyre smoke / dirt dust particles of this tick (fx3)
     };
     game::RaceSmoke smoke_;

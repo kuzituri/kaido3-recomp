@@ -50,6 +50,7 @@ CarInput drive_input(const PadFrame& pad) {
     in.throttle = apply(kThrottle, r.r2 / 255.0f);
     in.brake = apply(kBrake, r.l2 / 255.0f);
     in.handbrake = apply(kAux, (pad.pressed & pad::kCircle) ? 1.0f : 0.0f);
+    in.reverse = (pad.pressed & pad::kL1) != 0;
     // Each side takes the stronger of the d-pad and the stick; the two sides are subtracted.
     const float left = std::max(apply(kDpad, (r.dpad & pad::kLeft) ? 1.0f : 0.0f), apply(kStick, half_axis(127 - r.lx)));
     const float right = std::max(apply(kDpad, (r.dpad & pad::kRight) ? 1.0f : 0.0f), apply(kStick, half_axis(r.lx - 127)));

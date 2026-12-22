@@ -53,7 +53,7 @@ FUN_001709A0 input mapping (FACT):
 - in[2] f32 steer -1..1 -> vt+0x24 (analog, type byte +0x12 = 1/2: sin(x*maxAngle)/sin(maxAngle), maxAngle = spec+0x144)
   or vt+0x10 (type 0 digital: rate limited, spec+0x13C/0x140 rates)
 - in[3] f32 -> vt+0x30 -> +0x138 (aux, 4th axis)
-- u16 buttons at +0x10: 0x200 reverse throttle (vt+0x1C, L1; ramps phys+0x130), 0x1 / 0x2 shift up/down (FUN_00167C80 / FUN_00167C70) when MT (+0x8D9 == 0),
+- u16 buttons at +0x10: 0x200 reverse throttle (vt+0x1C, L1; ramps phys+0x130, race_driving_stage2.md section 12), 0x1 / 0x2 shift up/down (FUN_00167C80 / FUN_00167C70) when MT (+0x8D9 == 0),
   0x2000 FUN_00167C60 when AT.
 - Throttle/brake/handbrake ramps use spec+0x80 and spec+0x4F0 (vt+0x14, +0x18, +0x1C, +0x20).
 - MT vs AT: phys+0x8D9 = (carRecord+0x6A4 != 0) (set in FUN_00170B60). The test run (MT, shift assist NO) needs +0x8D9 = 0 read from the dump (it is 0 at 0xB81A90+0x8D9).
