@@ -91,6 +91,7 @@ struct CarSpec {
     float brake_str_r = 2.52f;       // spec+0x88 (DB+0x11C)
     float abs_f = 0.7f;              // spec+0x8C (DB+0x110); slip threshold = 1 - abs_f
     float abs_r = 0.7f;              // spec+0x90 (DB+0x120); slip threshold = 1 - abs_r
+    float handbrake_str = 0.0f;      // spec+0x94 (DB+0x138); rear wheels, 0 = no handbrake
     float brake_bias = 0.5f;         // spec+0x138 (DB+0x140); front share (0..1)
     bool abs_enabled = true;         // phys+0x95A (ABS assist flag)
 
@@ -98,12 +99,12 @@ struct CarSpec {
 };
 
 struct CarInput {
-    bool r2_throttle = false;  // R2 digital press (0xFF -> 1.0)
-    bool l2_brake = false;     // L2 digital press (0xFF -> 1.0)
+    float throttle = 0.0f;     // 0..1 after the response curve (drive_input.h)
+    float brake = 0.0f;        // 0..1
+    float handbrake = 0.0f;    // 0..1 (phys+0x138: rear brakes, opens the clutch)
+    float steer = 0.0f;        // in[2], +1 = left, -1 = right
     bool cross_up = false;     // CROSS edge-triggered (shift up)
     bool square_down = false;  // SQUARE edge-triggered (shift down)
-    bool steer_left = false;   // D-pad LEFT (in[2] = +1.0)
-    bool steer_right = false;  // D-pad RIGHT (in[2] = -1.0)
 };
 
 struct CarPhysicsState {
@@ -174,6 +175,7 @@ struct CarPhysicsState {
     float brk_hist[4] = {};
     int brk_idx = 0;
     float brake = 0.0f;         // phys+0x134 (quantised u8/255)
+    float handbrake = 0.0f;     // phys+0x138 (quantised u8/255)
 };
 
 class CarPhysics {
@@ -199,8 +201,8 @@ private:
     void update_camera_filter();
     void box_pose(Obb& b) const;
     float engine_torque();
-    void pad_filter(bool r2, bool l2, bool force_brake);
-    void pre_go_engine(bool r2);
+    void pad_filter(const CarInput& in, bool force_brake);
+    void pre_go_engine(const CarInput& in);
     void wall_step(float inv_mass);
     void limit_attitude();
     int guard_hits_ = 0;   // number of roll/pitch corrections made by limit_attitude()

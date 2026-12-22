@@ -4,6 +4,8 @@
 
 #include <cstdint>
 
+#include "input/pad_state.h"
+
 class LiveInput {
 public:
     ~LiveInput();
@@ -15,8 +17,8 @@ public:
     // Feeds SDL_EVENT_GAMEPAD_ADDED / SDL_EVENT_GAMEPAD_REMOVED (hotplug). Other events are ignored.
     void handle_event(const SDL_Event& event);
 
-    // Pressed mask (PS2 bit layout) from the keyboard and the active gamepad, sampled now.
-    uint16_t sample() const;
+    // Pad state from the keyboard and the active gamepad, sampled now.
+    PadInput sample() const;
 
 private:
     void open_first_available();

@@ -53,7 +53,7 @@ FUN_001709A0 input mapping (FACT):
 - in[2] f32 steer -1..1 -> vt+0x24 (analog, type byte +0x12 = 1/2: sin(x*maxAngle)/sin(maxAngle), maxAngle = spec+0x144)
   or vt+0x10 (type 0 digital: rate limited, spec+0x13C/0x140 rates)
 - in[3] f32 -> vt+0x30 -> +0x138 (aux, 4th axis)
-- u16 buttons at +0x10: 0x200 handbrake (vt+0x1C), 0x1 / 0x2 shift up/down (FUN_00167C80 / FUN_00167C70) when MT (+0x8D9 == 0),
+- u16 buttons at +0x10: 0x200 reverse throttle (vt+0x1C, L1; ramps phys+0x130), 0x1 / 0x2 shift up/down (FUN_00167C80 / FUN_00167C70) when MT (+0x8D9 == 0),
   0x2000 FUN_00167C60 when AT.
 - Throttle/brake/handbrake ramps use spec+0x80 and spec+0x4F0 (vt+0x14, +0x18, +0x1C, +0x20).
 - MT vs AT: phys+0x8D9 = (carRecord+0x6A4 != 0) (set in FUN_00170B60). The test run (MT, shift assist NO) needs +0x8D9 = 0 read from the dump (it is 0 at 0xB81A90+0x8D9).
@@ -62,7 +62,7 @@ Vehicle object layout, car 0 at 0xB81A90 (array at *(0x3F8520) + idx*0x1910, FUN
 - FACT pose: rows of the car matrix at +0x10..; **position vec4 at +0x110** (0xB81BA0 = -210.649, 0.365484, 125.032, 1);
   matrix equals the render matrix 0x7DADC0. Rigid-body object ptr +0x158 (0x1EF3090 in dump; position at body+0x10, 0x1EF30A0 = -210.649, 0.3611, 125.032), collision ptr +0x15C (0xB723B0, vtable 0x3E06C0).
 - FACT scalars: +0x40 speed m/s (FUN_0016FE10: x3.6 = km/h), +0x120 spec ptr (0xB82740 = copy of car DB data), +0x124 steer mode, +0x128 steer in,
-  +0x12C throttle, +0x130 handbrake, +0x134 brake, +0x138 aux, +0x140 steer angle.
+  +0x12C throttle, +0x130 reverse throttle, +0x134 brake, +0x138 aux, +0x140 steer angle.
 - FACT wheels: 4 x 0x170 bytes from +0x1B0 (FL, FR, RL, RR order assumed from loops: first 2 front); +0x274 brake torque, +0x2A4 wheel spin, +0x2B4/+0x2B8 slip, +0x2C4 load, +0x2D8 drive/brake torque limit, +0x2DC/+0x2E0 lateral/longitudinal force, +0x310 drive torque share.
 - FACT drivetrain: +0x8A0 engine torque accum, +0x8B0/+0x8B4 engine angular speed, +0x8BC rpm (800.5 at idle in dump), +0x8C4 rpm/max, +0x8DC gear (-1 R, 0 N, 1..6), +0x8E8 clutch (1.0 at rest), +0x8EC shift timer, +0x910 total ratio, +0x920, +0x938 dt (1/60), +0x93C 60, +0x944 substep dt, +0x948 / param_1[0x252] = 10 substeps, [0x251] = 1/600, +0x950 drive layout (0: front-wheel drive, 1: rear (the code treats 1 as rear only), else 4WD; the dump has 4 = 4WD GUESS on the labels), +0x95A flag.
 - Game-layer derived fields (FUN_00171430 every frame): +0x1810/+0x1818 world x/z, +0x187C heading deg, +0x1890/+0x1894 lateral road position 0..1, +0x18A8 distance, +0x18B0 speed km/h, +0x18C0.. course section/lane, +0x18F0 flags, +0x18F1 event bits (collision/off-road), +0x18F4/+0x18F8 AI target. HUD reads speed +0x18B0, gear +0x8DC, x/z +0x1810/+0x1818, heading +0x187C+90 (FUN_001DAFB0).

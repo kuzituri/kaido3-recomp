@@ -34,6 +34,17 @@ one frame after the PADSCRIPT mask); no press -> 0.0. A d-pad LEFT press (0x0080
 script (unexplained, GUESS: the pad bit->action table at 0x77B094 maps bit 7 to the same steer action; the native port should treat left as in[2] = +1.0, which is
 what the code path implies). Sign rule used below: in[2] = -1 -> C+0x128 = s < 0 -> C+0x140 (steer angle) > 0 -> the car turns RIGHT (heading psi = atan2(fwd.x, fwd.z) increases).
 Steer FIR length N=1 (no filtering). One-frame delay: a 1-tick pad press at tick T shows in[2] at V = T+1 and s at the 16CF00 entry of V = T+1.
+### 2.1a Pad values to controls (FUN_001BDCF0 / FUN_001BF180, port: `src/game/drive_input.cpp`)  FACT
+* Type byte +0x12 = 1 (analog steering, 2.3) only when the *second* input device (object +0xB90, type 3; GUESS: a steering wheel) is used. A DualShock 2 gives 0 also with the
+  stick: the stick only sets a **partial target** for the ramp of 2.2, and the speed-dependent lock of 3.1 stays. RAM check: type byte 0 with a DualShock 2.
+* Stick: half axis = 2 * |byte - 127| / 255 (FUN_0014BD40), then the response curve of the control: 0 below lo, 0.5 at mid, 1 from hi on, linear between.
+  Curves {lo, mid, hi} in the ELF, read at run time: throttle 0x3D5450, brake 0x3D545C, handbrake 0x3D5468, d-pad 0x3D5474, stick 0x3D54A4. The throttle and the brake use the
+  button pressure. Per side the stronger of d-pad and stick counts; in[2] = right - left, stored as a byte.
+* Default buttons: R2 throttle, L2 brake, CIRCLE in[3] = **handbrake** (phys+0x138: FUN_00165C90 adds aux * preload * spec+0x110 (= spec+0x94, DB+0x138) on the rear wheels outside
+  the ABS factor; FUN_00167C90 holds the clutch open while it is pressed), L1 bit 0x200 = reverse throttle (phys+0x130, not ported yet), CROSS / SQUARE shift.
+* Holding throttle and full lock from the countdown puts the car against the wall nearly head-on. The way it comes off the wall is chaotic: a few frames of difference in the
+  start of the throttle (phase of the rev limiter at GO) change the rest of the run. Compare such recordings with a set of runs with shifted throttle starts, not with a single run.
+
 ### 2.2 Digital steering FUN_00166B40 (rate-limited ramp)  FACT
 ```
 C+0x124 = 1

@@ -52,7 +52,15 @@ size_t InputScript::parse(const std::string& text) {
         const std::vector<std::string> f = split(item, ':');
         Entry e;
         uint16_t mask = 0;
-        bool ok = f.size() >= 3 && f.size() <= 5 && parse_button(f[1], mask);
+        std::string name = f.size() >= 2 ? f[1] : std::string();
+        const size_t eq = name.find('=');
+        if (eq != std::string::npos) {
+            e.analog = std::clamp(std::atoi(name.c_str() + eq + 1), 0, 255);
+            name.resize(eq);
+        }
+        const bool named = name == "lx" ? e.analog >= 0
+                                        : parse_button(name, mask) && (e.analog < 0 || mask == pad::kL2 || mask == pad::kR2);
+        bool ok = f.size() >= 3 && f.size() <= 5 && named;
         if (ok) {
             e.mask = mask;
             e.start_sec = std::atof(f[0].c_str());
@@ -72,10 +80,10 @@ size_t InputScript::parse(const std::string& text) {
     return entries_.size();
 }
 
-uint16_t InputScript::pressed_at_tick(uint64_t tick) const {
+PadInput InputScript::at_tick(uint64_t tick) const {
     // Same expression as the oracle's vsync time: vsync ticks / 60.
     const double now = static_cast<double>(tick) / 60.0;
-    uint16_t pressed = 0;
+    PadInput out;
     for (const Entry& e : entries_) {
         if (now < e.start_sec) continue;
         // Index of the most recent press occurrence that started at or before now.
@@ -85,7 +93,13 @@ uint16_t InputScript::pressed_at_tick(uint64_t tick) const {
             if (k >= e.count) k = e.count - 1u;
         }
         const double occ_start = e.start_sec + k * e.repeat_sec;
-        if (now - occ_start < e.hold_sec) pressed |= e.mask;
+        if (now - occ_start >= e.hold_sec) continue;
+        out.pressed |= e.mask;
+        const uint8_t v = static_cast<uint8_t>(e.analog < 0 ? 0xFF : e.analog);
+        if (e.mask == 0) out.lx = v;
+        if (e.mask == pad::kL2) out.l2 = v;
+        if (e.mask == pad::kR2) out.r2 = v;
     }
-    return pressed;
+    out.dpad = out.pressed & (pad::kUp | pad::kDown | pad::kLeft | pad::kRight);
+    return out;
 }

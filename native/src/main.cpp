@@ -463,8 +463,8 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     const int due = app->clock.advance(now, app->opt.fixed_step);
     for (int i = 0; i < due; ++i) {
         // Pad state of this tick (tick index = app->ticks, the first tick is 0).
-        const uint16_t mask = app->opt.input_script_set ? app->script.pressed_at_tick(app->ticks + static_cast<uint64_t>(app->opt.input_vsync_offset)) : app->live.sample();
-        const PadFrame pad = app->pad_tracker.advance(app->ticks, mask);
+        const PadInput raw = app->opt.input_script_set ? app->script.at_tick(app->ticks + static_cast<uint64_t>(app->opt.input_vsync_offset)) : app->live.sample();
+        const PadFrame pad = app->pad_tracker.advance(app->ticks, raw);
         if (app->opt.input_log && pad.pressed != app->logged_mask) {
             log_info("input: tick %llu t=%.4fs mask=0x%04x (%s)", static_cast<unsigned long long>(pad.tick),
                      static_cast<double>(pad.tick) / 60.0, pad.pressed, pad_mask_names(pad.pressed).c_str());

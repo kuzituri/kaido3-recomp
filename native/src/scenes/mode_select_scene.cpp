@@ -208,7 +208,7 @@ struct Harness {
 
     void feed(uint16_t mask, int ticks) {
         for (int i = 0; i < ticks; ++i) {
-            const StepResult r = state.step(tracker.advance(tick++, mask));
+            const StepResult r = state.step(tracker.advance(tick++, PadInput{mask}));
             if (r.cross) {
                 saw_cross = true;
                 last_target = r.target;

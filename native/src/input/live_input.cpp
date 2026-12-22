@@ -1,14 +1,29 @@
 #include "input/live_input.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include "input/pad_state.h"
 #include "platform/log.h"
 
 namespace {
 
-// Stick and trigger thresholds: the stick counts as a d-pad direction past half deflection, a trigger as
+// Menus only: the stick counts as a d-pad direction past half deflection, a trigger as
 // L2/R2 past half travel.
 constexpr float kStickThreshold = 0.5f;
 constexpr int kTriggerThreshold = 16384;  // half of SDL's 0..32767 trigger range
+
+// The stick of a PC pad does not reach the corners of the DualShock 2 range, so it is scaled up (the default of PCSX2).
+constexpr float kStickScale = 1.33f;
+
+// SDL axis value -> DualShock 2 stick byte (0x7F = centre).
+uint8_t stick_byte(Sint16 v) {
+    const float f = std::min(std::fabs(v / 32767.0f) * kStickScale, 1.0f);
+    const int m = static_cast<int>(f * 255.0f);
+    return static_cast<uint8_t>(v > 0 && m > 0 ? 127 + (m + 1) / 2 : 127 - m / 2);
+}
+
+uint8_t trigger_byte(Sint16 v) { return static_cast<uint8_t>(std::clamp(v, Sint16{0}, Sint16{32767}) * 255 / 32767); }
 
 }  // namespace
 
@@ -62,7 +77,9 @@ void LiveInput::handle_event(const SDL_Event& event) {
     }
 }
 
-uint16_t LiveInput::sample() const {
+PadInput LiveInput::sample() const {
+    constexpr uint16_t kDpad = pad::kUp | pad::kDown | pad::kLeft | pad::kRight;
+    PadInput out;
     uint16_t m = 0;
     auto on = [&m](bool down, uint16_t bit) {
         if (down) m |= bit;
@@ -86,6 +103,9 @@ uint16_t LiveInput::sample() const {
         on(k[SDL_SCANCODE_1], pad::kL2);
         on(k[SDL_SCANCODE_2], pad::kR2);
     }
+    out.dpad = m & kDpad;
+    if (m & pad::kL2) out.l2 = 0xFF;
+    if (m & pad::kR2) out.r2 = 0xFF;
 
     // Gamepad (SDL's layout: south/east/west/north are the bottom/right/left/top face buttons).
     if (gamepad_) {
@@ -107,6 +127,13 @@ uint16_t LiveInput::sample() const {
         on(btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER), pad::kR1);
         on(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > kTriggerThreshold, pad::kL2);
         on(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > kTriggerThreshold, pad::kR2);
+
+        if (btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT)) out.dpad |= pad::kLeft;
+        if (btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) out.dpad |= pad::kRight;
+        out.lx = stick_byte(axis(SDL_GAMEPAD_AXIS_LEFTX));
+        out.l2 = std::max(out.l2, trigger_byte(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER)));
+        out.r2 = std::max(out.r2, trigger_byte(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)));
     }
-    return m;
+    out.pressed = m;
+    return out;
 }

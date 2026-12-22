@@ -229,6 +229,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, std::string
     const float af = lef(rec + 0x110);
     const float ar = lef(rec + 0x120);
     const float bb = lef(rec + 0x140);
+    spec_.handbrake_str = std::max(0.0f, lef(rec + 0x138));
     if (bf > 0.0f) spec_.brake_str_f = bf;
     if (br > 0.0f) spec_.brake_str_r = br;
     if (af > 0.0f && af < 1.0f) spec_.abs_f = af;
@@ -286,10 +287,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     // Before GO: preserve exact settled start pose/camera, while still running pre-GO engine revving and
     // steering input ramp (FUN_00166B40 / FUN_0016C200 run during countdown; when no steer is held, steer_s/angle stay 0).
     if (!control_active) {
-        pre_go_engine(raw_in.r2_throttle);
-        float steer_target = 0.0f;
-        if (raw_in.steer_left && !raw_in.steer_right) steer_target = 1.0f;
-        else if (raw_in.steer_right && !raw_in.steer_left) steer_target = -1.0f;
+        pre_go_engine(raw_in);
+        const float steer_target = raw_in.steer;
         {
             const float a = spec_.steer_rate_out * kDt;
             const float b = spec_.steer_rate_in * kDt;
@@ -491,6 +490,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
                 st_.shift_timer = 0.0f;
             }
         }
+    } else if (st_.gear > 0 && st_.handbrake > 0.0f) {
+        st_.clutch = 0.0f;   // FUN_00167C90 (0x001686A0): the handbrake keeps the clutch open
     } else {
         st_.clutch = std::min(1.0f, st_.clutch + 0.05f);
     }
@@ -528,10 +529,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         st_.shift_timer = 0.0f;
     }
 
-    // 4. Digital steering input ramp (FUN_00166B40) and steering geometry (FUN_0016C200), using current slip_est & yaw_rate.
-    float steer_target = 0.0f;
-    if (in.steer_left && !in.steer_right) steer_target = 1.0f;
-    else if (in.steer_right && !in.steer_left) steer_target = -1.0f;
+    // 4. Steering input ramp (FUN_00166B40, used for the d-pad and the stick alike: the stick only sets a partial target) and steering geometry (FUN_0016C200), using current slip_est & yaw_rate.
+    const float steer_target = in.steer;
 
     {
         const float a = spec_.steer_rate_out * kDt;
@@ -649,6 +648,10 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             brake_force[2] = wheel_brake_eff[2] * bf_r;
             brake_force[3] = wheel_brake_eff[3] * bf_r;
         }
+        // The handbrake is added on the rear wheels, outside the ABS factor.
+        const float hand = st_.handbrake * (spec_.susp_preload * spec_.handbrake_str);
+        brake_force[2] += hand;
+        brake_force[3] += hand;
 
         // Tyre forces (FUN_00165650, spec 4.1): slip from the frozen rigid-body velocity at the hub point +0x200.
         float fx[4] = {}, fy[4] = {};
@@ -956,7 +959,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     }
 
     // 9. Pad filtering + auto-brake hold at the end of the step.
-    pad_filter(in.r2_throttle, in.l2_brake, false);
+    pad_filter(in, false);
 }
 
 namespace {
@@ -1172,7 +1175,7 @@ float CarPhysics::engine_torque() {
     } else if (rpm_frac >= spec_.redline_frac) {
         st_.rev_cut_timer = 0.05f;
     }
-    const bool shift_cut = st_.clutch != 1.0f && st_.old_gear != 0 && st_.old_gear < st_.gear;
+    const bool shift_cut = st_.clutch != 1.0f && st_.handbrake == 0.0f && st_.old_gear != 0 && st_.old_gear < st_.gear;
     if (shift_cut) {
         thr_eff = 0.0f;
     }
@@ -1212,24 +1215,25 @@ float CarPhysics::engine_torque() {
 // Pad filtering at the end of a frame (FUN_001BF180 -> 15-tap FIR throttle, 4-tap FIR brake, u8/255) and the auto-brake
 // hold of FUN_001BDCF0: the brake byte is forced to 1.0 before GO, and while the filtered throttle is 0 and the car
 // is slower than 3 km/h (oracle: brake 1.0 at standstill, 0 on the frame the throttle byte becomes non-zero).
-void CarPhysics::pad_filter(bool r2, bool l2, bool force_brake) {
-    st_.thr_hist[st_.thr_idx] = r2 ? 1.0f : 0.0f;
+void CarPhysics::pad_filter(const CarInput& in, bool force_brake) {
+    st_.thr_hist[st_.thr_idx] = in.throttle;
     st_.thr_idx = (st_.thr_idx + 1) % 15;
     float thr_sum = 0.0f;
     for (float v : st_.thr_hist) thr_sum += v;
     st_.throttle = static_cast<float>(cvt_w((thr_sum / 15.0f) * 255.0f)) / 255.0f;
 
-    st_.brk_hist[st_.brk_idx] = l2 ? 1.0f : 0.0f;
+    st_.brk_hist[st_.brk_idx] = in.brake;
     st_.brk_idx = (st_.brk_idx + 1) % 4;
     float brk_sum = 0.0f;
     for (float v : st_.brk_hist) brk_sum += v;
     st_.brake = static_cast<float>(cvt_w((brk_sum / 4.0f) * 255.0f)) / 255.0f;
+    st_.handbrake = static_cast<float>(cvt_w(in.handbrake * 255.0f)) / 255.0f;
     if (force_brake || (st_.throttle <= 0.0f && st_.speed_ms * 3.6f < 3.0f)) st_.brake = 1.0f;
 }
 
 // Engine only, gear N, before the control release: the throttle revs the engine against the rev limiter while the
 // brake byte is held (oracle wall1 trace V4320..4487).
-void CarPhysics::pre_go_engine(bool r2) {
+void CarPhysics::pre_go_engine(const CarInput& in) {
     const float t_eng = engine_torque();
     const float i_e = spec_.engine_inertia + spec_.flywheel_inertia;
     const float min_w = spec_.idle_frac * spec_.max_rpm * kRpmToRad;
@@ -1239,7 +1243,7 @@ void CarPhysics::pre_go_engine(bool r2) {
         st_.omega_e = clampf(st_.omega_e, min_w, max_w);
     }
     st_.rpm = st_.omega_e * kRadToRpm;
-    pad_filter(r2, false, true);
+    pad_filter(in, true);
 }
 
 void CarPhysics::update_camera_filter() {

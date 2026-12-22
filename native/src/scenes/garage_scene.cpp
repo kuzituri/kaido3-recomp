@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "game/drive_input.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
 #include "render/model_xform.h"
@@ -66,11 +67,7 @@ void GarageScene::tick() {
                                static_cast<long long>(n));
         }
         if (phys_ready_) {
-            game::CarInput cin;
-            cin.r2_throttle = (in.pressed & pad::kR2) != 0;
-            cin.l2_brake = (in.pressed & pad::kL2) != 0;
-            cin.steer_left = (in.pressed & pad::kLeft) != 0;
-            cin.steer_right = (in.pressed & pad::kRight) != 0;
+            game::CarInput cin = game::drive_input(in);
             // Shift buttons reach the car one frame later than the analogue axes (oracle: shift step = press vsync + 2,
             // throttle 0.07 one step after the R2 press), so the edge of the previous tick is used.
             cin.cross_up = (shift_edges_prev_ & pad::kCross) != 0;
@@ -95,7 +92,7 @@ void GarageScene::tick() {
             // at vsync 4501, brake byte 0 at 4502). Before GO the hold brake is on.
             // TODO(lamps): reverse (0x80 at gear == -1) and night/headlight tail-lamp bits.
             const bool hold = thr_before <= 0.0f && std::fabs(st.speed_ms) * 3.6f < 3.0f;
-            const bool brake_on = !go || cin.l2_brake || hold;
+            const bool brake_on = !go || cin.brake > 0.0f || hold;
             brake_lamp_ = std::clamp(brake_lamp_ + (brake_on ? 0.2f : -0.2f), 0.0f, 1.0f);
             // Tyre wear (FUN_00169110, FACT: matches the oracle per frame to 3e-6 relative over V4481..6177 of the wall1 run): each
             // wheel adds min(0.05, mu^2 * dt * B4 * slip_speed * load * 1e-6) (mu = surface grip of the wheel's kind, B4 = 1.0 tyre
@@ -350,6 +347,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                 phys_ready_ = car_phys_.load_spec(*game_, car_id, ep);
                 if (phys_ready_) {
                     std::string ec;
+                    if (!game::load_drive_curves(*game_, ec)) log_info("race: %s", ec.c_str());
                     if (course_col_.load(*game_, ec)) {
                         car_phys_.set_collision(&course_col_);
                     } else if (log_) {

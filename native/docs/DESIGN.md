@@ -831,6 +831,7 @@ Syntax is the oracle's `PS2X_INPUT_SCRIPT` with `PS2X_INPUT_SCRIPT_VSYNC=1`:
 ```
 <startSec>:<button>:<holdMs>[:<repeatEverySec>[:<count>]]     entries separated by ','
 buttons: start cross circle square triangle up down left right select l1 r1 l2 r2
+native only: lx=<0..255> (left stick, 0 left, 127 centre, 255 right), l2=<1..255>, r2=<1..255> (pressure)
 ```
 
 - Script time of logic tick n is `n / 60.0` (double). This matches the oracle's vsync counter / 60, which is the

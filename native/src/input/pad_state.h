@@ -21,20 +21,32 @@ constexpr uint16_t kCross = 0x4000u;
 constexpr uint16_t kSquare = 0x8000u;
 }  // namespace pad
 
+// Raw pad values of one sample. `pressed` is what menus use: the stick and the triggers also set their digital bits.
+// The analogue values are the DualShock 2 bytes; `dpad` holds only the real d-pad (or keyboard) directions.
+struct PadInput {
+    uint16_t pressed = 0;
+    uint16_t dpad = 0;
+    uint8_t lx = 0x7F;      // left stick X, 0 = left, 0x7F = centre, 0xFF = right
+    uint8_t l2 = 0, r2 = 0; // button pressure, 0xFF = fully pressed
+};
+
 // Pad state of one logic tick, as scenes read it (Scene::pad()).
 struct PadFrame {
     uint64_t tick = 0;       // logic tick index (the first tick is 0)
     uint16_t pressed = 0;    // buttons held during this tick
     uint16_t triggered = 0;  // pressed in this tick and not in the previous one
+    PadInput raw;            // analogue values of this tick
 };
 
 // Turns the per-tick pressed mask into a PadFrame. One instance per run.
 class PadTracker {
 public:
-    PadFrame advance(uint64_t tick, uint16_t pressed) {
+    PadFrame advance(uint64_t tick, const PadInput& raw) {
+        const uint16_t pressed = raw.pressed;
         PadFrame f;
         f.tick = tick;
         f.pressed = pressed;
+        f.raw = raw;
         f.triggered = static_cast<uint16_t>(pressed & ~previous_);
         previous_ = pressed;
         return f;
