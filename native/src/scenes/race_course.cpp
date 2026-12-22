@@ -703,7 +703,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 const Rule& ru = rules.at(run.key.id);
                 gi = ru.pic;
                 ps.flags[0] = 1.0f;
-                ps.flags[1] = ru.ate ? 1.0f : 0.0f;
+                ps.flags[1] = ru.ate ? 128.0f : 0.0f;
                 ps.pic[0] = static_cast<float>(ru.tw);
                 ps.pic[1] = static_cast<float>(ru.th);
                 ps.wrap[0] = static_cast<float>(ru.ws);
@@ -717,7 +717,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             } else if (run.key.kind == 2) {
                 gi = run.key.id;
                 ps.flags[0] = 1.0f;
-                ps.flags[1] = run.key.ate ? 1.0f : 0.0f;
+                ps.flags[1] = run.key.ate ? 128.0f : 0.0f;
                 ps.pic[0] = static_cast<float>(texs[gi].w);
                 ps.pic[1] = static_cast<float>(texs[gi].h);
                 ps.wrap[0] = run.key.mode == 2 ? 0.0f : static_cast<float>(run.key.mode);   // 2: repeat U, clamp V
@@ -731,6 +731,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 d.tex = pics_[gi].tex;
                 if (run.key.kind == 1 && rules.at(run.key.id).road && road_pics_[gi].tex) {
                     d.tex = road_pics_[gi].tex;
+                    if (rules.at(run.key.id).ate) ps.flags[1] = 64.0f;   // raw alpha
                     ps.tsize[0] = static_cast<float>(std::max(texs[gi].w, texs[glow_pic].w));
                     ps.tsize[1] = static_cast<float>(texs[gi].h + texs[glow_pic].h);
                     ps.tsize[2] = ps.pic[3];

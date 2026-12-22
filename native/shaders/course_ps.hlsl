@@ -3,14 +3,15 @@
 //   wrapped by CLAMP_1 (0 repeat, 1 clamp, 2 region clamp [min, max], 3 region repeat (x & min) | max), then the atlas texel
 //   is moved to the picture by the atlas offset (offu, offv) and clamped to the picture. The picture is a plain RGBA8 texture.
 //   colour: texel * col / 128 (col = vertex byte / 2), fog Cv = (F Cs + (255 - F) FOGCOL) / 256 with the per-vertex F byte of the VU1 program.
-//   alpha test (TEST ATE): drop when the filtered alpha <= 128 / 255 (the texel alpha is min(255, raw * 2)).
+//   alpha test (TEST ATE, raw AREF 0x40): drop when the filtered alpha <= 128 / 255 (the texel alpha is min(255, raw * 2)), or
+//   <= 64 / 255 for road pictures, which keep the raw alpha.
 //   The result is floored to a byte (the prototype truncates to uint8).
 #include "bindings.hlsli"
 
 PS_UNIFORMS
 cbuffer CoursePsParams : REG_PS_UNIFORMS
 {
-    float4 flags;   // x = textured, y = alpha test, z = fog, w = road filter (--road-filter)
+    float4 flags;   // x = textured, y = alpha test: 0 off, else the limit in texel units, z = fog, w = road filter (--road-filter)
     float4 pic;     // atlas tw, th, picture pw, ph
     float4 wrap;    // ws, wt, offu, offv
     float4 clmp;    // minu, maxu, minv, maxv
@@ -103,7 +104,7 @@ float4 main(PSIn i) : SV_Target0
         {
             t = bilerp_uv(uv_px);
         }
-        if (flags.y > 0.5 && !(t.a * 255.0 > 128.0)) discard;
+        if (flags.y > 0.5 && !(t.a * 255.0 > flags.y)) discard;
         c = saturate(t.rgb * i.col.rgb / 128.0);
         ta = t.a;
     }
