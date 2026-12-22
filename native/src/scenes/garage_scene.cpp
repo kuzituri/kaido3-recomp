@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "audio/sound_system.h"
 #include "game/drive_input.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
@@ -82,6 +83,9 @@ void GarageScene::tick() {
             if (go && vibration_on_) vibration_ = race_vibration_.step(car_phys_.state(), car_phys_.body_origin());
 
             const game::CarPhysicsState& st = car_phys_.state();
+            const auto org = car_phys_.body_origin();
+            const float org3[3] = {org.x.v, org.y.v, org.z.v};
+            audio::sound().race_tick(n, st, car_phys_.spec(), audio::chase_listener(org3, st.rot, st.cam_q, course_.start_camera().follow_back, course_.start_camera().follow_up));
             // phys+0x40 (length of the displacement velocity), truncated to km/h.
             race_hud_state_.speed_kmh = static_cast<int>(st.speed_ms * 3.6f);
             race_hud_state_.gear = st.gear;
@@ -172,6 +176,7 @@ void GarageScene::tick() {
         if ((in.triggered & b.bit) == 0) continue;
         const int before = tl_.cursor();
         const bool changed = tl_.press(L, b.cmd);
+        if (changed) audio::sound().cue(b.cmd == GarageTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == GarageTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
         if (b.cmd == GarageTimeline::Cmd::kOk && changed) {
             // OK on TUNE UP: GARAGE exits (seq 387) and TUNE UP is built kTuneBuildAfterOk labels later (no fade).
             tune_on_ = true;
@@ -268,6 +273,7 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
         if ((in.triggered & b.bit) == 0) continue;
         const int before = tune_.cursor();
         const bool changed = tune_.press(L, b.cmd);
+        if (changed) audio::sound().cue(b.cmd == TuneUpTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == TuneUpTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
         if (b.cmd == TuneUpTimeline::Cmd::kOk && changed) {
             // OK on TEST RUN (row 4): 40-frame fade out of TUNE UP, then TEST RUN state 0 (tune_up.md 9.2).
             test_on_ = true;
@@ -307,6 +313,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
     for (const Button& b : kButtons) {
         if ((in.triggered & b.bit) == 0) continue;
         const TestRunTimeline::Outcome o = test_.press(L, b.cmd);
+        if (o != TestRunTimeline::Outcome::kNone) audio::sound().cue(b.cmd == TestRunTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == TestRunTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
         if (o == TestRunTimeline::Outcome::kBackToTune) {
             // CANCEL on state 0: TUNE UP is rebuilt at the fade-in label with its cursor on TEST RUN (row 4).
             tune_.reset(test_.back_first(), kTuneItems - 1);
@@ -351,6 +358,14 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                                     save.car_s8(0x1B)}
                     : game::CarTune{};
                 phys_ready_ = car_phys_.load_spec(*game_, car_id, tune, ep);
+                audio::RaceSetup rs;
+                rs.car.car_id = car_id;
+                if (save.usable()) for (int i = 0; i < 3; ++i) rs.car.part_levels[i] = save.car_s8(static_cast<size_t>(0xB + 2 * i));
+                rs.car.weather = sel.weather;
+                rs.course = sel.course;
+                rs.night = sel.night;
+                rs.pick = static_cast<unsigned>(clock_ % 3);
+                audio::sound().race_begin(rs);
                 if (phys_ready_) {
                     std::string ec;
                     if (!game::load_drive_curves(*game_, ec)) log_info("race: %s", ec.c_str());

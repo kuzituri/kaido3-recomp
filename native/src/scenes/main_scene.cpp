@@ -1,5 +1,6 @@
 #include "scenes/main_scene.h"
 
+#include "audio/sound_system.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
 
@@ -9,6 +10,12 @@ namespace {
 
 // Buttons that start the skip (doc section 2, native PadFrame bit layout): Start, Cross, Circle.
 constexpr uint16_t kSkipButtons = pad::kStart | pad::kCross | pad::kCircle;
+
+// Music timing in ticks, from PCSX2_ref: the title music is heard 93 frames after the request of the select screen; at CONTINUE it
+// stops after 42 frames and the music of HOME is heard after 84.
+constexpr int kTitleMusicDelay = 93;
+constexpr int kHomeMusicStop = 42;
+constexpr int kHomeMusicStart = 84;
 
 }  // namespace
 
@@ -26,6 +33,9 @@ bool MainScene::load(Renderer& r, std::string& err) {
         log_info("home: warning: %s, HOME shows zeroed save values", save_err.c_str());
         save = saveio::SaveData::zeroed();
     }
+    // FUN_0020CBD0: the day / night byte of the save selects the music of HOME. The third song (a rival waits) is not used yet.
+    home_song_ = save.usable() && save.u8(0xD14) == 0 ? audio::kSongHomeDay : audio::kSongHomeNight;
+    if (save.usable()) audio::sound().set_levels(save.u8(0x21D6C), save.u8(0x21D6D));
     garage_ = std::make_unique<garage::GarageScene>(flow_.log_events, *game_, save, flow_.input_vsync_offset,
                                                     flow_.log_phys);
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, std::move(save));
@@ -86,6 +96,7 @@ void MainScene::flow_tick(uint64_t t) {
             // Before that label HOME draws black, as the select screen does after its 40-frame fade.
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const modesel::SubView v = select_->submenu().view(L);
+            if (v.selected) audio::sound().music(home_song_, kHomeMusicStop, kHomeMusicStart);
             if (v.selected && L >= v.sel_L + home::kFirstDelayFromSelect) {
                 phase_ = Phase::kHome;
                 home_->start(v.sel_L + home::kFirstDelayFromSelect);
@@ -129,6 +140,7 @@ void MainScene::flow_tick(uint64_t t) {
         phase_ = Phase::kBlack;
         if (flow_.log_events) log_info("flow: fade end (black) tick=%llu k=%lld", static_cast<unsigned long long>(t), static_cast<long long>(k));
     }
+    if (k == request) audio::sound().music(audio::kSongTitle, 0, kTitleMusicDelay);
     if (k == request && flow_.log_events) {
         log_info("flow: screen request 0xF tick=%llu (P+%d)", static_cast<unsigned long long>(t), request);
     }

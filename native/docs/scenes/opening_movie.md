@@ -181,7 +181,7 @@ Verification (fixed-step D3D12 capture of frames 0-7599, `native_ref/native_movi
 
 - Native against `compose_movie.py` per frame (960-1099): max difference 0.010 dB.
 - Vulkan vs D3D12: all 7600 frames byte-identical.
-- Audio: `--audio-dump` of frames 0-1599, first 10 s compared with `build/native_ref/movie/audio_10s.wav`:
+- Audio: `--audio-dump` of frames 0-1599 (since 2026-12-23 the dump starts at tick 0, so movie sample 0 is at tick 960; see `../sound.md`), first 10 s compared with `build/native_ref/movie/audio_10s.wav`:
   960000 of 960000 samples identical (offset 0).
 - Live run, 7600 frames: 60.00 fps over the movie section, average 59.95 fps over the run. Decode 1.31 ms average,
   4.4 ms maximum per picture; 3200 pictures decoded (one extra for the transition).

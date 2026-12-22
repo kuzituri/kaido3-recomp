@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "audio/sound_system.h"
 #include "platform/log.h"
 #include "ui/gs_draw.h"
 #include "render/gs_batch.h"
@@ -126,7 +127,9 @@ void ModeSelectScene::tick() {
     if (r.cursor_moved) {
         timeline_.moves.push_back(Move{static_cast<int64_t>(clock_) + kLabelOfTick, r.old_cursor, r.new_cursor});
     }
+    if (r.cursor_moved) audio::sound().cue(audio::kCueMove);
     const int sub_before = sub_.state();
+    const int sub_cursor_before = sub_.cursor();
     if (blocked) {
         if (in.triggered & pad::kUp) sub_.key(SubKey::kUp, L);
         if (in.triggered & pad::kDown) sub_.key(SubKey::kDown, L);
@@ -134,6 +137,12 @@ void ModeSelectScene::tick() {
         if (in.triggered & (pad::kCross | pad::kCircle)) sub_.key(SubKey::kOk, L);
     } else if (r.cross && r.target == kTargetSubmenu) {
         sub_.key(SubKey::kOk, L);  // CONQUEST MODE: opens the sub menu (state 0 -> 1)
+    }
+    // Sounds: a state change is an OK or a cancel; otherwise the cursor may have moved.
+    if (sub_.state() != sub_before) {
+        audio::sound().cue(sub_.state() == 0 ? audio::kCueCancel : audio::kCueOk);
+    } else if (sub_.cursor() != sub_cursor_before) {
+        audio::sound().cue(audio::kCueMove);
     }
     if (!log_) return;
     const unsigned long long tick = clock_;

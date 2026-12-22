@@ -79,6 +79,12 @@ add_executable(kaido_native
     src/formats/pss.cpp
     src/formats/mpeg2_decoder.cpp
     src/platform/audio_out.cpp
+    src/audio/spu_voice.cpp
+    src/audio/bgm_stream.cpp
+    src/audio/sound_bank.cpp
+    src/audio/synth.cpp
+    src/audio/car_sound.cpp
+    src/audio/sound_system.cpp
     src/input/pad_state.cpp
     src/input/input_script.cpp
     src/input/live_input.cpp

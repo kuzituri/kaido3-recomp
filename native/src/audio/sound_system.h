@@ -1,0 +1,104 @@
+#pragma once
+// All sound of the native build: movie audio, music and sound effects, mixed to 48 kHz stereo (native/docs/sound.md).
+// Live runs: the playback device's thread pulls the mix, so a late picture does not interrupt the sound. Fixed-step runs: tick()
+// mixes exactly 800 frames per logic tick, so the WAV dump depends only on the ticks.
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "audio/bgm_stream.h"
+#include "audio/car_sound.h"
+#include "audio/sound_bank.h"
+#include "audio/synth.h"
+#include "platform/audio_out.h"
+
+namespace audio {
+
+struct SoundOptions {
+    bool device = true;       // open the playback device
+    bool fixed_step = false;  // mix in tick() instead of in the device's thread (also without a device)
+    bool log = false;         // print the start of songs and voices
+    std::string dump;         // WAV file of everything that was mixed (empty = none)
+};
+
+// Songs (index of the stream table, BUILD.TOC 0xBD2).
+enum Song : int { kSongNone = -1, kSongTitle = 0, kSongHomeDay = 1, kSongHomeNight = 2 };
+
+// Menu sounds (program numbers of bank 0), as the game's FUN_0020CFD0 numbers them.
+enum Cue : int { kCueCount = 1, kCueGo = 2, kCueBack = 4, kCueOk = 5, kCueCancel = 6, kCueMove = 7, kCueBlocked = 8 };
+
+// What a race needs to know once.
+struct RaceSetup {
+    CarSoundSetup car;
+    int course = 7;
+    bool night = false;
+    unsigned pick = 0;  // the game draws one of three songs at random; the caller gives the number
+};
+
+// The chase camera as the course draws it (race_camera_model.md): origin and rows F, U, R of the car body, filtered camera quaternion.
+Listener chase_listener(const float origin[3], const float rot[9], const float cam_q[4], double follow_back, double follow_up);
+
+class SoundSystem {
+public:
+    static constexpr int kFramesPerTick = 800;
+
+    bool open(const IFileSource& game, const SoundOptions& options, std::string& err);
+    void close();
+    bool is_open() const { return open_; }
+
+    void tick();  // once per logic tick, after the scene
+
+    // Movie audio, queued ahead of the mixer.
+    void movie(const int16_t* frames, size_t count);
+
+    // The music that should play: nothing happens if it is the wanted one already, otherwise the old one stops after `stop_in`
+    // ticks and the new one starts after `start_in` ticks (kSongNone: only the stop).
+    void music(int song, int stop_in = 0, int start_in = 0);
+
+    // The save's volume options, 0..15.
+    void set_levels(int music15, int effects15);
+
+    // One-shot of bank 0.
+    void cue(int program);
+
+    // A race was asked for: the menu music stops after the fade-out; the songs of the race and the banks of the car are read.
+    void race_begin(const RaceSetup& setup);
+    // One tick of the race, n = ticks since its first frame: countdown, music and the sounds of the car.
+    void race_tick(int64_t n, const game::CarPhysicsState& st, const game::CarSpec& spec, const Listener& cam);
+
+private:
+    void mix(int16_t* out, size_t frames);  // from the device's thread or from tick()
+
+    int race_song(const RaceSetup& s) const;
+    int race_ambience(const RaceSetup& s) const;
+    void set_ports(uint16_t volume);
+
+    bool open_ = false;
+    const IFileSource* game_ = nullptr;
+    bool fixed_step_ = false;
+    bool log_ = false;
+    AudioOut out_;
+    BuildToc toc_;
+    BgmStream bgm_;
+    BgmStream ambience_;       // wind, rain, insects of a course
+    CarSound car_;
+    bool car_ready_ = false;
+    int race_song_ = kSongNone, race_ambience_ = kSongNone;
+    SoundBank bank0_;
+    int wanted_ = kSongNone;
+    int stop_in_ = -1;         // ticks until the song before wanted_ stops, -1 = nothing to do
+    int start_in_ = -1;        // ticks until wanted_ starts, -1 = nothing to do
+    int effects15_ = 15;
+
+    std::mutex mu_;            // synth_, movie_
+    Synth synth_;
+    std::vector<int16_t> movie_;
+    size_t movie_read_ = 0;    // samples of movie_ already mixed
+    std::vector<int32_t> acc_;
+};
+
+// The one sound system of the program. Every call is allowed before open() and after close(), and does nothing then.
+SoundSystem& sound();
+
+}  // namespace audio

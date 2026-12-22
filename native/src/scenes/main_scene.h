@@ -29,8 +29,7 @@ struct FlowOptions {
 
 class MainScene : public Scene {
 public:
-    MainScene(const IFileSource& game, MovieOptions movie_options, FlowOptions flow)
-        : boot_(game), movie_(game, std::move(movie_options)), flow_(flow), game_(&game) {}
+    MainScene(const IFileSource& game, FlowOptions flow) : boot_(game), movie_(game), flow_(flow), game_(&game) {}
 
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
@@ -59,6 +58,7 @@ private:
     bool skip_seen_ = false;  // the game's skip flag: once set, further presses do nothing
     uint64_t skip_tick_ = 0;  // P, the skip tick
     bool skip_title_ = false; // the skip was pressed on the title (01_TITLE), not on 00_OP
+    int home_song_ = 0;       // music of HOME and GARAGE
     std::unique_ptr<ModeSelectScene> select_;
     std::unique_ptr<home::HomeScene> home_;
     std::unique_ptr<garage::GarageScene> garage_;

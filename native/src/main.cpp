@@ -16,6 +16,7 @@
 extern "C" __declspec(dllimport) int __stdcall SetWindowPos(void *hwnd, void *insertAfter, int x, int y, int cx, int cy, unsigned int flags);
 #endif
 
+#include "audio/sound_system.h"
 #include "platform/fps_counter.h"
 #include "platform/frame_clock.h"
 #include "platform/log.h"
@@ -453,10 +454,6 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
             log_error("scene boot: needs the game data (--game <folder>, or a game folder near the working directory)");
             return SDL_APP_FAILURE;
         }
-        // Audio: live runs play it; fixed-step runs only with --audio. --no-audio always turns it off.
-        MovieOptions mo;
-        mo.audio_device = !app->opt.no_audio && (!app->opt.fixed_step || app->opt.audio);
-        mo.audio_dump = app->opt.audio_dump;
         FlowOptions flow;
         flow.enabled = app->opt.enable_mode_select;
         flow.log_events = app->opt.log_scene;
@@ -464,7 +461,19 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         flow.game_dir = std::filesystem::is_directory(game_path) ? game_path : std::string();
         flow.input_vsync_offset = app->opt.input_vsync_offset;
         flow.log_phys = app->opt.log_phys;
-        app->scene = std::make_unique<MainScene>(*app->game, mo, flow);
+        app->scene = std::make_unique<MainScene>(*app->game, flow);
+    }
+    if (app->game) {
+        // Sound: live runs play it; fixed-step runs only with --audio. --no-audio always turns the device off.
+        audio::SoundOptions so;
+        so.device = !app->opt.no_audio && (!app->opt.fixed_step || app->opt.audio);
+        so.fixed_step = app->opt.fixed_step;
+        so.dump = app->opt.audio_dump;
+        so.log = app->opt.log_scene;
+        if (!audio::sound().open(*app->game, so, err)) {
+            log_error("sound: %s (running without sound)", err.c_str());
+            err.clear();
+        }
     }
     if (!app->scene->load(*app->renderer, err)) {
         log_error("scene: %s", err.c_str());
@@ -500,6 +509,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         }
         app->scene->set_pad(pad);
         app->scene->tick();
+        audio::sound().tick();
         // Only for a person who plays: automated runs never touch the pad, and a window in the background does not get its input.
         if (!app->opt.fixed_step && !app->opt.input_script_set)
             app->live.set_vibration(SDL_GetKeyboardFocus() ? app->scene->vibration() : uint8_t{0});
@@ -582,6 +592,7 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
     (void)result;
     auto* app = static_cast<App*>(appstate);
     if (!app) return;
+    audio::sound().close();
     if (app->scene && app->opt.stats) app->scene->report();
     if (app->scene && app->renderer) app->scene->unload(*app->renderer);
     app->live.shutdown();

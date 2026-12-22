@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 
+#include "audio/sound_system.h"
 #include "platform/log.h"
 
 namespace {
@@ -118,12 +119,9 @@ MovieScene::Clip* MovieScene::clip_for(int start) const {
 
 bool MovieScene::load(Renderer& r, std::string& err) {
     renderer_ = &r;
-    if (!audio_.open(options_.audio_device, options_.audio_dump, err)) return false;
     const std::vector<uint8_t> black(static_cast<size_t>(kPictureW) * kPictureH * 4, 0);
     if (!r.create_texture(kPictureW, kPictureH, black.data(), black_, err)) return false;
-    log_info("movie: attract cycle %s, %s (frame %d + n * %d), audio device %s%s%s", kOpeningPath, kTitlePath,
-             kFirstFrame, kCyclePeriod, options_.audio_device ? "on" : "off",
-             options_.audio_dump.empty() ? "" : ", dump ", options_.audio_dump.c_str());
+    log_info("movie: attract cycle %s, %s (frame %d + n * %d)", kOpeningPath, kTitlePath, kFirstFrame, kCyclePeriod);
     return true;
 }
 
@@ -134,7 +132,6 @@ void MovieScene::retire_clip(Clip& c) {
 }
 
 void MovieScene::unload(Renderer& r) {
-    audio_.close();
     for (auto& c : clips_) retire_clip(*c);
     clips_.clear();
     r.release_texture(black_);
@@ -266,7 +263,7 @@ bool MovieScene::push_audio(int frame, std::string& err) {
     const uint64_t target = static_cast<uint64_t>(frame - kFirstFrame + 1) * kAudioFramesPerTick + kAudioPrimeFrames;
     std::vector<int16_t> buf;
     while (true) {
-        const uint64_t pos = audio_.frames_pushed();
+        const uint64_t pos = audio_pushed_;
         if (pos >= target) break;
         Clip* cover = nullptr;
         uint64_t stop = target;
@@ -285,7 +282,8 @@ bool MovieScene::push_audio(int frame, std::string& err) {
             cover->pcm.erase(cover->pcm.begin(),
                              cover->pcm.begin() + static_cast<std::ptrdiff_t>(avail * AudioOut::kChannels));
         }
-        audio_.push(buf.data(), n);
+        audio::sound().movie(buf.data(), n);
+        audio_pushed_ += n;
     }
     return true;
 }
@@ -334,7 +332,7 @@ void MovieScene::tick() {
     }
 
     // Clips whose video and audio are over are released (the device has passed their audio end).
-    const uint64_t pos = audio_.frames_pushed();
+    const uint64_t pos = audio_pushed_;
     for (size_t i = 0; i < clips_.size();) {
         Clip& c = *clips_[i];
         const bool video_over = f > c.start + c.last_local + kClipLead;
@@ -371,5 +369,5 @@ void MovieScene::report() const {
              "audio frames pushed %llu, demux bytes %llu",
              static_cast<unsigned long long>(decoded_total_), calls > 0 ? decode_ns_ / 1e6 / calls : 0.0,
              decode_max_ns_ / 1e6, static_cast<unsigned long long>(decode_calls_),
-             static_cast<unsigned long long>(audio_.frames_pushed()), static_cast<unsigned long long>(demux));
+             static_cast<unsigned long long>(audio_pushed_), static_cast<unsigned long long>(demux));
 }

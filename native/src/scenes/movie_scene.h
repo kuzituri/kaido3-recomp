@@ -17,24 +17,18 @@
 #include <deque>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "formats/mpeg2_decoder.h"
 #include "formats/pss.h"
-#include "platform/audio_out.h"
+#include "platform/audio_out.h"  // rate and channels
 #include "render/renderer.h"
 #include "scenes/scene.h"
 #include "vfs/file_source.h"
 
-struct MovieOptions {
-    bool audio_device = true;  // open the SDL playback stream
-    std::string audio_dump;    // WAV file of the frames pushed (empty = none)
-};
-
 class MovieScene : public Scene {
 public:
-    MovieScene(const IFileSource& game, MovieOptions options) : game_(&game), options_(std::move(options)) {}
+    explicit MovieScene(const IFileSource& game) : game_(&game) {}
     ~MovieScene() override;
 
     bool load(Renderer& r, std::string& err) override;
@@ -105,9 +99,8 @@ private:
     void release_before(Clip& c, int picture);
 
     const IFileSource* game_;
-    MovieOptions options_;
     Renderer* renderer_ = nullptr;
-    AudioOut audio_;
+    uint64_t audio_pushed_ = 0;  // stereo frames handed to audio::sound() so far
     uint32_t ticks_ = 0;
     bool failed_ = false;
     size_t next_clip_ = 0;  // index of the next clip to open

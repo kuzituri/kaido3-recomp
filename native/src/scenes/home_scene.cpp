@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "audio/sound_system.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
 #include "scenes/mode_select_scene.h"
@@ -52,6 +53,7 @@ void HomeScene::tick() {
         if ((in.triggered & b.bit) == 0) continue;
         const int before = tl_.cursor();
         const bool changed = tl_.press(L, b.cmd);
+        if (changed) audio::sound().cue(b.cmd == HomeTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == HomeTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
         if (log_ && L >= first_ + kInputUnlockC + 1) {
             if (changed && tl_.fading()) {
                 log_info("home: OK on GARAGE tick=%llu (label %lld): fade-out k = 0 at label %lld, placeholder at %lld",
