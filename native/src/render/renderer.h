@@ -74,5 +74,5 @@ protected:
     std::string overlay_line2_;
 };
 
-// Creates a renderer by name ("sdlgpu"). On error, sets err and returns nullptr.
+// Creates a renderer by name ("sdlgpu", "nvrhi"). On error, sets err and returns nullptr.
 std::unique_ptr<Renderer> create_renderer(const std::string& name, std::string& err);

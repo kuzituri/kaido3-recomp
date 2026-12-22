@@ -5,8 +5,10 @@
 // hardware clip at w = n with attributes interpolated linearly in object space (the prototype's clip_near).
 //   screen px = target / 2 + (clip.xy / clip.w - 2048) + (0, oy)      (no XYOFFSET half pixel, no 1/16 grid: oy = 0)
 // Vertex layout is the ModelVertex of render/model_gpu.h (40 bytes); only pos, uv and the colour bytes are read.
-[[vk::binding(0, 1)]]
-cbuffer CourseVsParams : register(b0, space1)
+#include "bindings.hlsli"
+
+VS_UNIFORMS
+cbuffer CourseVsParams : REG_VS_UNIFORMS
 {
     row_major float4x4 mvp;    // [x y z 1] * mvp = clip (columns: x, y, 0, w)
     float4 scr;                // x, y = target size, z = oy, w = near
@@ -15,10 +17,10 @@ cbuffer CourseVsParams : register(b0, space1)
 
 struct VSIn
 {
-    float3 pos : TEXCOORD0;
-    float2 uv  : TEXCOORD1;
-    float3 nrm : TEXCOORD2;
-    float4 col : TEXCOORD3;
+    float3 pos : VIN0;
+    float2 uv  : VIN1;
+    float3 nrm : VIN2;
+    float4 col : VIN3;
 };
 
 struct VSOut

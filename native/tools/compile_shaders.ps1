@@ -51,19 +51,30 @@ $jobs = @(
     @{ src = 'course_vs'; profile = 'vs_6_0'; id = 'course_vs' },
     @{ src = 'course_ps'; profile = 'ps_6_0'; id = 'course_ps' }
 )
-foreach ($j in $jobs) {
-    $hlsl = Join-Path $shaders ($j.src + '.hlsl')
+# Each shader is compiled for the two renderers (shaders/bindings.hlsli): SDL_GPU -> <id>_*.h, NVRHI -> nv_<id>_*.h.
+$variants = @(
+    @{ prefix = ''; args = @(); spv = @() },
+    @{ prefix = 'nv_'; args = @('-D', 'KAIDO_NVRHI=1');
+       spv = @('-fvk-t-shift', '0', '0', '-fvk-s-shift', '128', '0', '-fvk-b-shift', '256', '0') }
+)
+foreach ($v in $variants) {
+    foreach ($j in $jobs) {
+        $hlsl = Join-Path $shaders ($j.src + '.hlsl')
+        $id = $v.prefix + $j.id
+        $va = $v.args
+        $vs = $v.spv
 
-    # DXIL: SDK dxc. -Wno-ignored-attributes silences the [[vk::...]] attributes it does not use.
-    $dxil = Join-Path $tmp ($j.id + '.dxil')
-    & $sdkDxc -nologo -T $j.profile -E main -Ges -O3 -Wno-ignored-attributes $hlsl -Fo $dxil
-    if ($LASTEXITCODE -ne 0) { throw "DXIL dxc failed for $($j.src)" }
-    Write-Blob $j.id 'dxil' 'DXIL' $j.src ([System.IO.File]::ReadAllBytes($dxil))
+        # DXIL: SDK dxc. -Wno-ignored-attributes silences the [[vk::...]] attributes it does not use.
+        $dxil = Join-Path $tmp ($id + '.dxil')
+        & $sdkDxc -nologo -T $j.profile -E main -Ges -O3 -Wno-ignored-attributes @va $hlsl -Fo $dxil
+        if ($LASTEXITCODE -ne 0) { throw "DXIL dxc failed for $id" }
+        Write-Blob $id 'dxil' 'DXIL' $j.src ([System.IO.File]::ReadAllBytes($dxil))
 
-    # SPIR-V: Vulkan 1.0 target, which is what SDL_GPU's Vulkan backend requires.
-    $spv = Join-Path $tmp ($j.id + '.spv')
-    & $spvDxc -nologo -T $j.profile -E main -spirv '-fspv-target-env=vulkan1.0' -Ges -O3 $hlsl -Fo $spv
-    if ($LASTEXITCODE -ne 0) { throw "SPIR-V dxc failed for $($j.src)" }
-    Write-Blob $j.id 'spirv' 'SPIR-V' $j.src ([System.IO.File]::ReadAllBytes($spv))
+        # SPIR-V: Vulkan 1.0 target, which is what SDL_GPU's Vulkan backend requires.
+        $spv = Join-Path $tmp ($id + '.spv')
+        & $spvDxc -nologo -T $j.profile -E main -spirv '-fspv-target-env=vulkan1.0' -Ges -O3 @va @vs $hlsl -Fo $spv
+        if ($LASTEXITCODE -ne 0) { throw "SPIR-V dxc failed for $id" }
+        Write-Blob $id 'spirv' 'SPIR-V' $j.src ([System.IO.File]::ReadAllBytes($spv))
+    }
 }
 exit 0

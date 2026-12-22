@@ -6,17 +6,19 @@
 // garage_render.md 2.2). COLCLAMP = 1: the result is saturated.
 //
 // Fragment uniforms in space3 (set 3 for SPIR-V, the SDL_GPU convention for fragment uniform buffers).
-[[vk::binding(0, 3)]]
-cbuffer ModelPsParams : register(b0, space3)
+#include "bindings.hlsli"
+
+PS_UNIFORMS
+cbuffer ModelPsParams : REG_PS_UNIFORMS
 {
     float4 flags;              // x = textured (sample the texture), y = alpha-key AREF (0 = none), zw unused
 };
 
 // Texture and sampler in space2 (set 2 for SPIR-V), as in gs_ps.hlsl.
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
-Texture2D<float4> modelTex : register(t0, space2);
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
-SamplerState modelSamp : register(s0, space2);
+TEXTURE_SLOT(0)
+Texture2D<float4> modelTex : REG_T(0);
+TEXTURE_SLOT(0)
+SamplerState modelSamp : REG_S(0);
 
 struct PSIn
 {

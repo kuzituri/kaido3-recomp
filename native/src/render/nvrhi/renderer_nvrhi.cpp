@@ -1,0 +1,1152 @@
+#include "render/nvrhi/renderer_nvrhi.h"
+
+#include <SDL3/SDL.h>
+
+#include <nvrhi/validation.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include "platform/log.h"
+#include "render/debug_font8x8.h"
+#include "render/present_common.h"
+#include "render/shaders_gen/nv_course_ps_dxil.h"
+#include "render/shaders_gen/nv_course_ps_spirv.h"
+#include "render/shaders_gen/nv_course_vs_dxil.h"
+#include "render/shaders_gen/nv_course_vs_spirv.h"
+#include "render/shaders_gen/nv_gs_ps_dxil.h"
+#include "render/shaders_gen/nv_gs_ps_spirv.h"
+#include "render/shaders_gen/nv_gs_vs_dxil.h"
+#include "render/shaders_gen/nv_gs_vs_spirv.h"
+#include "render/shaders_gen/nv_model_ps_dxil.h"
+#include "render/shaders_gen/nv_model_ps_spirv.h"
+#include "render/shaders_gen/nv_model_vs_dxil.h"
+#include "render/shaders_gen/nv_model_vs_spirv.h"
+#include "render/shaders_gen/nv_movie_ps_dxil.h"
+#include "render/shaders_gen/nv_movie_ps_spirv.h"
+#include "render/shaders_gen/nv_sprite_ps_dxil.h"
+#include "render/shaders_gen/nv_sprite_ps_spirv.h"
+#include "render/shaders_gen/nv_sprite_vs_dxil.h"
+#include "render/shaders_gen/nv_sprite_vs_spirv.h"
+
+namespace {
+
+constexpr uint64_t kUploadFlushBytes = 64ull * 1024ull * 1024ull;
+constexpr uint32_t kCbMaxVersions = 16384;
+
+inline GpuTextureObj* gpu_tex_ptr(void* p) { return reinterpret_cast<GpuTextureObj*>(p); }
+inline GpuBufferObj* gpu_buf_ptr(void* p) { return reinterpret_cast<GpuBufferObj*>(p); }
+
+nvrhi::Color make_color(const float rgba[4]) { return nvrhi::Color(rgba[0], rgba[1], rgba[2], rgba[3]); }
+
+}  // namespace
+
+NvrhiRenderer::~NvrhiRenderer() { shutdown(); }
+
+const char* NvrhiRenderer::api_name() const {
+    if (!dev_) return "none";
+    const char* d = dev_->driver_name();
+    if (std::strcmp(d, "direct3d12") == 0) return "Direct3D 12";
+    if (std::strcmp(d, "vulkan") == 0) return "Vulkan";
+    return "NVRHI";
+}
+
+uint64_t NvrhiRenderer::window_flags(const char* driver) const {
+    if (driver && std::strcmp(driver, "vulkan") == 0) return SDL_WINDOW_VULKAN;
+    return 0;
+}
+
+GpuTexture NvrhiRenderer::output_target() const { return GpuTexture{gpu_tex_ptr(target_), kTargetW, kTargetH}; }
+
+bool NvrhiRenderer::init(SDL_Window* window, bool fixed_step, const char* driver, bool prefer_low_power,
+                         std::string& err) {
+    window_ = window;
+
+    const char* chosen = (driver && *driver) ? driver : "direct3d12";
+    bool use_dxil = false;
+    if (std::strcmp(chosen, "direct3d12") == 0) {
+        dev_ = create_device_d3d12();
+        use_dxil = true;
+    } else if (std::strcmp(chosen, "vulkan") == 0) {
+        dev_ = create_device_vulkan();
+        use_dxil = false;
+    } else {
+        err = std::string("unknown NVRHI driver '") + chosen + "' (expected direct3d12 or vulkan)";
+        return false;
+    }
+
+    const char* dbg_env = SDL_getenv("KAIDO_GPU_DEBUG");
+    const bool debug = (dbg_env && std::strcmp(dbg_env, "1") == 0);
+    const bool vsync = !fixed_step;
+
+    if (!dev_->create(window, vsync, prefer_low_power, debug, err)) {
+        dev_.reset();
+        return false;
+    }
+
+    if (debug) {
+        validation_ = nvrhi::validation::createValidationLayer(dev_->device());
+        if (!validation_) {
+            err = "nvrhi::validation::createValidationLayer failed";
+            shutdown();
+            return false;
+        }
+        rhi_ = validation_.Get();
+    } else {
+        rhi_ = dev_->device();
+    }
+
+    std::printf("renderer: adapter \"%s\" driver %s %s (prefer-low-power=%d)\n",
+                dev_->adapter_name(), dev_->driver_name(), dev_->driver_version(), prefer_low_power ? 1 : 0);
+    std::fflush(stdout);
+
+    cmd_ = rhi_->createCommandList();
+    upload_cmd_ = rhi_->createCommandList();
+    if (!cmd_ || !upload_cmd_) {
+        err = "createCommandList failed";
+        shutdown();
+        return false;
+    }
+
+    for (size_t i = 0; i < kMaxFramesInFlight; ++i) {
+        frame_queries_[i] = rhi_->createEventQuery();
+        if (!frame_queries_[i]) {
+            err = "createEventQuery failed";
+            shutdown();
+            return false;
+        }
+        frame_query_in_flight_[i] = false;
+    }
+
+    if (!create_shaders(use_dxil, err) || !create_layouts(err)) {
+        shutdown();
+        return false;
+    }
+
+    // Volatile constant buffers.
+    auto make_cb = [&](CachedCb& cb, uint64_t bytes, const char* name) -> bool {
+        nvrhi::BufferDesc bd;
+        bd.byteSize = bytes;
+        bd.isConstantBuffer = true;
+        bd.isVolatile = true;
+        bd.maxVersions = kCbMaxVersions;
+        bd.debugName = name;
+        cb.buf = rhi_->createBuffer(bd);
+        if (!cb.buf) {
+            err = std::string("createBuffer failed for ") + name;
+            return false;
+        }
+        cb.last.resize(bytes);
+        cb.valid = false;
+        return true;
+    };
+    if (!make_cb(cb_2d_, sizeof(float) * 4, "cb_2d") ||
+        !make_cb(cb_model_vs_, sizeof(ModelVsUniform), "cb_model_vs") ||
+        !make_cb(cb_model_ps_, sizeof(ModelPsUniform), "cb_model_ps") ||
+        !make_cb(cb_course_vs_, sizeof(CourseVsUniform), "cb_course_vs") ||
+        !make_cb(cb_course_ps_, sizeof(CoursePsUniform), "cb_course_ps")) {
+        shutdown();
+        return false;
+    }
+
+    // Samplers. SDL's samplers have max_lod = 0, so the GPU always picks the magnification filter.
+    // NVRHI has no max LOD field, so set minFilter = magFilter = SDL's mag filter and disable mipFilter.
+    nvrhi::SamplerDesc smp;
+    smp.mipFilter = false;
+    smp.setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
+    smp.minFilter = smp.magFilter = false;
+    sampler_nearest_ = rhi_->createSampler(smp);
+    smp.minFilter = smp.magFilter = true;
+    sampler_linear_ = rhi_->createSampler(smp);
+    if (!sampler_nearest_ || !sampler_linear_) {
+        err = "createSampler failed";
+        shutdown();
+        return false;
+    }
+    for (int k = 0; k < 4; ++k) {
+        nvrhi::SamplerDesc ms;
+        const bool linear = (k & 1) != 0;
+        ms.minFilter = linear;
+        ms.magFilter = linear;
+        ms.mipFilter = false;
+        ms.setAllAddressModes((k & 2) ? nvrhi::SamplerAddressMode::Wrap : nvrhi::SamplerAddressMode::Clamp);
+        sampler_model_[k] = rhi_->createSampler(ms);
+        if (!sampler_model_[k]) {
+            err = "createSampler (model) failed";
+            shutdown();
+            return false;
+        }
+    }
+
+    if (!create_pipelines(err)) {
+        shutdown();
+        return false;
+    }
+
+    // Offscreen 640x448 RGBA8 output target.
+    GpuTexture out_gt{};
+    if (!create_render_target(kTargetW, kTargetH, out_gt, err)) {
+        shutdown();
+        return false;
+    }
+    target_ = reinterpret_cast<TexObj*>(out_gt.tex);
+
+    // Capture staging texture.
+    nvrhi::TextureDesc std_desc;
+    std_desc.width = kTargetW;
+    std_desc.height = kTargetH;
+    std_desc.format = nvrhi::Format::RGBA8_UNORM;
+    std_desc.debugName = "capture_staging";
+    staging_ = rhi_->createStagingTexture(std_desc, nvrhi::CpuAccessMode::Read);
+    if (!staging_) {
+        err = "createStagingTexture failed";
+        shutdown();
+        return false;
+    }
+
+    if (!ensure_vertex_capacity(64 * 1024, err)) {
+        shutdown();
+        return false;
+    }
+
+    const uint8_t white[4] = {255, 255, 255, 255};
+    if (!create_texture(1, 1, white, white_, err)) {
+        shutdown();
+        return false;
+    }
+
+    const std::vector<uint8_t> atlas = make_font_atlas();
+    if (!create_texture(debug_font::kAtlasW, debug_font::kAtlasH, atlas.data(), font_, err)) {
+        shutdown();
+        return false;
+    }
+
+    return true;
+}
+
+bool NvrhiRenderer::create_shaders(bool use_dxil, std::string& err) {
+    auto load = [&](nvrhi::ShaderType type, const char* name,
+                    const uint8_t* dxil, size_t dxil_sz,
+                    const uint8_t* spv, size_t spv_sz,
+                    nvrhi::ShaderHandle& out) -> bool {
+        nvrhi::ShaderDesc sd;
+        sd.shaderType = type;
+        sd.entryName = "main";
+        sd.debugName = name;
+        out = rhi_->createShader(sd, use_dxil ? dxil : spv, use_dxil ? dxil_sz : spv_sz);
+        if (!out) {
+            err = std::string("createShader failed for ") + name;
+            return false;
+        }
+        return true;
+    };
+
+    return load(nvrhi::ShaderType::Vertex, "sprite_vs",
+                nv_sprite_vs_dxil, sizeof(nv_sprite_vs_dxil),
+                nv_sprite_vs_spirv, sizeof(nv_sprite_vs_spirv), vs_) &&
+           load(nvrhi::ShaderType::Pixel, "sprite_ps",
+                nv_sprite_ps_dxil, sizeof(nv_sprite_ps_dxil),
+                nv_sprite_ps_spirv, sizeof(nv_sprite_ps_spirv), ps_) &&
+           load(nvrhi::ShaderType::Pixel, "movie_ps",
+                nv_movie_ps_dxil, sizeof(nv_movie_ps_dxil),
+                nv_movie_ps_spirv, sizeof(nv_movie_ps_spirv), movie_ps_) &&
+           load(nvrhi::ShaderType::Vertex, "gs_vs",
+                nv_gs_vs_dxil, sizeof(nv_gs_vs_dxil),
+                nv_gs_vs_spirv, sizeof(nv_gs_vs_spirv), gs_vs_) &&
+           load(nvrhi::ShaderType::Pixel, "gs_ps",
+                nv_gs_ps_dxil, sizeof(nv_gs_ps_dxil),
+                nv_gs_ps_spirv, sizeof(nv_gs_ps_spirv), gs_ps_) &&
+           load(nvrhi::ShaderType::Vertex, "model_vs",
+                nv_model_vs_dxil, sizeof(nv_model_vs_dxil),
+                nv_model_vs_spirv, sizeof(nv_model_vs_spirv), model_vs_) &&
+           load(nvrhi::ShaderType::Pixel, "model_ps",
+                nv_model_ps_dxil, sizeof(nv_model_ps_dxil),
+                nv_model_ps_spirv, sizeof(nv_model_ps_spirv), model_ps_) &&
+           load(nvrhi::ShaderType::Vertex, "course_vs",
+                nv_course_vs_dxil, sizeof(nv_course_vs_dxil),
+                nv_course_vs_spirv, sizeof(nv_course_vs_spirv), course_vs_) &&
+           load(nvrhi::ShaderType::Pixel, "course_ps",
+                nv_course_ps_dxil, sizeof(nv_course_ps_dxil),
+                nv_course_ps_spirv, sizeof(nv_course_ps_spirv), course_ps_);
+}
+
+bool NvrhiRenderer::create_layouts(std::string& err) {
+    // Vertex input layouts (bindings.hlsli: INA, INB, INC, IND).
+    nvrhi::VertexAttributeDesc sprite_attrs[4]{};
+    sprite_attrs[0].setName("INA").setFormat(nvrhi::Format::RG32_FLOAT).setOffset(0).setElementStride(sizeof(SpriteVertex));
+    sprite_attrs[1].setName("INB").setFormat(nvrhi::Format::RG32_FLOAT).setOffset(8).setElementStride(sizeof(SpriteVertex));
+    sprite_attrs[2].setName("INC").setFormat(nvrhi::Format::RGBA32_FLOAT).setOffset(16).setElementStride(sizeof(SpriteVertex));
+    sprite_attrs[3].setName("IND").setFormat(nvrhi::Format::RG32_FLOAT).setOffset(32).setElementStride(sizeof(SpriteVertex));
+    layout_in_sprite_ = rhi_->createInputLayout(sprite_attrs, 4);
+
+    nvrhi::VertexAttributeDesc gs_attrs[4]{};
+    gs_attrs[0].setName("INA").setFormat(nvrhi::Format::RG32_FLOAT).setOffset(0).setElementStride(sizeof(GsVertex));
+    gs_attrs[1].setName("INB").setFormat(nvrhi::Format::RG32_FLOAT).setOffset(8).setElementStride(sizeof(GsVertex));
+    gs_attrs[2].setName("INC").setFormat(nvrhi::Format::RGBA32_FLOAT).setOffset(16).setElementStride(sizeof(GsVertex));
+    gs_attrs[3].setName("IND").setFormat(nvrhi::Format::R32_FLOAT).setOffset(32).setElementStride(sizeof(GsVertex));
+    layout_in_gs_ = rhi_->createInputLayout(gs_attrs, 4);
+
+    nvrhi::VertexAttributeDesc model_attrs[4]{};
+    model_attrs[0].setName("INA").setFormat(nvrhi::Format::RGB32_FLOAT).setOffset(0).setElementStride(40);
+    model_attrs[1].setName("INB").setFormat(nvrhi::Format::RG32_FLOAT).setOffset(12).setElementStride(40);
+    model_attrs[2].setName("INC").setFormat(nvrhi::Format::RGB32_FLOAT).setOffset(20).setElementStride(40);
+    model_attrs[3].setName("IND").setFormat(nvrhi::Format::RGBA8_UNORM).setOffset(32).setElementStride(40);
+    layout_in_model_ = rhi_->createInputLayout(model_attrs, 4);
+
+    if (!layout_in_sprite_ || !layout_in_gs_ || !layout_in_model_) {
+        err = "createInputLayout failed";
+        return false;
+    }
+
+    // Binding layouts (space 0, default VulkanBindingOffsets).
+    nvrhi::BindingLayoutDesc d2;
+    d2.setVisibility(nvrhi::ShaderType::All);
+    d2.setRegisterSpace(0);
+    d2.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(0));
+    d2.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+    d2.addItem(nvrhi::BindingLayoutItem::Sampler(0));
+    bl_2d_ = rhi_->createBindingLayout(d2);
+
+    nvrhi::BindingLayoutDesc dm;
+    dm.setVisibility(nvrhi::ShaderType::All);
+    dm.setRegisterSpace(0);
+    dm.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(0));
+    dm.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+    dm.addItem(nvrhi::BindingLayoutItem::Sampler(0));
+    dm.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
+    dm.addItem(nvrhi::BindingLayoutItem::Sampler(1));
+    bl_movie_ = rhi_->createBindingLayout(dm);
+
+    nvrhi::BindingLayoutDesc d3;
+    d3.setVisibility(nvrhi::ShaderType::All);
+    d3.setRegisterSpace(0);
+    d3.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(0));
+    d3.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(1));
+    d3.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+    d3.addItem(nvrhi::BindingLayoutItem::Sampler(0));
+    bl_model_ = rhi_->createBindingLayout(d3);
+
+    if (!bl_2d_ || !bl_movie_ || !bl_model_) {
+        err = "createBindingLayout failed";
+        return false;
+    }
+    return true;
+}
+
+bool NvrhiRenderer::create_pipelines(std::string& err) {
+    if (!make_sprite_pipeline(nvrhi::Format::RGBA8_UNORM, ps_.Get(), bl_2d_.Get(), pipe_offscreen_, err)) return false;
+    if (!make_sprite_pipeline(dev_->swap_format(), ps_.Get(), bl_2d_.Get(), pipe_swap_, err)) return false;
+    if (!make_sprite_pipeline(nvrhi::Format::RGBA8_UNORM, movie_ps_.Get(), bl_movie_.Get(), pipe_movie_, err)) return false;
+    for (int b = 0; b < 4; ++b) {
+        if (!make_gs_pipeline(static_cast<GsBlend>(b), pipe_gs_[b], err)) return false;
+    }
+    return true;
+}
+
+bool NvrhiRenderer::make_sprite_pipeline(nvrhi::Format format, nvrhi::IShader* ps, nvrhi::IBindingLayout* layout,
+                                         nvrhi::GraphicsPipelineHandle& out, std::string& err) {
+    nvrhi::BlendState::RenderTarget rt;
+    rt.blendEnable = true;
+    rt.srcBlend = nvrhi::BlendFactor::SrcAlpha;
+    rt.destBlend = nvrhi::BlendFactor::InvSrcAlpha;
+    rt.blendOp = nvrhi::BlendOp::Add;
+    rt.srcBlendAlpha = nvrhi::BlendFactor::One;
+    rt.destBlendAlpha = nvrhi::BlendFactor::InvSrcAlpha;
+    rt.blendOpAlpha = nvrhi::BlendOp::Add;
+    rt.colorWriteMask = nvrhi::ColorMask::All;
+
+    nvrhi::GraphicsPipelineDesc desc;
+    desc.primType = nvrhi::PrimitiveType::TriangleList;
+    desc.inputLayout = layout_in_sprite_;
+    desc.VS = vs_;
+    desc.PS = ps;
+    desc.renderState.blendState.targets[0] = rt;
+    desc.renderState.depthStencilState.depthTestEnable = false;
+    desc.renderState.depthStencilState.depthWriteEnable = false;
+    desc.renderState.depthStencilState.stencilEnable = false;
+    desc.renderState.rasterState.fillMode = nvrhi::RasterFillMode::Solid;
+    desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+    desc.renderState.rasterState.frontCounterClockwise = true;
+    desc.renderState.rasterState.depthClipEnable = false;
+    desc.renderState.rasterState.scissorEnable = false;
+    desc.bindingLayouts.push_back(layout);
+
+    nvrhi::FramebufferInfo fb;
+    fb.addColorFormat(format);
+
+    out = rhi_->createGraphicsPipeline(desc, fb);
+    if (!out) {
+        err = "createGraphicsPipeline (sprite) failed";
+        return false;
+    }
+    return true;
+}
+
+bool NvrhiRenderer::make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandle& out, std::string& err) {
+    nvrhi::BlendState::RenderTarget rt;
+    rt.blendEnable = true;
+    rt.srcBlend = nvrhi::BlendFactor::SrcAlpha;
+    rt.destBlend = blend == GsBlend::kNormal ? nvrhi::BlendFactor::InvSrcAlpha
+                 : (blend == GsBlend::kHalfAdd || blend == GsBlend::kAdd)
+                     ? nvrhi::BlendFactor::One
+                     : nvrhi::BlendFactor::Zero;
+    rt.blendOp = nvrhi::BlendOp::Add;
+    rt.srcBlendAlpha = nvrhi::BlendFactor::One;
+    rt.destBlendAlpha = nvrhi::BlendFactor::Zero;
+    rt.blendOpAlpha = nvrhi::BlendOp::Add;
+    rt.colorWriteMask = nvrhi::ColorMask::All;
+
+    nvrhi::GraphicsPipelineDesc desc;
+    desc.primType = nvrhi::PrimitiveType::TriangleList;
+    desc.inputLayout = layout_in_gs_;
+    desc.VS = gs_vs_;
+    desc.PS = gs_ps_;
+    desc.renderState.blendState.targets[0] = rt;
+    desc.renderState.depthStencilState.depthTestEnable = false;
+    desc.renderState.depthStencilState.depthWriteEnable = false;
+    desc.renderState.depthStencilState.stencilEnable = false;
+    desc.renderState.rasterState.fillMode = nvrhi::RasterFillMode::Solid;
+    desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+    desc.renderState.rasterState.frontCounterClockwise = true;
+    desc.renderState.rasterState.depthClipEnable = false;
+    desc.renderState.rasterState.scissorEnable = false;
+    desc.bindingLayouts.push_back(bl_2d_);
+
+    nvrhi::FramebufferInfo fb;
+    fb.addColorFormat(nvrhi::Format::RGBA8_UNORM);
+
+    out = rhi_->createGraphicsPipeline(desc, fb);
+    if (!out) {
+        err = "createGraphicsPipeline (GS) failed";
+        return false;
+    }
+    return true;
+}
+
+nvrhi::IGraphicsPipeline* NvrhiRenderer::model_pipeline(const ModelDraw& d) {
+    nvrhi::GraphicsPipelineHandle& slot =
+        d.program == 1 ? pipe_course_[static_cast<int>(d.depth)]
+                       : pipe_model_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)];
+    if (!slot) {
+        std::string err;
+        if (!make_model_pipeline(d.blend, d.depth, d.cull, d.program, slot, err)) {
+            log_error("nvrhi model pipeline: %s", err.c_str());
+            return nullptr;
+        }
+    }
+    return slot.Get();
+}
+
+bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program,
+                                        nvrhi::GraphicsPipelineHandle& out, std::string& err) {
+    if (program == 1) {
+        blend = ModelBlend::kOpaque;
+        cull = ModelCull::kNone;
+    }
+
+    nvrhi::BlendState::RenderTarget rt;
+    rt.blendEnable = blend != ModelBlend::kOpaque;
+    switch (blend) {
+    case ModelBlend::kNormal:
+        rt.srcBlend = nvrhi::BlendFactor::SrcAlpha;
+        rt.destBlend = nvrhi::BlendFactor::InvSrcAlpha;
+        break;
+    case ModelBlend::kAdd:
+        rt.srcBlend = nvrhi::BlendFactor::SrcAlpha;
+        rt.destBlend = nvrhi::BlendFactor::One;
+        break;
+    case ModelBlend::kEnvDstAlpha:
+        rt.srcBlend = nvrhi::BlendFactor::DstAlpha;
+        rt.destBlend = nvrhi::BlendFactor::One;
+        break;
+    default:
+        rt.srcBlend = nvrhi::BlendFactor::One;
+        rt.destBlend = nvrhi::BlendFactor::Zero;
+        break;
+    }
+    rt.blendOp = nvrhi::BlendOp::Add;
+    rt.srcBlendAlpha = nvrhi::BlendFactor::One;
+    rt.destBlendAlpha = nvrhi::BlendFactor::Zero;
+    rt.blendOpAlpha = nvrhi::BlendOp::Add;
+    rt.colorWriteMask = nvrhi::ColorMask::All;
+
+    nvrhi::GraphicsPipelineDesc desc;
+    desc.primType = nvrhi::PrimitiveType::TriangleList;
+    desc.inputLayout = layout_in_model_;
+    desc.VS = program == 1 ? course_vs_ : model_vs_;
+    desc.PS = program == 1 ? course_ps_ : model_ps_;
+    desc.renderState.blendState.targets[0] = rt;
+    desc.renderState.rasterState.fillMode = nvrhi::RasterFillMode::Solid;
+    desc.renderState.rasterState.cullMode = cull == ModelCull::kFront ? nvrhi::RasterCullMode::Front
+                                          : cull == ModelCull::kBack ? nvrhi::RasterCullMode::Back
+                                                                     : nvrhi::RasterCullMode::None;
+    desc.renderState.rasterState.frontCounterClockwise = true;
+    desc.renderState.rasterState.depthClipEnable = false;
+    desc.renderState.rasterState.scissorEnable = false;
+    desc.renderState.depthStencilState.depthTestEnable = true;
+    desc.renderState.depthStencilState.depthWriteEnable =
+        program == 1 ? (depth == ModelDepth::kWrite) : (depth != ModelDepth::kTestOnly);
+    desc.renderState.depthStencilState.depthFunc =
+        depth == ModelDepth::kAlwaysWrite ? nvrhi::ComparisonFunc::Always
+                                          : (program == 1 ? nvrhi::ComparisonFunc::Greater
+                                                          : nvrhi::ComparisonFunc::GreaterOrEqual);
+    desc.renderState.depthStencilState.stencilEnable = false;
+    desc.bindingLayouts.push_back(bl_model_);
+
+    nvrhi::FramebufferInfo fb;
+    fb.addColorFormat(nvrhi::Format::RGBA8_UNORM);
+    fb.setDepthFormat(nvrhi::Format::D32);
+
+    out = rhi_->createGraphicsPipeline(desc, fb);
+    if (!out) {
+        err = "createGraphicsPipeline (model) failed";
+        return false;
+    }
+    return true;
+}
+
+nvrhi::IFramebuffer* NvrhiRenderer::get_color_fb(TexObj* t, std::string& err) {
+    if (!t->fb) {
+        nvrhi::FramebufferDesc fd;
+        fd.addColorAttachment(t->tex.Get());
+        t->fb = rhi_->createFramebuffer(fd);
+        if (!t->fb) {
+            err = "createFramebuffer (color) failed";
+            return nullptr;
+        }
+    }
+    return t->fb.Get();
+}
+
+nvrhi::IFramebuffer* NvrhiRenderer::get_depth_fb(TexObj* color, TexObj* depth, std::string& err) {
+    if (!color->depth_fb || color->depth_of != depth->tex.Get()) {
+        nvrhi::FramebufferDesc fd;
+        fd.addColorAttachment(color->tex.Get());
+        fd.setDepthAttachment(depth->tex.Get());
+        color->depth_fb = rhi_->createFramebuffer(fd);
+        color->depth_of = color->depth_fb ? depth->tex.Get() : nullptr;
+        if (!color->depth_fb) {
+            err = "createFramebuffer (color+depth) failed";
+            return nullptr;
+        }
+    }
+    return color->depth_fb.Get();
+}
+
+nvrhi::IBindingSet* NvrhiRenderer::get_set_2d(TexObj* t, bool linear) {
+    const int idx = linear ? 1 : 0;
+    if (!t->sets_2d[idx]) {
+        nvrhi::BindingSetDesc bsd;
+        bsd.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, cb_2d_.buf.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Texture_SRV(0, t->tex.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Sampler(0, linear ? sampler_linear_.Get() : sampler_nearest_.Get()));
+        t->sets_2d[idx] = rhi_->createBindingSet(bsd, bl_2d_.Get());
+    }
+    return t->sets_2d[idx].Get();
+}
+
+nvrhi::IBindingSet* NvrhiRenderer::get_set_model(TexObj* t, int sampler_idx, bool course) {
+    const int idx = sampler_idx & 3;
+    nvrhi::BindingSetHandle& slot = course ? t->sets_course[idx] : t->sets_model[idx];
+    if (!slot) {
+        nvrhi::BindingSetDesc bsd;
+        bsd.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, (course ? cb_course_vs_ : cb_model_vs_).buf.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::ConstantBuffer(1, (course ? cb_course_ps_ : cb_model_ps_).buf.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Texture_SRV(0, t->tex.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Sampler(0, sampler_model_[idx].Get()));
+        slot = rhi_->createBindingSet(bsd, bl_model_.Get());
+    }
+    return slot.Get();
+}
+
+void NvrhiRenderer::reset_cb_caches() {
+    cb_2d_.valid = false;
+    cb_model_vs_.valid = false;
+    cb_model_ps_.valid = false;
+    cb_course_vs_.valid = false;
+    cb_course_ps_.valid = false;
+}
+
+void NvrhiRenderer::update_cb(CachedCb& cb, const void* data, size_t size) {
+    if (!cb.valid || std::memcmp(cb.last.data(), data, size) != 0) {
+        cmd_->writeBuffer(cb.buf.Get(), data, size);
+        std::memcpy(cb.last.data(), data, size);
+        cb.valid = true;
+    }
+}
+
+bool NvrhiRenderer::ensure_upload_open(std::string& err) {
+    if (!upload_cmd_) {
+        err = "upload command list is not initialized";
+        return false;
+    }
+    if (!upload_open_) {
+        upload_cmd_->open();
+        upload_open_ = true;
+    }
+    return true;
+}
+
+void NvrhiRenderer::flush_uploads() {
+    if (!upload_open_ || !upload_cmd_ || !rhi_) return;
+    upload_cmd_->close();
+    nvrhi::ICommandList* lists[] = {upload_cmd_.Get()};
+    rhi_->executeCommandLists(lists, 1);
+    upload_open_ = false;
+    upload_bytes_ = 0;
+}
+
+bool NvrhiRenderer::ensure_vertex_capacity(uint32_t bytes, std::string& err) {
+    if (bytes == 0) bytes = 64;
+    if (vbuf_ && vbuf_cap_ >= bytes) return true;
+    nvrhi::BufferDesc bd;
+    bd.byteSize = bytes;
+    bd.isVertexBuffer = true;
+    bd.initialState = nvrhi::ResourceStates::VertexBuffer;
+    bd.keepInitialState = true;
+    bd.debugName = "dynamic_vb";
+    nvrhi::BufferHandle nb = rhi_->createBuffer(bd);
+    if (!nb) {
+        err = "createBuffer (dynamic vertex buffer) failed";
+        return false;
+    }
+    vbuf_ = std::move(nb);
+    vbuf_cap_ = bytes;
+    return true;
+}
+
+bool NvrhiRenderer::create_texture(int w, int h, const uint8_t* rgba, GpuTexture& out, std::string& err) {
+    nvrhi::TextureDesc td;
+    td.width = static_cast<uint32_t>(w);
+    td.height = static_cast<uint32_t>(h);
+    td.format = nvrhi::Format::RGBA8_UNORM;
+    td.isShaderResource = true;
+    td.initialState = nvrhi::ResourceStates::ShaderResource;
+    td.keepInitialState = true;
+    nvrhi::TextureHandle tex = rhi_->createTexture(td);
+    if (!tex) {
+        err = "createTexture failed";
+        return false;
+    }
+    if (!ensure_upload_open(err)) return false;
+    const size_t row_pitch = static_cast<size_t>(w) * 4;
+    upload_cmd_->writeTexture(tex.Get(), 0, 0, rgba, row_pitch);
+    upload_bytes_ += row_pitch * static_cast<size_t>(h);
+    if (upload_bytes_ > kUploadFlushBytes) flush_uploads();
+
+    TexObj* obj = new TexObj();
+    obj->tex = std::move(tex);
+    out.tex = gpu_tex_ptr(obj);
+    out.w = w;
+    out.h = h;
+    return true;
+}
+
+bool NvrhiRenderer::create_render_target(int w, int h, GpuTexture& out, std::string& err) {
+    nvrhi::TextureDesc td;
+    td.width = static_cast<uint32_t>(w);
+    td.height = static_cast<uint32_t>(h);
+    td.format = nvrhi::Format::RGBA8_UNORM;
+    td.isRenderTarget = true;
+    td.isShaderResource = true;
+    td.initialState = nvrhi::ResourceStates::ShaderResource;
+    td.keepInitialState = true;
+    nvrhi::TextureHandle tex = rhi_->createTexture(td);
+    if (!tex) {
+        err = "createTexture (render target) failed";
+        return false;
+    }
+    TexObj* obj = new TexObj();
+    obj->tex = std::move(tex);
+    out.tex = gpu_tex_ptr(obj);
+    out.w = w;
+    out.h = h;
+    return true;
+}
+
+bool NvrhiRenderer::create_depth_target(int w, int h, GpuTexture& out, std::string& err) {
+    nvrhi::TextureDesc td;
+    td.width = static_cast<uint32_t>(w);
+    td.height = static_cast<uint32_t>(h);
+    td.format = nvrhi::Format::D32;
+    td.isRenderTarget = true;
+    td.isShaderResource = false;
+    td.initialState = nvrhi::ResourceStates::DepthWrite;
+    td.keepInitialState = true;
+    td.useClearValue = true;
+    td.clearValue = nvrhi::Color(0.0f);
+    nvrhi::TextureHandle tex = rhi_->createTexture(td);
+    if (!tex) {
+        err = "createTexture (depth target) failed";
+        return false;
+    }
+    TexObj* obj = new TexObj();
+    obj->tex = std::move(tex);
+    out.tex = gpu_tex_ptr(obj);
+    out.w = w;
+    out.h = h;
+    return true;
+}
+
+void NvrhiRenderer::release_texture(GpuTexture& t) {
+    if (t.tex) {
+        delete reinterpret_cast<TexObj*>(t.tex);
+    }
+    t = GpuTexture{};
+}
+
+bool NvrhiRenderer::create_static_buffer(const void* data, uint32_t bytes, BufferUsage usage,
+                                         GpuBufferObj*& out, std::string& err) {
+    nvrhi::BufferDesc bd;
+    bd.byteSize = bytes;
+    if (usage == BufferUsage::kVertex) {
+        bd.isVertexBuffer = true;
+        bd.initialState = nvrhi::ResourceStates::VertexBuffer;
+    } else {
+        bd.isIndexBuffer = true;
+        bd.initialState = nvrhi::ResourceStates::IndexBuffer;
+    }
+    bd.keepInitialState = true;
+    nvrhi::BufferHandle buf = rhi_->createBuffer(bd);
+    if (!buf) {
+        err = "createBuffer (static buffer) failed";
+        out = nullptr;
+        return false;
+    }
+    if (!ensure_upload_open(err)) {
+        out = nullptr;
+        return false;
+    }
+    upload_cmd_->writeBuffer(buf.Get(), data, bytes);
+    upload_bytes_ += bytes;
+    if (upload_bytes_ > kUploadFlushBytes) flush_uploads();
+
+    BufObj* obj = new BufObj();
+    obj->buf = std::move(buf);
+    out = gpu_buf_ptr(obj);
+    return true;
+}
+
+void NvrhiRenderer::release_buffer(GpuBufferObj*& b) {
+    if (b) {
+        delete reinterpret_cast<BufObj*>(b);
+        b = nullptr;
+    }
+}
+
+void NvrhiRenderer::draw_batch(const SpriteBatch& batch, nvrhi::IFramebuffer* fb, nvrhi::IGraphicsPipeline* pipe,
+                               uint32_t base_vertex, int target_w, int target_h) {
+    const float xf[4] = {2.0f / static_cast<float>(target_w), -2.0f / static_cast<float>(target_h), -1.0f, 1.0f};
+    update_cb(cb_2d_, xf, sizeof(xf));
+
+    nvrhi::ViewportState vp;
+    vp.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(target_w), static_cast<float>(target_h)));
+    nvrhi::VertexBufferBinding vb{vbuf_.Get(), 0, 0};
+
+    for (const SpriteDraw& d : batch.draws()) {
+        TexObj* t = reinterpret_cast<TexObj*>(d.tex);
+        if (!t) continue;
+        nvrhi::IBindingSet* bs = get_set_2d(t, d.linear);
+        if (!bs) continue;
+
+        nvrhi::GraphicsState gs;
+        gs.pipeline = pipe;
+        gs.framebuffer = fb;
+        gs.viewport = vp;
+        gs.bindings.push_back(bs);
+        gs.vertexBuffers.push_back(vb);
+        cmd_->setGraphicsState(gs);
+
+        nvrhi::DrawArguments da;
+        da.vertexCount = d.count;
+        da.startVertexLocation = base_vertex + d.first;
+        cmd_->draw(da);
+    }
+}
+
+void NvrhiRenderer::draw_gs(const GsBatch& gs, uint32_t vb_offset) {
+    std::string err;
+    for (const GsOp& op : gs.ops()) {
+        if (op.model) {
+            if (op.model->color && op.model->depth && !op.model->draws.empty()) draw_models(*op.model);
+            continue;
+        }
+        TexObj* tgt = op.target ? reinterpret_cast<TexObj*>(op.target->tex) : nullptr;
+        if (!tgt) continue;
+        if (op.clear) {
+            cmd_->clearTextureFloat(tgt->tex.Get(), nvrhi::AllSubresources, make_color(op.clear_rgba));
+            continue;
+        }
+        nvrhi::IFramebuffer* fb = get_color_fb(tgt, err);
+        if (!fb) {
+            log_error("nvrhi draw_gs: %s", err.c_str());
+            continue;
+        }
+        const float xf[4] = {2.0f / static_cast<float>(op.target->w), -2.0f / static_cast<float>(op.target->h),
+                             -1.0f, 1.0f};
+        update_cb(cb_2d_, xf, sizeof(xf));
+
+        TexObj* tex_obj = op.tex ? reinterpret_cast<TexObj*>(op.tex->tex) : reinterpret_cast<TexObj*>(white_.tex);
+        if (!tex_obj) continue;
+        nvrhi::IBindingSet* bs = get_set_2d(tex_obj, true);
+        if (!bs) continue;
+
+        nvrhi::ViewportState vp;
+        vp.addViewportAndScissorRect(
+            nvrhi::Viewport(static_cast<float>(op.target->w), static_cast<float>(op.target->h)));
+
+        nvrhi::GraphicsState state;
+        state.pipeline = pipe_gs_[static_cast<int>(op.blend)].Get();
+        state.framebuffer = fb;
+        state.viewport = vp;
+        state.bindings.push_back(bs);
+        state.vertexBuffers.push_back(nvrhi::VertexBufferBinding{vbuf_.Get(), 0, vb_offset});
+        cmd_->setGraphicsState(state);
+
+        nvrhi::DrawArguments da;
+        da.vertexCount = op.count;
+        da.startVertexLocation = op.first;
+        cmd_->draw(da);
+    }
+}
+
+void NvrhiRenderer::draw_models(const ModelPass& mp) {
+    TexObj* color = reinterpret_cast<TexObj*>(mp.color->tex);
+    TexObj* depth = reinterpret_cast<TexObj*>(mp.depth->tex);
+    if (!color || !depth) return;
+
+    if (mp.clear_color) {
+        cmd_->clearTextureFloat(color->tex.Get(), nvrhi::AllSubresources, make_color(mp.clear_rgba));
+    }
+    if (mp.clear_depth) {
+        cmd_->clearDepthStencilTexture(depth->tex.Get(), nvrhi::AllSubresources, true, 0.0f, false, 0);
+    }
+
+    std::string err;
+    nvrhi::IFramebuffer* fb = get_depth_fb(color, depth, err);
+    if (!fb) {
+        log_error("nvrhi draw_models: %s", err.c_str());
+        return;
+    }
+
+    nvrhi::ViewportState vp;
+    vp.addViewportAndScissorRect(
+        nvrhi::Viewport(static_cast<float>(mp.color->w), static_cast<float>(mp.color->h)));
+
+    for (const ModelDraw& d : mp.draws) {
+        nvrhi::IGraphicsPipeline* pipe = model_pipeline(d);
+        if (!pipe) continue;
+        BufObj* vb = reinterpret_cast<BufObj*>(d.vb);
+        BufObj* ib = reinterpret_cast<BufObj*>(d.ib);
+        if (!vb || !ib) continue;
+
+        const bool course = (d.program == 1);
+        if (course) {
+            update_cb(cb_course_vs_, &d.cvs, sizeof(d.cvs));
+            update_cb(cb_course_ps_, &d.cps, sizeof(d.cps));
+        } else {
+            update_cb(cb_model_vs_, &d.vs, sizeof(d.vs));
+            update_cb(cb_model_ps_, &d.ps, sizeof(d.ps));
+        }
+
+        TexObj* tex_obj = d.tex ? reinterpret_cast<TexObj*>(d.tex) : reinterpret_cast<TexObj*>(white_.tex);
+        if (!tex_obj) continue;
+        nvrhi::IBindingSet* bs = get_set_model(tex_obj, d.sampler & 3, course);
+        if (!bs) continue;
+
+        nvrhi::GraphicsState state;
+        state.pipeline = pipe;
+        state.framebuffer = fb;
+        state.viewport = vp;
+        state.bindings.push_back(bs);
+        state.vertexBuffers.push_back(nvrhi::VertexBufferBinding{vb->buf.Get(), 0, 0});
+        state.indexBuffer = nvrhi::IndexBufferBinding{ib->buf.Get(), nvrhi::Format::R32_UINT, 0};
+        cmd_->setGraphicsState(state);
+
+        nvrhi::DrawArguments da;
+        da.vertexCount = d.index_count;
+        da.startIndexLocation = d.first_index;
+        cmd_->drawIndexed(da);
+    }
+}
+
+bool NvrhiRenderer::render(const SpriteBatch& batch, const GsBatch& gs, const MoviePass* movie, const ModelPass* models,
+                           std::vector<uint8_t>* capture, std::string& err) {
+    // Acquire the back buffer before recording. Skip while minimised; scene still renders and captures.
+    nvrhi::ITexture* swap_tex = nullptr;
+    int sw = 0, sh = 0;
+    const SDL_WindowFlags wflags = SDL_GetWindowFlags(window_);
+    if (!(wflags & SDL_WINDOW_MINIMIZED)) {
+        SDL_GetWindowSizeInPixels(window_, &sw, &sh);
+        if (sw > 0 && sh > 0) {
+            swap_tex = dev_->acquire(sw, sh, err);
+            if (!swap_tex && !err.empty()) return false;
+        }
+    }
+
+    // Flush any pending asset uploads before opening the frame's command list.
+    flush_uploads();
+
+    SpriteBatch blit;
+    if (swap_tex) {
+        const RectF r = letterbox_rect(sw, sh);
+        GpuTexture target{gpu_tex_ptr(target_), kTargetW, kTargetH};
+        blit.draw(target, r.x, r.y, r.w, r.h, Color{}, true);
+        if (overlay_on_) {
+            add_overlay(blit, font_, white_, sh, overlay_line1_, overlay_line2_);
+        }
+    }
+
+    const bool movie_on = movie && movie->active && movie->a && movie->b;
+    SpriteBatch mquad;
+    if (movie_on) {
+        mquad.draw(*movie->a, 0.0f, 0.0f, kTargetW, kTargetH, Color{}, false, 0.0f, 0.0f, 1.0f, 1.0f,
+                   Modulate{0.0f, 0.0f});
+    }
+
+    const uint32_t nscene = static_cast<uint32_t>(batch.vertices().size());
+    const uint32_t nblit = static_cast<uint32_t>(blit.vertices().size());
+    const uint32_t nmovie = static_cast<uint32_t>(mquad.vertices().size());
+    const uint32_t movie_offset = (nscene + nblit) * sizeof(SpriteVertex);
+    const uint32_t gs_offset = movie_offset + nmovie * sizeof(SpriteVertex);
+    const uint32_t ngs = static_cast<uint32_t>(gs.vertices().size());
+    const uint32_t bytes = gs_offset + ngs * sizeof(GsVertex);
+
+    if (!ensure_vertex_capacity(bytes, err)) return false;
+
+    std::vector<uint8_t> staging_verts;
+    if (bytes > 0) {
+        staging_verts.resize(bytes);
+        if (nscene) std::memcpy(staging_verts.data(), batch.vertices().data(), nscene * sizeof(SpriteVertex));
+        if (nblit) {
+            std::memcpy(staging_verts.data() + nscene * sizeof(SpriteVertex), blit.vertices().data(),
+                        nblit * sizeof(SpriteVertex));
+        }
+        if (nmovie) {
+            std::memcpy(staging_verts.data() + movie_offset, mquad.vertices().data(), nmovie * sizeof(SpriteVertex));
+        }
+        if (ngs) {
+            std::memcpy(staging_verts.data() + gs_offset, gs.vertices().data(), ngs * sizeof(GsVertex));
+        }
+    }
+
+    cmd_->open();
+    reset_cb_caches();
+
+    if (bytes > 0) {
+        cmd_->writeBuffer(vbuf_.Get(), staging_verts.data(), bytes);
+    }
+
+    // 1. 3D model pass.
+    if (models && models->color && models->depth && !models->draws.empty()) {
+        draw_models(*models);
+    }
+
+    // 2. GS ops.
+    const bool gs_ran = !gs.empty();
+    if (gs_ran) {
+        draw_gs(gs, gs_offset);
+    }
+
+    // 3. Movie pass.
+    if (movie_on) {
+        cmd_->clearTextureFloat(target_->tex.Get(), nvrhi::AllSubresources, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
+        nvrhi::IFramebuffer* fb = get_color_fb(target_, err);
+        if (!fb) {
+            cmd_->close();
+            return false;
+        }
+        TexObj* ta = reinterpret_cast<TexObj*>(movie->a->tex);
+        TexObj* tb = reinterpret_cast<TexObj*>(movie->b->tex);
+        nvrhi::BindingSetDesc bsd;
+        bsd.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, cb_2d_.buf.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Texture_SRV(0, ta->tex.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Sampler(0, sampler_nearest_.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Texture_SRV(1, tb->tex.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Sampler(1, sampler_nearest_.Get()));
+        nvrhi::BindingSetHandle mbs = rhi_->createBindingSet(bsd, bl_movie_.Get());
+        if (!mbs) {
+            err = "createBindingSet (movie) failed";
+            cmd_->close();
+            return false;
+        }
+
+        const float xf[4] = {2.0f / static_cast<float>(kTargetW), -2.0f / static_cast<float>(kTargetH), -1.0f, 1.0f};
+        update_cb(cb_2d_, xf, sizeof(xf));
+
+        nvrhi::ViewportState vp;
+        vp.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(kTargetW), static_cast<float>(kTargetH)));
+
+        nvrhi::GraphicsState state;
+        state.pipeline = pipe_movie_.Get();
+        state.framebuffer = fb;
+        state.viewport = vp;
+        state.bindings.push_back(mbs.Get());
+        state.vertexBuffers.push_back(nvrhi::VertexBufferBinding{vbuf_.Get(), 0, movie_offset});
+        cmd_->setGraphicsState(state);
+
+        nvrhi::DrawArguments da;
+        da.vertexCount = nmovie;
+        cmd_->draw(da);
+    }
+
+    // 4. Scene sprites into the offscreen target.
+    if (!gs_ran && !movie_on) {
+        cmd_->clearTextureFloat(target_->tex.Get(), nvrhi::AllSubresources, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
+    }
+    nvrhi::IFramebuffer* target_fb = get_color_fb(target_, err);
+    if (!target_fb) {
+        cmd_->close();
+        return false;
+    }
+    draw_batch(batch, target_fb, pipe_offscreen_.Get(), 0, kTargetW, kTargetH);
+
+    // 5. Capture copy into the staging texture.
+    if (capture) {
+        nvrhi::TextureSlice slice;
+        slice.x = 0;
+        slice.y = 0;
+        slice.width = kTargetW;
+        slice.height = kTargetH;
+        slice.depth = 1;
+        cmd_->copyTexture(staging_.Get(), slice, target_->tex.Get(), slice);
+    }
+
+    // 6. Window pass: clear back buffer to black, draw letterbox + overlay.
+    if (swap_tex) {
+        cmd_->clearTextureFloat(swap_tex, nvrhi::AllSubresources, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
+        nvrhi::FramebufferDesc sfd;
+        sfd.addColorAttachment(swap_tex);
+        nvrhi::FramebufferHandle sfb = rhi_->createFramebuffer(sfd);
+        if (!sfb) {
+            err = "createFramebuffer (swapchain) failed";
+            cmd_->close();
+            return false;
+        }
+        draw_batch(blit, sfb.Get(), pipe_swap_.Get(), nscene, sw, sh);
+    }
+
+    cmd_->close();
+    nvrhi::ICommandList* lists[] = {cmd_.Get()};
+    rhi_->executeCommandLists(lists, 1);
+
+    if (swap_tex) {
+        if (!dev_->present(err)) return false;
+    }
+
+    if (capture) {
+        rhi_->waitForIdle();
+        size_t row_pitch = 0;
+        nvrhi::TextureSlice slice;
+        slice.x = 0;
+        slice.y = 0;
+        slice.width = kTargetW;
+        slice.height = kTargetH;
+        slice.depth = 1;
+        void* mapped = rhi_->mapStagingTexture(staging_.Get(), slice, nvrhi::CpuAccessMode::Read, &row_pitch);
+        if (!mapped) {
+            err = "mapStagingTexture failed";
+            return false;
+        }
+        const size_t dst_pitch = static_cast<size_t>(kTargetW) * 4;
+        capture->resize(dst_pitch * kTargetH);
+        const uint8_t* src = static_cast<const uint8_t*>(mapped);
+        uint8_t* dst = capture->data();
+        for (int y = 0; y < kTargetH; ++y) {
+            std::memcpy(dst + static_cast<size_t>(y) * dst_pitch, src + static_cast<size_t>(y) * row_pitch, dst_pitch);
+        }
+        rhi_->unmapStagingTexture(staging_.Get());
+    }
+
+    // Limit frames in flight to 2 using a ring of event queries.
+    const size_t qidx = frame_cursor_;
+    frame_cursor_ = (frame_cursor_ + 1) % kMaxFramesInFlight;
+    if (frame_query_in_flight_[qidx]) {
+        rhi_->waitEventQuery(frame_queries_[qidx].Get());
+        rhi_->resetEventQuery(frame_queries_[qidx].Get());
+    }
+    rhi_->setEventQuery(frame_queries_[qidx].Get(), nvrhi::CommandQueue::Graphics);
+    frame_query_in_flight_[qidx] = true;
+
+    rhi_->runGarbageCollection();
+    return true;
+}
+
+void NvrhiRenderer::shutdown() {
+    if (!dev_) return;
+    if (rhi_) {
+        rhi_->waitForIdle();
+    }
+
+    release_texture(white_);
+    release_texture(font_);
+    if (target_) {
+        delete target_;
+        target_ = nullptr;
+    }
+
+    staging_ = nullptr;
+    vbuf_ = nullptr;
+    vbuf_cap_ = 0;
+
+    cb_2d_ = {};
+    cb_model_vs_ = {};
+    cb_model_ps_ = {};
+    cb_course_vs_ = {};
+    cb_course_ps_ = {};
+
+    sampler_nearest_ = nullptr;
+    sampler_linear_ = nullptr;
+    for (auto& s : sampler_model_) s = nullptr;
+
+    pipe_offscreen_ = nullptr;
+    pipe_swap_ = nullptr;
+    pipe_movie_ = nullptr;
+    for (auto& p : pipe_gs_) p = nullptr;
+    for (auto& plane : pipe_model_) {
+        for (auto& row : plane) {
+            for (auto& p : row) p = nullptr;
+        }
+    }
+    for (auto& p : pipe_course_) p = nullptr;
+
+    bl_2d_ = nullptr;
+    bl_movie_ = nullptr;
+    bl_model_ = nullptr;
+
+    layout_in_sprite_ = nullptr;
+    layout_in_gs_ = nullptr;
+    layout_in_model_ = nullptr;
+
+    vs_ = nullptr;
+    ps_ = nullptr;
+    movie_ps_ = nullptr;
+    gs_vs_ = nullptr;
+    gs_ps_ = nullptr;
+    model_vs_ = nullptr;
+    model_ps_ = nullptr;
+    course_vs_ = nullptr;
+    course_ps_ = nullptr;
+
+    for (size_t i = 0; i < kMaxFramesInFlight; ++i) {
+        frame_queries_[i] = nullptr;
+        frame_query_in_flight_[i] = false;
+    }
+
+    upload_cmd_ = nullptr;
+    upload_open_ = false;
+    upload_bytes_ = 0;
+    cmd_ = nullptr;
+
+    if (rhi_) {
+        rhi_->runGarbageCollection();
+    }
+    validation_ = nullptr;
+    rhi_ = nullptr;
+
+    dev_->destroy();
+    dev_.reset();
+    window_ = nullptr;
+}

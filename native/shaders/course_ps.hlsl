@@ -5,8 +5,10 @@
 //   colour: texel * col / 128 (col = vertex byte / 2), fog Cv = (F Cs + (255 - F) FOGCOL) / 256 with the per-vertex F byte of the VU1 program.
 //   alpha test (TEST ATE): drop when the filtered alpha <= 128 / 255 (the texel alpha is min(255, raw * 2)).
 //   The result is floored to a byte (the prototype truncates to uint8).
-[[vk::binding(0, 3)]]
-cbuffer CoursePsParams : register(b0, space3)
+#include "bindings.hlsli"
+
+PS_UNIFORMS
+cbuffer CoursePsParams : REG_PS_UNIFORMS
 {
     float4 flags;   // x = textured, y = alpha test, z = fog
     float4 pic;     // atlas tw, th, picture pw, ph
@@ -16,10 +18,10 @@ cbuffer CoursePsParams : register(b0, space3)
     float4 fogc;    // FOGCOL rgb (0..255)
 };
 
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
-Texture2D<float4> courseTex : register(t0, space2);
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
-SamplerState courseSamp : register(s0, space2);
+TEXTURE_SLOT(0)
+Texture2D<float4> courseTex : REG_T(0);
+TEXTURE_SLOT(0)
+SamplerState courseSamp : REG_S(0);
 
 struct PSIn
 {

@@ -1179,3 +1179,31 @@ for stage 4.
 - Room/dome: absent from V 9078..9083 and V 9120..9121 (garage.md 7.4, 10). The shadow is a flat quad of the shared package (2479 mesh 0, program vi09 2075, prim 0x6C), GUESS.
 - Wheels: per-car tyre vertex rewrite by the EE (`transformed` batches, not affine) is not decoded; with the per-XGKICK matrix the plain projection of the oracle batch data matches the GS exactly (dXY 0, dZ 0) except 112 hub-axis vertices.
 - Matrices: use the vf01..04 at the vertex loop, not the run-start values (garage.md 7.7).
+
+## 20. Implemented: renderer interface and the NVRHI renderer (2026-12-22)
+
+Scenes and loaders draw through the abstract `Renderer` (`render/renderer.h`, `render/gpu_types.h`) and see no GPU library
+type. `--renderer NAME` picks the implementation, `--driver direct3d12|vulkan` the API:
+
+| Name | Files | Use |
+|---|---|---|
+| `sdlgpu` (default) | `render/renderer_sdl.*` | Baseline for comparisons, and for GPUs without Vulkan 1.3 or hardware ray tracing |
+| `nvrhi` | `render/nvrhi/` | Own D3D12 / Vulkan 1.3 device and swapchain, drawing through NVRHI; does not use SDL_GPU. Base for hardware ray tracing later (none yet) |
+
+SDL still makes the window and handles input and audio. `render/present_common.*` holds the letterbox and overlay code both share.
+
+- **Build:** CMake option `KAIDO_WITH_NVRHI` (default ON, Windows only). NVRHI has no release tags, so a commit is pinned;
+  it is linked statically and fetches the Vulkan and DirectX headers. The first configure needs the network.
+- **Shaders:** one HLSL source. `shaders/bindings.hlsli` switches the binding layout with `KAIDO_NVRHI`, and
+  `tools/compile_shaders.ps1` writes both sets (`shaders_gen/*` for SDL_GPU, `shaders_gen/nv_*` for NVRHI).
+- **Differences handled:** SDL's samplers have max LOD 0 and so always use the magnification filter; the NVRHI samplers set
+  the same filter for both. NVRHI's `waitForIdle` does not cover the last Present, so the D3D12 device waits on its own
+  fence before it releases back buffers (otherwise the debug layer reports corruption).
+- **Known difference:** SDL_GPU clamps depth on Vulkan when depth clip is off, NVRHI on Vulkan only turns the clip off. None of the
+  compared frames show it.
+- **Debugging:** `KAIDO_GPU_DEBUG=1` turns on the NVRHI validation layer and the D3D12 debug layer (messages go to the log), and
+  the Vulkan validation layer if it is installed.
+
+Checked with `tools/compare_renderers.py` (test scene, movie, menus, GARAGE, tuning, driving; 5,392 frames): `nvrhi` is
+byte-identical to `sdlgpu` on D3D12 and on Vulkan (Radeon RX 9070 XT). The D3D12 debug layer reports nothing up to the driving
+scene. The Vulkan validation layer was not installed, so that check is still open. Run at most four captures at once.

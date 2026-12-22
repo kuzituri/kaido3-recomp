@@ -15,10 +15,12 @@
 //          Set by --field-phase-odd (dev only); off by default.
 //
 // Texture and sampler are in space2, as SDL_GPU expects (see sprite_ps.hlsl).
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
-Texture2D<float4> gsTex : register(t0, space2);
-[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]
-SamplerState gsSamp : register(s0, space2);
+#include "bindings.hlsli"
+
+TEXTURE_SLOT(0)
+Texture2D<float4> gsTex : REG_T(0);
+TEXTURE_SLOT(0)
+SamplerState gsSamp : REG_S(0);
 
 struct PSIn
 {
