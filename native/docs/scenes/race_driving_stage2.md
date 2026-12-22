@@ -43,7 +43,8 @@ Steer FIR length N=1 (no filtering). One-frame delay: a 1-tick pad press at tick
 * Default buttons: R2 throttle, L2 brake, CIRCLE in[3] = **handbrake** (phys+0x138: FUN_00165C90 adds aux * preload * spec+0x110 (= spec+0x94, DB+0x138) on the rear wheels outside
   the ABS factor; FUN_00167C90 holds the clutch open while it is pressed), L1 bit 0x200 = reverse throttle (phys+0x130, not ported yet), CROSS / SQUARE shift.
 * Holding throttle and full lock from the countdown puts the car against the wall nearly head-on. The way it comes off the wall is chaotic: a few frames of difference in the
-  start of the throttle (phase of the rev limiter at GO) change the rest of the run. Compare such recordings with a set of runs with shifted throttle starts, not with a single run.
+  start of the throttle, or one frame in the N -> 1st release (phase of the rev limiter at GO), change the rest of the run. Hold the input from before the countdown to
+  compare with such a recording.
 
 ### 2.2 Digital steering FUN_00166B40 (rate-limited ramp)  FACT
 ```

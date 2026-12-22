@@ -60,7 +60,9 @@ void GarageScene::tick() {
     const PadFrame in = pad();
     if (race_ready_ && race_first_ >= 0 && L >= race_first_) {
         const int64_t n = L - race_first_;
-        const bool go = (n >= 210);  // rule-counter 210 equivalent = GO
+        // Release of the car (N -> 1st). On PCSX2 the gear changes on the second ".016" frame of the countdown; the oracle
+        // releases it one frame earlier (n = 210). The code that decides it is not located.
+        const bool go = (n >= 211);
         if (go && !phys_go_logged_) {
             phys_go_logged_ = true;
             if (log_) log_info("race: GO at tick=%llu (n=%lld)", static_cast<unsigned long long>(clock_),
