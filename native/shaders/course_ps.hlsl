@@ -16,6 +16,9 @@ cbuffer CoursePsParams : REG_PS_UNIFORMS
     float4 clmp;    // minu, maxu, minv, maxv
     float4 fogp;    // A, B
     float4 fogc;    // FOGCOL rgb (0..255)
+    float4 tsize;   // texture w, h, first row of the glow picture, side of the glow picture
+    float4 glowu;   // sun glow: u = dot(glowu.xyz, (px, py, 1)), w = 1 enables
+    float4 glowv;   // v = dot(glowv.xyz, (px, py, 1))
 };
 
 TEXTURE_SLOT(0)
@@ -44,7 +47,25 @@ float4 tap(int x, int y)
     const int tw = (int)pic.x, th = (int)pic.y, pw = (int)pic.z, ph = (int)pic.w;
     const int xa = clamp(wrap_coord(x, (int)wrap.x, tw, (int)clmp.x, (int)clmp.y) - (int)wrap.z, 0, pw - 1);
     const int ya = clamp(wrap_coord(y, (int)wrap.y, th, (int)clmp.z, (int)clmp.w) - (int)wrap.w, 0, ph - 1);
-    return courseTex.SampleLevel(courseSamp, (float2(xa, ya) + 0.5) / pic.zw, 0);
+    return courseTex.SampleLevel(courseSamp, (float2(xa, ya) + 0.5) / tsize.xy, 0);
+}
+
+float3 glow_tap(int x, int y)
+{
+    const int m = (int)tsize.w - 1;
+    return courseTex.SampleLevel(courseSamp, (float2(clamp(x, 0, m), clamp(y, 0, m) + (int)tsize.z) + 0.5) / tsize.xy, 0).rgb;
+}
+
+// Sun glow on the road (race_start.md 27): the game draws a stretched glow picture into a 128 x 128 16-bit map and adds the map to the
+// frame with Cd + Cs * Ad / 128 right after the road, whose texture alpha is still in the frame. Returns 0..1.
+float3 sun_glow(float2 px)
+{
+    const float2 uv = float2(dot(glowu.xyz, float3(px, 1.0)), dot(glowv.xyz, float3(px, 1.0)));
+    if (any(uv < 0.0) || any(uv > tsize.ww)) return float3(0.0, 0.0, 0.0);
+    const float2 f = uv - 0.5, fl = floor(f), a = f - fl;
+    const int x = (int)fl.x, y = (int)fl.y;
+    const float3 c = lerp(lerp(glow_tap(x, y), glow_tap(x + 1, y), a.x), lerp(glow_tap(x, y + 1), glow_tap(x + 1, y + 1), a.x), a.y);
+    return max(c - 3.5 / 255.0, 0.0);   // the 16-bit map drops the low 3 bits: 3.5 on average
 }
 
 float4 bilerp_uv(float2 uv_px)
@@ -61,6 +82,7 @@ float4 bilerp_uv(float2 uv_px)
 float4 main(PSIn i) : SV_Target0
 {
     float3 c;
+    float ta = 0.0;
     if (flags.x > 0.5)
     {
         const float2 uv_px = i.uv * pic.xy;
@@ -83,6 +105,7 @@ float4 main(PSIn i) : SV_Target0
         }
         if (flags.y > 0.5 && !(t.a * 255.0 > 128.0)) discard;
         c = saturate(t.rgb * i.col.rgb / 128.0);
+        ta = t.a;
     }
     else
     {
@@ -94,6 +117,7 @@ float4 main(PSIn i) : SV_Target0
         const float f = i.fogf;
         c = (c * 255.0 * f + fogc.rgb * (255.0 - f)) / (256.0 * 255.0);
     }
+    if (glowu.w > 0.5) c = saturate(c + sun_glow(i.pos.xy) * (ta * 255.0 / 128.0));   // road pictures keep the raw GS alpha (128 = 1.0)
     c = floor(c * 255.0 + 1e-3) / 255.0;
     return float4(c, 1.0);
 }

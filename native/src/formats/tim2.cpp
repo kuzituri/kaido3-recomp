@@ -120,12 +120,14 @@ bool tim2_decode_rgba(const std::vector<uint8_t>& data, const Tim2Picture& pic, 
         // A CLUT block padded past its colours (format 1 pictures are 128-byte aligned: 16 RGBA32 colours in a 0x80 block,
         // TOC 2582 chunk 1): the size ratio is not an entry size, so the CLUT type gives the entry format (0x03 = 32-bit).
         if (bpp != 2 && bpp != 4 && (pic.clut_type & 0x07) == 0x03) bpp = 4;
-        const uint8_t clut_psm = bpp == 4 ? kPsmCT32 : kPsmCT16;
-        const size_t step = bpp == 4 ? 4 : 2;
+        // CLUT type 2 = 24-bit entries (sun pictures of TOC 14191): no alpha, read as 0x80 (1.0).
+        const bool ct24 = bpp == 3 && (pic.clut_type & 0x07) == 0x02;
+        const uint8_t clut_psm = bpp == 4 || ct24 ? kPsmCT32 : kPsmCT16;
+        const size_t step = bpp == 4 ? 4 : (ct24 ? 3 : 2);
         clut.resize(pic.clut_colors);
         for (size_t i = 0; i < pic.clut_colors; ++i) {
             const uint8_t* p = data.data() + clut_off + step * i;
-            const uint32_t value = step == 4 ? le32(p) : le16(p);
+            const uint32_t value = step == 4 ? le32(p) : (ct24 ? (le16(p) | static_cast<uint32_t>(p[2]) << 16 | 0x80000000u) : le16(p));
             if (!gs_color(value, clut_psm, clut[i])) {
                 err = "unsupported CLUT format";
                 return false;

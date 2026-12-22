@@ -118,6 +118,15 @@ private:
     GpuBufferObj* vb_ = nullptr;
     GpuBufferObj* ib_ = nullptr;
     std::vector<GpuTexture> pics_;
+    // Sun glow on the road (race_start.md 27): values of the scene record, read from the ELF at load.
+    struct SunGlow {
+        bool ok = false;
+        double dir[3] = {0, 0, 0};          // toward the mirror image of the sun below the ground
+        double scale[2] = {0, 0};           // stretch of the glow picture
+        double side = 0;                    // its side (texels)
+    } sun_;
+    std::vector<GpuTexture> road_pics_;     // road pictures with their raw alpha, the glow picture below
+    std::vector<size_t> road_draws_;        // draws of pass_ that receive the glow
 };
 
 }  // namespace race

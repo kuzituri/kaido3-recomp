@@ -62,6 +62,8 @@ constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_st
 // Stage environment record of the TEST COURSE (ELF SLPM_660.22 at 0x3ADFA0, race_start.md 16.1): FOGCOL +4, course fog window
 // near / far +8 / +0xC, hill window near +0x1C and far = 1.1 x +0x10 [GUESS factor], sky window +0x80 / +0x84. The constants are
 // the fallback when the ELF cannot be read.
+constexpr uint32_t kSceneRecord = 0x3ADF40;      // sun angles +0x24 / +0x28 (degrees), ground glow stretch +0x34 / +0x38 (FUN_0018B5F0)
+constexpr uint32_t kSceneTextures = 0x3A3540;    // +0x0C: picture number of the sun; the ground glow is 2 further (code)
 constexpr uint32_t kStageRecord = 0x3ADFA0;
 struct FogWin {
     float nearv, farv;
@@ -74,6 +76,7 @@ struct Pic {
     int w = 0, h = 0;
     uint64_t tex0 = 0;
     std::vector<uint8_t> rgba;   // alpha = min(255, 2 * raw): the prototype's 0x80 = 1.0 scaling, threshold > 128
+    std::vector<uint8_t> alpha;  // raw alpha (0x80 = 1.0)
 };
 
 // TIM2 of the course packages: format 1 (byte 5) = pictures at +0x80, each aligned to 0x80; format 0 = +0x10.
@@ -106,6 +109,7 @@ bool decode_tim2_blob(const std::vector<uint8_t>& blob, std::vector<Pic>& out, s
         pic.tex0 = p.tex0;
         if (raw.size() == static_cast<size_t>(pic.w) * pic.h) {
             for (size_t i = 0; i < raw.size(); ++i) pic.rgba[4 * i + 3] = static_cast<uint8_t>(std::min(255, raw[i] * 2));
+            pic.alpha = std::move(raw);
         }
         out.push_back(std::move(pic));
         pos += p.total;
@@ -125,6 +129,7 @@ struct Rule {
     int pic = -1;                    // global picture index
     int tw = 1, th = 1;              // atlas size from the TIM2 TEX0
     int ws = 0, wt = 0, minu = 0, maxu = 0, minv = 0, maxv = 0;
+    bool road = false;               // header flag 0x01000000 (types 0..3): its texture alpha is the strength of the sun glow
     bool ate = false;
 };
 
@@ -497,6 +502,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
         ru.minv = static_cast<int>((cl >> 24) & 0x3FF);
         ru.maxv = static_cast<int>((cl >> 34) & 0x3FF);
         ru.ate = (test & 1) != 0;
+        ru.road = (le32(h) & 0x01000000u) != 0;
         rules[ty] = ru;
     }
 
@@ -582,6 +588,43 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
     pics_.resize(texs.size());
     for (size_t i = 0; i < texs.size(); ++i)
         if (!r.create_texture(texs[i].w, texs[i].h, texs[i].rgba.data(), pics_[i], err)) return false;
+    // Sun glow on the road: the picture and the direction come from the scene record of the ELF; the road pictures are kept once more
+    // with their raw alpha and the glow picture below them, so the road draws need no second texture.
+    sun_ = SunGlow{};
+    road_draws_.clear();
+    road_pics_.assign(texs.size(), GpuTexture{});
+    size_t glow_pic = texs.size();
+    {
+        uint8_t rec[0x3C], tx[0x10];
+        std::string e;
+        if (cardb::elf_read(game, kSceneRecord, rec, sizeof rec, e) && cardb::elf_read(game, kSceneTextures, tx, sizeof tx, e)) {
+            glow_pic = static_cast<size_t>(le32(tx + 0x0C)) + 2;
+            const double el = -lef(rec + 0x24) * kDegToRad, az = (lef(rec + 0x28) - 90.0) * kDegToRad;
+            sun_.dir[0] = std::cos(el) * std::cos(az);
+            sun_.dir[1] = -std::sin(el);
+            sun_.dir[2] = -std::cos(el) * std::sin(az);
+            sun_.scale[0] = lef(rec + 0x34);
+            sun_.scale[1] = lef(rec + 0x38);
+            if (glow_pic < texs.size()) sun_.side = texs[glow_pic].w;
+            sun_.ok = glow_pic < static_cast<size_t>(n_a) && texs[glow_pic].w == texs[glow_pic].h && sun_.scale[0] > 0 && sun_.scale[1] > 0;
+        }
+        if (!sun_.ok) log_info("race course: no sun glow (%s)", e.c_str());
+    }
+    for (const auto& [ty, ru] : rules) {
+        const Pic& p = texs[ru.pic];
+        if (!sun_.ok || !ru.road || road_pics_[ru.pic].tex || p.alpha.empty()) continue;
+        const Pic& gp = texs[glow_pic];
+        const int w = std::max(p.w, gp.w), h = p.h + gp.h;
+        std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
+        for (int y = 0; y < p.h; ++y)
+            for (int x = 0; x < p.w; ++x) {
+                const size_t s = static_cast<size_t>(y) * p.w + x, d = static_cast<size_t>(y) * w + x;
+                std::memcpy(&px[4 * d], &p.rgba[4 * s], 3);
+                px[4 * d + 3] = p.alpha[s];
+            }
+        for (int y = 0; y < gp.h; ++y) std::memcpy(&px[static_cast<size_t>(p.h + y) * w * 4], &gp.rgba[static_cast<size_t>(y) * gp.w * 4], static_cast<size_t>(gp.w) * 4);
+        if (!r.create_texture(w, h, px.data(), road_pics_[ru.pic], err)) return false;
+    }
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, color_, err) ||
         !r.create_depth_target(Renderer::kTargetW, Renderer::kTargetH, depth_, err))
         return false;
@@ -643,7 +686,17 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
             if (gi >= 0) {
                 ps.pic[2] = static_cast<float>(texs[gi].w);
                 ps.pic[3] = static_cast<float>(texs[gi].h);
+                ps.tsize[0] = ps.pic[2];
+                ps.tsize[1] = ps.pic[3];
                 d.tex = pics_[gi].tex;
+                if (run.key.kind == 1 && rules.at(run.key.id).road && road_pics_[gi].tex) {
+                    d.tex = road_pics_[gi].tex;
+                    ps.tsize[0] = static_cast<float>(std::max(texs[gi].w, texs[glow_pic].w));
+                    ps.tsize[1] = static_cast<float>(texs[gi].h + texs[glow_pic].h);
+                    ps.tsize[2] = ps.pic[3];
+                    ps.tsize[3] = static_cast<float>(texs[glow_pic].w);
+                    road_draws_.push_back(pass_.draws.size());
+                }
             }
             pass_.draws.push_back(d);
         }
@@ -673,6 +726,36 @@ void RaceCourse::set_camera(const RaceCamera& cam) {
     sky[15] = 0.0f;
     for (size_t i = 0; i < pass_.draws.size(); ++i)
         std::memcpy(pass_.draws[i].cvs.mvp, i < sky_draws_ ? sky : course, sizeof course);
+
+    // Sun glow on the road (FUN_0018B5F0 for the 128 x 128 map, FUN_001621A0 adds the map to the frame; race_start.md 27): the picture sits
+    // at the mirror image of the sun, turned toward the map centre and stretched. Nothing is drawn when the sun is behind the camera.
+    if (!sun_.ok) return;
+    double p[4];
+    for (int c = 0; c < 4; ++c) {
+        p[c] = cam.mvp[12 + c];
+        for (int k = 0; k < 3; ++k) p[c] += (cam.eye[k] + 1.0e4 * sun_.dir[k]) * cam.mvp[k * 4 + c];
+    }
+    const bool on = p[3] > 0.0;
+    float gu[4] = {}, gv[4] = {};
+    if (on) {
+        constexpr double kMap = 128.0, kMapAspect = 4.0 / 3.0;   // the map is a square picture of a 4 : 3 view
+        const double ux = kMap / Renderer::kTargetW, uy = kMap / Renderer::kTargetH;   // map pixels per target pixel
+        const double cx = std::floor((p[0] / p[3] - 2048.0) * ux + 0.5 * kMap), cy = std::floor((p[1] / p[3] - 2048.0) * ux * kMapAspect + 0.5 * kMap);
+        const double t = std::atan2(cx - 0.5 * kMap, cy - 0.5 * kMap), cs = std::cos(t), sn = std::sin(t);
+        const double sx = sun_.scale[0], sy = sun_.scale[1] * kFocalAspect * kMapAspect, half = 0.5 * sun_.side;
+        // Map position of a target pixel centre: (px ux - 0.5, py uy - 0.5); the quad lies half a map pixel up and left of (cx, cy).
+        gu[0] = static_cast<float>(cs * ux / sx);
+        gu[1] = static_cast<float>(sn * uy / sx);
+        gu[2] = static_cast<float>(half - (cs * cx + sn * cy) / sx);
+        gu[3] = 1.0f;
+        gv[0] = static_cast<float>(-sn * ux / sy);
+        gv[1] = static_cast<float>(cs * uy / sy);
+        gv[2] = static_cast<float>(half - (-sn * cx + cs * cy) / sy);
+    }
+    for (size_t i : road_draws_) {
+        std::memcpy(pass_.draws[i].cps.glowu, gu, sizeof gu);
+        std::memcpy(pass_.draws[i].cps.glowv, gv, sizeof gv);
+    }
 }
 
 void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
@@ -782,6 +865,7 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
             std::memcpy(d.cvs.mvp, i < env_sky ? sky : course, sizeof course);
             d.cvs.scr[0] = d.cvs.scr[1] = static_cast<float>(kEnvSize);
             d.cvs.scr[2] = 0.0f;
+            d.cps.glowu[3] = 0.0f;   // the sun glow belongs to the main view
         }
         v.env = &env_color_;
     }
@@ -1233,6 +1317,10 @@ void RaceCourse::unload(Renderer& r) {
     r.release_buffer(ib_);
     for (GpuTexture& t : pics_) r.release_texture(t);
     pics_.clear();
+    for (GpuTexture& t : road_pics_) r.release_texture(t);
+    road_pics_.clear();
+    road_draws_.clear();
+    sun_ = SunGlow{};
     r.release_texture(color_);
     r.release_texture(depth_);
     pass_ = ModelPass{};

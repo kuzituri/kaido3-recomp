@@ -787,5 +787,21 @@ FACT = read from the ELF / VU1 microcode, checked in PCSX2_ref display lists.
 - **vi09 bit 0x10 = back-face test** in the VU1 programs. The race tyre TOC 2578 / 2579 meshes 8..10 sub 2 (sidewall and tread) have it clear and contain
   triangles of both windings; culling them made holes in the sidewall. Car mesh 12 sub 0 (TOC 2474 / 2475) is the other part without it. `ModelGpu::append` follows the bit.
 - Check: same inputs in PCSX2_ref and native, right turn across a kerb; shadow outline and tyres agree by eye; before the start and GARAGE the score is unchanged.
-- **Open**: types 0..3 are drawn in PCSX2 with ALPHA 0x18 (Cs + Cs Ad); near kerbs the sections hold the same objects twice, and the PCSX2 kerb is much brighter than the
-  native one (GUESS: the second copy adds the alpha of the first; 16.5 item 5 says no ABE at the start view). The carbon roof / rear glass reflections while turning are brighter too.
+- The bright kerbs of PCSX2 are the sun glow of section 27 (the second copy of an object plays no part; its ALPHA 0x18 is not used, there is no ABE).
+
+## 27. Sun glow on the road (types 0..3)
+
+Order in the main view (FACT, display list in EE memory): sky and hills with the frame alpha masked (FBMSK 0xFF000000); full-screen strips that set the frame alpha to 0
+(FUN_00162490); road objects of types 0..3, opaque, which leave **As = texture alpha x vertex alpha / 128 in the frame alpha**; then one full-screen sprite with
+ALPHA 0x58 = **Cd + Cs x Ad / 128**, TEST 0x33001 (colour only) (FUN_001621A0); then all other course objects, shadows and cars. The headers of these types carry the flag 0x01000000.
+- Source of the sprite: view 3, a 128 x 128 16-bit target (FBP 0x124), stretched to the screen with bilinear filtering. It is cleared to black and gets one textured quad,
+  added (0x48), drawn by the sun function FUN_0018B5F0. View 3 has the chase camera with the focal length / 5 and the pixel aspect x 4/3.
+- Quad: point = eye + 10000 x sun direction with **y negated** (mirror image of the sun), projected, whole pixels; nothing if it is behind the camera. Sun direction = (1, 0, 0) turned
+  by -(+0x24) about z and (+0x28) - 90 about y (degrees, scene record 0x3ADF40). Size = picture x scale (+0x34, +0x38) x view aspect; rotation = atan2(dx, dy) from the map centre. Picture = sun
+  picture + 2 of TOC 14191 (number at 0x3A3540 + 0x0C), PSMT8 with a **24-bit CLUT** (clut_type 2, 0x300 bytes). The position worked out this way agrees with the display list.
+- So the glow depends on the heading: at the start slot the sun is behind the camera and the map is black, which is why the start comparison never showed it.
+- Native: `RaceCourse::set_camera` works out the quad, `course_ps.hlsl` `sun_glow` adds picture x road alpha after the fog. The road pictures are kept a second time with their raw alpha
+  (it goes above 0x80) and the glow picture below them, so there is no extra pass. Difference: no 16-bit steps in the map, the mean loss of 3.5 / 255 is subtracted instead.
+- Check: same inputs in PCSX2_ref and native, right turn across a kerb: kerb, grass and asphalt agree by eye; start view and GARAGE unchanged; nvrhi = sdlgpu, D3D12 / Vulkan within 1 / 255.
+- **Open**: FUN_0018B5F0 also draws the sun disc (view 0) and 4 + 12 lens-flare quads, not in native. The glare in the car's reflection map (15.2) is still a fixed table for the
+  start heading, probably why the carbon roof and rear glass are brighter in PCSX2 in turns (GUESS).

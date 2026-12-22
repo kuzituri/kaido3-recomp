@@ -59,6 +59,10 @@ struct CoursePsUniform {
     float clmp[4];          // MINU, MAXU, MINV, MAXV
     float fogp[4];          // fog F = clamp(A + B w, 0, 255) / 255: A, B
     float fogc[4];          // FOGCOL rgb (0..255)
+    float tsize[4];         // x, y = size of the texture (the picture, plus the glow picture below it for the road types),
+                            // z = first row of the glow picture, w = its side
+    float glowu[4];         // sun glow of the road (race_start.md 27): u = x px + y py + z (texels, px / py = target pixels); w = 1 enables
+    float glowv[4];         // v = x px + y py + z
 };
 
 // One draw: a triangle-list range of a vertex / index buffer pair, with its own texture and GS state.
