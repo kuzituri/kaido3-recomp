@@ -60,9 +60,9 @@ void GarageScene::tick() {
     const PadFrame in = pad();
     if (race_ready_ && race_first_ >= 0 && L >= race_first_) {
         const int64_t n = L - race_first_;
-        // Release of the car (N -> 1st). On PCSX2 the gear changes on the second ".016" frame of the countdown; the oracle
-        // releases it one frame earlier (n = 210). The code that decides it is not located.
-        const bool go = (n >= 211);
+        // Release of the car (N -> 1st) at rule counter 210 (= GO). The needle of the PCSX2 recording starts to fall on the
+        // frame that matches n = 210.
+        const bool go = (n >= 210);
         if (go && !phys_go_logged_) {
             phys_go_logged_ = true;
             if (log_) log_info("race: GO at tick=%llu (n=%lld)", static_cast<unsigned long long>(clock_),
@@ -80,7 +80,7 @@ void GarageScene::tick() {
             step_smoke();
 
             const game::CarPhysicsState& st = car_phys_.state();
-            // phys+0x40 is the 4-lane length sqrt(|v|^2 + w^2) (w = rb+0x2C, wall impulses), as the oracle HUD shows.
+            // phys+0x40 (length of the displacement velocity), truncated to km/h.
             race_hud_state_.speed_kmh = static_cast<int>(st.speed_ms * 3.6f);
             race_hud_state_.gear = st.gear;
             race_hud_state_.has_boost = car_phys_.spec().turbo;
@@ -418,18 +418,13 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             race::composite_course(gs, course_.target(), fb_, field_phase_odd());
             if (hud_ready_) {
                 std::vector<GsDraw> hud_draws;
-                // Needles and 3D car: oracle trace row F + 11 (tick F - 6). Speed digits and gear: row F + 12 (tick F - 5).
-                constexpr int hud_lag = modesel::kDisplayLag, dig_lag = modesel::kDisplayLag - 1;
+                // Needles, 3D car, speed digits and gear all show the same tick (F - 6), as PCSX2 does. The oracle shows the
+                // digits and the gear one tick earlier (F - 5); do not copy that.
+                constexpr int hud_lag = modesel::kDisplayLag;
                 race::HudState hs = race_hud_state_;
                 if (phys_ready_) {
                     const RaceSnap* sh = snap_at(static_cast<int64_t>(frame) - hud_lag);
-                    const RaceSnap* sd = snap_at(static_cast<int64_t>(frame) - dig_lag);
                     if (sh) hs = sh->hud;
-                    if (sd) {
-                        hs.speed_kmh = sd->hud.speed_kmh;
-                        hs.gear = sd->hud.gear;
-                        hs.throttle = sd->hud.throttle;
-                    }
                 }
                 race_hud_.draw(art_.kit(), hs, fb_, hud_draws, field_phase_odd());
                 for (const GsDraw& d : hud_draws) emit_draw(d, gs);

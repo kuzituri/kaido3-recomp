@@ -122,7 +122,7 @@ Units: simulation fixed at dt = 1/60 with 10 substeps (+0x948). Use the same flo
 
 Implemented in `native/src/game/car_physics.{h,cpp}` and wired into `GarageScene`, `RaceCourse`, `Garage3D`, and `model_xform.h`:
 
-- **Input & GO release**: `GarageScene::tick()` zeros driving input until countdown `n = L - race_first_ >= 211` (PCSX2 shows 1st gear on the second ".016" frame of the countdown, checked on 3 recordings; the oracle is one frame earlier, n = 210; the deciding code is not located, the shift itself is FUN_00167C90 0x001687C0: gear 0, throttle > 0, brake hold released). Reads R2 (throttle, 15-tap FIR -> `u8/255`), L2 (brake, 4-tap FIR), CROSS (shift up, edge-triggered), SQUARE (shift down, edge-triggered).
+- **Input & GO release**: `GarageScene::tick()` zeros driving input until countdown `n = L - race_first_ >= 210` (rule counter 210 = GO; the tachometer needle of a PCSX2 recording leaves the rev limiter on the matching frame. 211 was tried and was wrong: only the gear / speed digits were shown a tick too early. The shift itself is FUN_00167C90 0x001687C0: gear 0, throttle > 0, brake hold released). Reads R2 (throttle, 15-tap FIR -> `u8/255`), L2 (brake, 4-tap FIR), CROSS (shift up, edge-triggered), SQUARE (shift down, edge-triggered).
 - **Spec & Physics (`CarPhysics`)**: Loads unmodified car DB values from BUILD.TOC 2870 (`cardb::kCarDbToc`, stride `0x1C00`). Runs 10 substeps of `1/600` s per `1/60` s frame:
   - **FACT**: 15-tap throttle filter + `u8/255` quantisation (`FUN_001BF180`/`FUN_00229700`/`FUN_001BD620`), MT gearbox with auto-engage 1st from N on throttle and 0.3 s launch clutch ramp (`FUN_00167C90`), 32-point torque curve (`FUN_00167B20`), boost (`FUN_0016B070`), engine torque + engine braking (`FUN_0016B3C0`), 4WD centre diff (`FUN_0016B5D0`), Pacejka peak grip (`FUN_0016B8B0`) and longitudinal tyre force (`FUN_00165650`), rolling resistance (`FUN_0016AF40`), coupled drivetrain integration (`FUN_0016A190`), aero + induced drag (`FUN_0016AA50`), semi-implicit Euler body integration (`FUN_0016E9B0`), wheel spin angle (`FUN_00168FF0`).
   - **Stage 1 drv2 fixes (A..I)**:
@@ -146,7 +146,7 @@ Implemented in `native/src/game/car_physics.{h,cpp}` and wired into `GarageScene
 ## 7. HUD meters, tail lamps and display timing (2026-12-16)
 - Needles are 19190 group 4 shapes (parts 24 boost, 25 tach), rotated by prop 14; meter formula FUN_001DAFB0 (tach 0..11000 rpm -> -114..127 deg, boost b90-1 -1..2 -> -180..90 deg, slew 10 deg per frame). Pivot (-1,-1) px is a FIT.
 - Brake lamps: intensity +-0.2 per frame (FUN_0013AE20), on while the brake input is nonzero, including the auto hold (throttle 0 and speed < 3 km/h).
-- Timing: oracle trace row V = native tick + 17. Oracle frame F shows the car and needles at tick F-6 and the speed digits / gear at tick F-5 (native keeps a per-tick snapshot ring). Shift buttons act one tick after the press edge (press vsync + 2).
+- Timing: oracle trace row V = native tick + 17. Native frame F shows the car, the needles, the speed digits and the gear at tick F-6, as PCSX2 does (native keeps a per-tick snapshot ring). The oracle shows the digits and the gear one tick earlier (F-5). Shift buttons act one tick after the press edge (press vsync + 2).
 - Pre-GO start view: F4262..4506 min 38.25 dB, F4500..4704 39.44 dB. Driving (frames_drv1) is still about 22..27 dB: near-field geometry 1-3 px off while moving (camera filter / body pitch not simulated), asphalt and field blending sensitive to sub-pixel error.
 
 ## 8. Stage 2 native

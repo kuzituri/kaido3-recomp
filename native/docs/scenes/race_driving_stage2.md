@@ -45,6 +45,10 @@ Steer FIR length N=1 (no filtering). One-frame delay: a 1-tick pad press at tick
 * Holding throttle and full lock from the countdown puts the car against the wall nearly head-on. The way it comes off the wall is chaotic: a few frames of difference in the
   start of the throttle, or one frame in the N -> 1st release (phase of the rev limiter at GO), change the rest of the run. Hold the input from before the countdown to
   compare with such a recording.
+* Open: against a PCSX2 recording of that run, native agrees until the first change of the LSD lock after GO and then reaches the wall slightly slower. Before the
+  wall native equals the oracle to 4 decimals (same limiter phase, KAIDO_ORACLE_ROUNDING=1), so the oracle has the same difference; the cause is not found. Diagnostic run: when
+  the car is nudged to reach the wall in the state of the recording, it follows the recording through the first wall contact and up to the second one, so the wall response
+  (6.3) is not the cause.
 
 ### 2.2 Digital steering FUN_00166B40 (rate-limited ramp)  FACT
 ```
