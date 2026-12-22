@@ -317,7 +317,9 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
             const TestRaceRequest r = test_.race();
             game::CourseSelect sel;
             sel.dir = r.dir;
-            sel.weather = r.weather;
+            if (r.tile != 0) sel.course = game::course_of_list(r.list);
+            sel.weather = game::course_weather(sel.course, r.weather);
+            sel.night = r.night;
             game::dev_course(sel);
             if (r_ && !course_.loaded()) {
                 std::string e;

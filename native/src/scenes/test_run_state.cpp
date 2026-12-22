@@ -1,5 +1,7 @@
 #include "scenes/test_run_state.h"
 
+#include <algorithm>
+
 namespace garage {
 
 void TestRunTimeline::enter(int64_t Lp) {
@@ -19,7 +21,30 @@ int TestRunTimeline::current_screen() const { return ev_.empty() ? kScreenTune :
 
 int64_t TestRunTimeline::accept_from() const {
     const Ev& e = ev_.back();
-    return e.first + kTestInputAfter;
+    if (e.to == kScreenOption) return e.first + kTestInputAfterOption;
+    if (e.to != kScreenList) return e.first + kTestInputAfter;
+    int64_t at = e.first + kTestInputAfterList;
+    for (const Move& m : mv_)
+        if ((m.f == kFieldLong || m.f == kFieldShort) && m.Lp >= e.first) at = std::max(at, m.Lp + kTestListMove);
+    return at;
+}
+
+int TestRunTimeline::base_screen(size_t before) const {
+    for (size_t i = before; i-- > 0;)
+        if (ev_[i].to == kScreenCourse || ev_[i].to == kScreenOption) return ev_[i].to;
+    return kScreenCourse;
+}
+
+TestRunTimeline::Outcome TestRunTimeline::open(int64_t Lp, int to, int64_t first, bool fade, int64_t exit_at) {
+    Ev e;
+    e.Lp = Lp;
+    e.to = to;
+    e.fade = e.fadein = fade;
+    e.fade_start = Lp;
+    e.first = first;
+    e.exit_at = exit_at;
+    ev_.push_back(e);
+    return Outcome::kScreen;
 }
 
 int TestRunTimeline::field(Field f, int64_t L) const {
@@ -46,8 +71,11 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             return Outcome::kMoved;
         }
         if (cmd == Cmd::kOk) {
-            // Tile 0 (TEST COURSE) opens state 1; tiles 1..3 do nothing yet (tune_up.md 9: out of scope).
-            if (field(kFieldTile, L) != 0) return Outcome::kNone;
+            // Tile 0 (TEST COURSE) opens state 1, tiles 1 / 2 the course list; tile 3 does nothing yet.
+            const int tile = field(kFieldTile, L);
+            if (tile == 3) return Outcome::kNone;
+            for (Field f : {kFieldDir, kFieldSel, kFieldWeather, kFieldNight}) mv_.push_back(Move{Lp, f, 0});
+            if (tile != 0) return open(Lp, kScreenList, Lp + kTestFadeLen + kTestBlack, true, 0);
             Ev e;
             e.Lp = Lp;
             e.to = kScreenCourse;
@@ -98,6 +126,46 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             return Outcome::kScreen;
         }
         return Outcome::kNone;
+    case kScreenList: {
+        const bool sh = is_short(field(kFieldTile, L));
+        const Field f = sh ? kFieldShort : kFieldLong;
+        const int n = sh ? kListCourses - kListLong : kListLong;
+        if (cmd == Cmd::kLeft || cmd == Cmd::kRight) {
+            mv_.push_back(Move{Lp, f, (field(f, L) + (cmd == Cmd::kRight ? 1 : n - 1)) % n});
+            return Outcome::kMoved;
+        }
+        if (cmd == Cmd::kOk) {
+            mv_.push_back(Move{Lp, kFieldSel, 0});
+            if (sh) {
+                mv_.push_back(Move{Lp, kFieldWeather, 0});
+                mv_.push_back(Move{Lp, kFieldNight, 0});
+            }
+            return open(Lp, kScreenOption, Lp + kTestListExit, false, Lp + 1);
+        }
+        if (cmd == Cmd::kCancel) return open(Lp, kScreenTiles, Lp + kTestFadeLen + kTestBlack, true, 0);
+        return Outcome::kNone;
+    }
+    case kScreenOption: {
+        if (cmd == Cmd::kUp || cmd == Cmd::kDown) {
+            mv_.push_back(Move{Lp, kFieldSel, (field(kFieldSel, L) + (cmd == Cmd::kDown ? 1 : 2)) % 3});
+            return Outcome::kMoved;
+        }
+        if (cmd == Cmd::kLeft || cmd == Cmd::kRight) {
+            // The SHORT COURSE has one weather and one time.
+            const int s = field(kFieldSel, L);
+            const Field f = s == 0 ? kFieldDir : s == 1 ? kFieldWeather : kFieldNight;
+            const int n = s == 0 ? 2 : is_short(field(kFieldTile, L)) ? 1 : s == 1 ? 4 : 2;
+            if (n == 1) return Outcome::kNone;
+            mv_.push_back(Move{Lp, f, (field(f, L) + (cmd == Cmd::kRight ? 1 : n - 1)) % n});
+            return Outcome::kMoved;
+        }
+        if (cmd == Cmd::kOk) {
+            mv_.push_back(Move{Lp, kFieldPopup, 1});
+            return open(Lp, kScreenPopup, Lp + kTestPopupDelay, false, 0);
+        }
+        if (cmd == Cmd::kCancel) return open(Lp, kScreenList, Lp, false, 0);
+        return Outcome::kNone;
+    }
     case kScreenPopup:
         if (cmd == Cmd::kLeft || cmd == Cmd::kRight || cmd == Cmd::kUp || cmd == Cmd::kDown) {
             mv_.push_back(Move{Lp, kFieldPopup, 1 - field(kFieldPopup, L)});
@@ -107,7 +175,9 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             // The popup answer is the shift assist flag of the race (YES = 0 on the cursor).
             race_.tile = field(kFieldTile, L);
             race_.dir = field(kFieldDir, L);
-            race_.weather = 0;
+            race_.weather = field(kFieldWeather, L);
+            race_.night = field(kFieldNight, L);
+            race_.list = is_short(race_.tile) ? kListLong + field(kFieldShort, L) : field(kFieldLong, L);
             race_.shift_assist = field(kFieldPopup, L) == 0;
             Ev e;
             e.Lp = Lp;
@@ -120,12 +190,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             return Outcome::kRaceRequested;
         }
         if (cmd == Cmd::kCancel) {
-            Ev e;
-            e.Lp = Lp;
-            e.to = kScreenCourse;
-            e.first = Lp;
-            ev_.push_back(e);
-            return Outcome::kScreen;
+            return open(Lp, base_screen(ev_.size()), Lp, false, 0);
         }
         return Outcome::kNone;
     }
@@ -183,7 +248,7 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     v.course_first = shown_first;
     if (shown == kScreenPopup) {
         for (int i = idx; i >= 0; --i) {
-            if (ev_[i].to == kScreenCourse) { v.course_first = ev_[i].first; break; }
+            if (ev_[i].to == kScreenCourse || ev_[i].to == kScreenOption) { v.course_first = ev_[i].first; v.base = ev_[i].to; break; }
         }
     }
     if (shown == kScreenTune) {
@@ -197,8 +262,26 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     v.dir = field(kFieldDir, L);
     v.sel = field(kFieldSel, L);
     v.popup = field(kFieldPopup, L);
+    v.weather = field(kFieldWeather, L);
+    v.night = field(kFieldNight, L);
+    const Field lf = is_short(v.tile) ? kFieldShort : kFieldLong;
+    const int off = is_short(v.tile) ? kListLong : 0;
+    v.list = v.list_prev = off + field(lf, L);
+    for (const Move& m : mv_) {
+        if (m.f != lf || m.Lp > L || m.Lp < shown_first) continue;
+        const int n = is_short(v.tile) ? kListCourses - kListLong : kListLong;
+        v.list_prev = off + field(lf, m.Lp - 1);
+        v.list_step = (off + m.v - v.list_prev + n) % n == 1 ? 1 : -1;
+        v.list_move = m.Lp;
+    }
+    for (int i = idx; i >= 0; --i)
+        if (ev_[i].to == kScreenList && ev_[i].fade && ev_[i].first <= L) { v.list_first = ev_[i].first; break; }
+    // The tiles' backdrop starts again after the list.
+    for (int i = idx; i >= 0; --i)
+        if (ev_[i].to == kScreenTiles && ev_[i].fade && ev_[i].first <= L) { v.back_first = ev_[i].first; break; }
     // Blink phase: last cursor move on this screen, else the screen's input opening.
-    v.blink_origin = shown_first + (shown == kScreenTiles ? kTestInputAfter : shown == kScreenPopup ? kTestInputAfterPopup : kTestInputAfter1);
+    v.blink_origin = shown_first + (shown == kScreenTiles ? kTestInputAfter : shown == kScreenPopup ? kTestInputAfterPopup :
+                                    shown == kScreenList ? kTestInputAfterList : shown == kScreenOption ? kTestInputAfterOption : kTestInputAfter1);
     for (const Move& m : mv_) {
         if (m.Lp <= L && m.Lp > v.blink_origin) v.blink_origin = m.Lp;
     }

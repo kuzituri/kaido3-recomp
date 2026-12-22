@@ -1,5 +1,6 @@
 #pragma once
-// TEST RUN (screen 0x2A) timeline: state 0 = course tiles, state 1 = START POSITION / WEATHER, state 7 = shift assist popup,
+// TEST RUN (screen 0x2A) timeline: state 0 = course tiles, state 1 = START POSITION / WEATHER of the TEST COURSE, states 2 / 3 = the
+// LONG / SHORT COURSE list, states 4 / 5 = START POSITION / WEATHER / TIME of the listed course, states 7 / 8 = shift assist popup,
 // the 40-frame black fades and the race request. Spec: native/docs/scenes/tune_up.md sections 9 and 10.
 // Labels: a press label Lp (the same clock as TuneUpTimeline / GarageTimeline), and the draw label L of the frame.
 // Fade rule as GARAGE CANCEL (garage_state.h): fade-out k = L - Lp, A = floor(128 k / 40), black from k = 40.
@@ -10,7 +11,7 @@ namespace garage {
 
 enum class TestMode { kTune, kTest, kBlack };  // what the frame shows: TUNE UP path, TEST RUN screen, black
 
-constexpr int kTestTiles = 4;               // tiles 0..3 (only tile 0 leads anywhere for now)
+constexpr int kTestTiles = 4;               // tiles 0..3 (tile 3, GYMKHANA, leads nowhere for now)
 constexpr int64_t kTestFadeLen = 40;        // black fade length (oracle F3110..F3150 for a press at F3107)
 constexpr int64_t kTestBlack = 10;          // FIT: black hold after the fade (oracle F3150..F3159), then the fade-in
 constexpr int64_t kTestFadeInLen = 20;      // fade-in overlay, as GARAGE: A = 128 (20 - c) / 20, c = L - first + 1
@@ -24,10 +25,19 @@ constexpr int64_t kTestPopupDelay = 1;      // FIT: state 1 OK -> popup drawn fr
 constexpr int64_t kTestInputAfterPopup = 26; // FIT: popup cursor blink origin = popup first + 25 (oracle resets F3797, 3828, 3859: period 31)
 constexpr int64_t kTestInputAfter = 40;     // input / caption / highlight at the first draw label + 40 (= length of 0x26A, slot 0 of the screen; FIT on F3199..3201)
 
+constexpr int64_t kTestInputAfterList = 70;    // length of 0x90, the last entry sequence of the list
+constexpr int64_t kTestListExit = 20;          // length of 0x91 / 0x97: the option page starts after them
+constexpr int64_t kTestInputAfterOption = 46;  // length of 0x270
+constexpr int64_t kTestListMove = 11;          // length of 0x92 / 0x93
+constexpr int kListCourses = 19;               // courses of the lists: 0..10 LONG, 11..18 SHORT (FUN_0022A0C0 order)
+constexpr int kListLong = 11;
+
 // Screen ids of the state machine (the oracle's state numbers, tune_up.md 9.2).
 constexpr int kScreenTiles = 0;
 constexpr int kScreenCourse = 1;
-constexpr int kScreenPopup = 7;
+constexpr int kScreenList = 2;      // states 2 / 3
+constexpr int kScreenOption = 4;    // states 4 / 5
+constexpr int kScreenPopup = 7;     // states 7 / 8
 constexpr int kScreenTune = -1;   // back on TUNE UP (screen 0x2C)
 constexpr int kScreenRace = -2;   // black, race (screen 0x34) requested
 
@@ -38,8 +48,16 @@ struct TestRunView {
     bool pressed = false;          // the TEST RUN press has happened (TUNE UP under the fade-out has no highlight)
     int a128 = 0;                  // black overlay alpha over the drawing (0 = none, 128 = black)
     int tile = 0;                  // state 0 cursor
-    int dir = 0;                   // state 1: START POSITION direction, 0 CLOCK WISE, 1 ANTI CLOCK WISE
-    int sel = 0;                   // state 1 row: 0 START POSITION, 1 WEATHER
+    int dir = 0;                   // START POSITION: state 1 0 CLOCK WISE, 1 ANTI CLOCK WISE; state 4 0 DOWNHILL, 1 HILLCLIMB
+    int sel = 0;                   // state 1 / 4 row: 0 START POSITION, 1 WEATHER, 2 TIME
+    int list = 0;                  // course of the list, 0..18
+    int list_prev = 0;             // the course before the last move
+    int list_step = 0;             // direction of the last move, 0 = none on this visit
+    int64_t list_move = -1;        // its label
+    int64_t list_first = 0;        // first draw label of the list visit: the backdrop (19603) animations run from here
+    int weather = 0;               // state 4 weather icon: 0 fine, 1 cloudy, 2 rain or snow, 3 storm
+    int night = 0;                 // state 4 time icon
+    int base = kScreenCourse;      // popup: the screen under it
     int popup = 1;                 // popup cursor: 0 YES, 1 NO (default NO with shift assist off, tune_up.md 9.3)
     int64_t course_first = 0;      // popup: first draw label of the state 1 screen under it
     int64_t back_first = 0;        // first draw label of the TEST RUN visit: the backdrop (19601) animations run from here across states
@@ -53,7 +71,9 @@ struct TestRunView {
 struct TestRaceRequest {
     int tile = 0;       // 0 = TEST COURSE (oval)
     int dir = 0;        // 0 CLOCK WISE, 1 ANTI CLOCK WISE
-    int weather = 0;    // 0 FINE (the only weather of the test course in the oracle run)
+    int weather = 0;    // weather icon (0 FINE)
+    int night = 0;      // 1 NIGHTTIME
+    int list = 0;       // tiles 1 / 2: course of the list
     bool shift_assist = false;
 };
 
@@ -75,7 +95,10 @@ public:
     int64_t back_first() const;
 
 private:
-    enum Field { kFieldTile, kFieldDir, kFieldSel, kFieldPopup };
+    enum Field { kFieldTile, kFieldDir, kFieldSel, kFieldPopup, kFieldLong, kFieldShort, kFieldWeather, kFieldNight };
+    static bool is_short(int tile) { return tile == 2; }
+    Outcome open(int64_t Lp, int to, int64_t first, bool fade, int64_t exit_at);
+    int base_screen(size_t before) const;   // the screen under the popup
     struct Ev {
         int64_t Lp = 0;       // press label
         int to = kScreenTiles;

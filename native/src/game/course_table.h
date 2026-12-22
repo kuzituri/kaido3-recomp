@@ -46,6 +46,18 @@ struct CourseInfo {
     int start_section = 0, start_point = 0;   // start slot on the course line
 };
 
+// FUN_0022A0C0: course id of an entry of the TEST RUN lists (0..10 LONG COURSE, 11..18 SHORT COURSE).
+inline int course_of_list(int i) {
+    static constexpr int kIds[19] = {1, 9, 0, 4, 10, 3, 12, 2, 6, 5, 11, 20, 13, 14, 15, 16, 18, 19, 17};
+    return kIds[std::clamp(i, 0, 18)];
+}
+
+// FUN_0022A200: weather (race+6) of a weather icon (fine, cloudy, rain, storm); courses 5 and 6 have snow in place of rain.
+inline int course_weather(int course, int icon) {
+    const bool snow = course == 5 || course == 6;
+    return icon == 1 ? 3 : icon == 2 ? (snow ? 2 : 1) : icon == 3 ? (snow ? 5 : 4) : 0;
+}
+
 // FUN_0022A3D0.
 inline int course_index(const CourseSelect& s) {
     if (s.course == kCourseOval || s.course == kCourseGymkhana) return s.course * 8 + s.weather;

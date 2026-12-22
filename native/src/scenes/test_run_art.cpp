@@ -1,5 +1,6 @@
 #include "scenes/test_run_art.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <map>
 
@@ -11,6 +12,10 @@ namespace {
 constexpr uint32_t kTocBack = 19601;     // backdrop of the TEST RUN screens (tune_up.md 9.1, instance 0x17A)
 constexpr uint32_t kTocTiles = 19602;    // state 0: the course tiles (instance 0x17B)
 constexpr uint32_t kTocCourse = 19605;   // state 1 / 7: START POSITION and WEATHER (instance 0x17E)
+constexpr uint32_t kTocListBack = 19603; // states 2..5: backdrop (instance 0x17C)
+constexpr uint32_t kTocOption = 19604;   // states 4 / 5: START POSITION, WEATHER, TIME (instance 0x17D)
+constexpr uint32_t kTocNames = 19386;    // states 2 / 3: course names, length and height, badges, arrows (instance 0xA8)
+constexpr uint32_t kTocMap = 19388;      // states 2 / 3: map of Japan with the place of each course (instance 0xAA)
 constexpr uint32_t kTocPopup = 19307;    // shift assist popup (instance 0x7)
 constexpr uint32_t kTocHeader = 19301;   // top info panel (shared)
 constexpr uint32_t kTocHelp = 19241;     // help bar (shared)
@@ -29,6 +34,17 @@ constexpr int64_t kPopupTextAfter = 30;  // FIT: popup texts from popup first + 
 constexpr int kSeqBackLoop = 0x26B;      // 19601 slot 1 (140 f): looping sweep
 constexpr int kSeqTilesExit = 0x26D;     // 19602 slot 1 (17 f): exit of the tiles (alpha 0), used when leaving state 0
 constexpr int kSeqCourseIn = 0x272;      // 19605 slot 0 (35 f): state 1 entry
+constexpr int kSeqListBackIn = 0x26E, kSeqListBackLoop = 0x26F;   // 19603
+constexpr int kSeqOptionIn = 0x270;                               // 19604
+constexpr int kSeqNamesIn = 0x90, kSeqNamesOut = 0x91, kSeqNamesRight = 0x92, kSeqNamesLeft = 0x93;   // 19386
+constexpr int kSeqMapIn = 0x96, kSeqMapOut = 0x97, kSeqMapMark = 0x98;                                // 19388
+constexpr uint32_t kMsgListHelp = 0xE7E;
+constexpr uint32_t kMsgOptionHelp[3] = {0x3C1, 0x3C3, 0x3C4};
+constexpr uint32_t kMsgDownhill = 0x333, kMsgDaytime = 0x33F, kMsgTime = 0x3A5;
+constexpr uint32_t kMsgWeatherIcon[4] = {0x339, 0x33B, 0x33A, 0x33C};   // FINE, CLOUDY, RAIN, STORM
+constexpr uint32_t kMsgSnow = 0x33D, kMsgSnowstorm = 0x33E;
+constexpr int kListZao = 8, kListAso = 9;   // the snow courses (FUN_0022A200)
+constexpr double kDisabledAlpha = 0.3;      // FIT: icons that cannot be chosen
 constexpr uint32_t kHlPart0 = 6;         // 19602 group 2 (4 highlight frames): parts 6..9, tile n = 6 + n
 constexpr uint32_t kCaptionPart = 14;    // 19602 root text box (caption, tune_up.md 9.3)
 constexpr uint32_t kMsgCaption0 = 0xBBB; // caption = 0xBBB + tile
@@ -89,6 +105,13 @@ void TestRunArt::backdrop(const home::HomeArt& kit, int64_t L, const TestRunView
     cx.first = v.back_first;
     cx.fb = &fb;
     cx.out = &out;
+    if (v.screen == kScreenList || v.screen == kScreenOption || (v.screen == kScreenPopup && v.base == kScreenOption)) {
+        const int64_t c = std::max<int64_t>(L - v.list_first, 0);
+        kit.play_seq(cx, kTocListBack, kSeqListBackIn, c, false);
+        kit.play_seq(cx, kTocListBack, kSeqListBackLoop, c, true);
+        kit.walk(cx, kTocListBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        return;
+    }
     if (L >= v.back_first) {
         const int64_t c = L - v.back_first;  // the backdrop animates once per visit, not per state
         kit.play_seq(cx, kTocBack, kSeqBackIn, c, false);   // 0x26A on 19601 (40 f): plates slide / fade in
@@ -144,7 +167,86 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
             pen += code < 130 ? 11 : 22;
         }
     }
-    if (v.screen == kScreenCourse || v.screen == kScreenPopup) {
+    // Header, help bar without SHORT CUT MENU and one line of help, as state 1.
+    const auto frame = [&](uint32_t help) {
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+        kit.help_panel(cx);
+        cx.ov[{kTocHelp, 0}][kPropBank] = 1;
+        kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+        int pen = kHelpX;
+        for (uint32_t code : kit.msg(help)) {
+            kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, kHelpY, 128);
+            pen += code < 130 ? 11 : 22;
+        }
+    };
+    if (v.screen == kScreenList) {
+        const bool leaving = v.exit_c >= 0;
+        const uint32_t cur = static_cast<uint32_t>(v.list);
+        // Name (parts 2 / 3), length and height (4 / 5), badge (6 / 7): the second part of each pair is the arriving course.
+        kit.play_seq(cx, kTocNames, leaving ? kSeqNamesOut : kSeqNamesIn, leaving ? v.exit_c : std::max<int64_t>(c, 0), false);
+        const int64_t mc = v.list_step != 0 ? L - v.list_move : kTestListMove;
+        const bool moving = mc < kTestListMove;
+        if (moving) kit.play_seq(cx, kTocNames, v.list_step > 0 ? kSeqNamesRight : kSeqNamesLeft, mc, false);
+        const uint32_t shown = moving ? static_cast<uint32_t>(v.list_prev) : cur;
+        const uint32_t base[3] = {19, 0, 40};
+        for (uint32_t i = 0; i < 3; ++i) {
+            cx.frame_ov[{kTocNames, 2 + 2 * i}] = base[i] + shown;
+            cx.frame_ov[{kTocNames, 3 + 2 * i}] = base[i] + cur;
+        }
+        if (v.list >= kListLong) cx.ov[{kTocNames, 11}][kPropAlpha] = 0.0;   // the SHORT COURSE has no badges
+        const bool open = !leaving && L >= f + kTestInputAfterList;
+        cx.ov[{kTocNames, 8}][kPropAlpha] = open ? kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, (L - v.blink_origin) % kBlinkPeriod, 1.0) : 0.0;
+        // The mark of the place starts when the screen takes input and again after a move.
+        const int64_t mark = std::max(f + kTestInputAfterList, v.list_step != 0 ? v.list_move + kTestListMove : 0);
+        kit.play_seq(cx, kTocMap, kSeqMapMark, std::max<int64_t>(L - mark, 0), true);
+        kit.play_seq(cx, kTocMap, leaving ? kSeqMapOut : kSeqMapIn, leaving ? v.exit_c : std::max<int64_t>(c, 0), false);
+        for (uint32_t i = 0; i < static_cast<uint32_t>(kListCourses); ++i)
+            if (i != cur || !open || moving) cx.ov[{kTocMap, i}][kPropAlpha] = 0.0;
+        kit.walk(cx, kTocMap, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.walk(cx, kTocNames, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        frame(v.help_next ? kMsgOptionHelp[0] : kMsgListHelp);
+    }
+    if (v.screen == kScreenOption || (v.screen == kScreenPopup && v.base == kScreenOption)) {
+        const int64_t cf = v.screen == kScreenPopup ? v.course_first : f;
+        const int64_t oc = std::max<int64_t>(L - cf, 0);
+        const bool sh = v.list >= kListLong;
+        const uint32_t sel = static_cast<uint32_t>(v.sel);
+        kit.play_seq(cx, kTocOption, kSeqOptionIn, oc, false);
+        cx.frame_ov[{kTocOption, 71}] = static_cast<uint32_t>(v.list);   // course name
+        // Rows 59..61: the plate of the cursor row pulses. Frames 20..27: cursor. Frames 31..38: the chosen icons.
+        const bool open = oc >= kTestInputAfterOption;
+        for (uint32_t i = 0; i < 3; ++i) cx.ov[{kTocOption, 59 + i}][kPropAlpha] = 0.0;
+        if (open) cx.ov[{kTocOption, 59 + sel}][kPropAlpha] =
+            kit.seqs_.at(kSeqPulse).value(77, kPropAlpha, (oc - kTestInputAfterOption) % (kPulseLen + 1), 1.0);
+        for (uint32_t i = 0; i < 8; ++i) {
+            cx.ov[{kTocOption, 20 + i}][kPropAlpha] = 0.0;
+            cx.ov[{kTocOption, 31 + i}][kPropAlpha] = 0.0;
+        }
+        const uint32_t chosen[3] = {static_cast<uint32_t>(v.dir), 2 + static_cast<uint32_t>(v.weather), 6 + static_cast<uint32_t>(v.night)};
+        if (open) {
+            for (uint32_t i : chosen) cx.ov[{kTocOption, 31 + i}][kPropAlpha] = 1.0;
+            if (v.screen == kScreenOption)
+                cx.ov[{kTocOption, 20 + chosen[sel]}][kPropAlpha] =
+                    kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, L >= v.blink_origin ? (L - v.blink_origin) % kBlinkPeriod : 0, 1.0);
+        }
+        if (sh)
+            for (uint32_t p : {12u, 13u, 14u, 16u}) cx.ov[{kTocOption, p}][kPropAlpha] = kDisabledAlpha;
+        kit.walk(cx, kTocOption, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (open) {
+            Boxes boxes;
+            collect_boxes(kit, kTocOption, -1, 0.0, 0.0, boxes);
+            const bool snow = v.list == kListZao || v.list == kListAso;
+            const uint32_t weather = snow && v.weather >= 2 ? (v.weather == 2 ? kMsgSnow : kMsgSnowstorm) : kMsgWeatherIcon[v.weather];
+            text_at(kit, cx, kTocOption, boxes, 0, kMsgStart, kLabelFont, kCourseTextRgb);
+            text_at(kit, cx, kTocOption, boxes, 1, kMsgDownhill + static_cast<uint32_t>(v.dir), kLabelFont);
+            text_at(kit, cx, kTocOption, boxes, 2, kMsgWeather, kLabelFont, kCourseTextRgb);
+            text_at(kit, cx, kTocOption, boxes, 3, weather, kLabelFont);
+            text_at(kit, cx, kTocOption, boxes, 4, kMsgTime, kLabelFont, kCourseTextRgb);
+            text_at(kit, cx, kTocOption, boxes, 5, kMsgDaytime + static_cast<uint32_t>(v.night), kLabelFont);
+        }
+        frame(kMsgOptionHelp[sel]);
+    } else if (v.screen == kScreenCourse || v.screen == kScreenPopup) {
         const int64_t cf = v.screen == kScreenPopup ? v.course_first : f;   // state 1's own entry counter
         const int64_t c = L - cf;
         if (L >= cf) {
