@@ -213,7 +213,7 @@ void GarageScene::tick() {
 }
 
 // Tyre smoke, dirt dust (fx3, FUN_00372F90), and skid marks (FUN_00371cf0): contact points from the car frame,
-// slip speed, wheel rolling speed, and surface kind from the physics.
+// slip speed, wheel spin, and surface kind from the physics.
 void GarageScene::step_smoke() {
     const game::CarPhysicsState& st = car_phys_.state();
     if (!st.started) {
@@ -224,7 +224,6 @@ void GarageScene::step_smoke() {
     const double com = 0.00434;
     const double bp[3] = {st.pos[0] + com * st.rot[3], st.pos[1] + com * st.rot[4], st.pos[2] + com * st.rot[5]};
     float contact[4][3] = {};
-    float wheel_speed[4] = {};
     bool grounded[4] = {};
     for (int w = 0; w < 4; ++w) {
         float loc[3];
@@ -240,9 +239,8 @@ void GarageScene::step_smoke() {
             }
         }
         grounded[w] = st.wheel_load[w] > 0.0f;
-        wheel_speed[w] = std::max(std::fabs(st.wheel_omega[w] * radius), std::fabs(st.speed_ms));
     }
-    smoke_.step(contact, st.wheel_slip_speed, wheel_speed, grounded, st.wheel_kind);
+    smoke_.step(contact, st.wheel_slip_speed, st.wheel_omega, grounded, st.wheel_kind);
     skids_.step(static_cast<int64_t>(clock_), contact, st.wheel_slip_speed, grounded, st.wheel_kind, st.rot + 6, st.road_normal);
 }
 

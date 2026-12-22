@@ -91,8 +91,8 @@ private:
     // Tyre smoke (fx3), tail-lamp glow, and skid marks: drawn into the race target (depth test, no depth write).
     Renderer* r_ = nullptr;
     GpuTexture smoke_tex_;   // TOC 19740 pic[13] (asphalt tyre smoke / wet spray)
-    GpuTexture dirt_tex_;    // TOC 19740 pic[6] (dirt/grass billowing dust, types 5 & 7)
-    GpuTexture clod_tex_;    // TOC 19740 pic[9] (dirt clods/chunks, type 3)
+    GpuTexture dirt_tex_;    // TOC 19740 pic[6] (dirt/grass billowing dust, types 5 & 8)
+    GpuTexture skid_tex_;    // TOC 19740 pic[2] (tyre mark tread, black)
     SDL_GPUBuffer* smoke_vb_ = nullptr;
     SDL_GPUBuffer* smoke_ib_ = nullptr;
     SDL_GPUBuffer* skid_vb_ = nullptr;

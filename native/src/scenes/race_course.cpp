@@ -65,6 +65,7 @@ struct FogWin {
     float nearv, farv;
 };
 constexpr float kNear = 0.5f;
+constexpr float kSkidFar = 50.0f;     // 0x3CB550 +0x10: tyre marks farther than this are not drawn
 constexpr float kSmokeSide = 2.0f;   // smoke quad side / particle size (GUESS, fitted on the oracle)
 constexpr float kBackground[3] = {150.0f / 255.0f, 175.0f / 255.0f, 210.0f / 255.0f};
 
@@ -413,8 +414,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
     r_ = &r;
     {   // FX particle textures from TOC 19740 (SLPM_660.22 particle descriptor table 0x003CC700):
         //   pic[13] @0x8780 / CLUT 0x8B80 -> asphalt tyre smoke (type 0) & wet spray (type 9)
-        //   pic[6]  @0x4C00 / CLUT 0x5000 -> dirt/grass dust (types 5 & 7, 30% brighter than pic[13])
-        //   pic[9]  @0x6580 / CLUT 0x6980 -> earthy brown dirt clods (type 3)
+        //   pic[6]  @0x4C00 / CLUT 0x5000 -> dirt/grass dust (types 5 & 8)
+        //   pic[2]  @0x1200 / CLUT 0x1600 -> tyre marks (FUN_0037B550: picture number 2)
         std::vector<uint8_t> sd;
         std::string es;
         if (toc.read_entry(game, 19740, sd, es) && sd.size() >= 0x8B80 + 1024) {
@@ -433,7 +434,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
             };
             decode_fx(0x8780, 0x8B80, 1, smoke_tex_, "smoke");
             decode_fx(0x4C00, 0x5000, 1, dirt_tex_, "dirt");
-            decode_fx(0x6580, 0x6980, 1, clod_tex_, "clod");
+            decode_fx(0x1200, 0x1600, 1, skid_tex_, "skid");
         } else {
             log_info("race course: smoke texture not read (%s)", es.c_str());
         }
@@ -904,6 +905,7 @@ void RaceCourse::build_skid_marks(const garage::Garage3D::RaceView& v, const gam
             const float d0 = p0.pos[0] * depth[0] + p0.pos[1] * depth[1] + p0.pos[2] * depth[2] + depth_t;
             const float d1 = p1.pos[0] * depth[0] + p1.pos[1] * depth[1] + p1.pos[2] * depth[2] + depth_t;
             if (d0 < kNear || d1 < kNear) continue;
+            if (std::min(d0, d1) > kSkidFar) continue;   // FUN_0037AC00
             const uint8_t a0 = node_alpha(p0);
             const uint8_t a1 = node_alpha(p1);
             if (a0 == 0 && a1 == 0) continue;
@@ -914,7 +916,10 @@ void RaceCourse::build_skid_marks(const garage::Garage3D::RaceView& v, const gam
                 for (int side = -1; side <= 1; side += 2) {
                     ModelVertex mv{};
                     for (int c = 0; c < 3; ++c) mv.pos[c] = ns[e]->pos[c] + static_cast<float>(side) * hw * ns[e]->right[c];
-                    mv.col[0] = mv.col[1] = mv.col[2] = 20;
+                    // One picture per segment: u along the mark (the tread grooves), v across it.
+                    mv.uv[0] = static_cast<float>(e);
+                    mv.uv[1] = side < 0 ? 0.0f : 1.0f;
+                    mv.col[0] = mv.col[1] = mv.col[2] = 128;
                     mv.col[3] = as[e];
                     mv.spare = 1.0f;
                     verts.push_back(mv);
@@ -952,14 +957,14 @@ void RaceCourse::build_skid_marks(const garage::Garage3D::RaceView& v, const gam
     d.ib = skid_ib_;
     d.first_index = 0;
     d.index_count = static_cast<uint32_t>(idx.size());
-    d.tex = smoke_tex_.tex;
+    d.tex = skid_tex_.tex;
     d.blend = ModelBlend::kNormal;
     d.depth = ModelDepth::kTestOnly;
     d.cull = ModelCull::kNone;
     d.sampler = 1;
     const float mat[4] = {1, 1, 1, 1};
     fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
-    d.ps.flags[0] = 0.0f;   // untextured solid vertex colour
+    d.ps.flags[0] = 1.0f;
     car_pass_.draws.push_back(d);
 }
 
@@ -1077,8 +1082,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     }
     std::sort(order.begin(), order.end(), [](const Item& a, const Item& b) { return a.d > b.d; });   // far to near
     auto tex_for = [&](uint8_t type) -> SDL_GPUTexture* {
-        if ((type == 5 || type == 7) && dirt_tex_.tex) return dirt_tex_.tex;
-        if (type == 3 && clod_tex_.tex) return clod_tex_.tex;
+        if ((type == 5 || type == 8) && dirt_tex_.tex) return dirt_tex_.tex;
         return smoke_tex_.tex;
     };
     struct FxRun {
@@ -1095,7 +1099,8 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         const game::SmokeParticle& s = smoke[it.i];
         const float h = 0.5f * game::RaceSmoke::size(s) * kSmokeSide;
         const float a = game::RaceSmoke::alpha(s);
-        const uint8_t va = static_cast<uint8_t>(std::min(255.0f, std::ceil(a * 255.0f / 128.0f)));
+        // The descriptor alpha goes above 128 (229): the vertex byte holds half of it, the material doubles it again (mat below).
+        const uint8_t va = static_cast<uint8_t>(std::min(255.0f, std::ceil(a * 255.0f / 256.0f)));
         if (va == 0) continue;
         SDL_GPUTexture* tx = tex_for(s.type);
         if (!tx) continue;
@@ -1156,7 +1161,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     d.depth = ModelDepth::kTestOnly;
     d.cull = ModelCull::kNone;
     d.sampler = 1;   // linear (TEX1 lin = 1)
-    const float mat[4] = {1, 1, 1, 1};
+    const float mat[4] = {1, 1, 1, 2};
     fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
     d.ps.flags[0] = 1.0f;
     for (const FxRun& run : runs) {
@@ -1220,7 +1225,7 @@ void RaceCourse::unload(Renderer& r) {
     r.release_buffer(lamp_ib_);
     r.release_texture(smoke_tex_);
     r.release_texture(dirt_tex_);
-    r.release_texture(clod_tex_);
+    r.release_texture(skid_tex_);
     r.release_buffer(smoke_vb_);
     r.release_buffer(smoke_ib_);
     r.release_buffer(skid_vb_);

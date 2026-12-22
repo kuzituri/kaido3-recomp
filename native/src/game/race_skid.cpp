@@ -7,7 +7,9 @@ namespace game {
 namespace {
 
 constexpr float kSlipThresholdMs = 30.0f / 3.6f;  // 0x3CB570 +0x98 = 30 km/h (8.3333 m/s)
-constexpr float kMinStepDistSq = 0.12f * 0.12f;   // minimum spacing between ribbon vertices (m^2)
+constexpr int kSlipFramesMin = 15;                // +0x9C: the mark starts after this many slipping frames in a row
+constexpr int kSlipFramesMax = 250;               // +0xA0: and stops after this many
+constexpr float kMinStepDistSq = 0.02f * 0.02f;   // the game stores one node per frame; only skip a standing wheel
 constexpr float kSurfaceLiftM = 0.015f;           // lift along road normal to prevent Z-fighting with asphalt
 
 void cross3(const float a[3], const float b[3], float o[3]) {
@@ -71,9 +73,19 @@ void RaceSkidMarks::step(int64_t tick, const float contact[4][3], const float sl
             active_[w] = false;
             continue;
         }
-        ++slip_frames_[w];
-        // Start emitting once slip is sustained (2-frame debounce avoids 1-frame glitches while connecting tightly to the tyre).
-        if (slip_frames_[w] < 2) continue;
+        const int held = slip_frames_[w];
+        slip_frames_[w] = std::min(held + 1, 2 * kSlipFramesMax);
+        if (held < kSlipFramesMin || held > kSlipFramesMax) {
+            active_[w] = false;
+            continue;
+        }
+        // The ring takes no new node while it is full (FUN_0037B1D0).
+        size_t alive = 0;
+        for (const SkidNode& n : wheels_[w]) alive += n.life > 0;
+        if (alive >= kMaxNodesPerWheel) {
+            active_[w] = false;
+            continue;
+        }
 
         float pos[3];
         for (int i = 0; i < 3; ++i) pos[i] = contact[w][i] + kSurfaceLiftM * nrm[i];
@@ -127,22 +139,16 @@ void RaceSkidMarks::step(int64_t tick, const float contact[4][3], const float sl
             }
         }
 
-        // Scale alpha with slip intensity above threshold (0x003CB550 peak = 64 in GS 0..128 units).
-        const float sn = std::clamp((std::fabs(slip[w]) - kSlipThresholdMs) / 8.0f, 0.35f, 1.0f);
         SkidNode node;
         for (int i = 0; i < 3; ++i) {
             node.pos[i] = pos[i];
             node.right[i] = lat[i];
         }
-        node.alpha = kPeakAlpha * sn;
+        node.alpha = kPeakAlpha;
         node.tick = tick;
         node.life = kLifeFrames;
         node.start = start_new;
 
-        if (q.size() >= kMaxNodesPerWheel) {
-            q.pop_front();
-            if (!q.empty()) q.front().start = true;
-        }
         q.push_back(node);
         active_[w] = true;
     }

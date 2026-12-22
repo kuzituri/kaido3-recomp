@@ -1,7 +1,8 @@
 #pragma once
 // Tyre smoke and dirt dust of the race (fx3): port of SLPM_660.22 FUN_00372F90 (asphalt type 0 desc 0x3CBAB0,
-// dirt/grass type 5 desc 0x3CC040 + rear plume type 7 desc 0x3CC2A0, wet/snow type 9) + particle update
-// FUN_003778C0 / 003774E0 / 00377400 / 00377210 + spawn FUN_00377960 / 00377000. One step per 1/60 s frame.
+// dirt/grass type 5 desc 0x3CC040 + rear plume type 8 desc 0x3CC3D0, wet/snow type 9) + particle update
+// FUN_003778C0 / 003774E0 / 00377400 / 00377210 + spawn FUN_00377960 / 00377000 / 00376DE0. One step per 1/60 s frame.
+// Types 5 / 8 are the pair of course kinds 7 and 11 (effect object +0x1A1; 7 on the TEST COURSE), the others use 6 / 7.
 #include <cstdint>
 #include <vector>
 
@@ -13,32 +14,35 @@ struct SmokeParticle {
     float age = 0.0f;           // frames
     float life = 60.0f;         // frames
     float rot = 0.0f;           // quad rotation (rad), fixed
-    uint8_t type = 0;           // 0 = asphalt white smoke, 3 = dirt clods, 5 = dirt wheel dust, 7 = dirt rear plume, 9 = wet/snow spray
+    float mass = 1.0f;          // particle +0x14
+    float scale = 1.0f;         // particle +0x18, multiplies the size curve
+    uint8_t type = 0;           // 0 = asphalt smoke, 5 = dirt wheel dust, 8 = dirt rear plume, 9 = wet/snow spray
 };
 
 class RaceSmoke {
 public:
     void reset(uint32_t seed = 0x1234567u);
     // contact: world position of each tyre's ground contact (0=FR, 1=FL, 2=RR, 3=RL);
-    // slip: tyre slip speed (m/s); wheel_speed: tyre rolling/ground speed (m/s);
+    // slip: tyre slip speed (m/s); wheel_omega: wheel spin (rad/s, wheel+0x2A4);
     // grounded: wheel touches ground (wheel_load > 0); kind: road surface kind (8=dirt/grass, 1/2=wet/snow, else asphalt).
-    void step(const float contact[4][3], const float slip[4], const float wheel_speed[4], const bool grounded[4],
+    void step(const float contact[4][3], const float slip[4], const float wheel_omega[4], const bool grounded[4],
               const uint8_t kind[4]);
     const std::vector<SmokeParticle>& particles() const { return p_; }
     bool empty() const { return p_.empty(); }
 
-    // Descriptor curves (size = curve * scale, alpha in GS units 0..128 incl. the (1 - u^3) fade of FUN_00377210).
+    // Descriptor curves (size = curve * scale, alpha in GS units, up to 229, incl. the (1 - u^3) fade of FUN_00377210).
     static float size(const SmokeParticle& s);
     static float alpha(const SmokeParticle& s);
-    // Descriptor base RGB colour in GS vertex colour units (0..128, or boosted up to ~150 for PS2 +32/+64 dirt boost).
+    // Descriptor base RGB colour (desc +0x18) in GS vertex colour units.
     static void color(const SmokeParticle& s, uint8_t rgb[3]);
 
 private:
     float rnd();   // FUN_00141480 / 32768
-    void spawn(const float pos[3], uint8_t type);
+    void spawn(const float pos[3], uint8_t type, float scale);
+    float dirt_scale(float intensity, float floor_scale);
     uint32_t rng_ = 1;
     float acc_[4] = {0, 0, 0, 0};
-    float acc_clod_[4] = {0, 0, 0, 0};
+    int dirt_left_[4] = {0, 0, 0, 0};   // effect object +0x84: dust still shed after the wheel left the dirt
     float acc_rear_ = 0.0f;
     std::vector<SmokeParticle> p_;
 };

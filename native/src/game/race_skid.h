@@ -23,7 +23,7 @@ public:
     static constexpr float kWidthM = 0.20f;       // 0x003CB550 +0x04
     static constexpr float kPeakAlpha = 64.0f;    // 0x003CB550 +0x08 (GS 0..128)
     static constexpr int kFadeFrames = 180;       // 0x003CB550 +0x0C
-    static constexpr size_t kMaxNodesPerWheel = 256;
+    static constexpr size_t kMaxNodesPerWheel = 250;   // ring size (object +0x40)
 
     void reset();
     // tick: current simulation tick; contact: world contact point per wheel (0=FR, 1=FL, 2=RR, 3=RL);
