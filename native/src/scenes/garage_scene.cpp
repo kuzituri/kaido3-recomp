@@ -346,7 +346,10 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                 std::string ep;
                 const saveio::SaveData& save = art_.kit().save();
                 const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
-                phys_ready_ = car_phys_.load_spec(*game_, car_id, ep);
+                const game::CarTune tune = save.usable()
+                    ? game::CarTune{save.car_s8(0x58), save.car_s8(0x59), save.car_s8(0x5A), save.car_s8(0x5B)}
+                    : game::CarTune{};
+                phys_ready_ = car_phys_.load_spec(*game_, car_id, tune, ep);
                 if (phys_ready_) {
                     std::string ec;
                     if (!game::load_drive_curves(*game_, ec)) log_info("race: %s", ec.c_str());

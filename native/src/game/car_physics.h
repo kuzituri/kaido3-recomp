@@ -17,7 +17,7 @@ namespace game {
 struct CarSpec {
     uint32_t car_id = 247;
     float mass = 908.0f;           // spec+0x000 (DB+0x524)
-    float total_mass = 1016.0f;    // GUESS: phys+0x44 = mass + 108 kg (driver/fluids/extras)
+    float total_mass = 0.0f;       // C+0x44 = mass + 2 * (front wheel + rear wheel mass) (FUN_001646D0)
     uint32_t drive_layout = 4;     // phys+0x950 (DB+0x474): 0=FWD, 1=RWD, else 4WD
     uint32_t gear_count = 6;       // spec+0x4F4 (DB+0x480)
     float gear_ratios[9] = {};     // spec+0x61C.. (DB+0x490..): 0=R, 1=N(dup), 2..=1..6 (or idx=gear)
@@ -33,7 +33,7 @@ struct CarSpec {
     float peak_torque = 547.546f;  // spec+0x58C/+0x590 (DB+0x5A8)
     float torque_scale = 0.9f;     // spec+0x610 (DB+0x630)
     float engine_brake_scale = 1.0f; // spec+0x614 (DB+0x634)
-    float engine_inertia = 0.25077f; // spec+0x60C = 2e-5 * sum(curve) * peak_torque
+    float engine_inertia = 0.0f;   // spec+0x60C = 2e-5 * (sum(curve) * peak_torque)
     float flywheel_inertia = 0.13968f; // spec+0x618 (DB+0x638)
 
     bool turbo = true;             // spec+0x644 (DB+0x63C != 0)
@@ -43,48 +43,50 @@ struct CarSpec {
     float boost_drop = 0.22f;      // spec+0x64C (DB+0x64C)
 
     float shift_times[9] = {};     // spec+0x660..+0x680 (DB+0x4FC..)
-    float drag_coeff = 2.24875f;   // spec+0x708
-    float drag_lat_coeff = 5.313475f;  // spec+0x70C
+    float drag_coeff = 0.0f;       // spec+0x708 = spec+0x34 * spec+0x38
+    float drag_lat_coeff = 0.0f;   // spec+0x70C = spec+0x30 * spec+0x34
     float drag_scale = 0.29f;      // spec+0x710 (DB+0x54C)
     float downforce_f = 0.0502f;   // spec+0x714 (DB+0x540 * 0.0009277429)
     float downforce_r = 0.1004f;   // spec+0x718 (DB+0x544 * 0.0009277429)
 
-    float wheel_radius_f = 0.3179f; // S_f+0x34
-    float wheel_radius_r = 0.3179f; // S_r+0x34
+    float wheel_radius_f = 0.0f;   // S_f+0x34 (S_f = spec+0x150, S_r = spec+0x260)
+    float wheel_radius_r = 0.0f;   // S_r+0x34
     float wheelbase = 2.4f;         // spec+0x004 (DB+0x528)
-    float tyre_grip_f = 1.071f;     // T_f+0x60
-    float tyre_grip_r = 1.071f;     // T_r+0x60
-    float wheel_inertia_f = 2.82969f;
-    float wheel_inertia_r = 2.62757f;
+    float tyre_grip_f = 0.0f;      // T_f+0x60
+    float tyre_grip_r = 0.0f;      // T_r+0x60
+    float wheel_inertia_f = 0.0f;  // S_f+0xC8 = wheel mass * radius^2 (both wheels of the axle)
+    float wheel_inertia_r = 0.0f;  // S_r+0xC8
     float surface_mu = 1.28f;
-    float camber_f_rad = 0.0349066f;
-    float camber_r_rad = 0.0596321f;
+    float camber_f_rad = 0.0f;     // -(S_f+0xCC)
+    float camber_r_rad = 0.0f;     // -(S_r+0xCC)
+    float hub_f[3] = {};           // S_f+0x50: tyre contact point in the car frame (forward, up, side of the left wheel < 0)
+    float hub_r[3] = {};           // S_r+0x50
 
     // Stage 2 steering, suspension, and rigid body constants (FACT from race_driving_stage2.md).
-    float steer_rate_out = 1.5001f;  // spec+0x13C (/s)
-    float steer_rate_in = 3.5011f;   // spec+0x140 (/s)
-    float max_steer_rad = 0.62832f;  // spec+0x144 (36 deg)
-    float steer_speed_c = 12.0f;     // spec+0x148
-    float toe_f = 0.00039321f;       // spec+0x220
-    float toe_r = 0.0011796f;        // spec+0x330
+    float steer_rate_out = 0.0f;     // spec+0x13C (/s)
+    float steer_rate_in = 0.0f;      // spec+0x140 (/s)
+    float max_steer_rad = 0.0f;      // spec+0x144
+    float steer_speed_c = 0.0f;      // spec+0x148
+    float toe_f = 0.0f;              // spec+0x220 (rad)
+    float toe_r = 0.0f;              // spec+0x330 (rad)
 
-    float susp_mass_f = 254.63156f;  // S_f+0x60 (unsprung axle mass, kg)
-    float susp_mass_r = 248.72038f;  // S_r+0x60
-    float susp_inv_mass_f = 0.0039272429f;  // S_f+0x64
-    float susp_inv_mass_r = 0.0040205792f;  // S_r+0x64
-    float susp_k_f = 84651.0f;       // S_f+0x6C (N/m)
-    float susp_k_r = 80226.0f;       // S_r+0x6C (N/m)
-    float susp_c_comp_f = 928.54f;   // S_f+0x70 (N*s/m)
-    float susp_c_comp_r = 2233.5f;   // S_r+0x70 (N*s/m)
-    float susp_c_reb_f = 3249.9f;    // S_f+0x74 (N*s/m)
-    float susp_c_reb_r = 3126.9f;    // S_r+0x74 (N*s/m)
-    float susp_bump_f = 0.1f;        // S_f+0x78 (m)
-    float susp_bump_r = 0.08f;       // S_r+0x78 (m)
-    float susp_min_f = -0.029405f;   // S_f+0x7C (m)
-    float susp_min_r = -0.031028f;   // S_r+0x7C (m)
-    float susp_preload = 2489.2f;    // S+0x80 (N)
-    float antiroll_f = 58707.0f;     // S_f+0x84 (N/m)
-    float antiroll_r = 105740.0f;    // S_r+0x84 (N/m)
+    float susp_mass_f = 0.0f;        // S_f+0x60: effective body mass at the wheel (kg)
+    float susp_mass_r = 0.0f;        // S_r+0x60
+    float susp_inv_mass_f = 0.0f;    // S_f+0x64
+    float susp_inv_mass_r = 0.0f;    // S_r+0x64
+    float susp_k_f = 0.0f;           // S_f+0x6C (N/m)
+    float susp_k_r = 0.0f;           // S_r+0x6C (N/m)
+    float susp_c_comp_f = 0.0f;      // S_f+0x70 (N*s/m)
+    float susp_c_comp_r = 0.0f;      // S_r+0x70 (N*s/m)
+    float susp_c_reb_f = 0.0f;       // S_f+0x74 (N*s/m)
+    float susp_c_reb_r = 0.0f;       // S_r+0x74 (N*s/m)
+    float susp_bump_f = 0.0f;        // S_f+0x78 (m)
+    float susp_bump_r = 0.0f;        // S_r+0x78 (m)
+    float susp_min_f = 0.0f;         // S_f+0x7C (m)
+    float susp_min_r = 0.0f;         // S_r+0x7C (m)
+    float susp_preload = 0.0f;       // S+0x80: static load of one wheel (N)
+    float antiroll_f = 0.0f;         // S_f+0x84 (N/m)
+    float antiroll_r = 0.0f;         // S_r+0x84 (N/m)
 
     // Brake and ABS parameters (BUILD.TOC 2870 -> spec+0x84/88/8C/90/138 -> FUN_001646D0 / FUN_00165C90 / FUN_00165DA0).
     float brake_str_f = 2.52f;       // spec+0x84 (DB+0x10C)
@@ -95,7 +97,13 @@ struct CarSpec {
     float brake_bias = 0.5f;         // spec+0x138 (DB+0x140); front share (0..1)
     bool abs_enabled = true;         // phys+0x95A (ABS assist flag)
 
-    float body_inv_inertia[3] = {0.003132f, 0.0007323f, 0.0007874f}; // (Iyy, Izz: least-squares fit to the oracle's world inverse-inertia row rb+0x1a0, FIT) // 1/Ixx (roll), 1/Iyy (yaw), 1/Izz (pitch)
+    float body_inv_inertia[3] = {};  // 1 / (spec+0x40..0x48): roll, yaw, pitch
+};
+
+// Alignment settings of the save car record (record+0x58..0x5B), used by FUN_00174ED0.
+struct CarTune {
+    int8_t toe_f = 0, toe_r = 0;        // 0.5 mm steps at the tyre edge
+    int8_t camber_f = 0, camber_r = 0;  // 0.25 deg steps
 };
 
 struct CarInput {
@@ -180,7 +188,7 @@ struct CarPhysicsState {
 
 class CarPhysics {
 public:
-    bool load_spec(const IFileSource& game, uint32_t car_id, std::string& err);
+    bool load_spec(const IFileSource& game, uint32_t car_id, const CarTune& tune, std::string& err);
     void set_collision(const CourseCollision* col) { col_ = col; }
 
     // start_rot: optional rows F, U, Right (9 floats) of the settled start car matrix.

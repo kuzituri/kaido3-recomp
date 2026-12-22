@@ -134,8 +134,8 @@ Implemented in `native/src/game/car_physics.{h,cpp}` and wired into `GarageScene
     - **F (FACT)**: `FUN_00167C90` launch N->1 keeps current `clutch` instead of resetting it to 0.
     - **G (FACT)**: `FUN_0016B8B0` grip multiplied by surface `mu = 1.28` (asphalt surface table `+0xC`).
     - **H (FACT)**: `FUN_0016B8B0` grip multiplied by alignment camber factor `1 - |camber_rad| / (pi/2)` (`0.0349066` front, `0.0596321` rear).
-    - **I (FACT)**: per-axle inertia `2.82969` front (`T_f+0x6C`), `2.62757` rear (`T_r+0x6C`).
-  - **GUESS**: `total_mass = mass + 108` kg (car 247: 908 -> 1016 kg); flat-road static + longitudinal weight transfer (`a * 0.45 / wheelbase`) instead of full 4-corner suspension/pitch dynamics; simple brake deceleration when L2 is pressed; unmodified DB spec values (plus live asphalt `surface_mu` and car-247 `camber_f_rad`/`camber_r_rad`).
+    - **I (FACT)**: per-axle wheel inertia = wheel mass * radius^2 (FUN_001645E0); total mass = car mass + the four wheels (FUN_001646D0). See race_driving_stage2.md 5.4.
+  - **GUESS**: flat-road static + longitudinal weight transfer (`a * 0.45 / wheelbase`) instead of full 4-corner suspension/pitch dynamics; simple brake deceleration when L2 is pressed; unmodified DB spec values (plus live asphalt `surface_mu`).
 - **Rendering & HUD**: `RaceCourse::update_car_pose()` moves the car (`Garage3D::race_draws`) and rigid-follow chase camera using `make_start_camera` offsets, updates tail-lamp quads, and spins wheels via `modelxf::wheel_obj(..., spin_rad)`. `RaceHud` updates `speed_kmh` and `gear`.
 - **Logging**: `KAIDO_LOG_PHYS=1` (stdout) or `--log-phys FILE` prints `<vsync_eq> spd<m/s> z<z> x<x> rpm<rpm> g<gear> thr<0..1> clu<0..1>` where `vsync_eq = tick + input_vsync_offset` (default `+16`, matching `InputScript` time `vsync/60`; oracle frame `F = vsync - 13` approx).
 - **TODOs**:

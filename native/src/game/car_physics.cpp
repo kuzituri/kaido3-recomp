@@ -167,9 +167,87 @@ float eval_torque_curve(const CarSpec& s, float rpm_frac) {
     return (1.0f - fr) * s.torque_curve[i] + fr * s.torque_curve[i + 1];
 }
 
+// Chassis values the game derives from the car DB record when it builds the spec: FUN_00172D40 (copy), FUN_00174ED0 (alignment
+// settings), FUN_00165140 (units), FUN_001645E0 (wheels) and FUN_001646D0 (masses, springs, dampers, inertia), in the order of
+// operations of the game. The last bits matter: the differentials decide on rounding residues (see step()).
+// Stock parts only: the part upgrades of FUN_00173630 and the spring / damper / brake settings of FUN_00174ED0 are not ported.
+void derive_chassis(const uint8_t* rec, const CarTune& tune, CarSpec& s) {
+    constexpr float kDeg = 0.017453292f;   // 0x3C8EFA35
+    constexpr float kG = 9.8f;
+    const auto db = [rec](size_t off) { return lef(rec + off); };
+
+    s.steer_rate_out = 1.0f / (ee_mul(0.75f, db(0x268)) / 6.0f);
+    s.steer_rate_in = 1.0f / (ee_mul(0.75f, db(0x26C)) / 6.0f);
+    s.steer_speed_c = db(0x270);
+    s.max_steer_rad = ee_mul(db(0x274), kDeg);
+    s.drag_coeff = ee_mul(db(0x24), db(0x28));
+    s.drag_lat_coeff = ee_mul(db(0x20), db(0x24));
+
+    // Per axle: alignment, wheel and contact point. Tyre records of 0x5C bytes at 0xBD4 (front) / 0x1360 (rear), the first is stock.
+    struct Axle {
+        float x, z, radius, wheel_mass, mass, inv_mass, k, c_comp, c_reb, min_z, antiroll;
+    } ax[2];
+    const float half_wb = ee_mul(0.5f, s.wheelbase);
+    for (int a = 0; a < 2; ++a) {
+        const size_t tyre = a ? 0x1360 : 0xBD4;
+        ax[a].radius = db(tyre + 0x2C);
+        ax[a].wheel_mass = db(tyre + 0x34);
+        ax[a].x = a ? -half_wb : half_wb;
+        ax[a].z = -ee_mul(0.5f, db(a ? 0x220 : 0x21C));
+        const float width = db(tyre + 0x30);
+        const int toe_set = a ? tune.toe_r : tune.toe_f, camber_set = a ? tune.camber_r : tune.camber_f;
+        const float toe_deg = db(a ? 0xA4 : 0x64) + std::atan((toe_set / 2.0f) / (1000.0f * (2.0f * ax[a].radius))) * 180.0f / kPi;
+        const float toe = ee_mul(toe_deg, kDeg);
+        const float camber = ee_mul(ee_add(db(a ? 0xA0 : 0x60), ee_mul(0.25f, static_cast<float>(camber_set))), kDeg);
+        const float inertia = ee_mul(2.0f, ee_mul(0.5f, ee_mul(ax[a].radius, ee_mul(ax[a].wheel_mass, ax[a].radius))));
+        const float sn = std::sin(camber);
+        float* hub = a ? s.hub_r : s.hub_f;
+        hub[0] = ax[a].x;
+        hub[1] = ee_sub(0.0f, ee_add(ax[a].radius, ee_mul(ee_mul(0.5f, width), sn)));
+        hub[2] = ee_sub(ax[a].z, ee_mul(ax[a].radius, sn));
+        (a ? s.wheel_radius_r : s.wheel_radius_f) = ax[a].radius;
+        (a ? s.wheel_inertia_r : s.wheel_inertia_f) = inertia;
+        (a ? s.tyre_grip_r : s.tyre_grip_f) = db(tyre + 0x40);
+        (a ? s.toe_r : s.toe_f) = toe;
+        (a ? s.camber_r_rad : s.camber_f_rad) = -camber;
+    }
+
+    s.total_mass = ee_add(s.mass, ee_mul(2.0f, ee_add(ax[0].wheel_mass, ax[1].wheel_mass)));
+    float inertia[3];
+    for (int i = 0; i < 3; ++i) {
+        inertia[i] = ee_mul(0.8f, ee_mul(db(0x10 + 4 * i), s.total_mass));
+        s.body_inv_inertia[i] = 1.0f / inertia[i];
+    }
+    // The wheelbase is symmetric around the origin, so each axle carries half of the weight.
+    s.susp_preload = ee_mul(0.5f, ee_mul(kG, ee_mul(0.5f, s.total_mass)));
+
+    for (int a = 0; a < 2; ++a) {
+        Axle& x = ax[a];
+        const size_t sp = a ? 0xF4 : 0xE0;
+        // FUN_0016E650: 1 / (1/m + ((I^-1 (r x up)) x r) . up), with the mass without the wheels.
+        const float rot = ee_add(ee_mul(ee_mul(x.x, s.body_inv_inertia[2]), x.x), ee_mul(ee_mul(x.z, s.body_inv_inertia[0]), x.z));
+        x.mass = 1.0f / ee_add(1.0f / s.mass, rot);
+        x.inv_mass = 1.0f / x.mass;
+        x.k = ee_mul(kG, ee_mul(1000.0f, db(sp)));
+        const float crit = chop(std::sqrt(static_cast<double>(ee_mul(ee_mul(4.0f, x.mass), x.k))));   // critical damping
+        x.c_comp = ee_mul(db(sp + 4), crit);
+        x.c_reb = ee_mul(db(sp + 8), crit);
+        x.antiroll = ee_mul(kG, ee_mul(1000.0f, db(sp + 0x10)));
+        x.min_z = std::min(0.0f, std::max(-s.susp_preload / x.k, db(a ? 0xDC : 0x9C)));
+    }
+    s.susp_mass_f = ax[0].mass;          s.susp_mass_r = ax[1].mass;
+    s.susp_inv_mass_f = ax[0].inv_mass;  s.susp_inv_mass_r = ax[1].inv_mass;
+    s.susp_k_f = ax[0].k;                s.susp_k_r = ax[1].k;
+    s.susp_c_comp_f = ax[0].c_comp;      s.susp_c_comp_r = ax[1].c_comp;
+    s.susp_c_reb_f = ax[0].c_reb;        s.susp_c_reb_r = ax[1].c_reb;
+    s.susp_bump_f = db(0x98);            s.susp_bump_r = db(0xD8);
+    s.susp_min_f = ax[0].min_z;          s.susp_min_r = ax[1].min_z;
+    s.antiroll_f = ax[0].antiroll;       s.antiroll_r = ax[1].antiroll;
+}
+
 }  // namespace
 
-bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, std::string& err) {
+bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTune& tune, std::string& err) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
     std::vector<uint8_t> db;
@@ -184,8 +262,6 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, std::string
     spec_ = CarSpec{};
     spec_.car_id = car_id;
     spec_.mass = lef(rec + 0x214);
-    // GUESS: stage1.md notes phys+0x44 = 1016 vs spec+0x000 = 908 (+108 kg driver/fluids/extras).
-    spec_.total_mass = spec_.mass + 108.0f;
     spec_.wheelbase = lef(rec + 0x218);
     spec_.drive_layout = le32(rec + 0x164);
     spec_.gear_count = std::min<uint32_t>(le32(rec + 0x170), 8u);
@@ -204,13 +280,13 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, std::string
     float curve_sum = 0.0f;
     for (int i = 0; i < 32; ++i) {
         spec_.torque_curve[i] = lef(rec + 0x32C + i * 4);
-        curve_sum += spec_.torque_curve[i];
+        curve_sum = ee_add(curve_sum, spec_.torque_curve[i]);
     }
     spec_.torque_curve[32] = lef(rec + 0x32C + 32 * 4);
     spec_.peak_torque = lef(rec + 0x328);
     spec_.torque_scale = lef(rec + 0x3B0);
     spec_.engine_brake_scale = lef(rec + 0x3B4);
-    spec_.engine_inertia = 2.0e-5f * curve_sum * spec_.peak_torque;
+    spec_.engine_inertia = ee_mul(ee_mul(curve_sum, spec_.peak_torque), 2.0e-5f);   // FUN_00165140
     spec_.flywheel_inertia = lef(rec + 0x3B8);
 
     spec_.turbo = le32(rec + 0x3BC) != 0;
@@ -222,8 +298,8 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, std::string
 
     for (int i = 0; i < 9; ++i) spec_.shift_times[i] = lef(rec + 0x1EC + i * 4);
     spec_.drag_scale = lef(rec + 0x23C);
-    spec_.downforce_f = lef(rec + 0x230) * 0.0009277429f;
-    spec_.downforce_r = lef(rec + 0x234) * 0.0009277429f;
+    spec_.downforce_f = ee_mul(lef(rec + 0x230), 0.00092774292f);
+    spec_.downforce_r = ee_mul(lef(rec + 0x234), 0.00092774292f);
     const float bf = lef(rec + 0x10C);
     const float br = lef(rec + 0x11C);
     const float af = lef(rec + 0x110);
@@ -235,6 +311,8 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, std::string
     if (af > 0.0f && af < 1.0f) spec_.abs_f = af;
     if (ar > 0.0f && ar < 1.0f) spec_.abs_r = ar;
     if (bb > 0.0f && bb < 1.0f) spec_.brake_bias = bb;
+
+    derive_chassis(rec, tune, spec_);
 
     log_info("car_physics: loaded car %u (mass=%.0f/%.0f, layout=%u, gears=%u, max_rpm=%.0f, peak_tq=%.1f)",
              car_id, spec_.mass, spec_.total_mass, spec_.drive_layout, spec_.gear_count, spec_.max_rpm,
@@ -339,11 +417,11 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
 
     // Hub points (FUN_0016CB70): +0x1F0 (anchor) and +0x200 (anchor shifted along body-local U by wheel+0x1B0),
     // ground query at +0x200 (FUN_0016C750).
-    static constexpr float kHubLocal[4][3] = {   // spec+0x380+0x60*w (x fwd, y up, z right); wheel 0 is on the right
-        { 1.2f, -0.31345030f,  0.72390544f},
-        { 1.2f, -0.31345030f, -0.72390544f},
-        {-1.2f, -0.31030142f,  0.73605418f},
-        {-1.2f, -0.31030142f, -0.73605418f},
+    const float kHubLocal[4][3] = {   // spec+0x380+0x60*w (x fwd, y up, z right); wheel 0 is on the right
+        {spec_.hub_f[0], spec_.hub_f[1], -spec_.hub_f[2]},
+        {spec_.hub_f[0], spec_.hub_f[1], spec_.hub_f[2]},
+        {spec_.hub_r[0], spec_.hub_r[1], -spec_.hub_r[2]},
+        {spec_.hub_r[0], spec_.hub_r[1], spec_.hub_r[2]},
     };
     float hub1f[4][3], hub200[4][3], contact_pos[4][3];
     GroundHit ghit[4];
@@ -565,7 +643,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     // from the wheel travel z (atan2(z, hub lateral offset)); camber (wheel+0x1D0) is the static value, sign by side.
     float toe[4], camber[4];
     {
-        const float ly_f = 0.72390544f, ly_r = 0.73605418f;
+        const float ly_f = -spec_.hub_f[2], ly_r = -spec_.hub_r[2];
         // The game's wheel axes use B = A x N, the native B is the opposite vector (B = N x A): every angle and lateral force
         // of the game formula changes sign here (toe_native = -toe_game, Fy_game = -Fy_native).
         const float o0 = spec_.toe_f - st_.wheel_fy[0] * 3.5618966e-6f - 0.1f * std::atan2(st_.susp_z[0], ly_f);
@@ -799,19 +877,32 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
                     else { d0 += lim * 0.5f; d1 -= lim * 0.5f; }
                     x0 = (d0 + t0) / I; x1 = (d1 + t1) / I;
                 } else {
-                    x1 = ((a * kSubDt + st_.wheel_omega[w0]) - st_.wheel_omega[w1]) / (kSubDt * 2.0f);
-                    x0 = a - x1;
+                    x1 = ee_sub(ee_add(st_.wheel_omega[w0], ee_mul(a, kSubDt)), st_.wheel_omega[w1]) / ee_mul(2.0f, kSubDt);
+                    x0 = ee_sub(a, x1);
                 }
-                const float xs[2] = {x0, x1};
-                for (int q = 0; q < 2; ++q) {
-                    const float wo = st_.wheel_omega[w0 + q];
-                    float wn = wo + kSubDt * xs[q];
-                    if (wo * wn < 0.0f) {
-                        wn = 0.0f;
-                    } else if (wo == 0.0f && std::fabs(xs[q]) <= (r * std::fabs(brake_force[w0 + q])) / I) {
-                        wn = 0.0f;
+                // 0x00169BB8..0x00169D24: a wheel that would cross zero (or that the brake holds) stops, and the part of its
+                // acceleration it did not use is taken from the other wheel (never past zero). Two passes, because the
+                // second wheel can stop after the first one was checked. With the EE rounding a wheel stopped this way through its
+                // partner keeps a tiny positive speed, which the centre differential split (ratio of the axle speeds) reads.
+                float xs[2] = {x0, x1};
+                bool stopped[2] = {false, false};
+                for (int pass = 0; pass < 2; ++pass) {
+                    for (int q = 0; q < 2; ++q) {
+                        if (stopped[q]) continue;
+                        const float wo = st_.wheel_omega[w0 + q];
+                        const float wn = ee_add(wo, ee_mul(kSubDt, xs[q]));
+                        if (wo * wn < 0.0f) stopped[q] = true;
+                        else if (wo == 0.0f && std::fabs(xs[q]) < ee_mul(r, std::fabs(brake_force[w0 + q])) / I) stopped[q] = true;
+                        if (!stopped[q]) continue;
+                        const float excess = ee_sub(xs[q], ee_sub(0.0f, wo) / kSubDt);
+                        const float xp = xs[1 - q];
+                        const float xn = (xp * excess <= 0.0f) ? ee_add(xp, excess) : ee_sub(xp, excess);
+                        xs[1 - q] = (xn * xp <= 0.0f) ? 0.0f : xn;
                     }
-                    st_.wheel_omega[w0 + q] = wn;
+                }
+                for (int q = 0; q < 2; ++q) {
+                    float& wo = st_.wheel_omega[w0 + q];
+                    wo = stopped[q] ? 0.0f : ee_add(wo, ee_mul(kSubDt, xs[q]));
                 }
             };
             lsd(0, dw_wf, i_axle_f, spec_.wheel_radius_f, 0.6f, 0.0f, 32.0f);

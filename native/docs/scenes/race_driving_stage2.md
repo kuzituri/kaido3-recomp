@@ -45,10 +45,10 @@ Steer FIR length N=1 (no filtering). One-frame delay: a 1-tick pad press at tick
 * Holding throttle and full lock from the countdown puts the car against the wall nearly head-on. The way it comes off the wall is chaotic: a few frames of difference in the
   start of the throttle, or one frame in the N -> 1st release (phase of the rev limiter at GO), change the rest of the run. Hold the input from before the countdown to
   compare with such a recording.
-* Open: against a PCSX2 recording of that run, native agrees until the first change of the LSD lock after GO and then reaches the wall slightly slower. Before the
-  wall native equals the oracle to 4 decimals (same limiter phase, KAIDO_ORACLE_ROUNDING=1), so the oracle has the same difference; the cause is not found. Diagnostic run: when
-  the car is nudged to reach the wall in the state of the recording, it follows the recording through the first wall contact and up to the second one, so the wall response
-  (6.3) is not the cause.
+* Checked against PCSX2 (car object read once per frame and per substep, full throttle + full left held from before GO; this PCSX2 run reproduces the user's recording):
+  native follows it past the second wall contact. Two things had been missing: the hand-over between the wheels of an axle in FUN_001698D0 (see its entry below) and
+  the exact chassis values (5.4). Some branches depend on rounding residues (one wheel in the air; wheels stopped at the launch), so a change in the last bits of the
+  state can move a run to a slightly different line; judge a change of the physics by several runs with a perturbed start, not by a single one.
 
 ### 2.2 Digital steering FUN_00166B40 (rate-limited ramp)  FACT
 ```
@@ -141,23 +141,26 @@ Native implementation: build a uniform XZ grid from the triangles (7.5 k vertice
 Start (-210.65, 0.365, 125.03) heading -z. Straight flat (surface 0.05). Asphalt centre x: -217 (z=100), -227 (0), -237 (-100), -246 (-200), -252 (-300), -260 (-400), -263 (-500);
 width 20-24 m. First corner (right hander) begins at z about -420..-500, radius ~285 m, heading change ~17.5 deg per 85 m; **banked ~20 deg falling toward the inside**; apex ~ (1,-753), cell 156.
 Per-cell asphalt centre/half-width: scratchpad sonnet_stage2 `road.json`.
-### 5.4 Suspension per substep (FUN_00167710 / FUN_00167880)  FACT, constants measured from the V4600 dump
-Per-axle struct S: front 0xB82890 (= spec+0x150), rear 0xB829A0. Hub anchor in body: front (x=1.2, y=0, z=-0.735), rear (-1.2, 0, -0.755); camber static front -0.034907, rear -0.059632.
+### 5.4 Suspension per substep (FUN_00167710 / FUN_00167880)  FACT
+Per-axle struct S: front = spec+0x150, rear = spec+0x260. The values come from the car DB record (FUN_00172D40, FUN_00174ED0, FUN_00165140, FUN_001645E0, FUN_001646D0);
+native computes them in `derive_chassis` (car_physics.cpp), checked against the spec block in PCSX2 (equal, up to 1 ulp in one hub height and the engine inertia). DB = record offset, r = tyre radius:
 ```
-                front          rear
-+0x60 mass       254.63         248.72      ; axle (unsprung) mass, kg
-+0x64            0.0039272      0.0040206   ; 1/mass
-+0x6C spring     84651          80226       ; N/m
-+0x70 damper (compression)  928.54  /  2233.5
-+0x74 damper (rebound)      3249.9  /  3126.9
-+0x78 bump-stop travel      0.1     /  0.08
-+0x7C min travel            -0.029405 / -0.031028
-+0x80 preload (static load) 2489.2 N (both)
-+0x84 anti-roll             58707   /  1.0574e5
-+0x88 -0.24454 (both)       +0x8C 1.2 (both)
++0x00 hub anchor        (+-wheelbase/2, 0, -track/2)
++0x50 contact point     (x, -(r + width/2 * sin(camber)), z - r * sin(camber))
++0x60 mass              1 / (1/m + x^2 * Ipitch^-1 + z^2 * Iroll^-1), m = car mass without the wheels (FUN_0016E650)
++0x6C spring            9.8 * 1000 * DB+0xE0 / +0xF4
++0x70 / +0x74 dampers   DB+0xE4, +0xE8 / +0xF8, +0xFC times sqrt(4 * mass * spring) (compression / rebound)
++0x78 bump-stop travel  DB+0x98 / +0xD8
++0x7C min travel        clamp(DB+0x9C / +0xDC, -static load / spring, 0)
++0x80 static load       0.5 * 9.8 * total mass / 2
++0x84 anti-roll         9.8 * 1000 * DB+0xF0 / +0x104
++0xC8 wheel inertia     wheel mass * r^2 (both wheels)
++0xCC camber, +0xD0 toe DB+0x60, +0x64 / +0xA0, +0xA4 (degrees) plus the settings of the save car record (+0x5A, +0x58 / +0x5B, +0x59)
 ```
+Total mass C+0x44 = car mass + 2 * (front + rear wheel mass); body inertia = 0.8 * DB+0x10..0x18 * total mass. Not ported: part upgrades (FUN_00173630) and the spring, damper,
+anti-roll, ride height, brake and steering settings of FUN_00174ED0 (neutral in the reference save).
 Per substep, FUN_00167880 runs a 10-step mini-integration of the wheel spring/damper and returns the force on the body; the contact flag is wheel+0x1C1, the load is wheel+0x1B8. Dump at V4600: loads 2600/2632/2006/1848 N, hub y ~0.054.
-Native minimal subset: a stiff linear spring+damper per wheel (k = 84651/80226, c = 928.5..3250), 4 contact points, plus anti-roll (differential of compression x anti-roll coefficient).
+Native minimal subset: a stiff linear spring+damper per wheel, 4 contact points, plus anti-roll (differential of compression x anti-roll coefficient).
 ### 5.5 Rigid body FUN_0016E9B0  FACT
 Body fields: +4 mass 1016, +8 inv mass 0.00098425, +0x10 pos, +0x20 vel, +0x30 max speed 103, +0x40 force accumulator, +0x50 quaternion, +0x60 omega, +0x80 torque accumulator,
 +0xA0 speed, +0xA4 linear damping, +0xB0 linear momentum P, +0x180 angular damping, +0x190 angular momentum L, +0x1A0 world inverse inertia, +0x1F0 gravity force (0,-9956.8,0),
@@ -226,3 +229,5 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
   from slipping frame +0x9C to +0xA0; ring of +0x94 nodes, no new node while full (FUN_0037B1D0). Picture 2 of TOC 19740 (FUN_0037B550).
   GUESS: one picture per segment, u along the mark (the vertex data has no texture coordinates; the VU1 program was not read); smoke quad side = 2 x particle size.
 * Limited-slip differential FUN_001698D0: with a wheel in the air d0 is mathematically 0 and the branch `c.le d0, 0` depends on the EE rounding toward zero (ps2_fpu.h). Rounding to nearest made left-hand donuts run wide.
+  After the split, a wheel that would cross zero stops and the acceleration it did not use is taken from the other wheel (0x00169BC4..0x00169D24, two passes). At the launch this leaves
+  a residue of a few 1e-8 rad/s on one wheel of each axle, and the centre split wr / (wf + wr) of the next frame is computed from those residues.
