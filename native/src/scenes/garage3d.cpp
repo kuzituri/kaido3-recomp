@@ -567,8 +567,15 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
             }
         }
         const ModelDrawSpec rim_spec = spec_for(wh.right, spin);
-        // Full 3D tyres (TOC 2578/2579 meshes 0/1 with non-flipped tyre_spec) in both GARAGE and race modes.
+        if (race_car) {
+            // Race main view: TOC 2578 mesh 8 with the flipped object matrix for the right wheels, no 2579 (race_start.md 25.3).
+            TextureBanks tb;
+            tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.tyre_a;
+            for (const ModelGpu::SubDraw* s : mesh_subs(ws.tyre_a, 8)) ws.tyre_a.append(pass, rim_spec, *s, tb);
+        }
+        // GARAGE: full 3D tyres (TOC 2578/2579 meshes 0/1 with the non-flipped tyre_spec).
         for (const ModelGpu* g : {&ws.tyre_a, &ws.tyre_b}) {
+            if (race_car) break;
             TextureBanks tb;
             tb.bank[0] = tb.bank[1] = tb.bank[2] = g;
             for (const ModelGpu::SubDraw* s : mesh_subs(*g, static_cast<uint32_t>(side))) {
