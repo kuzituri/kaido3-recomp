@@ -225,7 +225,7 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 * Particle descriptors: table 0x3CC700 (descriptor, picture number of TOC 19740). Curves (+0xBC alpha, +0xC0 size) are {time, value} pairs ended by a negative time. Spawn FUN_00377960, square box FUN_00376DE0, alpha fade 1 - u^3 (FUN_00377210).
 * Tyre marks FUN_00371CE0, descriptor 0x3CB550: life, width, alpha, fade frames, draw distance (FUN_0037AC00). A wheel slipping on asphalt above +0x98 stores one node per frame
   from slipping frame +0x9C to +0xA0; ring of +0x94 nodes, no new node while full (FUN_0037B1D0). Picture 2 of TOC 19740 (FUN_0037B550).
-  GUESS: one picture per segment, u along the mark (the vertex data has no texture coordinates; the VU1 program was not read); smoke quad side = 2 x particle size.
+  GUESS: one picture per segment, u along the mark (the vertex data has no texture coordinates; the VU1 program was not read); no GUESS any more: the smoke quad side is 2 x particle size, confirmed in the VU1 program 0x38BC10. Emitters by weather and the wet road: race_courses.md 6; grip by weather: race_courses.md 5.
 * Limited-slip differential FUN_001698D0: with a wheel in the air d0 is mathematically 0 and the branch `c.le d0, 0` depends on the EE rounding toward zero (ps2_fpu.h). Rounding to nearest made left-hand donuts run wide.
   After the split, a wheel that would cross zero stops and the acceleration it did not use is taken from the other wheel (0x00169BC4..0x00169D24, two passes). At the launch this leaves
   a residue of a few 1e-8 rad/s on one wheel of each axle, and the centre split wr / (wf + wr) of the next frame is computed from those residues.

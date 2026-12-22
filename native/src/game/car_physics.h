@@ -219,7 +219,8 @@ struct CarPhysicsState {
 
 class CarPhysics {
 public:
-    bool load_spec(const IFileSource& game, uint32_t car_id, const CarTune& tune, std::string& err);
+    // course: race+4, weather: race+6 (tyres and grip of the road).
+    bool load_spec(const IFileSource& game, uint32_t car_id, const CarTune& tune, int course, int weather, std::string& err);
     void set_collision(const CourseCollision* col) { col_ = col; }
 
     // slot: start point of the course line; ahead, behind: its neighbours in the driving direction; right, left:

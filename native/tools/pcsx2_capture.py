@@ -4,7 +4,8 @@
 All numbers count the game's pad polls since boot (one per frame). The input table and the stop list are written into EE memory by a
 temporary pnach: a hook feeds the pad, a second one (after the main loop's vsync wait) holds the game at each stop for an even number
 of vsyncs while the state is saved. OUTDIR gets p_<count>.ppm: both field buffers of GS memory, woven. No controller, sound or visible
-window is used; ini, cheats, card copy and state are put back at the end. See native/docs/pcsx2_compare.md for the limits."""
+window is used; ini, cheats, card copy and state are put back at the end. See native/docs/pcsx2_compare.md for the limits.
+The hook lives at 0x018C0000; the environment variable HOOKBASE moves it (snow courses need 0x000E0000)."""
 import argparse, ctypes as c, ctypes.wintypes as w, glob, hashlib, json, os, re, shutil, struct, subprocess, sys, time
 import numpy as np
 import socket
@@ -45,7 +46,7 @@ SLOT = 7; STATE = P + 'sstates/SLPM-66022 (EC33CA0D).%02d.p2s' % SLOT
 WATCH = ['inis/PCSX2.ini', 'memcards/KAIDO_ref.ps2', 'memcards/Mcd001.ps2', 'memcards/Mcd002.ps2']
 R = {n: i for i, n in enumerate('zero at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 s0 s1 s2 s3 s4 s5 s6 s7 t8 t9 k0 k1 gp sp fp ra'.split())}
 OPS = dict(lw=0x23, sw=0x2b, ld=0x37, sd=0x3f, lbu=0x24, sb=0x28)
-H = 0x018C0000; CNT, IDX, FROZEN, STOPS, TABLE = H + 0x828, H + 0x844, H + 0x848, H + 0xC00, H + 0x1000
+H = int(os.environ.get('HOOKBASE', '0x018C0000'), 0); CNT, IDX, FROZEN, STOPS, TABLE = H + 0x828, H + 0x844, H + 0x848, H + 0xC00, H + 0x1000
 HOOK = '''
 addiu sp,sp,-0x20
 sd ra,0(sp)
@@ -56,7 +57,7 @@ nop
 ld a0,0x10(sp)
 bne a0,zero,out
 ld a1,8(sp)
-lui t0,0x018C
+lui t0,HOOKHI
 lw t2,0x828(t0)
 addiu t2,t2,1
 sw t2,0x828(t0)
@@ -93,7 +94,7 @@ addiu sp,sp,-0x10
 sd ra,0(sp)
 jal %s
 nop
-lui t0,0x018C
+lui t0,HOOKHI
 lw t2,0x828(t0)
 '''+'''lw t5,0x844(t0)
 sll t5,t5,2
@@ -158,7 +159,7 @@ def asm(base, src):
 
 
 def words(inputs, stops):
-    t = asm(H, HOOK) + asm(H + 0x200, FREEZE % FFUNC)
+    hi = '0x%04X' % (H >> 16); t = asm(H, HOOK.replace('HOOKHI', hi)) + asm(H + 0x200, (FREEZE % FFUNC).replace('HOOKHI', hi))
     ent = [(int(a), int(b), pad(*k.split('+'))) for a, b, k in (re.match(r'(\d+)-(\d+):(.+)', e).groups() for e in inputs.split(',') if e)]
     ent.append((0, 0xffffffff, pad()))
     b = b''.join(struct.pack('<II', a, z) + d + b'\0\0' for a, z, d in ent)

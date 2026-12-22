@@ -296,7 +296,7 @@ bool parse_texbank(const std::vector<uint8_t>& d, size_t start, TextureBank& out
         out.kind = BankKind::kTim2;
         const std::vector<uint8_t> tim(d.begin() + static_cast<std::ptrdiff_t>(start), d.end());
         const uint16_t count = static_cast<uint16_t>(tim.size() >= 8 ? tim[6] | (tim[7] << 8) : 0);
-        size_t pos = 16;
+        size_t pos = tim.size() > 5 && tim[5] == 1 ? 0x80 : 16;   // +5 = 1: headers aligned to 128 bytes
         for (uint16_t i = 0; i < count; ++i) {
             Tim2Picture pic;
             if (!tim2_read_picture_header(tim, pos, pic)) {

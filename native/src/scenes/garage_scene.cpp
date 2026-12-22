@@ -100,10 +100,10 @@ void GarageScene::tick() {
             // The input byte is L2, or the auto-brake hold (FUN_001BDCF0: 60 frames without a throttle below 3 km/h -> brake 1.0, also
             // after GO, so the lamps stay lit at a standstill); the previous step's throttle releases it (oracle: throttle 0.07
             // at vsync 4501, brake byte 0 at 4502). Before GO the hold brake is on.
-            // The reversing lamps (bit 0x80, gear -1) use the same ramp. TODO(lamps): night/headlight tail-lamp bits.
+            // The reversing lamps (bit 0x80, gear -1) use the same ramp.
             const bool brake_on = !go || cin.brake > 0.0f || hold;
-            brake_lamp_ = std::clamp(brake_lamp_ + (brake_on ? 0.2f : -0.2f), 0.0f, 1.0f);
-            reverse_lamp_ = std::clamp(reverse_lamp_ + (st.gear < 0 ? 0.2f : -0.2f), 0.0f, 1.0f);
+            lamps_.brake = std::clamp(lamps_.brake + (brake_on ? 0.2f : -0.2f), 0.0f, 1.0f);
+            lamps_.reverse = std::clamp(lamps_.reverse + (st.gear < 0 ? 0.2f : -0.2f), 0.0f, 1.0f);
             // hud+0x5C = mean tyre wear (CarPhysics). The BRAKE bar is the brake-disc heat below.
             race_hud_state_.tire_frac = st.tyre_wear;
             // Brake-disc heat (FUN_00169670; FACT: reproduces the oracle's car+0xCA0 to 4 digits on every frame of the V8014..8134
@@ -246,8 +246,7 @@ void GarageScene::push_history() {
     sn.tick = static_cast<int64_t>(clock_);
     sn.st = car_phys_.state();
     sn.hud = race_hud_state_;
-    sn.lamp = brake_lamp_;
-    sn.reverse_lamp = reverse_lamp_;
+    sn.lamps = lamps_;
     sn.smoke = smoke_.particles();
     sn.flame = flame_.particles();
     hist_.push_back(sn);
@@ -347,8 +346,12 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
             }
             race_hud_state_ = race::HudState{};
             race_hud_state_.mt = !r.shift_assist;
-            brake_lamp_ = 1.0f;
-            reverse_lamp_ = 0.0f;
+            race_hud_state_.night = sel.night;
+            // Lamps switched on for the whole race: the headlights at night, the tail and licence-plate lamps also in rain and snow.
+            lamps_ = {};
+            lamps_.night = sel.night;
+            lamps_.head = sel.night ? 1.0f : 0.0f;
+            lamps_.tail = sel.night || sel.weather != 0 ? 1.0f : 0.0f;
             race_first_ = L + kRaceShowAfterPress;
             phys_go_logged_ = false;
             if (race_ready_) {
@@ -359,10 +362,11 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                     ? game::CarTune{save.car_s8(0x58), save.car_s8(0x59), save.car_s8(0x5A), save.car_s8(0x5B), save.car_s8(0x68), save.car_s8(0x69),
                                     save.car_s8(0x1B)}
                     : game::CarTune{};
-                phys_ready_ = car_phys_.load_spec(*game_, car_id, tune, ep);
+                phys_ready_ = car_phys_.load_spec(*game_, car_id, tune, sel.course, sel.weather, ep);
                 audio::RaceSetup rs;
                 rs.car.car_id = car_id;
                 if (save.usable()) for (int i = 0; i < 3; ++i) rs.car.part_levels[i] = save.car_s8(static_cast<size_t>(0xB + 2 * i));
+                smoke_.set_course(sel.course, sel.weather);
                 rs.car.weather = sel.weather;
                 rs.course = sel.course;
                 rs.night = sel.night;
@@ -421,14 +425,15 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     const double com = -car_phys_.spec().com_y;
                     const double body_pos[3] = {st.pos[0] + com * st.rot[3], st.pos[1] + com * st.rot[4], st.pos[2] + com * st.rot[5]};
                     const int64_t display_tick = sn ? sn->tick : static_cast<int64_t>(clock_);
-                    course_.update_car_pose(g3d_, body_pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamp : brake_lamp_,
+                    course_.update_car_pose(g3d_, body_pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamps : lamps_,
                                             &st.ground_point[0][0], st.ground_shade, sn ? &sn->smoke : &smoke_.particles(),
                                             st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega,
-                                            sn ? sn->reverse_lamp : reverse_lamp_, sn ? &sn->flame : &flame_.particles());
+                                            sn ? &sn->flame : &flame_.particles());
                 }
             }
             course_.emit(gs);
             race::composite_course(gs, course_.target(), fb_, field_phase_odd());
+            course_.emit_shade(gs, fb_);
             if (hud_ready_) {
                 std::vector<GsDraw> hud_draws;
                 // Needles, 3D car, speed digits and gear all show the same tick (F - 6), as PCSX2 does. The oracle shows the

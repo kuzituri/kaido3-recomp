@@ -268,7 +268,7 @@ CANCEL (FUN_003523A0, pad 0x20): pops the stack: in state 0 -> `FUN_0020B7D0(men
 2. OK on tile 0 -> state 1: 19605 with seq 0x272 / 0x273; texts START POSITION (msg 1000), WEATHER (999), values CLOCK WISE (0xBC3) / FINE (0x339); LEFT/RIGHT toggles `scr+0x1FA` (0 / 1 = CLOCK WISE / ANTI CLOCK WISE; GUESS: the cursor widget of state 1 is the 2-option list 0x18 / 0x19).
 3. OK -> popup state 7: 19307, message 0x343 with the 2 option boxes YES / NO, cursor default NO when shift assist is off; OK on either -> black fade 40 frames (`mgr+0x4C = 0x28`) -> screen 0x34 (race).
 4. CANCEL: popup -> state 1 -> state 0 -> screen 0x2C (fade 40).
-5. States 2..6 (LONG / SHORT / GYMKHANA) are out of the observed flow (oracle used tile 0).
+5. States 2..5 and 8 (LONG / SHORT COURSE list, option page, popup) are implemented (2026-12-23), see race_courses.md. The 3D fly-through behind these pages is left out. State 6 (GYMKHANA) is not implemented by the user's wish; its tile cannot be chosen.
 
 ## 10. Open questions blocking a faithful native version
 1. Cursor-move animation length and blink phase for 19556 (FUN_00220E50 internals; FUN_00221590 arg meaning) and LEFT/RIGHT masks of the 0x2C cursor widget (FUN_0023D830 config in FUN_002F84A0); wrap 4 -> 0 is oracle-observed only.

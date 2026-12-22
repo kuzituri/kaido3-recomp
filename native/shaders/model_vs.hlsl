@@ -26,6 +26,7 @@ cbuffer ModelVsParams : REG_VS_UNIFORMS
     float4 target;                 // xy = target size (640, 448), z = depth scale, w = pixel centre shift
     float4 lrace;                  // x = 1: race lighting (light colours in light0.w / light1.w / light2.w, ambient y)
     float4 light2;                 // race: direction toward light 2 (xyz), colour (w)
+    float4 fog;                    // x = far, y = 255 / (far - near), z = 1: fog on (course_vs.hlsl)
 };
 
 // Vertex layout (40 bytes): pos float3, uv float2, normal float3, colour ubyte4 normalised, spare float.
@@ -43,6 +44,7 @@ struct VSOut
     float4 pos : SV_Position;
     float2 uv  : TEXCOORD0;
     float4 col : COLOR0;     // GS colour bytes (integer valued), see the pixel shader
+    noperspective float fogf : TEXCOORD1;   // GS fog byte F
 };
 
 // Lighting and colour of audit 11.3. The lights have colour 0.5 each, the ambient is 0.53 * qw56.
@@ -104,6 +106,7 @@ VSOut main(VSIn i)
 
     VSOut o;
     o.pos = float4(ndc * p.w, depth * p.w, p.w);
+    o.fogf = fog.z > 0.5 ? floor(clamp(fog.y * (fog.x - p.w), 0.0, 255.0)) : 255.0;
     if (family.z > 0.5)
     {
         // Reflection packet (prim 0x27C, audit 11.3): position, Q and depth are those of the lit packet. vn = normal x

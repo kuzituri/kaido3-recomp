@@ -170,21 +170,23 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, CarSpec& s) {
 }
 
 // Grip of each surface kind (spec+0x950 + 0x18 * kind, +0x0C; FUN_00170D80), from the tables of the executable:
-// (0.8 + 0.04 * grade) * factor. The grade depends on the tyre compound (save car record +0x1F) and its level (+0x20, 0..5); the
-// loose kinds 1 and 8 have their own grade table. Compound 1 at full level on course group 0; the others are not ported.
-bool load_surface_mu(const IFileSource& game, CarSpec& s, std::string& err) {
-    constexpr uint32_t kCompound = 1;
-    uint8_t road[8], loose[8], factor[36];
-    if (!cardb::elf_read(game, 0x3966F0 + 8 * kCompound, road, sizeof road, err) ||
-        !cardb::elf_read(game, 0x3967B0 + 8 * kCompound, loose, sizeof loose, err) ||
-        !cardb::elf_read(game, 0x3967D0 + 36 * kCompound, factor, sizeof factor, err))
+// (0.8 + 0.04 * grade) * factor * weather. The grade depends on the weather, the tyre compound (save car record +0x1F) and its level
+// (+0x20, 0..5); the loose kinds 1 and 8 have their own grade table. A race fits the tyres for the weather (FUN_00327370). Full level.
+bool load_surface_mu(const IFileSource& game, int course, int weather, CarSpec& s, std::string& err) {
+    static constexpr uint32_t kTyres[6] = {1, 2, 3, 0, 2, 3};
+    const uint32_t w = static_cast<uint32_t>(std::clamp(weather, 0, 5)), compound = course == 11 ? 0 : kTyres[w];
+    uint8_t road[8], loose[8], factor[36], wet[4];
+    if (!cardb::elf_read(game, 0x3966F0 + 32 * w + 8 * compound, road, sizeof road, err) ||
+        !cardb::elf_read(game, 0x3967B0 + 8 * compound, loose, sizeof loose, err) ||
+        !cardb::elf_read(game, 0x3967D0 + 36 * compound, factor, sizeof factor, err) ||
+        !cardb::elf_read(game, 0x3966D0 + 4 * w, wet, sizeof wet, err))
         return false;
     const auto grade = [](const uint8_t* t) {
         const F lo = lef(t), hi = lef(t + 4);
         return F(0.8f) + F(0.04f) * (lo + F(1.0f) * (hi - lo));
     };
     const F mu_road = grade(road), mu_loose = grade(loose);
-    for (int k = 0; k < 9; ++k) s.surface_mu[k] = (((k == 1 || k == 8) ? mu_loose : mu_road) * F(lef(factor + 4 * k))).v;
+    for (int k = 0; k < 9; ++k) s.surface_mu[k] = (((k == 1 || k == 8) ? mu_loose : mu_road) * F(lef(factor + 4 * k)) * F(lef(wet))).v;
     return true;
 }
 
@@ -214,7 +216,7 @@ bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, Car
 
 }  // namespace
 
-bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTune& tune, std::string& err) {
+bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTune& tune, int course, int weather, std::string& err) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
     std::vector<uint8_t> db;
@@ -286,7 +288,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
     if (bb > 0.0f && bb < 1.0f) spec_.brake_bias = bb;
 
     derive_chassis(rec, tune, spec_);
-    if (!load_surface_mu(game, spec_, err)) return false;
+    if (!load_surface_mu(game, course, weather, spec_, err)) return false;
 
     log_info("car_physics: loaded car %u (mass=%.0f/%.0f, layout=%u, gears=%u, max_rpm=%.0f, peak_tq=%.1f)",
              car_id, spec_.mass, spec_.total_mass, spec_.drive_layout, spec_.gear_count, spec_.max_rpm,

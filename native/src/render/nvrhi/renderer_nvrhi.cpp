@@ -344,7 +344,7 @@ bool NvrhiRenderer::create_pipelines(std::string& err) {
     if (!make_sprite_pipeline(nvrhi::Format::RGBA8_UNORM, ps_.Get(), bl_2d_.Get(), pipe_offscreen_, err)) return false;
     if (!make_sprite_pipeline(dev_->swap_format(), ps_.Get(), bl_2d_.Get(), pipe_swap_, err)) return false;
     if (!make_sprite_pipeline(nvrhi::Format::RGBA8_UNORM, movie_ps_.Get(), bl_movie_.Get(), pipe_movie_, err)) return false;
-    for (int b = 0; b < 4; ++b) {
+    for (int b = 0; b < kGsBlendCount; ++b) {
         if (!make_gs_pipeline(static_cast<GsBlend>(b), pipe_gs_[b], err)) return false;
     }
     return true;
@@ -396,8 +396,9 @@ bool NvrhiRenderer::make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandl
     rt.destBlend = blend == GsBlend::kNormal ? nvrhi::BlendFactor::InvSrcAlpha
                  : (blend == GsBlend::kHalfAdd || blend == GsBlend::kAdd)
                      ? nvrhi::BlendFactor::One
-                     : nvrhi::BlendFactor::Zero;
-    rt.blendOp = nvrhi::BlendOp::Add;
+                 : blend == GsBlend::kSubScale ? nvrhi::BlendFactor::SrcAlpha
+                                               : nvrhi::BlendFactor::Zero;
+    rt.blendOp = blend == GsBlend::kSubScale ? nvrhi::BlendOp::ReverseSubtract : nvrhi::BlendOp::Add;
     rt.srcBlendAlpha = nvrhi::BlendFactor::One;
     rt.destBlendAlpha = nvrhi::BlendFactor::Zero;
     rt.blendOpAlpha = nvrhi::BlendOp::Add;

@@ -45,19 +45,14 @@ constexpr double kEnvEyeUp = 0.5, kEnvTargetDown = 1.57, kEnvFocal = 32.0, kEnvS
 // Sun glare of the map: a half sphere (TOC 2857, radius 10) seen with focal length 1000 so that it fills the map, black material, specular only.
 constexpr size_t kEntryGlare = 2857;
 constexpr double kGlareRadius = 10.0, kGlareFocal = 1000.0;
-constexpr double kGlareLight = 1.016235;   // light 0 of the car pass (race_start.md 15.1), times +0x48 of the scene record
 constexpr double kCarPitch = 0.00242;
-// Tail-lamp glow (race_start.md 15.4): two camera-facing 3D quads of side 0.5115 m anchored at the car's mesh-90 lens
-// centres and shifted along the lamp-to-camera ray by kLampCameraShift * rear_dot so the quad sits in front of the rear
-// bumper in depth (matching the F4580 traced offset when viewed from behind) and stays locked to the lens at all angles.
-constexpr double kLampSize = 0.5115;
-constexpr float kLampCameraShift = 0.50f;
-constexpr double kLampRadius = 6.0;   // 1/e radius of the stand-in picture in texels of 64 [GUESS: the oracle picture is not identified]
+constexpr float kLampNear = 1.0f, kLampFar = 2000.0f;   // far plane of the race view
 constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_start.md 11.2
 // Stage environment record of the TEST COURSE (ELF SLPM_660.22 at 0x3ADFA0, race_start.md 16.1): FOGCOL +4, course fog window
-// near / far +8 / +0xC, hill window near +0x1C and far = 1.1 x +0x10 [GUESS factor], sky window +0x80 / +0x84. The constants are
-// the fallback when the ELF cannot be read.
+// near / far +8 / +0xC, hill colour +0x18 and window +0x1C / +0x20, sky colour +0x7C and window +0x80 / +0x84, background +0. The constants
+// are the fallback when the ELF cannot be read.
 // Scene record of a course (CourseInfo::scene_record): sun angles +0x24 / +0x28 (degrees), ground glow stretch +0x34 / +0x38 (FUN_0018B5F0), map darkening +0x40, glare +0x48
+// +0x18 sky and +0x20 hills shown (off in heavy rain and blizzard: only the background colour and the mist are seen),
 // +0x5C draw distance of the course objects [GUESS]; the stage (fog) record is at +0x60. The ground glow is 2 pictures after the sun.
 constexpr uint32_t kStageOffset = 0x60;
 struct FogWin {
@@ -65,7 +60,7 @@ struct FogWin {
 };
 constexpr float kNear = 0.5f;
 constexpr float kEnvNear = 0.2f;   // the reflection map camera is 0.5 m above the ground
-constexpr float kSmokeSide = 2.0f;   // smoke quad side / particle size (GUESS, fitted on the oracle)
+constexpr float kSmokeSide = 2.0f;   // smoke quad side / particle size (VU1 program: +-size)
 constexpr float kBackground[3] = {150.0f / 255.0f, 175.0f / 255.0f, 210.0f / 255.0f};
 
 struct Pic {
@@ -435,17 +430,29 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
     {
         std::string es;
         if (!game::load_race_fx(game, es)) log_info("race course: effect parameters not read (%s)", es.c_str());
+        weather_tick_ = -1;
+        if (!weather_.load(game, sel.weather, sel.night, es)) log_info("race course: weather parameters not read (%s)", es.c_str());
+        if (weather_.any()) {
+            constexpr int kSide = 64;
+            std::vector<uint8_t> px(kSide * kSide * 4, 255);
+            for (int i = 0; i < kSide * kSide; ++i) {
+                const float x = (i % kSide + 0.5f) / (0.5f * kSide) - 1.0f, y = (i / kSide + 0.5f) / (0.5f * kSide) - 1.0f;
+                px[4 * i + 3] = static_cast<uint8_t>(255.0f * std::clamp(1.0f - std::sqrt(x * x + y * y), 0.0f, 1.0f) + 0.5f);
+            }
+            if (!r.create_texture(kSide, kSide, px.data(), weather_tex_, es)) log_info("race course: weather texture: %s", es.c_str());
+        }
     }
     {   // FX particle textures from TOC 19740 (SLPM_660.22 particle descriptor table 0x003CC700):
-        //   pic[13] @0x8780 / CLUT 0x8B80 -> asphalt tyre smoke (type 0) & wet spray (type 9)
-        //   pic[6]  @0x4C00 / CLUT 0x5000 -> dirt/grass dust (types 5 & 8)
+        //   pic[13] @0x8780 / CLUT 0x8B80 -> asphalt tyre smoke (type 0)
+        //   pic[15] @0x9880 / CLUT 0x9C80 -> spray of a wet road (type 1); pic[4] and pic[5], 64 x 64 -> mud (types 10 and 11)
+        //   pic[6]  @0x4C00 / CLUT 0x5000 -> dirt/grass dust (types 5 to 9)
         //   pic[2]  @0x1200 / CLUT 0x1600 -> tyre marks (FUN_0037B550: picture number 2)
         std::vector<uint8_t> sd;
         std::string es;
-        if (toc.read_entry(game, 19740, sd, es) && sd.size() >= 0x8B80 + 1024) {
-            auto decode_fx = [&](size_t img_off, size_t clut_off, int alpha_mul, GpuTexture& dst, const char* name) {
-                std::vector<uint8_t> px(32 * 32 * 4);
-                for (int i = 0; i < 32 * 32; ++i) {
+        if (toc.read_entry(game, 19740, sd, es) && sd.size() >= 0x9C80 + 1024) {
+            auto decode_fx = [&](size_t img_off, size_t clut_off, int alpha_mul, GpuTexture& dst, const char* name, int side = 32) {
+                std::vector<uint8_t> px(static_cast<size_t>(side * side * 4));
+                for (int i = 0; i < side * side; ++i) {
                     const uint32_t e = sd[img_off + i];
                     const uint32_t f = (e & 0xE7u) | ((e & 8u) << 1) | ((e & 16u) >> 1);
                     const uint8_t* c = &sd[clut_off + 4 * f];
@@ -454,10 +461,13 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                     px[4 * i + 2] = c[2];
                     px[4 * i + 3] = static_cast<uint8_t>(alpha_mul ? std::min(255, (c[3] * 255 * alpha_mul + 64) / 128) : c[3]);   // 0 = raw
                 }
-                if (!r.create_texture(32, 32, px.data(), dst, es)) log_info("race course: %s texture: %s", name, es.c_str());
+                if (!r.create_texture(side, side, px.data(), dst, es)) log_info("race course: %s texture: %s", name, es.c_str());
             };
             decode_fx(0x8780, 0x8B80, 1, smoke_tex_, "smoke");
             decode_fx(0x4C00, 0x5000, 1, dirt_tex_, "dirt");
+            decode_fx(0x9880, 0x9C80, 0, spray_tex_, "spray");
+            decode_fx(0x2300, 0x3300, 1, mud_tex_[0], "mud 0", 64);
+            decode_fx(0x3780, 0x4780, 1, mud_tex_[1], "mud 1", 64);
             decode_fx(0x0100, 0x0500, 0, flame_tex_[0], "flame 0");
             decode_fx(0x0980, 0x0D80, 0, flame_tex_[1], "flame 1");
             decode_fx(0x1200, 0x1600, 1, skid_tex_, "skid");
@@ -517,11 +527,41 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         rules[id] = ru;
         return true;
     };
+    // Groups of pictures that face the camera: {count, offsets}; group {count, -, -, -, records}; record = sub-part header of 0x60 bytes
+    // (+4 bank and picture, +0x30 number of places) and 0x30 bytes per place {position, size, colour, ...}. Type 0x200 = lamp glows; the
+    // others are spectators, not shown in TEST RUN.
+    street_lamps_.clear();
+    const auto read_street_lamps = [&](const std::vector<uint8_t>& b) {
+        const uint32_t groups = b.size() >= 4 ? le32(b.data()) : 0;
+        for (uint32_t g = 0; g < groups && 8 + 4 * static_cast<size_t>(g) <= b.size(); ++g) {
+            const size_t at = le32(b.data() + 4 + 4 * g);
+            if (at + 0x10 > b.size()) return;
+            size_t p = at + 0x10;
+            for (uint32_t n = le32(b.data() + at); n > 0 && p + 0x60 <= b.size(); --n) {
+                const uint32_t places = le32(b.data() + p + 0x30), pic = le32(b.data() + p + 4);
+                const bool glow = (le32(b.data() + p) & 0x200) != 0 && (pic & 0xFFFF) == 0 && static_cast<int>(pic >> 16) < n_a;
+                p += 0x60;
+                if (p + 0x30 * static_cast<size_t>(places) > b.size()) return;
+                for (uint32_t k = 0; k < places; ++k, p += 0x30) {
+                    if (!glow) continue;
+                    StreetLamp l;
+                    for (int i = 0; i < 3; ++i) {
+                        l.pos[i] = lef(b.data() + p + 4 * i);
+                        l.col[i] = lef(b.data() + p + 0x10 + 4 * i);
+                    }
+                    l.size = lef(b.data() + p + 0x0C);
+                    l.pic = pic >> 16;
+                    street_lamps_.push_back(l);
+                }
+            }
+        }
+    };
     for (size_t ic = 0; ic < ci.classes.size(); ++ic) {
         std::vector<uint8_t> d2;
         if (!toc.read_entry(game, ci.classes[ic].types, d2, err)) return false;
         const int n_c = static_cast<int>(texs.size());
         if (!add_tim2(part(d2, 1))) return false;
+        read_street_lamps(part(d2, 2));
         const std::vector<uint8_t> tb = part(d2, 3);
         const uint32_t types = tb.size() >= 16 ? le32(tb.data()) : 0;
         for (uint32_t ty = 0; ty < types; ++ty) {
@@ -588,18 +628,34 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
 
     // Fog (race_start.md 16.1): windows and FOGCOL from the stage record of the ELF.
     FogWin fog_course{800.0f, 1600.0f}, fog_hill{500.0f, 2640.0f}, fog_sky{5000.0f, 10000.0f};
-    float fog_col[3] = {192.0f, 216.0f, 230.0f};
+    float fog_col[3] = {192.0f, 216.0f, 230.0f}, hill_col[3], sky_col[3], background[3];
+    std::copy(fog_col, fog_col + 3, hill_col);
+    std::copy(fog_col, fog_col + 3, sky_col);
+    std::copy(kBackground, kBackground + 3, background);
+    bool show_sky = true, show_hills = true;
     {
-        uint8_t rec[0x90];
+        uint8_t rec[0x90], show[0x0C];
         std::string e;
         if (cardb::elf_read(game, ci.scene_record + kStageOffset, rec, sizeof rec, e)) {
-            const uint32_t fc = le32(rec + 4);
-            fog_col[0] = static_cast<float>((fc >> 16) & 0xFF);
-            fog_col[1] = static_cast<float>((fc >> 8) & 0xFF);
-            fog_col[2] = static_cast<float>(fc & 0xFF);
+            const auto colour = [&](size_t at, float out[3], float scale) {
+                const uint32_t c = le32(rec + at);
+                for (int i = 0; i < 3; ++i) out[i] = static_cast<float>((c >> (16 - 8 * i)) & 0xFF) * scale;
+            };
+            colour(0x04, fog_col, 1.0f);
+            colour(0x18, hill_col, 1.0f);
+            colour(0x7C, sky_col, 1.0f);
+            // The TEST COURSE keeps the background measured on the oracle.
+            if (sel.course != game::kCourseOval) colour(0x00, background, 1.0f / 255.0f);
+            if (cardb::elf_read(game, ci.scene_record + 0x18, show, sizeof show, e)) {
+                show_sky = le32(show) != 0;
+                show_hills = le32(show + 8) != 0;
+            }
             fog_course = {lef(rec + 0x08), lef(rec + 0x0C)};
-            fog_hill = {lef(rec + 0x1C), 1.1f * lef(rec + 0x10)};
+            fog_hill = {lef(rec + 0x1C), lef(rec + 0x20)};
             fog_sky = {lef(rec + 0x80), lef(rec + 0x84)};
+            car_fog_[0] = fog_course.nearv;
+            car_fog_[1] = fog_course.farv;
+            std::copy(fog_col, fog_col + 3, car_fog_ + 2);
             log_info("race fog: col %.0f %.0f %.0f, course %.0f/%.0f, hills %.0f/%.0f, sky %.0f/%.0f (stage record)", (double)fog_col[0],
                      (double)fog_col[1], (double)fog_col[2], (double)fog_course.nearv, (double)fog_course.farv, (double)fog_hill.nearv,
                      (double)fog_hill.farv, (double)fog_sky.nearv, (double)fog_sky.farv);
@@ -616,7 +672,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         const auto chains = find_chains(c2);
         const auto sky_rules = sub_part_rules(c2, n_a);
         bld.runs = &sky_runs;
-        for (size_t oi = 0; oi < chains.size(); ++oi) {
+        for (size_t oi = 0; oi < chains.size() && show_sky; ++oi) {
             if (oi >= sky_rules.size() || sky_rules[oi].pic < 0 || oi == 5) continue;   // chain 5: not drawn in the oracle frame
             const Key key{2, sky_rules[oi].pic, 2, sky_rules[oi].ate};
             for (const VBatch& b : decode_chain(c2, chains[oi].first, chains[oi].second)) bld.add(b, key);
@@ -689,7 +745,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         const auto hr = sub_part_rules(c3, n_a);
         const SubRule hill_rule = hr.empty() ? SubRule{} : hr[0];
         // Courses with a draw distance of 10 m for the hills show none.
-        for (size_t oi = 0; oi < chains.size() && fog_hill.farv > 20.0f; ++oi) {
+        for (size_t oi = 0; oi < chains.size() && show_hills && fog_hill.farv > 20.0f; ++oi) {
             if (oi != 0) continue;   // c3 holds one chain; its header (bank 0 block 24, ATE) = picture 24
             const Key key{2, hill_rule.pic >= 0 ? hill_rule.pic : 24, 0, hill_rule.pic >= 0 ? hill_rule.ate : true};
             for (const VBatch& b : decode_chain(c3, chains[oi].first, chains[oi].second)) bld.add(b, key);
@@ -715,7 +771,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
     road_pics_.assign(texs.size(), GpuTexture{});
     size_t glow_pic = texs.size();
     {
-        uint8_t rec[0x5C];
+        uint8_t rec[0x13C];
         std::string e;
         if (cardb::elf_read(game, ci.scene_record, rec, sizeof rec, e)) {
             glow_pic = static_cast<size_t>(ci.sun_picture) + 2;
@@ -731,9 +787,12 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 car_light_.dir[1][c] = -car_light_.dir[0][c];
             }
             car_light_.dir[2][1] = 1.0f;   // race_start.md 17: the traced sign (15.1) scores 0.4 dB worse in the native light frame
-            car_light_.col[0] = level(0x54) * 90.0f / 128.0f;   // 90 / 128: ratio seen between the record and qw 5 of the car pass
+            car_light_.col[0] = level(0x54);   // full strength, update_car_pose scales it with the road
             car_light_.col[2] = level(0x58);
             car_light_.amb = level(0x50);
+            for (int c = 0; c < 3; ++c) window_tint_[c] = rec[0x134 + 2 - c] / 255.0f;   // stored blue, green, red
+            window_tint_[3] = rec[0x138] / 255.0f;
+            wet_ = sel.weather != 0;
             sun_.scale[0] = lef(rec + 0x34);
             sun_.map_keep = std::min(le32(rec + 0x40), 128u) / 128.0;
             sun_.glare = lef(rec + 0x48);
@@ -792,7 +851,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
     pass_.depth = &depth_;
     pass_.clear_color = true;
     pass_.clear_depth = true;
-    for (int i = 0; i < 3; ++i) pass_.clear_rgba[i] = kBackground[i];
+    for (int i = 0; i < 3; ++i) pass_.clear_rgba[i] = background[i];
     pass_.clear_rgba[3] = 1.0f;
     auto add_runs = [&](const std::vector<Run>& runs, bool sky) {
         for (const Run& run : runs) {
@@ -816,7 +875,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             d.cvs.fog[0] = fw.farv;
             d.cvs.fog[1] = static_cast<float>(255.0 / (static_cast<double>(fw.farv) - fw.nearv));   // k = float32(255 / (far - near))
             d.cvs.fog[2] = 1.0f;
-            for (int i = 0; i < 3; ++i) ps.fogc[i] = fog_col[i];
+            for (int i = 0; i < 3; ++i) ps.fogc[i] = (sky ? sky_col : run.key.kind == 2 ? hill_col : fog_col)[i];
             int gi = -1;
             if (run.key.kind == 1) {
                 const Rule& ru = rules.at(run.key.id);
@@ -1069,14 +1128,24 @@ void RaceCourse::update_env(const RaceCamera& cam) {
         s *= s;
         s *= s;
         s *= s;
-        g.c = static_cast<float>(std::min(1.0, kGlareLight * sun_.glare * s));
+        g.c = static_cast<float>(std::min(1.0, sun_level_ * sun_.glare * s));
     }
+}
+
+// The sun reaches the car as far as the road under it is brighter than the ambient light; the light from above follows the road.
+void RaceCourse::set_car_light(garage::Garage3D& g, const float* shade) {
+    const float road = shade ? (shade[0] + shade[1] + shade[2]) / 3.0f : 1.0f;
+    ModelDrawSpec::RaceLight l = car_light_;
+    l.col[0] *= std::max(0.0f, road - l.amb);
+    l.col[2] *= road;
+    sun_level_ = l.col[0];
+    g.set_race_light(l);
 }
 
 void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     if (!loaded_ || car_built_ || !g.loaded()) return;
     g.ensure_env(gs);
-    g.set_race_light(car_light_);
+    set_car_light(g, nullptr);
     garage::Garage3D::RaceView v;
     const RaceCamera& c = start_cam_;
     for (int i = 0; i < 4; ++i)
@@ -1101,19 +1170,6 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
             return;
         }
     }
-    if (!lamp_.tex) {
-        std::vector<uint8_t> px(64 * 64 * 4);
-        for (uint32_t y = 0; y < 64; ++y)
-            for (uint32_t x = 0; x < 64; ++x) {
-                const double dx = x + 0.5 - 32.0, dy = y + 0.5 - 32.0;
-                const double g = std::exp(-(dx * dx + dy * dy) / (kLampRadius * kLampRadius));
-                uint8_t* p = &px[(y * 64 + x) * 4];
-                p[0] = p[1] = p[2] = static_cast<uint8_t>(std::lround(255.0 * g));
-                p[3] = 255;
-            }
-        std::string e;
-        if (!r.create_texture(64, 64, px.data(), lamp_, e)) log_info("race course: lamp texture: %s", e.c_str());
-    }
     env_pass_ = pass_;
     env_pass_.color = &env_color_;
     env_pass_.depth = &env_depth_;
@@ -1134,19 +1190,17 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     car_pass_.clear_color = false;
     car_pass_.clear_depth = false;
     g.race_draws(v, car_pass_.draws);
-    if (lamp_.tex && brake_lamp_ > 0.0f) build_tail_lamps(g, v, c.eye);
     car_built_ = true;
     log_info("race course: car drawn by the GARAGE renderer, %zu draws", car_pass_.draws.size());
 }
 
 void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4],
-                                 const float wheel_spin[4], float brake_lamp, const float* ground, const float* shade,
+                                 const float wheel_spin[4], const garage::Garage3D::CarLamps& lamps, const float* ground, const float* shade,
                                  const std::vector<game::SmokeParticle>* smoke,
                                  float steer_vis, const float* wheel_susp,
                                  const game::RaceSkidMarks* skids, int64_t display_tick,
-                                 const float* wheel_omega, float reverse_lamp, const game::RaceFlame::Particles* flames) {
+                                 const float* wheel_omega, const game::RaceFlame::Particles* flames) {
     if (!loaded_ || !car_built_ || !g.loaded()) return;
-    brake_lamp_ = std::clamp(brake_lamp, 0.0f, 1.0f);
     RaceCamera cam = start_cam_;
     const double up0[3] = {0, 1, 0};
     for (int i = 0; i < 3; ++i) {
@@ -1201,6 +1255,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     }
     if (display_tick >= 0) move_banners(display_tick);
     set_camera(cam);
+    set_car_light(g, shade);
     update_env(cam);
 
     garage::Garage3D::RaceView v;
@@ -1223,19 +1278,26 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         if (wheel_susp) v.wheel_susp[w] = wheel_susp[w];
     }
     v.steer_angle = steer_vis;
-    v.brake_lamp = brake_lamp_;
-    v.reverse_lamp = std::clamp(reverse_lamp, 0.0f, 1.0f);
+    v.lamps = lamps;
+    std::copy(window_tint_, window_tint_ + 4, v.window_tint);
+    v.fog_near = car_fog_[0];
+    v.fog_far = car_fog_[1];
+    std::copy(car_fog_ + 2, car_fog_ + 5, v.fog_col);
     if (ground) {
         v.have_ground = true;
         for (int i = 0; i < 12; ++i) v.ground[i / 3][i % 3] = ground[i];
     }
-    // FUN_00182FB0: strength of the shadow from the brightness of the road (the weights are in this order in the game).
-    if (shade) v.shadow_alpha = std::clamp(0.587f * shade[0] + 0.114f * shade[1] + 0.29f * shade[2], 0.5f, 0.9f);
+    if (shade) {
+        // FUN_00182FB0: strength of the shadow from the brightness of the road (the weights are in this order in the game), stronger with the
+        // lamps on.
+        const bool dark = lamps.night || wet_;
+        v.shadow_alpha = std::clamp(0.587f * shade[0] + 0.114f * shade[1] + 0.29f * shade[2], dark ? 0.7f : 0.5f, dark ? 1.0f : 0.9f);
+    }
 
     car_pass_.draws.clear();
+    draw_street_lamps(v);
     if (skids && !skids->empty()) build_skid_marks(v, *skids, display_tick);
     g.race_draws(v, car_pass_.draws);
-    if (lamp_.tex && brake_lamp_ > 0.0f) build_tail_lamps(g, v, cam.eye);
     std::vector<game::SmokeParticle> parts;
     if (smoke) parts = *smoke;
     if (flames) {
@@ -1254,6 +1316,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         }
     }
     if (!parts.empty() && smoke_tex_.tex) build_smoke(v, parts);
+    draw_weather(v, display_tick);
 }
 
 // Tyre skid marks (SLPM_660.22 FUN_00371cf0 / 0037b1d0, desc 0x003CB550): dark ribbon quads on the asphalt surface,
@@ -1352,76 +1415,49 @@ void RaceCourse::build_skid_marks(const garage::Garage3D::RaceView& v, const gam
     car_pass_.draws.push_back(d);
 }
 
-// Tail-lamp glow (race_start.md 15.4): two 3D camera-facing additive quads (ALPHA 0x48, TEST 0x51001 depth test / no Z write)
-// anchored at the car's mesh-90 lens centres and shifted toward the camera along the sight line so they sit cleanly in front of
-// the rear bumper without floating behind the car during turns or shining through the body from the front/side.
-void RaceCourse::build_tail_lamps(const garage::Garage3D& g, const garage::Garage3D::RaceView& v, const double eye[3]) {
-    if (!r_ || !lamp_.tex || brake_lamp_ <= 0.0f) return;
-    const float* V = &v.view.m[0][0];
-    const float right[3] = {V[0], V[4], V[8]};
-    const float down[3] = {V[1], V[5], V[9]};
-    const float depth[3] = {V[2], V[6], V[10]};
-    const float fwd[3] = {v.car.m[0][0], v.car.m[0][1], v.car.m[0][2]};
-    const float up[3] = {v.car.m[1][0], v.car.m[1][1], v.car.m[1][2]};
-    const float rt[3] = {v.car.m[2][0], v.car.m[2][1], v.car.m[2][2]};
-    const float pos[3] = {v.car.m[3][0], v.car.m[3][1], v.car.m[3][2]};
-    const float h = 0.5f * static_cast<float>(kLampSize);
+void RaceCourse::draw_street_lamps(const garage::Garage3D::RaceView& v) {
+    if (!r_ || street_lamps_.empty()) return;
     std::vector<ModelVertex> verts;
     std::vector<uint32_t> idx;
-    verts.reserve(8);
-    idx.reserve(12);
-    for (int k = 0; k < 2; ++k) {
-        float loc[3] = {-1.938f, 0.415f, k == 0 ? -0.595f : 0.595f};
-        g.tail_lamp_local(k, loc);
-        float lw[3];
-        for (int c = 0; c < 3; ++c) lw[c] = pos[c] + loc[0] * fwd[c] + loc[1] * up[c] + loc[2] * rt[c];
-        float to_eye[3] = {static_cast<float>(eye[0]) - lw[0], static_cast<float>(eye[1]) - lw[1], static_cast<float>(eye[2]) - lw[2]};
-        const float dist = std::sqrt(to_eye[0] * to_eye[0] + to_eye[1] * to_eye[1] + to_eye[2] * to_eye[2]);
-        if (dist < 1e-4f) continue;
-        for (int c = 0; c < 3; ++c) to_eye[c] /= dist;
-        // Rear-facing visibility: tail lamps point along -fwd. Hide when viewed from the front and fade smoothly at grazing angles.
-        const float rear_dot = -(fwd[0] * to_eye[0] + fwd[1] * to_eye[1] + fwd[2] * to_eye[2]);
-        if (rear_dot <= 0.05f) continue;
-        const float vis = std::clamp((rear_dot - 0.05f) / 0.35f, 0.0f, 1.0f);
-        const float shift = kLampCameraShift * rear_dot;
-        float center[3];
-        for (int c = 0; c < 3; ++c) center[c] = lw[c] + shift * to_eye[c];
-        const float d = center[0] * depth[0] + center[1] * depth[1] + center[2] * depth[2] + v.view.m[3][2];
-        if (d < kNear) continue;
-        const uint8_t va = static_cast<uint8_t>(std::clamp(std::lround(128.0f * brake_lamp_ * vis), 0l, 255l));
-        if (va == 0) continue;
+    size_t pic = 0;
+    float eye[3];
+    for (int i = 0; i < 3; ++i) eye[i] = -(v.view.m[3][0] * v.view.m[i][0] + v.view.m[3][1] * v.view.m[i][1] + v.view.m[3][2] * v.view.m[i][2]);
+    for (const StreetLamp& l : street_lamps_) {
+        float c[3];
+        for (int k = 0; k < 3; ++k) c[k] = l.pos[0] * v.view.m[0][k] + l.pos[1] * v.view.m[1][k] + l.pos[2] * v.view.m[2][k] + v.view.m[3][k];
+        const float h = 0.5f * l.size, reach = 0.55f * c[2] + h;   // half of the picture is 320 / 614 of the depth
+        // GUESS: 1 m in front of the lamp, so that its own housing does not hide the glow.
+        const float shift = std::min(1.0f, 0.5f * c[2]), near = 1.0f - shift / std::max(c[2], kLampNear);
+        if (c[2] < kLampNear || c[2] > kLampFar || std::fabs(c[0]) > reach || std::fabs(c[1]) > reach) continue;
+        if (l.pic >= pics_.size() || !pics_[l.pic].tex) continue;
+        pic = l.pic;   // one picture in every package
         const uint32_t base = static_cast<uint32_t>(verts.size());
-        static const float cx[4] = {-1, 1, -1, 1}, cy[4] = {-1, -1, 1, 1};
-        for (int i = 0; i < 4; ++i) {
+        for (int k = 0; k < 4; ++k) {
+            const float x = (k & 1) ? h : -h, y = (k & 2) ? h : -h;
             ModelVertex mv{};
-            for (int c = 0; c < 3; ++c) mv.pos[c] = center[c] + h * cx[i] * right[c] + h * cy[i] * down[c];
-            mv.uv[0] = cx[i] < 0 ? 0.0f : 1.0f;
-            mv.uv[1] = cy[i] < 0 ? 0.0f : 1.0f;
-            mv.col[0] = 128;   // with scale=128 -> GS 64 (0.5 red, race_start.md 15.4)
-            mv.col[1] = 0;
-            mv.col[2] = 0;
-            mv.col[3] = va;    // with scale=128 -> GS 64 * brake_lamp_ * vis (0.5 * intensity)
+            for (int i = 0; i < 3; ++i) mv.pos[i] = eye[i] + near * (l.pos[i] + x * v.view.m[i][0] + y * v.view.m[i][1] - eye[i]);
+            mv.uv[0] = (k & 1) ? 1.0f : 0.0f;
+            mv.uv[1] = (k & 2) ? 1.0f : 0.0f;
+            for (int i = 0; i < 3; ++i) mv.col[i] = static_cast<uint8_t>(std::clamp(l.col[i], 0.0f, 255.0f));
+            mv.col[3] = 255;
             mv.spare = 1.0f;
             verts.push_back(mv);
         }
-        const uint32_t q[6] = {0, 1, 2, 1, 3, 2};
-        for (uint32_t t : q) idx.push_back(base + t);
+        for (uint32_t t : {0u, 1u, 2u, 1u, 3u, 2u}) idx.push_back(base + t);
     }
-    r_->release_buffer(lamp_vb_);
-    r_->release_buffer(lamp_ib_);
+    r_->release_buffer(street_vb_);
+    r_->release_buffer(street_ib_);
     if (idx.empty()) return;
     std::string err;
-    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), BufferUsage::kVertex, lamp_vb_, err) ||
-        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), BufferUsage::kIndex, lamp_ib_, err)) {
-        log_info("race course: lamp buffers: %s", err.c_str());
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), BufferUsage::kVertex, street_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), BufferUsage::kIndex, street_ib_, err)) {
+        log_info("race course: street lamps: %s", err.c_str());
         return;
     }
     modelxf::Mat4 proj{};
     proj.m[0][0] = v.fx;
     proj.m[1][1] = v.fy;
-    proj.m[2][0] = modelxf::kCentreGs;
-    proj.m[2][1] = modelxf::kCentreGs;
-    proj.m[2][2] = 0.0f;
+    proj.m[2][0] = proj.m[2][1] = modelxf::kCentreGs;
     proj.m[2][3] = 1.0f;
     proj.m[3][2] = v.near * 1048576.0f;
     ModelDrawSpec spec;
@@ -1429,21 +1465,122 @@ void RaceCourse::build_tail_lamps(const garage::Garage3D& g, const garage::Garag
     spec.mv = v.view;
     spec.rot = modelxf::identity();
     spec.env = false;
-    spec.cull = ModelCull::kNone;
     ModelDraw d;
-    d.vb = lamp_vb_;
-    d.ib = lamp_ib_;
-    d.first_index = 0;
+    d.vb = street_vb_;
+    d.ib = street_ib_;
     d.index_count = static_cast<uint32_t>(idx.size());
-    d.tex = lamp_.tex;
+    d.tex = pics_[pic].tex;
     d.blend = ModelBlend::kAdd;
     d.depth = ModelDepth::kTestOnly;
     d.cull = ModelCull::kNone;
     d.sampler = 1;
     const float mat[4] = {1, 1, 1, 1};
-    fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 128.0f, false, 0.0f);
+    fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
     d.ps.flags[0] = 1.0f;
     car_pass_.draws.push_back(d);
+}
+
+// Rain streaks and snowflakes are GS lines and points (one pixel of the 640 x 224 field), the mist puffs are discs without a picture that
+// fade out to the edge.
+void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick) {
+    if (!r_ || !weather_.any() || !weather_tex_.tex) return;
+    float eye[3];
+    for (int i = 0; i < 3; ++i) eye[i] = -(v.view.m[3][0] * v.view.m[i][0] + v.view.m[3][1] * v.view.m[i][1] + v.view.m[3][2] * v.view.m[i][2]);
+    const float right[3] = {v.view.m[0][0], v.view.m[1][0], v.view.m[2][0]}, down[3] = {v.view.m[0][1], v.view.m[1][1], v.view.m[2][1]};
+    const float dir[3] = {v.view.m[0][2], v.view.m[1][2], v.view.m[2][2]};
+    if (weather_tick_ < 0 || tick < weather_tick_ || tick > weather_tick_ + 8) weather_tick_ = tick - 1;
+    for (; weather_tick_ < tick; ++weather_tick_) weather_.step(eye, dir);
+    const auto depth = [&](const float p[3]) { return (p[0] - eye[0]) * dir[0] + (p[1] - eye[1]) * dir[1] + (p[2] - eye[2]) * dir[2]; };
+    std::vector<ModelVertex> verts;
+    std::vector<uint32_t> idx;
+    const auto quad = [&](const float p[4][3], const uint8_t* col, float alpha, bool disc) {
+        const uint32_t base = static_cast<uint32_t>(verts.size());
+        for (int k = 0; k < 4; ++k) {
+            ModelVertex mv{};
+            for (int i = 0; i < 3; ++i) mv.pos[i] = p[k][i], mv.col[i] = disc ? col[i] : static_cast<uint8_t>(col[i] * 128 / 255);   // lines and points: no picture
+            mv.uv[0] = disc ? static_cast<float>(k & 1) : 0.5f;
+            mv.uv[1] = disc ? static_cast<float>(k >> 1) : 0.5f;
+            mv.col[3] = static_cast<uint8_t>(std::clamp(alpha, 0.0f, 255.0f));
+            mv.spare = 1.0f;
+            verts.push_back(mv);
+        }
+        for (uint32_t t : {0u, 1u, 2u, 1u, 3u, 2u}) idx.push_back(base + t);
+    };
+    static constexpr uint8_t kWhite[3] = {128, 128, 128};   // immediate in FUN_0037B940
+    std::vector<std::pair<float, const game::WeatherPuff*>> order;
+    for (const game::WeatherPuff& s : weather_.mist()) order.push_back({depth(s.pos), &s});
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& [d, s] : order) {
+        if (d < kNear) continue;
+        float p[4][3];
+        for (int k = 0; k < 4; ++k)
+            for (int i = 0; i < 3; ++i) p[k][i] = s->pos[i] + 0.5f * s->size * (((k & 1) ? right[i] : -right[i]) + ((k & 2) ? down[i] : -down[i]));
+        quad(p, kWhite, s->alpha, true);
+    }
+    for (const game::WeatherPuff& s : weather_.snow()) {
+        const float d = depth(s.pos);
+        if (d < kNear) continue;
+        const float hx = 0.5f * d / v.fx, hy = d / std::fabs(v.fy);
+        float p[4][3];
+        for (int k = 0; k < 4; ++k)
+            for (int i = 0; i < 3; ++i) p[k][i] = s.pos[i] + ((k & 1) ? hx : -hx) * right[i] + ((k & 2) ? hy : -hy) * down[i];
+        quad(p, weather_.snow_col(), s.alpha, false);
+    }
+    for (const game::WeatherStreak& s : weather_.streaks()) {
+        const float da = depth(s.a), db = depth(s.b);
+        if (da < kNear || db < kNear) continue;
+        float p[4][3];
+        for (int i = 0; i < 3; ++i) {
+            p[0][i] = s.a[i] - 0.5f * da / v.fx * right[i];
+            p[1][i] = s.a[i] + 0.5f * da / v.fx * right[i];
+            p[2][i] = s.b[i] - 0.5f * db / v.fx * right[i];
+            p[3][i] = s.b[i] + 0.5f * db / v.fx * right[i];
+        }
+        quad(p, weather_.rain_col(), s.alpha, false);
+    }
+    r_->release_buffer(weather_vb_);
+    r_->release_buffer(weather_ib_);
+    if (idx.empty()) return;
+    std::string err;
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), BufferUsage::kVertex, weather_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), BufferUsage::kIndex, weather_ib_, err)) {
+        log_info("race course: weather: %s", err.c_str());
+        return;
+    }
+    modelxf::Mat4 proj{};
+    proj.m[0][0] = v.fx;
+    proj.m[1][1] = v.fy;
+    proj.m[2][0] = proj.m[2][1] = modelxf::kCentreGs;
+    proj.m[2][3] = 1.0f;
+    proj.m[3][2] = v.near * 1048576.0f;
+    ModelDrawSpec spec;
+    spec.screen = modelxf::mul(v.view, proj);
+    spec.mv = v.view;
+    spec.rot = modelxf::identity();
+    spec.env = false;
+    ModelDraw d;
+    d.vb = weather_vb_;
+    d.ib = weather_ib_;
+    d.index_count = static_cast<uint32_t>(idx.size());
+    d.tex = weather_tex_.tex;
+    d.blend = ModelBlend::kNormal;
+    d.depth = ModelDepth::kTestOnly;
+    d.cull = ModelCull::kNone;
+    d.sampler = 1;
+    const float mat[4] = {1, 1, 1, 1};
+    fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
+    d.ps.flags[0] = 1.0f;
+    car_pass_.draws.push_back(d);
+}
+
+void RaceCourse::emit_shade(GsBatch& gs, const GpuTexture& fb) const {
+    if (!loaded_ || weather_.shade() <= 0.0f) return;
+    const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
+    const float c[3] = {static_cast<float>(weather_.shade_col()[0]), static_cast<float>(weather_.shade_col()[1]), static_cast<float>(weather_.shade_col()[2])};
+    const auto at = [&](float x, float y) { return GsVertex{x, y, 0, 0, c[0], c[1], c[2], weather_.shade(), 0}; };
+    const GsVertex t1[3] = {at(0, 0), at(W, 0), at(0, H)}, t2[3] = {at(W, 0), at(0, H), at(W, H)};
+    gs.add_triangle(fb, nullptr, GsBlend::kSubScale, t1);
+    gs.add_triangle(fb, nullptr, GsBlend::kSubScale, t2);
 }
 
 // Smoke billboards (fx3): one camera-facing quad per live particle, side = size (GUESS: fitted on the oracle frame), rotated by the
@@ -1467,7 +1604,9 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     std::sort(order.begin(), order.end(), [](const Item& a, const Item& b) { return a.d > b.d; });   // far to near
     auto tex_for = [&](uint8_t type) -> GpuTextureObj* {
         if (type == 20 || type == 21) return flame_tex_[type - 20].tex;
-        if ((type == 5 || type == 8) && dirt_tex_.tex) return dirt_tex_.tex;
+        if (type == 1) return spray_tex_.tex;
+        if (type == 10 || type == 11) return mud_tex_[type - 10].tex;
+        if (type >= 5 && type <= 9 && dirt_tex_.tex) return dirt_tex_.tex;
         return smoke_tex_.tex;
     };
     struct FxRun {
@@ -1497,9 +1636,10 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         game::RaceSmoke::color(s, rgb);
         static const float cx[4] = {-1, 1, -1, 1}, cy[4] = {-1, -1, 1, 1};
         for (int k = 0; k < 4; ++k) {
+            const bool up = game::RaceSmoke::upright(s);
             const float ox = h * (cs * cx[k] - sn * cy[k]), oy = h * (sn * cx[k] + cs * cy[k]);
             ModelVertex mv{};
-            for (int c = 0; c < 3; ++c) mv.pos[c] = s.pos[c] + ox * right[c] + oy * down[c];
+            for (int c = 0; c < 3; ++c) mv.pos[c] = s.pos[c] + (up ? 0.5f * h * cx[k] * right[c] + (c == 1 && cy[k] < 0 ? h : 0.0f) : ox * right[c] + oy * down[c]);
             mv.uv[0] = cx[k] < 0 ? 0.0f : 1.0f;
             mv.uv[1] = cy[k] < 0 ? 0.0f : 1.0f;
             mv.col[0] = rgb[0];
@@ -1511,7 +1651,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         }
         const uint32_t q[6] = {0, 1, 2, 1, 3, 2};
         for (uint32_t t : q) idx.push_back(base + t);
-        const float bl = s.type < 20 ? 0.0f : game::RaceSmoke::additive(s) ? 2.0f : 1.0f;
+        const float bl = game::RaceSmoke::additive(s) ? 2.0f : s.type < 20 ? 0.0f : 1.0f;
         if (!runs.empty() && runs.back().tex == tx && runs.back().premul == bl) {
             runs.back().count += 6;
         } else {
@@ -1554,6 +1694,12 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         d.tex = run.tex;
         d.blend = run.premul > 0.0f ? ModelBlend::kPremul : ModelBlend::kNormal;
         d.ps.flags[2] = run.premul;
+        if (v.fog_far > v.fog_near) {
+            d.vs.fog[0] = v.fog_far;
+            d.vs.fog[1] = 255.0f / (v.fog_far - v.fog_near);
+            d.vs.fog[2] = 1.0f;
+            for (int c = 0; c < 3; ++c) d.ps.fogc[c] = run.premul > 1.5f ? 0.0f : v.fog_col[c];   // added draws use FOGCOL 0
+        }
         d.first_index = run.first;
         d.index_count = run.count;
         car_pass_.draws.push_back(d);
@@ -1609,15 +1755,19 @@ void RaceCourse::unload(Renderer& r) {
     env_pass_ = ModelPass{};
     r.release_texture(env_color_);
     r.release_texture(env_depth_);
-    r.release_texture(lamp_);
-    r.release_buffer(lamp_vb_);
-    r.release_buffer(lamp_ib_);
     r.release_texture(smoke_tex_);
     r.release_texture(dirt_tex_);
+    r.release_texture(spray_tex_);
+    for (GpuTexture& t : mud_tex_) r.release_texture(t);
     for (GpuTexture& t : flame_tex_) r.release_texture(t);
     r.release_texture(skid_tex_);
     r.release_buffer(smoke_vb_);
     r.release_buffer(smoke_ib_);
+    r.release_texture(weather_tex_);
+    r.release_buffer(weather_vb_);
+    r.release_buffer(weather_ib_);
+    r.release_buffer(street_vb_);
+    r.release_buffer(street_ib_);
     r.release_buffer(skid_vb_);
     r.release_buffer(skid_ib_);
     car_built_ = false;

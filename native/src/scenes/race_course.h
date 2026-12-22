@@ -20,6 +20,7 @@
 #include "game/course_table.h"
 #include "game/race_skid.h"
 #include "game/race_smoke.h"
+#include "game/race_weather.h"
 #include "render/gs_batch.h"
 #include "scenes/garage3d.h"
 #include "render/model_gpu.h"
@@ -75,16 +76,18 @@ public:
     // Stage 1/2: updates car world position, chase camera, tail-lamp quads, wheel spin/steer/suspension, skid marks, and smoke.
     // rot: rows F, U, Right of the body matrix; cam_q: filtered camera quaternion (x, y, z, w), see race_camera_model.md.
     void update_car_pose(garage::Garage3D& g, const double pos[3], const float rot[9], const float cam_q[4], const float wheel_spin[4],
-                         float brake_lamp = 1.0f, const float* ground = nullptr, const float* shade = nullptr,
+                         const garage::Garage3D::CarLamps& lamps = {}, const float* ground = nullptr, const float* shade = nullptr,
                          const std::vector<game::SmokeParticle>* smoke = nullptr,
                          float steer_vis = 0.0f, const float* wheel_susp = nullptr,
                          const game::RaceSkidMarks* skids = nullptr, int64_t display_tick = -1,
-                         const float* wheel_omega = nullptr, float reverse_lamp = 0.0f,
+                         const float* wheel_omega = nullptr,
                          const game::RaceFlame::Particles* flames = nullptr);
     // ground, shade (optional): points {x, y, z} of the road under the four wheels and the mean road colour, for the ground shadow.
 
     // Adds the course pass to `gs`.
     void emit(GsBatch& gs);
+    // Heavy rain and blizzard: darkens the finished picture `fb`, before the HUD.
+    void emit_shade(GsBatch& gs, const GpuTexture& fb) const;
 
     // Statistics of the load (log).
     size_t triangle_count() const { return tri_count_; }
@@ -96,24 +99,40 @@ private:
     ModelPass car_pass_;
     ModelPass env_pass_;      // the rear-view picture (128 x 128): the car's reflection map (race_start.md 14)
     GpuTexture env_color_, env_depth_;
-    GpuTexture lamp_;                           // tail-lamp glow picture (race_start.md 17: analytic stand-in)
-    GpuBufferObj* lamp_vb_ = nullptr;
-    GpuBufferObj* lamp_ib_ = nullptr;
-    float brake_lamp_ = 1.0f;                   // brake-lamp intensity 0..1 (glow alpha = 0.5 * brake_lamp_)
+    float window_tint_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float car_fog_[5] = {};                     // near, far, colour of the course fog
+    bool wet_ = false;                          // any weather but fine
     bool car_built_ = false;
     // Tyre smoke (fx3), tail-lamp glow, and skid marks: drawn into the race target (depth test, no depth write).
     Renderer* r_ = nullptr;
-    GpuTexture smoke_tex_;   // TOC 19740 pic[13] (asphalt tyre smoke / wet spray)
+    GpuTexture smoke_tex_;   // TOC 19740 pic[13] (asphalt tyre smoke)
     GpuTexture flame_tex_[2];   // TOC 19740 pic[0] / pic[1] (exhaust flame)
-    GpuTexture dirt_tex_;    // TOC 19740 pic[6] (dirt/grass billowing dust, types 5 & 8)
+    GpuTexture spray_tex_, mud_tex_[2];   // TOC 19740 pic[15] / pic[4], pic[5] (wet road: types 1 / 10, 11)
+    GpuTexture dirt_tex_;    // TOC 19740 pic[6] (dirt/grass billowing dust, types 5 to 9)
     GpuTexture skid_tex_;    // TOC 19740 pic[2] (tyre mark tread, black)
     GpuBufferObj* smoke_vb_ = nullptr;
     GpuBufferObj* smoke_ib_ = nullptr;
     GpuBufferObj* skid_vb_ = nullptr;
     GpuBufferObj* skid_ib_ = nullptr;
     void build_skid_marks(const garage::Garage3D::RaceView& v, const game::RaceSkidMarks& skids, int64_t display_tick);
-    void build_tail_lamps(const garage::Garage3D& g, const garage::Garage3D::RaceView& v, const double eye[3]);
     void build_smoke(const garage::Garage3D::RaceView& v, const std::vector<game::SmokeParticle>& smoke);
+    // Street lamps: glow pictures that face the camera, part 2 of the class packages (race_courses.md).
+    struct StreetLamp {
+        float pos[3];
+        float size;                 // side (m)
+        float col[3];               // GS colour, 128 = 1
+        size_t pic;
+    };
+    std::vector<StreetLamp> street_lamps_;
+    game::RaceWeather weather_;
+    int64_t weather_tick_ = -1;
+    GpuTexture weather_tex_;                    // white, alpha falls from the centre to the edge
+    GpuBufferObj* weather_vb_ = nullptr;
+    GpuBufferObj* weather_ib_ = nullptr;
+    void draw_weather(const garage::Garage3D::RaceView& v, int64_t tick);
+    GpuBufferObj* street_vb_ = nullptr;
+    GpuBufferObj* street_ib_ = nullptr;
+    void draw_street_lamps(const garage::Garage3D::RaceView& v);
     std::vector<ModelDraw> rv_sky_;   // sky of the rear-view picture (chain 5, picture 14191:52)
     // Course draws outside the view or beyond the end of the fog are left out of the passes.
     struct Box {
@@ -145,7 +164,9 @@ private:
         float c = 0;                        // colour of this frame
     };
     std::vector<GlareVertex> glare_;
-    ModelDrawSpec::RaceLight car_light_{};
+    ModelDrawSpec::RaceLight car_light_{};   // sun at full strength
+    float sun_level_ = 0.0f;                    // light of the sun on the car, this frame
+    void set_car_light(garage::Garage3D& g, const float* shade);
     void update_env(const RaceCamera& cam);
     void set_glow(const RaceCamera& cam);
     // Banners over the road (race_courses.md): one geometry for all places, moved by the wind on the CPU (FUN_0018A7B0).

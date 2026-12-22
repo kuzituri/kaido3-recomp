@@ -40,6 +40,7 @@ bool mesh_skipped(uint32_t mesh) { return mesh == 1 || mesh == 2 || mesh == 3; }
 
 // Sub-part flags of the shell parts that the mirror pass takes from LOD0 (audit 11.2).
 constexpr uint32_t kSubFlagLodZero = 0x100013;
+constexpr uint32_t kTocLampFx = 18;
 
 uint32_t le32(const std::vector<uint8_t>& d, size_t o) {
     return static_cast<uint32_t>(d[o]) | (static_cast<uint32_t>(d[o + 1]) << 8) | (static_cast<uint32_t>(d[o + 2]) << 16) |
@@ -211,6 +212,17 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
             for (int i = 0; i < 3; ++i) exhaust_local_[k][i] = f32(shared_raw, m.offset + 0x20 + 4 * i);
             exhaust_local_[k][1] += y_offset;
         }
+        lamp_points_.clear();
+        for (const auto& m : shared_pkg_.model.meshes) {
+            const uint32_t k = m.index;
+            const char kind = k == 77 || k == 78 ? 'h' : k >= 85 && k <= 88 ? 't' : k >= 91 && k <= 94 ? 'b' : '\0';
+            if (!kind || m.has_geometry || m.offset + 0x2C > shared_raw.size()) continue;
+            LampPoint p;
+            p.kind = kind;
+            for (int i = 0; i < 3; ++i) p.pos[i] = f32(shared_raw, m.offset + 0x20 + 4 * i);
+            p.pos[1] += y_offset;
+            lamp_points_.push_back(p);
+        }
     }
 
     carmat::Runtime rt;
@@ -226,35 +238,23 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
     banks_.bank[1] = &lod0_;
     banks_.bank[2] = &lod1_;
 
-    // Compute exact left (z < 0) and right (z > 0) tail-lamp lens centres in car body local space from shared mesh 90.
-    have_tail_lamp_ = false;
+    // Lamp effects (FUN_00182BE0, FUN_001833C4); the car also works without them.
     {
-        double sum[2][3] = {};
-        int cnt[2] = {0, 0};
-        for (const modelpkg::Mesh& m : shared_pkg_.model.meshes) {
-            if (m.index != 90u) continue;
-            for (const modelpkg::SubPart& sp : m.subs) {
-                for (const modelpkg::Batch& b : sp.batches) {
-                    for (const modelpkg::Vertex& vt : b.verts) {
-                        const int side = vt.pos[2] < 0.0f ? 0 : 1;
-                        sum[side][0] += vt.pos[0];
-                        sum[side][1] += vt.pos[1] + y_offset;
-                        sum[side][2] += vt.pos[2];
-                        ++cnt[side];
-                    }
-                }
-            }
-        }
-        if (cnt[0] > 0 && cnt[1] > 0) {
-            for (int side = 0; side < 2; ++side) {
-                for (int c = 0; c < 3; ++c)
-                    tail_lamp_local_[side][c] = static_cast<float>(sum[side][c] / static_cast<double>(cnt[side]));
-            }
-            have_tail_lamp_ = true;
-            log_info("garage3d: tail lamp anchors L(%.3f,%.3f,%.3f) R(%.3f,%.3f,%.3f)",
-                     tail_lamp_local_[0][0], tail_lamp_local_[0][1], tail_lamp_local_[0][2],
-                     tail_lamp_local_[1][0], tail_lamp_local_[1][1], tail_lamp_local_[1][2]);
-        }
+        modelpkg::Package fx;
+        std::string e;
+        if (!read_package(toc, game, kTocLampFx, fx, nullptr, e) || !lamp_fx_.build(r, fx, kTocLampFx, 0.0f, paint_, rt, e))
+            log_info("garage3d: no lamp effects: %s", e.c_str());
+        const auto raw_picture = [&](const modelpkg::Package& p, size_t block, GpuTexture& out) {
+            if (block >= p.textures.blocks.size()) return;
+            const modelpkg::TexBlock& b = p.textures.blocks[block];
+            if (!b.has_pixels || b.alpha_raw.size() * 4 != b.rgba.size()) return;
+            std::vector<uint8_t> px = b.rgba;
+            for (size_t i = 0; i < b.alpha_raw.size(); ++i) px[4 * i + 3] = b.alpha_raw[i];
+            if (!r.create_texture(b.width, b.height, px.data(), out, e)) log_info("garage3d: lamp picture: %s", e.c_str());
+        };
+        raw_picture(lod0_pkg_, 3, lamp_pics_[kPicLens]);
+        raw_picture(fx, 0, lamp_pics_[kPicGlow]);
+        raw_picture(fx, 4, lamp_pics_[kPicRoad]);
     }
 
     // Wheels: one rewritten set per distinct axle parameter set (the tyre rewrite depends on the tyre record).
@@ -458,6 +458,8 @@ void Garage3D::unload(Renderer& r) {
     lod1_.release(r);
     lod1r_.release(r);
     shared_.release(r);
+    lamp_fx_.release(r);
+    for (GpuTexture& t : lamp_pics_) r.release_texture(t);
     for (auto& w : wheels_) {
         if (!w) continue;
         w->parts.release(r);
@@ -737,6 +739,42 @@ modelxf::Mat4 shadow_matrix(const modelxf::Mat4& car, const float g[4][3], const
     return o;
 }
 
+void view_eye(const modelxf::Mat4& view, float eye[3]) {
+    for (int i = 0; i < 3; ++i) eye[i] = -(view.m[3][0] * view.m[i][0] + view.m[3][1] * view.m[i][1] + view.m[3][2] * view.m[i][2]);
+}
+
+// The alpha of the lamp pictures goes above 128 (= 1.0): shader path for a raw alpha, Cs As + Cd.
+void lamp_draw(ModelDraw& d, const GpuTexture& pic, float level) {
+    d.tex = pic.tex;
+    d.blend = ModelBlend::kPremul;
+    d.depth = ModelDepth::kTestOnly;
+    d.sampler = 1;
+    d.vs.mat[3] *= level;
+    d.ps.flags[0] = 1.0f;
+    d.ps.flags[1] = 0.0f;
+    d.ps.flags[2] = 2.0f;
+}
+
+// One mesh of the lamp effects: unlit, additive, depth test without depth write.
+void append_lamp_fx(ModelPass& pass, const ModelGpu& fx, const TextureBanks& banks, uint32_t mesh, const GpuTexture& pic, const modelxf::Mat4& obj,
+                    const modelxf::Mat4& view, const modelxf::Mat4& proj, const float mat[4]) {
+    ModelDrawSpec spec;
+    spec.mv = modelxf::mul(obj, view);
+    spec.screen = modelxf::mul(spec.mv, proj);
+    spec.rot = modelxf::identity();
+    spec.env = false;
+    for (const ModelGpu::SubDraw* s : mesh_subs(fx, mesh)) {
+        const size_t first = pass.draws.size();
+        fx.append(pass, spec, *s, banks);
+        for (size_t i = first; i < pass.draws.size(); ++i) {
+            ModelDraw& d = pass.draws[i];
+            d.cull = ModelCull::kNone;
+            fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 128.01f, false, 0.0f);
+            lamp_draw(d, pic, 1.0f);
+        }
+    }
+}
+
 }  // namespace
 
 bool Garage3D::wheel_contact_local(int w, float radius, float out[3]) const {
@@ -754,16 +792,66 @@ bool Garage3D::wheel_contact_local(int w, float radius, float out[3]) const {
     return false;
 }
 
-bool Garage3D::tail_lamp_local(int side, float out[3]) const {
-    if (!loaded_ || side < 0 || side > 1) return false;
-    for (int i = 0; i < 3; ++i) out[i] = tail_lamp_local_[side][i];
-    return true;
-}
-
 bool Garage3D::exhaust_local(int pipe, float out[3]) const {
     if (!loaded_ || pipe < 0 || pipe > 3 || !exhaust_[pipe]) return false;
     for (int i = 0; i < 3; ++i) out[i] = exhaust_local_[pipe][i];
     return true;
+}
+
+// Light of the headlights on the road (FUN_001833C4): a flat picture in front of the car, projected straight down onto the plane under the
+// wheels like the shadow. It is drawn with a nearer near plane, so that bumps of the road do not hide it.
+void Garage3D::append_headlight_road(ModelPass& pass, const RaceView& v, const float ground[4][3], const modelxf::Mat4& proj) const {
+    if (!lamp_pics_[kPicRoad].tex) return;
+    float eye[3], d2 = 0.0f;
+    view_eye(v.view, eye);
+    for (int i = 0; i < 3; ++i) d2 += (eye[i] - v.car.m[3][i]) * (eye[i] - v.car.m[3][i]);
+    const float far = (std::clamp(std::sqrt(d2), 8.0f, 100.0f) - 8.0f) / 92.0f;
+    modelxf::Mat4 near_proj = proj;
+    near_proj.m[3][2] *= 1.5f * (1.0f - far) + 1.00543475f * far;
+    // Length and width of the low beam. The game scales both by 0.7..1.0 for the kind of headlight; GUESS: 1.0.
+    modelxf::Mat4 local = modelxf::identity();
+    local.m[0][0] = 200.0f;
+    local.m[2][2] = 200.0f * 0.6f;
+    local.m[3][0] = 1.9975f;
+    const float down[3] = {0.0f, -1.0f, 0.0f};
+    const modelxf::Mat4 obj = modelxf::mul(local, shadow_matrix(v.car, ground, down));
+    const float mat[4] = {0.3f, 0.3f, 0.3f, 0.4f * v.lamps.head};
+    append_lamp_fx(pass, lamp_fx_, banks_, 5, lamp_pics_[kPicRoad], obj, v.view, near_proj, mat);
+}
+
+// Glows of the lamps (FUN_00182BE0, FUN_00180420): pictures that face the camera, half a metre in front of the lamp. They shrink as the lamp
+// turns away and grow with the distance.
+void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const modelxf::Mat4& proj) const {
+    float eye[3];
+    view_eye(v.view, eye);
+    float ahead = 0.0f;   // cosine between the car and the view
+    for (int i = 0; i < 3; ++i) ahead += v.car.m[0][i] * v.view.m[i][2];
+    for (const LampPoint& p : lamp_points_) {
+        const float level = p.kind == 'h' ? v.lamps.head : p.kind == 't' ? v.lamps.tail * (v.lamps.night ? 0.6f : 0.5f)
+                                                                         : v.lamps.brake * (v.lamps.night ? 0.6f : 0.5f);
+        const float face = p.kind == 'h' ? -ahead * ahead * ahead : ahead;
+        if (!lamp_pics_[kPicGlow].tex || level <= 0.0f || face <= 0.0f) continue;
+        float at[3], to[3], len = 0.0f, depth = v.view.m[3][2];
+        for (int i = 0; i < 3; ++i) {
+            at[i] = p.pos[0] * v.car.m[0][i] + p.pos[1] * v.car.m[1][i] + p.pos[2] * v.car.m[2][i] + v.car.m[3][i];
+            to[i] = eye[i] - at[i];
+            len += to[i] * to[i];
+            depth += at[i] * v.view.m[i][2];
+        }
+        len = std::sqrt(len);
+        if (len < 1.0f || depth < v.near) continue;
+        const float size = face * std::max(1.0f, 1.0f + depth / 15.0f);
+        modelxf::Mat4 obj = modelxf::identity();
+        for (int i = 0; i < 3; ++i) {
+            obj.m[0][i] = -v.view.m[i][2] * face;
+            obj.m[1][i] = -v.view.m[i][1] * size;
+            obj.m[2][i] = v.view.m[i][0] * size;
+            obj.m[3][i] = at[i] + 0.5f * to[i] / len;
+        }
+        // Mesh 6 = tail and brake lamps; meshes 0..3 = kinds of headlights (GUESS: 0).
+        const float red[4] = {0.5f, 0.0f, 0.0f, level}, white[4] = {0.5f, 0.5f, 0.5f, level};
+        append_lamp_fx(pass, lamp_fx_, banks_, p.kind == 'h' ? 0 : 6, lamp_pics_[kPicGlow], obj, v.view, proj, p.kind == 'h' ? white : red);
+    }
 }
 
 void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
@@ -797,6 +885,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
                 const float flat = i == 1 ? 0.05f : v.car.m[3][i] + lx * v.car.m[0][i] + lz * v.car.m[2][i];
                 g[w][i] = v.have_ground ? v.ground[w][i] : flat;
             }
+        if (v.lamps.head > 0.0f) append_headlight_road(pass, v, g, proj);
         const float down[3] = {0.0f, -1.0f, 0.0f};
         const float sun[3] = {-race_light_.dir[0][0], -race_light_.dir[0][1], -race_light_.dir[0][2]};
         // The game draws the shadow with its near plane 1.1 times further out: the depth is as if the shadow were 10 % closer to the
@@ -824,35 +913,46 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         u.cull = ModelCull::kBack;
         u.race_light = &race_light_;
         u.env_tex = v.env ? v.env : &e_real_;
-        static const float kWindowTint[3] = {13.0f / 255.0f, 20.0f / 255.0f, 26.0f / 255.0f};   // traced qw54.rgb of the glass subs (race_start.md 22.1)
-        u.window_tint = kWindowTint;
+        u.window_tint = v.window_tint;
         // Tail-lamp lens decals (race_start.md 23): TOC 2479 mesh 90 (traced runs 1278 / 1279, vi09 0x851, additive 0x48), drawn by the game
         // between the tinted glass (mesh 11) and the black rear glass (mesh 13). Its sub header names bank 0 block 1, a TEX0-only reference;
         // the picture the oracle samples (PSMT8 128 x 128, TBP 12256) is block 3 of the LOD0 package.
         const std::function<void(uint32_t)> lamps = [&](uint32_t mesh) {
+            if (mesh == 7 && v.lamps.tail > 0.0f) {   // slot 0x0C: the licence-plate lamp
+                for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, 1)) {
+                    const size_t first = pass.draws.size();
+                    lod0_.append(pass, u, *s, banks_);
+                    for (size_t i = first; i < pass.draws.size(); ++i) lamp_draw(pass.draws[i], lamp_pics_[kPicLens], v.lamps.tail);
+                }
+            }
             if (mesh != 11) return;
-            // FUN_00181C00 slot 7 = mesh 90 (brake lens), then slot 6 = mesh 89 (reversing lens); alpha = intensity. TODO: night bits.
-            const GpuTexture* lamp = lod0_.block_texture(3);
-            if (!lamp) return;
-            const struct { uint32_t mesh; float level; } lenses[] = {{90, v.brake_lamp}, {89, v.reverse_lamp}};
+            // FUN_00181C00 slots 3, 5, 6, 7: headlight, tail, reversing and brake lens; alpha = intensity.
+            const struct { uint32_t mesh; float level; } lenses[] = {{90, v.lamps.brake}, {89, v.lamps.reverse}, {84, v.lamps.tail}, {76, v.lamps.head}};
             for (const auto& lens : lenses) {
                 if (lens.level <= 0.0f) continue;
                 for (const ModelGpu::SubDraw* s : mesh_subs(shared_, lens.mesh)) {
                     const size_t first = pass.draws.size();
                     shared_.append(pass, u, *s, banks_);
-                    for (size_t i = first; i < pass.draws.size(); ++i) {
-                        if (!pass.draws[i].tex) pass.draws[i].tex = lamp->tex;
-                        pass.draws[i].ps.flags[0] = 1.0f;
-                        pass.draws[i].vs.mat[3] *= lens.level;
-                    }
+                    for (size_t i = first; i < pass.draws.size(); ++i) lamp_draw(pass.draws[i], lamp_pics_[kPicLens], lens.level);
                 }
             }
         };
         append_body_race(pass, u, lamps);
         append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj,
                       v.wheel_spin, v.steer_angle, v.wheel_susp, v.wheel_omega);
+        append_lamp_glows(pass, v, proj);
     }
-    for (ModelDraw& d : pass.draws) out.push_back(d);
+    for (ModelDraw& d : pass.draws) {
+        if (d.fogged && v.fog_far > v.fog_near) {
+            d.vs.fog[0] = v.fog_far;
+            d.vs.fog[1] = 255.0f / (v.fog_far - v.fog_near);
+            d.vs.fog[2] = 1.0f;
+            // The fog only dims what is added to the picture.
+            const bool adds = d.blend == ModelBlend::kAdd || d.blend == ModelBlend::kEnvDstAlpha || d.blend == ModelBlend::kPremul;
+            for (int c = 0; c < 3; ++c) d.ps.fogc[c] = adds ? 0.0f : v.fog_col[c];
+        }
+        out.push_back(d);
+    }
 }
 
 void Garage3D::emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop) {

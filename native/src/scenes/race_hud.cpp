@@ -86,15 +86,22 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, std
             return false;
         }
     }
-    if (!load_tim2_tex(r, toc, game, kTocTachFace, tach_tex_, err)) return false;
-    if (!load_tim2_tex(r, toc, game, kTocBoostFace, boost_tex_, err)) {
-        r.release_texture(tach_tex_);
-        return false;
+    // Night races use the lit faces: tachometer + 15, boost + 1 (FUN_001FE500).
+    const auto drop = [&] {
+        for (int i = 0; i < 2; ++i) {
+            r.release_texture(tach_tex_[i]);
+            r.release_texture(boost_tex_[i]);
+        }
+    };
+    for (uint32_t i = 0; i < 2; ++i) {
+        if (!load_tim2_tex(r, toc, game, kTocTachFace + 15 * i, tach_tex_[i], err) || !load_tim2_tex(r, toc, game, kTocBoostFace + i, boost_tex_[i], err)) {
+            drop();
+            return false;
+        }
     }
     car_model_ = static_cast<uint32_t>(kit.save_.car_model());
     if (!cardb::maker_id_of_car(game, car_model_, maker_id_, err)) {
-        r.release_texture(tach_tex_);
-        r.release_texture(boost_tex_);
+        drop();
         return false;
     }
     loaded_ = true;
@@ -103,8 +110,10 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, std
 
 void RaceHud::unload(Renderer& r) {
     if (!loaded_) return;
-    r.release_texture(tach_tex_);
-    r.release_texture(boost_tex_);
+    for (int i = 0; i < 2; ++i) {
+        r.release_texture(tach_tex_[i]);
+        r.release_texture(boost_tex_[i]);
+    }
     loaded_ = false;
 }
 
@@ -120,11 +129,12 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     // 2. Dial face textures (19122 tach 112x112 centred at (552, 336); 19101 boost 64x64 at (456, 248)).
     // Drawn as prim=6 GS sprites (tach before boost, oracle order), field stage.
     const int rgba_white[4] = {128, 128, 128, 128};
-    const double uv_tach[4] = {0.0, 0.0, static_cast<double>(tach_tex_.w), static_cast<double>(tach_tex_.h)};
-    const double uv_boost[4] = {0.0, 0.0, static_cast<double>(boost_tex_.w), static_cast<double>(boost_tex_.h)};
-    kit.emit_quad(cx, true, &tach_tex_, 552.0 - 56.0, 336.0 - 56.0, 552.0 + 56.0, 336.0 + 56.0,
+    const GpuTexture &tach = tach_tex_[st.night], &boost = boost_tex_[st.night];
+    const double uv_tach[4] = {0.0, 0.0, static_cast<double>(tach.w), static_cast<double>(tach.h)};
+    const double uv_boost[4] = {0.0, 0.0, static_cast<double>(boost.w), static_cast<double>(boost.h)};
+    kit.emit_quad(cx, true, &tach, 552.0 - 56.0, 336.0 - 56.0, 552.0 + 56.0, 336.0 + 56.0,
                   uv_tach, rgba_white);
-    kit.emit_quad(cx, true, &boost_tex_, 456.0, 248.0, 456.0 + boost_tex_.w, 248.0 + boost_tex_.h,
+    kit.emit_quad(cx, true, &boost, 456.0, 248.0, 456.0 + boost.w, 248.0 + boost.h,
                   uv_boost, rgba_white);
 
     // 3. Needles (19190 group 4: part 24 boost, part 25 tach, after group 6 shadows and before group 2 hub/digits).

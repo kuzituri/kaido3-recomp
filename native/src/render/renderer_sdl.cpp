@@ -199,7 +199,7 @@ bool SdlGpuRenderer::init(SDL_Window* window, bool fixed_step, const char* drive
         err = std::string("GS shaders: ") + SDL_GetError();
         return false;
     }
-    for (int b = 0; b < 4; ++b) {
+    for (int b = 0; b < kGsBlendCount; ++b) {
         if (!make_gs_pipeline(static_cast<GsBlend>(b), pipe_gs_[b], err)) return false;
     }
 
@@ -479,6 +479,7 @@ bool SdlGpuRenderer::make_gs_pipeline(GsBlend blend, SDL_GPUGraphicsPipeline*& o
     //   kHalfReplace: Cs * 0.5                          (GS ALPHA_HALF, first tap of GLOW40)
     //   kHalfAdd:     Cs * 0.5 + Cd                     (GS ALPHA_ADD, second tap)
     //   kAdd:         Cs * As + Cd                      (GS ALPHA 0x48)
+    //   kSubScale:    (Cd - Cs) * As                    (GS ALPHA 0xA1, As = FIX / 128)
     SDL_GPUColorTargetDescription ctd{};
     ctd.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     ctd.blend_state.enable_blend = true;
@@ -486,8 +487,9 @@ bool SdlGpuRenderer::make_gs_pipeline(GsBlend blend, SDL_GPUGraphicsPipeline*& o
     ctd.blend_state.dst_color_blendfactor = blend == GsBlend::kNormal ? SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA
                                           : (blend == GsBlend::kHalfAdd || blend == GsBlend::kAdd)
                                               ? SDL_GPU_BLENDFACTOR_ONE
-                                              : SDL_GPU_BLENDFACTOR_ZERO;
-    ctd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+                                          : blend == GsBlend::kSubScale ? SDL_GPU_BLENDFACTOR_SRC_ALPHA
+                                                                        : SDL_GPU_BLENDFACTOR_ZERO;
+    ctd.blend_state.color_blend_op = blend == GsBlend::kSubScale ? SDL_GPU_BLENDOP_REVERSE_SUBTRACT : SDL_GPU_BLENDOP_ADD;
     ctd.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
     ctd.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
     ctd.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;

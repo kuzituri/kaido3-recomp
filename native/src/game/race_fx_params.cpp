@@ -24,6 +24,7 @@ T at(const uint8_t* p, size_t off) {
 
 bool read_curve(const IFileSource& game, uint32_t va, bool integer, std::vector<FxKey>& out, std::string& err) {
     out.clear();
+    if (va == 0) return true;   // no curve (type 3, not used here)
     for (size_t i = 0; i < kMaxKeys; ++i) {
         uint8_t b[8];
         if (!cardb::elf_read(game, va + static_cast<uint32_t>(8 * i), b, sizeof b, err)) return false;
@@ -42,7 +43,9 @@ bool read_desc(const IFileSource& game, uint32_t table, uint32_t type, FxDesc& d
     d.mass = at<float>(b, 0x04);
     d.mass_var = at<float>(b, 0x08);
     for (int i = 0; i < 3; ++i) d.col[i] = at<float>(b, 0x18 + 4 * i);
-    d.lift = at<float>(b, 0x64);
+    for (int i = 0; i < 3; ++i) d.fall[i] = b[0x9C] ? at<float>(b, 0x40 + 4 * i) * at<float>(b, 0x4C) : 0.0f;
+    d.lift = b[0xA0] ? at<float>(b, 0x64) : 0.0f;
+    d.drag = b[0xA8] != 0;
     d.lift_scale = at<float>(b, 0x6C);
     d.cone = at<float>(b, 0x7C);
     d.cone_var = at<float>(b, 0x80);
@@ -51,6 +54,7 @@ bool read_desc(const IFileSource& game, uint32_t table, uint32_t type, FxDesc& d
     d.box = b[0x70] ? at<float>(b, 0x8C) : 0.0f;   // +0x70 selects the spawn function: 0 = from a point
     d.life = at<float>(b, 0x94);
     d.life_var = at<float>(b, 0x98);
+    d.upright = (at<uint16_t>(b, 0xC8) & 0x20) != 0;
     d.additive = (at<uint16_t>(b, 0xCA) & 4) != 0;
     return read_curve(game, at<uint32_t>(b, 0xBC), true, d.alpha, err) && read_curve(game, at<uint32_t>(b, 0xC0), false, d.size, err);
 }
@@ -73,6 +77,14 @@ bool load_race_fx(const IFileSource& game, std::string& err) {
     p.dirt_scale = at<float>(e, 0x2C);
     p.wet_rate = at<float>(e, 0x44);
     p.wet_scale = at<float>(e, 0x50);
+    p.w_dirt_rate = at<float>(e, 0x30);
+    p.w_dirt_left_rate = at<float>(e, 0x34);
+    p.w_dirt_scale = at<float>(e, 0x40);
+    p.w_wet_rate = at<float>(e, 0x54);
+    p.w_wet_scale = at<float>(e, 0x60);
+    p.w_road_rate = at<float>(e, 0x7C);
+    p.w_road_scale = at<float>(e, 0x84);
+    p.w_slip_min_kmh = at<float>(e, 0x88);
     p.skid_nodes = at<uint32_t>(e, 0x94);
     p.skid_slip_kmh = at<float>(e, 0x98);
     p.skid_frames_min = at<int32_t>(e, 0x9C);
@@ -82,9 +94,9 @@ bool load_race_fx(const IFileSource& game, std::string& err) {
     p.skid_alpha = at<float>(s, 0x08);
     p.skid_fade = at<int32_t>(s, 0x0C);
     p.skid_far = at<float>(s, 0x10);
-    if (!read_desc(game, kDescTable, 0, p.smoke, err) || !read_desc(game, kDescTable, 5, p.dust, err) ||
-        !read_desc(game, kDescTable, 8, p.plume, err) || !read_desc(game, kFlameTable, 0, p.flame[0], err) ||
-        !read_desc(game, kFlameTable, 1, p.flame[1], err))
+    for (int t = 0; t < RaceFxParams::kTypes; ++t)
+        if (!read_desc(game, kDescTable, static_cast<uint32_t>(t), p.type[t], err)) return false;
+    if (!read_desc(game, kFlameTable, 0, p.flame[0], err) || !read_desc(game, kFlameTable, 1, p.flame[1], err))
         return false;
     p.loaded = true;
     g_fx = p;

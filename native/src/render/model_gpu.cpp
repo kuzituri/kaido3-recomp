@@ -187,7 +187,7 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
     const carmat::SubMat& m = s.mat;
     float qw54[4] = {m.qw54[0], m.qw54[1], m.qw54[2], m.qw54[3]};
     if (spec.window_tint && (m.mask & 0xC0)) {
-        for (int k = 0; k < 3; ++k) qw54[k] = spec.window_tint[k];
+        for (int k = 0; k < ((m.mask & 0x40) ? 4 : 3); ++k) qw54[k] = spec.window_tint[k];
     }
     ModelDraw d;
     d.vb = vb_;
@@ -229,6 +229,7 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
     fill_model_uniforms(d.vs, spec, m.qw56, qw54, s.family, s.scale, false, m.qw53w);
     d.ps.flags[0] = d.tex ? 1.0f : 0.0f;
     d.ps.flags[1] = aref;
+    d.fogged = (m.prim & 0x20) != 0;
     pass.draws.push_back(d);
 
     // Reflection packet (prim 0x27C, ctx 2): the lit draw's triangles again, sampling the environment map. Only the lit-by-normal
@@ -245,6 +246,7 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
         fill_model_uniforms(e.vs, spec, m.qw56, qw54, s.family, s.scale, true, m.qw53w);
         e.ps.flags[0] = 1.0f;
         e.ps.flags[1] = 0.0f;
+        e.fogged = true;   // prim 0x27C
         pass.draws.push_back(e);
     }
 }

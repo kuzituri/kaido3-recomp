@@ -831,3 +831,7 @@ Until 6a923d5 native built the map camera once, at the start slot, and added a f
 - **In the TEST COURSE none of this can show**: the centre line is flat (0 degrees over all its points), and the sun stands more than 20 degrees above the top of the chase view and 15 degrees above that of a
   level camera. In the right turn of section 27 the camera heads almost at the sun (7 degrees) and v is 0 in the memory of PCSX2_ref. The part of the function that does show is the ground glow (section 27).
 - To do together with the first course whose scene record has a low sun; it can only be checked there.
+
+## 30. Tail glow and car light (2026-12-23, replaces the fits of 14.3, 20.2 and 23.3)
+- The tail-lamp glow is the real picture of TOC 18 (FUN_00182BE0), no longer the gaussian stand-in with a fitted colour.
+- The car light comes from the scene record (+0x50, +0x54, +0x58), no longer from a fitted factor. Weather, night and lamps: race_courses.md.

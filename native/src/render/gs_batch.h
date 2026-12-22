@@ -11,7 +11,8 @@
 // Blend of an op. Normal = GS ALPHA_BLEND 0x44 (Cs-Cd)*As+Cd with As = A/128; the two others are the GS
 // ALPHA_HALF / ALPHA_ADD pair of the 2-tap average (Cs*0.5 and Cs*0.5+Cd, see gs_ps.hlsl); kAdd is
 // ALPHA 0x48 (Cd + Cs*As).
-enum class GsBlend : uint8_t { kNormal, kHalfReplace, kHalfAdd, kAdd };
+enum class GsBlend : uint8_t { kNormal, kHalfReplace, kHalfAdd, kAdd, kSubScale };
+constexpr int kGsBlendCount = 5;
 
 // One vertex. uv is normalised to the texture of the op; col holds GS colour values (0..255, alpha 0x80 =
 // 1.0); flags: bit0 textured (MODULATE with the texel), bit1 alpha test (drop A == 0), bit2 half-colour

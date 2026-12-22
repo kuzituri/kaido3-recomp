@@ -46,6 +46,13 @@ public:
     // Race placement of the car (TEST COURSE start view, race_start.md 14): `car` = model -> world (row vectors: rows = the
     // car's axes, row 3 = position), `view` = world -> camera (x right, y down, z = depth, the garage convention), the
     // projection is the course's (fx, fy, centre 2048). The depth written is near / w, the course depth law.
+    // Lamp intensities 0..1 of the race car (ramps of FUN_0013AE20).
+    struct CarLamps {
+        float brake = 1.0f, reverse = 0.0f;
+        float tail = 0.0f;    // tail lamps and the licence-plate lamp: at night and in rain or snow
+        float head = 0.0f;    // headlights: at night
+        bool night = false;
+    };
     struct RaceView {
         modelxf::Mat4 car;
         modelxf::Mat4 view;
@@ -55,8 +62,9 @@ public:
         float wheel_omega[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // per-wheel angular velocity (rad/s, FR/FL/RR/RL) for rim spin blur
         float wheel_susp[4] = {0.0f, 0.0f, 0.0f, 0.0f};   // per-wheel vertical suspension travel (m, FR/FL/RR/RL)
         float steer_angle = 0.0f;                         // front-wheel visual steering angle (rad, positive = right turn, FUN_0016C200 C+0x14C)
-        float brake_lamp = 1.0f;                         // brake-lamp intensity 0..1 (FUN_0013AE20)
-        float reverse_lamp = 0.0f;                       // reversing-lamp intensity 0..1
+        CarLamps lamps;
+        float window_tint[4] = {13.0f / 255.0f, 20.0f / 255.0f, 26.0f / 255.0f, 170.0f / 255.0f};   // scene record of the course
+        float fog_near = 0.0f, fog_far = 0.0f, fog_col[3] = {0.0f, 0.0f, 0.0f};   // fog of the course (far 0 = none)
         // Road points under the wheels (FR, FL, RR, RL): the ground shadow lies on the plane through them. Without them: a flat road.
         bool have_ground = false;
         float ground[4][3] = {};
@@ -71,8 +79,6 @@ public:
     void set_race_light(const ModelDrawSpec::RaceLight& l) { race_light_ = l; }
     // Ground contact of physics wheel `w` (0=FR, 1=FL, 2=RR, 3=RL) in the car frame (x, y, z along F, U, Right of the car matrix), `radius` below the hub.
     bool wheel_contact_local(int w, float radius, float out[3]) const;
-    // Tail-lamp lens centre (side 0 = left z < 0, side 1 = right z > 0) in car body local space (from shared mesh 90).
-    bool tail_lamp_local(int side, float out[3]) const;
     bool exhaust_local(int pipe, float out[3]) const;   // 0..3; false = the car does not have this pipe
 
     // Dump of the transformed vertices of the passes at `yaw_deg` (native/tools/check_xform_vs_oracle.py).
@@ -102,6 +108,9 @@ private:
     modelpkg::Package lod0_pkg_, lod1_pkg_, shared_pkg_;
     uint32_t toc_lod0_ = 0, toc_lod1_ = 0, toc_shared_ = 0;
     ModelGpu lod0_, lod1_, lod1r_, shared_;
+    enum { kPicLens, kPicGlow, kPicRoad, kLampPics };
+    GpuTexture lamp_pics_[kLampPics];   // with the alpha of the disc (128 = 1.0)
+    ModelGpu lamp_fx_;   // TOC 18: lamp glows and the headlight picture on the road
     TextureBanks banks_;
     std::unique_ptr<WheelSet> wheels_[2];   // axle 0 / axle 1 parameter sets (identical parameters share set 0)
     int wheel_set_of_axle_[2] = {0, 0};
@@ -116,8 +125,14 @@ private:
     ModelDrawSpec::RaceLight race_light_{};
     bool exhaust_[4] = {};
     float exhaust_local_[4][3] = {};
-    float tail_lamp_local_[2][3] = {{-1.938f, 0.415f, -0.595f}, {-1.938f, 0.415f, 0.595f}};
-    bool have_tail_lamp_ = false;
+    // Lamp points of the shared package: headlights (nodes 77, 78), tail lamps (85..88), brake lamps (91..94).
+    struct LampPoint {
+        char kind = 0;   // 'h', 't', 'b'
+        float pos[3] = {0, 0, 0};
+    };
+    std::vector<LampPoint> lamp_points_;
+    void append_lamp_glows(ModelPass& pass, const RaceView& v, const modelxf::Mat4& proj) const;
+    void append_headlight_road(ModelPass& pass, const RaceView& v, const float ground[4][3], const modelxf::Mat4& proj) const;
 
     ModelPass pass_a_, pass_b_;
     double built_yaw_ = -1e9;

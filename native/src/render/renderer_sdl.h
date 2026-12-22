@@ -58,7 +58,7 @@ private:
     SDL_GPUGraphicsPipeline* pipe_movie_ = nullptr;
     SDL_GPUShader* gs_vs_ = nullptr;
     SDL_GPUShader* gs_ps_ = nullptr;
-    SDL_GPUGraphicsPipeline* pipe_gs_[4] = {nullptr, nullptr, nullptr, nullptr};  // indexed by GsBlend
+    SDL_GPUGraphicsPipeline* pipe_gs_[kGsBlendCount] = {};  // indexed by GsBlend
     SDL_GPUShader* model_vs_ = nullptr;          // model_vs.hlsl (3D model pass)
     SDL_GPUShader* model_ps_ = nullptr;          // model_ps.hlsl
     // Model pipelines, made on first use: [ModelBlend][ModelDepth][ModelCull].

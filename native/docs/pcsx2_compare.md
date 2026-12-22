@@ -9,6 +9,8 @@ It cold boots, plays an input table and saves chosen frames. GARAGE takes about 
 Example inputs (counts): GARAGE `1200-1206:start,1560-1566:cross,1860-1866:cross,2040-2046:cross`; then TEST COURSE
 `2340-2346:right,2460-2466:cross,2640-2646:right,2760-2766:right,2880-2886:right,3000-3006:right,3180-3186:cross,3480-3486:cross,3840-3846:cross,4140-4146:cross`.
 
+Snow courses need the environment variable `HOOKBASE=0x000E0000`: the game uses the default address of the hook there.
+
 ## Measured
 - Repeatable: separate cold boots with the same inputs gave identical pictures (driving 22 of 22; GARAGE 20 of 20, there with different stop lists).
 - Holding the game does not change later pictures, if the first stop is after the last loading screen (single-stop runs equal multi-stop runs:

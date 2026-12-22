@@ -40,11 +40,13 @@ struct ModelVsUniform {
     float target[4];        // xy = target size in pixels (640, 448), z = depth scale (1 / 2^24), w = pixel centre shift
     float lrace[4];         // x = 1: race lighting (colours in light[k][3] / light2[3], ambient lrace.y), 0: GARAGE lighting
     float light2[4];        // race: direction toward light 2 (xyz), colour (w)
+    float fog[4];           // x = far, y = 255 / (far - near), z = 1 enables (as in CourseVsUniform)
 };
 
 // Fragment uniforms (b0 space3) of model_ps.hlsl.
 struct ModelPsUniform {
     float flags[4];         // x = textured (sample the texture), y = alpha-key AREF (0 = no test; GS alpha > AREF passes)
+    float fogc[4];          // FOGCOL rgb (0..255)
 };
 
 // Race course program (shaders/course_vs.hlsl, course_ps.hlsl; ModelDraw::program == 1). Same 40-byte vertex buffers.
@@ -77,6 +79,7 @@ struct ModelDraw {
     ModelDepth depth = ModelDepth::kWrite;
     ModelCull cull = ModelCull::kBack;   // upright: back faces culled, mirror pass: front faces (audit 11.7)
     uint8_t sampler = 0;                  // bit 0: magnification linear (else nearest), bit 1: repeat (else clamp)
+    bool fogged = false;                  // PRIM.FGE of the packet: the race view fills vs.fog / ps.fogc
     ModelVsUniform vs{};
     ModelPsUniform ps{};
     // program 1 = race course: no blend; kWrite = depth GREATER + write, kAlwaysWrite = no depth test and no write

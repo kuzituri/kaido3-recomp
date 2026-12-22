@@ -1,8 +1,8 @@
 #pragma once
 // Tyre smoke and dirt dust of the race (fx3): port of SLPM_660.22 FUN_00372F90 (asphalt type 0 desc 0x3CBAB0,
-// dirt/grass type 5 desc 0x3CC040 + rear plume type 8 desc 0x3CC3D0, wet/snow type 9) + particle update
+// dirt/grass type 5 desc 0x3CC040 + rear plume type 8 desc 0x3CC3D0), FUN_003725F0 (wet and snowy road: types 1, 10, 11) + particle update
 // FUN_003778C0 / 003774E0 / 00377400 / 00377210 + spawn FUN_00377960 / 00377000 / 00376DE0. One step per 1/60 s frame.
-// Types 5 / 8 are the pair of course kinds 7 and 11 (effect object +0x1A1; 7 on the TEST COURSE), the others use 6 / 7.
+// Types 5 / 8 are the pair of courses 7 (TEST COURSE) and 11 (effect object +0x1A1), the others use 6 / 7.
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -17,12 +17,13 @@ struct SmokeParticle {
     float rot = 0.0f;           // quad rotation (rad), fixed
     float mass = 1.0f;          // particle +0x14
     float scale = 1.0f;         // particle +0x18, multiplies the size curve
-    uint8_t type = 0;           // 0 = asphalt smoke, 5 = dirt wheel dust, 8 = dirt rear plume, 9 = wet/snow spray, 20 / 21 = exhaust flame
+    uint8_t type = 0;           // 0 = asphalt smoke, 1 = road spray, 5 / 6 = wheel dust, 7 / 8 = rear plume, 10 / 11 = mud, 20 / 21 = exhaust flame
 };
 
 class RaceSmoke {
 public:
     void reset(uint32_t seed = 0x1234567u);
+    void set_course(int course, int weather);   // race descriptor +4 / +6
     // contact: world position of each tyre's ground contact (0=FR, 1=FL, 2=RR, 3=RL);
     // slip: tyre slip speed (m/s); wheel_omega: wheel spin (rad/s, wheel+0x2A4);
     // grounded: wheel touches ground (wheel_load > 0); kind: road surface kind (8=dirt/grass, 1/2=wet/snow, else asphalt).
@@ -37,11 +38,13 @@ public:
     // Descriptor base RGB colour (desc +0x18) in GS vertex colour units.
     static void color(const SmokeParticle& s, uint8_t rgb[3]);
     static bool additive(const SmokeParticle& s);
+    static bool upright(const SmokeParticle& s);
 
 private:
     float rnd();   // FUN_00141480 / 32768
     void spawn(const float pos[3], uint8_t type, float scale);
-    float dirt_scale(float intensity, float floor_scale);
+    float rnd_scale(float intensity, float lo, float floor_scale);
+    bool dirt_course_ = true, wet_ = false;
     uint32_t rng_ = 1;
     float acc_[4] = {0, 0, 0, 0};
     int dirt_left_[4] = {0, 0, 0, 0};   // effect object +0x84: dust still shed after the wheel left the dirt

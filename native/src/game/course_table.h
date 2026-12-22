@@ -22,7 +22,7 @@ constexpr int kCourseLimit = 21;
 struct CourseSelect {
     int course = kCourseOval;
     int dir = 0;       // 0 downhill / clockwise, 1 hillclimb / anticlockwise
-    int weather = 0;   // 0 fine, 1 rain, 2 storm, 3 cloudy ... (index of FUN_0034ED00)
+    int weather = 0;   // 0 fine, 1 rain, 2 snow, 3 fog, 4 heavy rain, 5 blizzard
     int night = 0;
 };
 
@@ -54,7 +54,7 @@ inline int course_of_list(int i) {
     return kIds[std::clamp(i, 0, 18)];
 }
 
-// FUN_0022A200: weather (race+6) of a weather icon (fine, cloudy, rain, storm); courses 5 and 6 have snow in place of rain.
+// FUN_0022A200: weather (race+6) of a weather icon (fine, fog, rain, storm); courses 5 and 6 have snow in place of rain.
 inline int course_weather(int course, int icon) {
     const bool snow = course == 5 || course == 6;
     return icon == 1 ? 3 : icon == 2 ? (snow ? 2 : 1) : icon == 3 ? (snow ? 5 : 4) : 0;

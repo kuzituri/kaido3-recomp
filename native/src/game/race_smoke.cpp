@@ -10,35 +10,9 @@ namespace {
 
 constexpr int kDirtLeftMax = 25;   // frames, immediate in FUN_00372F90
 
-// Type 9 (wet/snow) is not ported from its descriptor yet: placeholder values of this port, not used on the TEST COURSE.
-const FxDesc& wet_placeholder() {
-    static const FxDesc d = [] {
-        FxDesc w;
-        w.col[0] = 112.0f;
-        w.col[1] = 118.0f;
-        w.col[2] = 124.0f;
-        w.cone = 1.0f;
-        w.cone_var = 45.0f;
-        w.speed = 0.5f;
-        w.speed_var = 0.3f;
-        w.life = 30.0f;
-        w.life_var = 10.0f;
-        w.alpha = {{0, 5.6f}, {8, 28.0f}, {26, 22.4f}, {45, 8.4f}};
-        w.size = {{0, 0.22f}, {8, 0.50f}, {20, 0.66f}, {42, 0.80f}};
-        return w;
-    }();
-    return d;
-}
-
 const FxDesc& desc_of(uint8_t type) {
-    switch (type) {
-        case 5: return race_fx().dust;
-        case 8: return race_fx().plume;
-        case 9: return wet_placeholder();
-        case 20: return race_fx().flame[0];
-        case 21: return race_fx().flame[1];
-        default: return race_fx().smoke;
-    }
+    if (type == 20 || type == 21) return race_fx().flame[type - 20];
+    return race_fx().type[type < RaceFxParams::kTypes ? type : 0];
 }
 
 // After the last key the last value holds.
@@ -56,6 +30,11 @@ float curve(const std::vector<FxKey>& k, float age) {
 }
 
 }  // namespace
+
+void RaceSmoke::set_course(int course, int weather) {
+    dirt_course_ = course == 7 || course == 11;
+    wet_ = weather != 0 && weather != 3;
+}
 
 void RaceSmoke::reset(uint32_t seed) {
     rng_ = seed;
@@ -83,6 +62,8 @@ void RaceSmoke::color(const SmokeParticle& s, uint8_t rgb[3]) {
 }
 
 bool RaceSmoke::additive(const SmokeParticle& s) { return desc_of(s.type).additive; }
+
+bool RaceSmoke::upright(const SmokeParticle& s) { return desc_of(s.type).upright; }
 
 RaceFlame::Particles RaceFlame::off() {
     Particles p;
@@ -168,9 +149,8 @@ void RaceSmoke::spawn(const float pos[3], uint8_t type, float scale) {
     p_.push_back(s);
 }
 
-// Emitter scale of the dirt types: intensity * lerp(dirt_scale, 1, random), not below floor_scale.
-float RaceSmoke::dirt_scale(float intensity, float floor_scale) {
-    const float lo = race_fx().dirt_scale;
+// Emitter scale: intensity * lerp(lo, 1, random), not below floor_scale.
+float RaceSmoke::rnd_scale(float intensity, float lo, float floor_scale) {
     const float a = intensity * (lo + (1.0f - lo) * rnd());
     if (a <= floor_scale) return floor_scale;
     return intensity * (lo + (1.0f - lo) * rnd());
@@ -192,42 +172,70 @@ void RaceSmoke::step(const float contact[4][3], const float slip[4], const float
         acc -= static_cast<float>(n);
         return n;
     };
-    float sum = 0.0f;
-    for (int w = 0; w < 4; ++w) {
-        const uint8_t k = kind[w];
-        const float slip_n = (grounded[w] && slip[w] > dead) ? std::min(std::fabs(slip[w]), 15.0f) / 15.0f : 0.0f;
-        const float spin_n = std::min(std::fabs(wheel_omega[w]), 120.0f) / 120.0f;
-        const float inten = std::max(slip_n, spin_n);
-        sum += inten;
-        const bool wet = k == 1 || k == 2;
-        const bool dirt = k == 8;
-        if (grounded[w] && !wet && !dirt && slip_n > 0.0f) {
-            const int n = take(acc_[w], fx.rate_base + fx.rate_slip * slip_n);
-            for (int i = 0; i < n; ++i) spawn(contact[w], 0, fx.smoke_scale);
-        } else if (grounded[w] && dirt) {
-            const int n = take(acc_[w], fx.dirt_rate * inten);
-            for (int i = 0; i < n; ++i) spawn(contact[w], 5, dirt_scale(inten, fx.dirt_scale));
-            if (dirt_left_[w] < kDirtLeftMax) ++dirt_left_[w];
-        } else if (grounded[w] && wet) {
-            const int n = take(acc_[w], fx.wet_rate * inten);
-            for (int i = 0; i < n; ++i) spawn(contact[w], 9, fx.wet_scale);
+    const uint8_t dust = dirt_course_ ? 5 : 6;
+    if (wet_) {
+        // FUN_003725F0: intensity = max(slip speed / 10 m/s, wheel spin / 50 rad/s).
+        //   road: type 1 (spray). Dirt: type 10 on the courses 7 and 11, otherwise 11, also shed afterwards. Kinds 1 / 2: type 10.
+        const uint8_t mud = dirt_course_ ? 10 : 11;
+        for (int w = 0; w < 4; ++w) {
+            const uint8_t k = kind[w];
+            const bool special = k == 1 || k == 2, dirt = k == 8;
+            const float slip_n = grounded[w] && slip[w] > fx.w_slip_min_kmh / 3.6f ? std::min(std::fabs(slip[w]), 10.0f) / 10.0f : 0.0f;
+            const float inten = std::max(slip_n, std::min(std::fabs(wheel_omega[w]), 50.0f) / 50.0f);
+            const auto emit = [&](uint8_t type, float rate, float lo) {
+                const int n = take(acc_[w], rate * inten);
+                for (int i = 0; i < n; ++i) spawn(contact[w], type, rnd_scale(inten, lo, inten * lo));
+                return n;
+            };
+            if (grounded[w] && dirt) {
+                emit(mud, fx.w_dirt_rate, fx.w_dirt_scale);
+                if (dirt_left_[w] < kDirtLeftMax) ++dirt_left_[w];
+            } else if (grounded[w] && special) {
+                emit(10, fx.w_wet_rate, fx.w_wet_scale);
+            } else if (grounded[w]) {
+                emit(1, fx.w_road_rate, fx.w_road_scale);
+            }
+            if (dirt_left_[w] > 0 && (!grounded[w] || (!special && !dirt)))
+                dirt_left_[w] = std::max(0, dirt_left_[w] - (emit(mud, fx.w_dirt_left_rate, fx.w_dirt_scale) + 1));
         }
-        if (dirt_left_[w] > 0 && (!grounded[w] || (!wet && !dirt))) {
-            const int n = take(acc_[w], fx.dirt_left_rate * inten);
-            for (int i = 0; i < n; ++i) spawn(contact[w], 5, dirt_scale(inten, fx.dirt_scale));
-            dirt_left_[w] = std::max(0, dirt_left_[w] - (n + 1));
+    } else {
+        float sum = 0.0f;
+        for (int w = 0; w < 4; ++w) {
+            const uint8_t k = kind[w];
+            const float slip_n = (grounded[w] && slip[w] > dead) ? std::min(std::fabs(slip[w]), 15.0f) / 15.0f : 0.0f;
+            const float spin_n = std::min(std::fabs(wheel_omega[w]), 120.0f) / 120.0f;
+            const float inten = std::max(slip_n, spin_n);
+            sum += inten;
+            const bool wet = k == 1 || k == 2;
+            const bool dirt = k == 8;
+            if (grounded[w] && !wet && !dirt && slip_n > 0.0f) {
+                const int n = take(acc_[w], fx.rate_base + fx.rate_slip * slip_n);
+                for (int i = 0; i < n; ++i) spawn(contact[w], 0, rnd_scale(slip_n, fx.smoke_scale, fx.smoke_scale));
+            } else if (grounded[w] && dirt) {
+                const int n = take(acc_[w], fx.dirt_rate * inten);
+                for (int i = 0; i < n; ++i) spawn(contact[w], dust, rnd_scale(inten, fx.dirt_scale, fx.dirt_scale));
+                if (dirt_left_[w] < kDirtLeftMax) ++dirt_left_[w];
+            } else if (grounded[w] && wet) {
+                const int n = take(acc_[w], fx.wet_rate * inten);
+                for (int i = 0; i < n; ++i) spawn(contact[w], 9, rnd_scale(inten, fx.wet_scale, fx.wet_scale));
+            }
+            if (dirt_left_[w] > 0 && (!grounded[w] || (!wet && !dirt))) {
+                const int n = take(acc_[w], fx.dirt_left_rate * inten);
+                for (int i = 0; i < n; ++i) spawn(contact[w], dust, rnd_scale(inten, fx.dirt_scale, fx.dirt_scale));
+                dirt_left_[w] = std::max(0, dirt_left_[w] - (n + 1));
+            }
         }
-    }
 
-    // Rear plume (type 8): both rear wheels on the dirt, at a random point between them.
-    if (grounded[2] && grounded[3] && kind[2] == 8 && kind[3] == 8) {
-        const float mean = sum / 4.0f;
-        const int n = take(acc_rear_, 0.8f * fx.dirt_rate * mean);
-        for (int i = 0; i < n; ++i) {
-            const float t = rnd();
-            float mid[3];
-            for (int c = 0; c < 3; ++c) mid[c] = contact[3][c] * t + contact[2][c] * (1.0f - t);
-            spawn(mid, 8, dirt_scale(mean, fx.dirt_rate));
+        // Rear plume (type 8): both rear wheels on the dirt, at a random point between them.
+        if (grounded[2] && grounded[3] && kind[2] == 8 && kind[3] == 8) {
+            const float mean = sum / 4.0f;
+            const int n = take(acc_rear_, 0.8f * fx.dirt_rate * mean);
+            for (int i = 0; i < n; ++i) {
+                const float t = rnd();
+                float mid[3];
+                for (int c = 0; c < 3; ++c) mid[c] = contact[3][c] * t + contact[2][c] * (1.0f - t);
+                spawn(mid, dirt_course_ ? 8 : 7, rnd_scale(mean, fx.dirt_scale, fx.dirt_rate));
+            }
         }
     }
 
@@ -239,8 +247,8 @@ void RaceSmoke::step(const float contact[4][3], const float slip[4], const float
         const FxDesc& d = desc_of(s.type);
         const float v = std::sqrt(s.vel[0] * s.vel[0] + s.vel[1] * s.vel[1] + s.vel[2] * s.vel[2]);
         const float lift = d.lift * std::clamp(d.lift_scale / s.mass, 0.0f, 0.05f);
-        const float drag = std::min(v, (0.2f + 0.6f * rnd()) * v / s.mass);
-        for (int k = 0; k < 3; ++k) s.vel[k] -= s.vel[k] * drag;
+        const float drag = d.drag ? std::min(v, (0.2f + 0.6f * rnd()) * v / s.mass) : 0.0f;
+        for (int k = 0; k < 3; ++k) s.vel[k] += d.fall[k] - s.vel[k] * drag;
         s.vel[1] += lift;
         for (int k = 0; k < 3; ++k) s.pos[k] += s.vel[k];
         s.age += 1.0f;

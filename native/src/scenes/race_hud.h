@@ -28,6 +28,7 @@ struct HudState {
     int gear = 0;              // 0 = N (frame 17), 1..8 = '1'..'8' (frames 8..15), -1 = R (frame 18), 9 = D (frame 16)
     bool mt = true;            // true = MT (frame 20), false = AT (frame 19)
     bool has_boost = true;     // true when turbo car (hud+0x68 != 0)
+    bool night = false;        // race+7: lit dial faces
     float throttle = 0.0f;     // 0..1; MT tag CLUT bank 1 when == 1.0f exactly
     double tach_deg = -96.45;  // prop 14 deg (0 up, +clockwise): idle -96.45 at start
     double boost_deg = -126.0; // prop 14 deg (0 up, +clockwise): idle -126 at start
@@ -53,7 +54,7 @@ private:
     bool loaded_ = false;
     uint32_t car_model_ = 0;
     uint8_t maker_id_ = 0;
-    GpuTexture tach_tex_, boost_tex_;
+    GpuTexture tach_tex_[2], boost_tex_[2];   // day, night
     std::map<int, modesel::MotionSeq> hud_seqs_;
 };
 
