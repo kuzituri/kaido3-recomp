@@ -315,12 +315,16 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                                static_cast<long long>(L), static_cast<long long>(tune_build_));
         } else if (o == TestRunTimeline::Outcome::kRaceRequested) {
             const TestRaceRequest r = test_.race();
+            game::CourseSelect sel;
+            sel.dir = r.dir;
+            sel.weather = r.weather;
+            game::dev_course(sel);
             if (r_ && !course_.loaded()) {
                 std::string e;
                 const saveio::SaveData& save = art_.kit().save();
                 const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
                 const uint8_t cam_opt = save.usable() ? save.u8(0x21D69) : 2u;
-                race_ready_ = course_.load(*r_, *game_, e, car_id, cam_opt);
+                race_ready_ = course_.load(*r_, *game_, sel, e, car_id, cam_opt);
                 if (!race_ready_) log_info("race: course not loaded: %s", e.c_str());
             } else {
                 race_ready_ = course_.loaded();
@@ -348,7 +352,8 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                 if (phys_ready_) {
                     std::string ec;
                     if (!game::load_drive_curves(*game_, ec)) log_info("race: %s", ec.c_str());
-                    if (course_col_.load(*game_, ec)) {
+                    game::CourseInfo ci;
+                    if (game::load_course_info(*game_, sel, ci, ec) && course_col_.load(*game_, ci.road, ec)) {
                         car_phys_.set_collision(&course_col_);
                     } else if (log_) {
                         log_info("race: course_collision not loaded: %s", ec.c_str());
@@ -366,8 +371,8 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                     log_info("race: car_physics not loaded: %s", ep.c_str());
                 }
             }
-            if (log_) log_info("test_run: race start requested (label %lld): course=test/oval direction=%s weather=FINE shift_assist=%d",
-                               static_cast<long long>(L), r.dir == 0 ? "clockwise" : "anticlockwise", r.shift_assist ? 1 : 0);
+            if (log_) log_info("test_run: race start requested (label %lld): course=%d direction=%d weather=%d night=%d shift_assist=%d",
+                               static_cast<long long>(L), sel.course, sel.dir, sel.weather, sel.night, r.shift_assist ? 1 : 0);
         } else if (log_ && o != TestRunTimeline::Outcome::kNone) {
             log_info("test_run: %s tick=%llu (label %lld): %s", b.name, static_cast<unsigned long long>(clock_),
                      static_cast<long long>(L), o == TestRunTimeline::Outcome::kMoved ? "moved" : "screen");

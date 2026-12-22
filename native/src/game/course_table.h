@@ -1,0 +1,132 @@
+#pragma once
+// Course table of the executable (0x3B0A90, 16 bytes per entry: {package group, course resources, checkpoint lists, scene record}).
+// Spec: native/docs/scenes/race_courses.md. Everything is read from the ELF and BUILD.DAT at run time.
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "formats/car_db.h"
+#include "vfs/file_source.h"
+
+namespace game {
+
+constexpr int kCourseOval = 7;       // TEST COURSE (kind 0x13)
+constexpr int kCourseGymkhana = 8;   // kind 0x14
+constexpr int kCourseLimit = 21;
+
+// What the race descriptor holds: course id (race+4), direction (race+5), weather (race+6), night (race+7).
+struct CourseSelect {
+    int course = kCourseOval;
+    int dir = 0;       // 0 downhill / clockwise, 1 hillclimb / anticlockwise
+    int weather = 0;   // 0 fine, 1 rain, 2 storm, 3 cloudy ... (index of FUN_0034ED00)
+    int night = 0;
+};
+
+// FUN_00229FE0: the kind of a course id. 1..0xA long courses, 0xB..0x12 short courses, 0x13 test course, 0x14 gymkhana.
+inline bool course_has_variants(int course) { return course < 13 && course != kCourseOval && course != kCourseGymkhana; }
+
+struct CourseClass {      // sections that share one texture-rule package
+    uint32_t types = 0;
+    uint32_t first = 0, last = 0;
+};
+
+struct CourseInfo {
+    CourseSelect sel;
+    int index = 0;                 // table index
+    uint32_t road = 0;             // road mesh and wall edges
+    uint32_t line = 0;             // course line
+    uint32_t textures = 0;         // pictures, sky, hills
+    uint32_t sun_picture = 0;
+    uint32_t scene_record = 0;     // address of the scene record (sun, fog)
+    std::vector<CourseClass> classes;
+    int start_section = 0, start_point = 0;   // start slot on the course line
+};
+
+// FUN_0022A3D0.
+inline int course_index(const CourseSelect& s) {
+    if (s.course == kCourseOval || s.course == kCourseGymkhana) return s.course * 8 + s.weather;
+    if (!course_has_variants(s.course)) return s.course * 8;
+    static constexpr int kWeather[6] = {0, 1, 1, 2, 3, 3};
+    return s.course * 8 + 4 * (s.night ? 1 : 0) + kWeather[std::clamp(s.weather, 0, 5)];
+}
+
+inline bool load_course_info(const IFileSource& game, const CourseSelect& sel, CourseInfo& out, std::string& err) {
+    out = CourseInfo{};
+    out.sel = sel;
+    if (sel.course < 0 || sel.course >= kCourseLimit) {
+        err = "course table: bad course id " + std::to_string(sel.course);
+        return false;
+    }
+    const auto word = [&](uint32_t va, uint32_t& v) {
+        uint8_t b[4];
+        if (!cardb::elf_read(game, va, b, 4, err)) return false;
+        v = static_cast<uint32_t>(b[0]) | static_cast<uint32_t>(b[1]) << 8 | static_cast<uint32_t>(b[2]) << 16 | static_cast<uint32_t>(b[3]) << 24;
+        return true;
+    };
+    out.index = course_index(sel);
+    const uint32_t entry = 0x3B0A90u + 16u * static_cast<uint32_t>(out.index);
+    uint32_t res = 0, lists = 0, n = 0;
+    if (!word(entry + 4, res) || !word(entry + 8, lists) || !word(entry + 12, out.scene_record)) return false;
+    if (!word(res, out.road) || !word(res + 4, out.line) || !word(res + 0x0C, out.sun_picture) || !word(res + 0x10, out.textures) ||
+        !word(res + 0x2C, n))
+        return false;
+    if (n == 0 || n > 8) {
+        err = "course table: unexpected record of course " + std::to_string(sel.course);
+        return false;
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        CourseClass c;
+        const uint32_t p = res + 0x30 + 0x24 * i;
+        if (!word(p, c.types) || !word(p + 4, c.first) || !word(p + 8, c.last)) return false;
+        out.classes.push_back(c);
+    }
+    // Start (FUN_0034D250, FUN_001B5300): checkpoint list (1 - dir) * 2, entry 9 (long), 1 (short, test) or 0 for the other direction; the
+    // car stands three points before the line. It drives against the order of the points in direction 0.
+    uint32_t list = 0, sec = 0, pt = 0;
+    const uint32_t which = sel.dir ? 0u : (course_has_variants(sel.course) ? 9u : 1u);
+    if (!word(lists + (sel.dir ? 0u : 16u) + 4u, list) || !word(list + 16u * which, sec) || !word(list + 16u * which + 4u, pt)) return false;
+    out.start_section = static_cast<int>(sec);
+    out.start_point = static_cast<int>(pt) + (sel.dir ? -3 : 3);
+    return true;
+}
+
+// Development: KAIDO_DEV_COURSE="course,dir,weather,night" replaces the course of a race request.
+inline void dev_course(CourseSelect& s) {
+    const char* e = std::getenv("KAIDO_DEV_COURSE");
+    if (e) std::sscanf(e, "%d,%d,%d,%d", &s.course, &s.dir, &s.weather, &s.night);
+}
+
+// Course line package: {u32 sections, 0, offset table, ...}; a section starts with its point count, the centre line is at
+// +0x4C + 4 n, the two edges follow, 12 bytes per point (FUN_001923E0).
+class CourseLine {
+public:
+    explicit CourseLine(const std::vector<uint8_t>& d) : d_(d) {}
+    int sections() const { return static_cast<int>(u32(0)); }
+    int count(int sec) const { return static_cast<int16_t>(u32(base(sec)) & 0xFFFF); }
+    // edge: 0 centre, 1 right, 2 left of a car that drives against the order of the points. A point past the end of a section
+    // is taken from the next one.
+    bool point(int sec, int i, int edge, float out[3]) const {
+        while (sec >= 0 && sec < sections() && i >= count(sec)) i -= count(sec++);
+        while (sec > 0 && i < 0) i += count(--sec);
+        if (sec < 0 || sec >= sections() || i < 0) return false;
+        const size_t o = base(sec) + 0x4C + 4 * static_cast<size_t>(count(sec)) * (1 + 3 * edge) + 12 * static_cast<size_t>(i);
+        if (o + 12 > d_.size()) return false;
+        std::memcpy(out, d_.data() + o, 12);
+        return true;
+    }
+
+private:
+    uint32_t u32(size_t o) const {
+        uint32_t v = 0;
+        if (o + 4 <= d_.size()) std::memcpy(&v, d_.data() + o, 4);
+        return v;
+    }
+    size_t base(int sec) const { return u32(u32(8) + 4 * static_cast<size_t>(sec)); }
+    const std::vector<uint8_t>& d_;
+};
+
+}  // namespace game

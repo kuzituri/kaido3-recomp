@@ -29,13 +29,6 @@ float lef(const uint8_t* p) {
     return f;
 }
 
-constexpr int kCourseBase = 14188;       // TEST COURSE (oval) group; sections 14193..14233
-constexpr int kFirstSection = kCourseBase + 5;
-constexpr int kLastSection = kCourseBase + 45;
-constexpr int kEntryPolyline = 14190;
-constexpr int kEntryTextures = 14191;
-constexpr int kEntryTypes = 14192;
-
 // Follow-camera formula (native/docs/scenes/race_camera_wheels.md item 1); lens in code.
 constexpr double kCarY = 0.365;
 // Body origin P is 0.3118759 above W (mean of the 4 wheel hubs) along U (FACT measured from the dump).
@@ -64,9 +57,9 @@ constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_st
 // Stage environment record of the TEST COURSE (ELF SLPM_660.22 at 0x3ADFA0, race_start.md 16.1): FOGCOL +4, course fog window
 // near / far +8 / +0xC, hill window near +0x1C and far = 1.1 x +0x10 [GUESS factor], sky window +0x80 / +0x84. The constants are
 // the fallback when the ELF cannot be read.
-constexpr uint32_t kSceneRecord = 0x3ADF40;      // sun angles +0x24 / +0x28 (degrees), ground glow stretch +0x34 / +0x38 (FUN_0018B5F0), map darkening +0x40, glare +0x48
-constexpr uint32_t kSceneTextures = 0x3A3540;    // +0x0C: picture number of the sun; the ground glow is 2 further (code)
-constexpr uint32_t kStageRecord = 0x3ADFA0;
+// Scene record of a course (CourseInfo::scene_record): sun angles +0x24 / +0x28 (degrees), ground glow stretch +0x34 / +0x38 (FUN_0018B5F0), map darkening +0x40, glare +0x48
+// +0x5C draw distance of the course objects [GUESS]; the stage (fog) record is at +0x60. The ground glow is 2 pictures after the sun.
+constexpr uint32_t kStageOffset = 0x60;
 struct FogWin {
     float nearv, farv;
 };
@@ -300,7 +293,7 @@ void normalise(double v[3]) {
 double dot(const double a[3], const double b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
 // course_render.rules_camera + chase-camera formula (race_camera_wheels.md item 1).
-bool make_start_camera(const std::vector<uint8_t>& poly, const IFileSource& game, uint32_t car_id, uint8_t cam_opt,
+bool make_start_camera(const game::CourseInfo& ci, const std::vector<uint8_t>& poly, const IFileSource& game, uint32_t car_id, uint8_t cam_opt,
                        RaceCamera& cam, std::string& err) {
     uint32_t length_mm = 0, height_mm = 0;
     if (!cardb::dimensions_of_car(game, car_id, length_mm, height_mm, err)) return false;
@@ -312,21 +305,17 @@ bool make_start_camera(const std::vector<uint8_t>& poly, const IFileSource& game
     const double follow_up = d * std::sin(angle_rad) + h - kBodyAboveMeanHub;
     const double target_up = kCameraTargetAboveHubs - kBodyAboveMeanHub;
 
-    double P[3] = {lef(poly.data() + 0x1868), lef(poly.data() + 0x186C), lef(poly.data() + 0x1870)};
-    const double N[3] = {lef(poly.data() + 0x1874), lef(poly.data() + 0x1878), lef(poly.data() + 0x187C)};
-    P[1] = kCarY;
-    // The two edges of the course at the slot follow the centre line (FUN_001923E0, point types 1 and 2), one array per edge
-    // with the point count of the section. Left and right as seen by the car, which drives against the order of the points.
-    const size_t n_line = static_cast<size_t>(poly[0x18] | poly[0x19] << 8);
-    const size_t right = 0x1868 + 12 * n_line, left = right + 12 * n_line;
-    if (left + 12 > poly.size()) { err = "course line: unexpected size"; return false; }
-    for (int i = 0; i < 3; ++i) {
-        cam.slot_right[i] = lef(poly.data() + right + 4 * i);
-        cam.slot_left[i] = lef(poly.data() + left + 4 * i);
-        cam.slot[i] = lef(poly.data() + 0x1868 + 4 * i);
-        cam.slot_ahead[i] = lef(poly.data() + 0x185C + 4 * i);
-        cam.slot_behind[i] = lef(poly.data() + 0x1874 + 4 * i);
+    // The slot, its neighbours on the course line and the two edges. The line and its edges are seen from a car that drives against
+    // the order of the points (direction 0).
+    const game::CourseLine line(poly);
+    const int sec = ci.start_section, at = ci.start_point, ahead = ci.sel.dir ? 1 : -1;
+    if (!line.point(sec, at, 0, cam.slot) || !line.point(sec, at + ahead, 0, cam.slot_ahead) || !line.point(sec, at - ahead, 0, cam.slot_behind) ||
+        !line.point(sec, at, ci.sel.dir ? 2 : 1, cam.slot_right) || !line.point(sec, at, ci.sel.dir ? 1 : 2, cam.slot_left)) {
+        err = "course line: start slot not found";
+        return false;
     }
+    double P[3] = {cam.slot[0], cam.slot[1] + kCarY, cam.slot[2]};
+    const double N[3] = {cam.slot_behind[0], cam.slot_behind[1], cam.slot_behind[2]};
     double f[3] = {P[0] - N[0], 0.0, P[2] - N[2]};
     normalise(f);
     const double up0[3] = {0, 1, 0};
@@ -429,9 +418,11 @@ std::vector<SubRule> sub_part_rules(const std::vector<uint8_t>& c, int n_a) {
 
 }  // namespace
 
-bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, uint32_t car_id, uint8_t cam_opt) {
+bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSelect& sel, std::string& err, uint32_t car_id, uint8_t cam_opt) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
+    game::CourseInfo ci;
+    if (!game::load_course_info(game, sel, ci, err)) return false;
     r_ = &r;
     {
         std::string es;
@@ -466,49 +457,65 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
             log_info("race course: smoke texture not read (%s)", es.c_str());
         }
     }
-    std::vector<uint8_t> poly, d1, d2;
-    if (!toc.read_entry(game, kEntryPolyline, poly, err) || !toc.read_entry(game, kEntryTextures, d1, err) ||
-        !toc.read_entry(game, kEntryTypes, d2, err))
-        return false;
-    if (poly.size() < 0x1880 || d1.size() < 0x98B60 || d2.size() < 0x36DB0 + 0xA0 * 0x4B) {
-        err = "course packages: unexpected size";
-        return false;
-    }
-    if (!make_start_camera(poly, game, car_id, cam_opt, start_cam_, err)) return false;
+    std::vector<uint8_t> poly, d1;
+    if (!toc.read_entry(game, ci.line, poly, err) || !toc.read_entry(game, ci.textures, d1, err)) return false;
+    // Package = {count, offsets}; an entry ends where the next one starts.
+    const auto part = [](const std::vector<uint8_t>& d, uint32_t k) {
+        const uint32_t n = d.size() >= 4 ? le32(d.data()) : 0;
+        if (k >= n || 4 * (static_cast<size_t>(n) + 1) > d.size()) return std::vector<uint8_t>{};
+        return slice(d, le32(d.data() + 4 + 4 * k), k + 1 < n ? le32(d.data() + 8 + 4 * k) : d.size());
+    };
+    if (!make_start_camera(ci, poly, game, car_id, cam_opt, start_cam_, err)) return false;
 
-    // Pictures: texs = TIM2 14191 [0x40, 0x4B1D0) + [0x4B1D0, 0x91D60) + TIM2 14192 [0x50, 0x368E0) (legacy sky / hill indices).
-    std::vector<Pic> pa, pb, pc;
-    if (!decode_tim2_blob(slice(d1, 0x40, 0x4B1D0), pa, err) || !decode_tim2_blob(slice(d1, 0x4B1D0, 0x91D60), pb, err) ||
-        !decode_tim2_blob(slice(d2, 0x50, 0x368E0), pc, err))
-        return false;
-    const int n_a = static_cast<int>(pa.size()), n_b = static_cast<int>(pb.size()), n_c = static_cast<int>(pc.size());
+    // Pictures: the two TIM2 files of the texture package, then the file of each section class.
     std::vector<Pic> texs;
-    for (auto* v : {&pa, &pb, &pc})
-        for (Pic& p : *v) texs.push_back(std::move(p));
+    const auto add_tim2 = [&](const std::vector<uint8_t>& blob) {
+        std::vector<Pic> v;
+        if (blob.size() >= 0x40 && !decode_tim2_blob(blob, v, err)) return false;   // 0x20 bytes = empty
+        for (Pic& p : v) texs.push_back(std::move(p));
+        return true;
+    };
+    if (!add_tim2(part(d1, 0))) return false;
+    const int n_a = static_cast<int>(texs.size());
+    if (!add_tim2(part(d1, 1))) return false;
+    const int n_ab = static_cast<int>(texs.size());
 
     // Texture rule per descriptor type from the 14192 sub-part header table (race_start.md 12.1 / 13.1).
+    // A class package is {4, ..., TIM2, ..., {count, records, headers}}. Rule key = class * kClassStride + type.
+    constexpr int kClassStride = 1024;
     std::map<int, Rule> rules;
-    for (int ty = 0; ty < 0x4B; ++ty) {
-        const uint8_t* h = d2.data() + 0x36DB0 + 0xA0 * ty;
-        const int bank = h[0x45], blk = le16(h + 0x46);
-        int gi = -1;
-        if (bank == 0 && blk < n_a) gi = blk;
-        else if (bank == 3 && blk < n_c) gi = n_a + n_b + blk;
-        if (gi < 0) continue;
-        const uint64_t cl = le64(h + 0x58), test = le64(h + 0x60), t0 = texs[gi].tex0;
-        Rule ru;
-        ru.pic = gi;
-        ru.tw = 1 << ((t0 >> 26) & 15);
-        ru.th = 1 << ((t0 >> 30) & 15);
-        ru.ws = static_cast<int>(cl & 3);
-        ru.wt = static_cast<int>((cl >> 2) & 3);
-        ru.minu = static_cast<int>((cl >> 4) & 0x3FF);
-        ru.maxu = static_cast<int>((cl >> 14) & 0x3FF);
-        ru.minv = static_cast<int>((cl >> 24) & 0x3FF);
-        ru.maxv = static_cast<int>((cl >> 34) & 0x3FF);
-        ru.ate = (test & 1) != 0;
-        ru.road = (le32(h) & 0x01000000u) != 0;
-        rules[ty] = ru;
+    for (size_t ic = 0; ic < ci.classes.size(); ++ic) {
+        std::vector<uint8_t> d2;
+        if (!toc.read_entry(game, ci.classes[ic].types, d2, err)) return false;
+        const int n_c = static_cast<int>(texs.size());
+        if (!add_tim2(part(d2, 1))) return false;
+        const std::vector<uint8_t> tb = part(d2, 3);
+        const uint32_t types = tb.size() >= 16 ? le32(tb.data()) : 0;
+        for (uint32_t ty = 0; ty < types; ++ty) {
+            const size_t ho = 0x10 * (1 + static_cast<size_t>(types)) + 0xA0 * static_cast<size_t>(ty);
+            if (ho + 0xA0 > tb.size()) break;
+            const uint8_t* h = tb.data() + ho;
+            const int bank = h[0x45], blk = le16(h + 0x46);
+            int gi = -1;
+            if (bank == 0 && blk < n_a) gi = blk;
+            else if (bank == 1 && n_a + blk < n_ab) gi = n_a + blk;
+            else if (bank == 3 && n_c + blk < static_cast<int>(texs.size())) gi = n_c + blk;
+            if (gi < 0) continue;
+            const uint64_t cl = le64(h + 0x58), test = le64(h + 0x60), t0 = texs[gi].tex0;
+            Rule ru;
+            ru.pic = gi;
+            ru.tw = 1 << ((t0 >> 26) & 15);
+            ru.th = 1 << ((t0 >> 30) & 15);
+            ru.ws = static_cast<int>(cl & 3);
+            ru.wt = static_cast<int>((cl >> 2) & 3);
+            ru.minu = static_cast<int>((cl >> 4) & 0x3FF);
+            ru.maxu = static_cast<int>((cl >> 14) & 0x3FF);
+            ru.minv = static_cast<int>((cl >> 24) & 0x3FF);
+            ru.maxv = static_cast<int>((cl >> 34) & 0x3FF);
+            ru.ate = (test & 1) != 0;
+            ru.road = (le32(h) & 0x01000000u) != 0;
+            rules[static_cast<int>(ic) * kClassStride + static_cast<int>(ty)] = ru;
+        }
     }
 
     // Fog (race_start.md 16.1): windows and FOGCOL from the stage record of the ELF.
@@ -517,7 +524,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
     {
         uint8_t rec[0x90];
         std::string e;
-        if (cardb::elf_read(game, kStageRecord, rec, sizeof rec, e)) {
+        if (cardb::elf_read(game, ci.scene_record + kStageOffset, rec, sizeof rec, e)) {
             const uint32_t fc = le32(rec + 4);
             fog_col[0] = static_cast<float>((fc >> 16) & 0xFF);
             fog_col[1] = static_cast<float>((fc >> 8) & 0xFF);
@@ -537,7 +544,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
     Builder bld;
     std::vector<Run> sky_runs, course_runs, rv_sky_runs;
     {   // sky / mountains: picture / ATE per chain from the 0xA0 sub-part headers of 14191 chunk 2 (race_start.md 16.2)
-        const std::vector<uint8_t> c2 = slice(d1, 0x91D60, 0x96D30);
+        const std::vector<uint8_t> c2 = part(d1, 2);
         const auto chains = find_chains(c2);
         const auto sky_rules = sub_part_rules(c2, n_a);
         bld.runs = &sky_runs;
@@ -557,23 +564,24 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
     }
     bld.runs = &course_runs;
     int sections = 0;
-    for (int si = kFirstSection; si <= kLastSection; ++si) {
-        std::vector<uint8_t> d;
-        if (!toc.read_entry(game, static_cast<size_t>(si), d, err)) return false;
-        if (d.size() < 16) continue;
-        const uint32_t n = le32(d.data());
-        const auto chains = find_chains(d);
-        const size_t cnt = std::min<size_t>(n, chains.size());
-        for (size_t k = 0; k < cnt; ++k) {
-            const uint32_t ty = 16 * (k + 1) + 4 <= d.size() ? le32(d.data() + 16 * (k + 1)) : 0xFFFF;
-            const auto it = rules.find(static_cast<int>(ty));
-            const Key key = it != rules.end() ? Key{1, static_cast<int>(ty), 0, false} : Key{};
-            for (const VBatch& b : decode_chain(d, chains[k].first, chains[k].second)) bld.add(b, key);
+    for (size_t ic = 0; ic < ci.classes.size(); ++ic)
+        for (uint32_t si = ci.classes[ic].first; si <= ci.classes[ic].last; ++si) {
+            std::vector<uint8_t> d;
+            if (!toc.read_entry(game, si, d, err)) return false;
+            if (d.size() < 16) continue;
+            const uint32_t n = le32(d.data());
+            const auto chains = find_chains(d);
+            const size_t cnt = std::min<size_t>(n, chains.size());
+            for (size_t k = 0; k < cnt; ++k) {
+                const uint32_t ty = 16 * (k + 1) + 4 <= d.size() ? le32(d.data() + 16 * (k + 1)) : 0xFFFF;
+                const int id = static_cast<int>(ic) * kClassStride + static_cast<int>(ty & 0xFFFF);
+                const Key key = rules.count(id) ? Key{1, id, 0, false} : Key{};
+                for (const VBatch& b : decode_chain(d, chains[k].first, chains[k].second)) bld.add(b, key);
+            }
+            ++sections;
         }
-        ++sections;
-    }
     {   // hills: c3 chain 0 = picture 1024 (24, alpha test), wrap sampling, drawn with the course matrix and fog
-        const std::vector<uint8_t> c3 = slice(d1, 0x96D30, 0x98B60);
+        const std::vector<uint8_t> c3 = part(d1, 3);
         const auto chains = find_chains(c3);
         const auto hr = sub_part_rules(c3, n_a);
         const SubRule hill_rule = hr.empty() ? SubRule{} : hr[0];
@@ -600,10 +608,10 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
     road_pics_.assign(texs.size(), GpuTexture{});
     size_t glow_pic = texs.size();
     {
-        uint8_t rec[0x4C], tx[0x10];
+        uint8_t rec[0x4C];
         std::string e;
-        if (cardb::elf_read(game, kSceneRecord, rec, sizeof rec, e) && cardb::elf_read(game, kSceneTextures, tx, sizeof tx, e)) {
-            glow_pic = static_cast<size_t>(le32(tx + 0x0C)) + 2;
+        if (cardb::elf_read(game, ci.scene_record, rec, sizeof rec, e)) {
+            glow_pic = static_cast<size_t>(ci.sun_picture) + 2;
             const double el = -lef(rec + 0x24) * kDegToRad, az = (lef(rec + 0x28) - 90.0) * kDegToRad;
             sun_.dir[0] = std::cos(el) * std::cos(az);
             sun_.dir[1] = -std::sin(el);

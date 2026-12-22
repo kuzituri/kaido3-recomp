@@ -12,7 +12,6 @@
 namespace game {
 namespace {
 
-constexpr int kTocRoadMesh = 14189;
 constexpr float kSurfaceOffset = 0.05f;
 constexpr float kEdgeTol = 0.001f;
 
@@ -77,9 +76,10 @@ uint8_t CourseCollision::type_to_kind(uint16_t type) {
     return 0;
 }
 
-bool CourseCollision::load(const IFileSource& game, std::string& err) {
+bool CourseCollision::load(const IFileSource& game, uint32_t road_toc, std::string& err) {
     loaded_ = false;
     road_verts_.clear();
+    road_colours_.clear();
     road_tris_.clear();
     wall_edges_.clear();
     wall_strips_.clear();
@@ -87,42 +87,59 @@ bool CourseCollision::load(const IFileSource& game, std::string& err) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
 
+    // Package = {u32 sections, u32 offset of the offset table, ...}. The sections are joined into one mesh.
     std::vector<uint8_t> d;
-    if (!toc.read_entry(game, kTocRoadMesh, d, err)) return false;
-    if (d.size() < 0x60) {
-        err = "course_collision: TOC 14189 too small";
+    if (!toc.read_entry(game, road_toc, d, err)) return false;
+    const uint32_t n = d.size() >= 8 ? le32(d.data()) : 0, tab = n ? le32(d.data() + 4) : 0;
+    if (n == 0 || n > 64 || tab + 4ull * n > d.size()) {
+        err = "course_collision: unexpected road mesh";
         return false;
     }
-    constexpr size_t S = 0xC;
+    for (uint32_t k = 0; k < n; ++k)
+        if (!add_section(d, le32(d.data() + tab + 4 * k), err)) return false;
+
+    build_grids();
+    loaded_ = true;
+    log_info("course_collision: loaded %zu road verts, %zu tris, %zu wall edges", road_verts_.size(), road_tris_.size(),
+             wall_edges_.size());
+    return true;
+}
+
+bool CourseCollision::add_section(const std::vector<uint8_t>& d, size_t S, std::string& err) {
+    if (S + 0x58 > d.size()) {
+        err = "course_collision: road mesh too small";
+        return false;
+    }
     const uint32_t voff = le32(d.data() + S + 0x40);
     const uint32_t coff = le32(d.data() + S + 0x44);
     const uint32_t o48 = le32(d.data() + S + 0x48);
     const uint32_t trioff = le32(d.data() + S + 0x4C);
     const uint32_t o50 = le32(d.data() + S + 0x50);
     if (S + coff > d.size() || S + o50 > d.size() || coff <= voff || o50 <= trioff) {
-        err = "course_collision: TOC 14189 invalid section offsets";
+        err = "course_collision: invalid section offsets";
         return false;
     }
 
     const size_t nv = (coff - voff) / 12;
-    road_verts_.resize(nv);
+    const size_t v_base = road_verts_.size(), t_base = road_tris_.size(), e_base = wall_edges_.size(), s_base = wall_strips_.size();
+    road_verts_.resize(v_base + nv);
     for (size_t i = 0; i < nv; ++i) {
         const uint8_t* p = d.data() + S + voff + i * 12;
-        road_verts_[i] = {lef(p), lef(p + 4), lef(p + 8)};
+        road_verts_[v_base + i] = {lef(p), lef(p + 4), lef(p + 8)};
     }
 
-    road_colours_.resize(nv, 0x7FFF);
-    for (size_t i = 0; i < nv && S + coff + i * 2 + 2 <= d.size(); ++i) road_colours_[i] = le16(d.data() + S + coff + i * 2);
+    road_colours_.resize(v_base + nv, 0x7FFF);
+    for (size_t i = 0; i < nv && S + coff + i * 2 + 2 <= d.size(); ++i) road_colours_[v_base + i] = le16(d.data() + S + coff + i * 2);
 
     const size_t nt = (o50 - trioff) / 12;
-    road_tris_.resize(nt);
+    road_tris_.resize(t_base + nt);
     for (size_t i = 0; i < nt; ++i) {
         const uint8_t* p = d.data() + S + trioff + i * 12;
-        Tri& t = road_tris_[i];
-        t.v[0] = le16(p + 0);
-        t.v[1] = le16(p + 2);
-        t.v[2] = le16(p + 4);
-        t.v[3] = le16(p + 6);
+        Tri& t = road_tris_[t_base + i];
+        for (int c = 0; c < 4; ++c) {
+            const uint16_t v = le16(p + 2 * c);
+            t.v[c] = c == 3 && v == 0xFFFF ? kNoVertex : static_cast<uint32_t>(v_base + v);
+        }
         t.type = le16(p + 8);
         t.flags = le16(p + 10);
         t.kind = type_to_kind(t.type);
@@ -134,11 +151,12 @@ bool CourseCollision::load(const IFileSource& game, std::string& err) {
     const uint32_t o54 = le32(d.data() + S + 0x54);
     if (o54 > o50 && S + o54 <= d.size()) {
         const size_t ne = (o54 - o50) / 8;
-        wall_edges_.resize(ne);
+        wall_edges_.resize(e_base + ne);
         for (size_t i = 0; i < ne; ++i) {
             const uint8_t* p = d.data() + S + o50 + i * 8;
-            const uint16_t v0 = le16(p), v1 = le16(p + 2), type = le16(p + 4);
-            WallEdge& e = wall_edges_[i];
+            const uint32_t v0 = static_cast<uint32_t>(v_base + le16(p)), v1 = static_cast<uint32_t>(v_base + le16(p + 2));
+            const uint16_t type = le16(p + 4);
+            WallEdge& e = wall_edges_[e_base + i];
             e.v0 = v0;
             e.v1 = v1;
             e.type = type;
@@ -156,25 +174,21 @@ bool CourseCollision::load(const IFileSource& game, std::string& err) {
     // Road strips: section +0x48 .. +0x4C, 28 bytes each (FUN_00195120: +0x04 u16 wall count, +0x06 u16 wall start).
     if (trioff > o48 && S + trioff <= d.size()) {
         const size_t ns = (trioff - o48) / 28;
-        wall_strips_.resize(ns);
+        wall_strips_.resize(s_base + ns);
         for (size_t s = 0; s < ns; ++s) {
             const uint8_t* p = d.data() + S + o48 + s * 28;
             const uint16_t wcnt = le16(p + 4);
             const uint16_t wstart = le16(p + 6);
-            wall_strips_[s] = {wstart, wcnt};
+            wall_strips_[s_base + s] = {static_cast<uint32_t>(e_base + wstart), wcnt};
             for (uint32_t k = 0; k < wcnt; ++k) {
-                const size_t ei = static_cast<size_t>(wstart) + k;
+                const size_t ei = e_base + wstart + k;
                 if (ei < wall_edges_.size() && wall_edges_[ei].strip < 0) {
-                    wall_edges_[ei].strip = static_cast<int32_t>(s);
+                    wall_edges_[ei].strip = static_cast<int32_t>(s_base + s);
                 }
             }
         }
     }
 
-    build_grids();
-    loaded_ = true;
-    log_info("course_collision: loaded %zu road verts, %zu tris, %zu wall edges", road_verts_.size(), road_tris_.size(),
-             wall_edges_.size());
     return true;
 }
 
@@ -199,7 +213,7 @@ void CourseCollision::build_grids() {
     road_grid_.assign(kGridN * kGridN, {});
     for (uint32_t ti = 0; ti < road_tris_.size(); ++ti) {
         const Tri& t = road_tris_[ti];
-        const int nv = (t.v[3] == 0xFFFF) ? 3 : 4;
+        const int nv = (t.v[3] == kNoVertex) ? 3 : 4;
         float tmin_x = 1e9f, tmax_x = -1e9f, tmin_z = 1e9f, tmax_z = -1e9f;
         for (int k = 0; k < nv; ++k) {
             if (t.v[k] >= road_verts_.size()) continue;
@@ -251,7 +265,7 @@ bool CourseCollision::query_ground(float x, float y, float z, GroundHit& out) co
     float top = -1e9f;
     for (uint32_t ti : cell) {
         const Tri& t = road_tris_[ti];
-        const int nv = (t.v[3] == 0xFFFF) ? 3 : 4;
+        const int nv = (t.v[3] == kNoVertex) ? 3 : 4;
         V3 v[4];
         bool valid = true;
         for (int k = 0; k < nv && valid; ++k) {
@@ -290,7 +304,7 @@ bool CourseCollision::query_ground(float x, float y, float z, GroundHit& out) co
 // Colour of the triangle (of a quad: the half on the point's side of the diagonal v0-v2) interpolated at (x, z).
 void CourseCollision::road_shade(const Tri& t, float x, float z, float out[3]) const {
     int k[3] = {0, 1, 2};
-    if (t.v[3] != 0xFFFF) {
+    if (t.v[3] != kNoVertex) {
         const Vec3 &a = road_verts_[t.v[0]], &c = road_verts_[t.v[2]];
         if ((z - c.z) * (a.x - c.x) - (x - c.x) * (a.z - c.z) < 0.0f) k[0] = 2, k[1] = 3, k[2] = 0;
     }
@@ -424,13 +438,13 @@ void CourseCollision::query_walls(const Obb& box, const Obb& prev, std::vector<W
     const V3 disp = ee::sub(box.c, prev.c);
     const V3 disp_avg = ee::scale(ee::add(ee::sub(box.corner0, prev.corner0), disp), 0.5f);
     const F disp_len = ee::length(disp_avg);
-    std::array<uint32_t, 64> visited_keys{};
+    std::array<uint64_t, 64> visited_keys{};
     uint32_t visited = 0;
     const auto test_edge = [&](uint32_t wi) {   // FUN_00195120, FUN_00194D00
         if (out.size() >= 50 || wi >= wall_edges_.size()) return;
         const WallEdge& e = wall_edges_[wi];
         if (e.type != 0) return;
-        const uint32_t key = (static_cast<uint32_t>(e.v0) << 16) | e.v1;
+        const uint64_t key = (static_cast<uint64_t>(e.v0) << 32) | e.v1;
         for (uint32_t vi = 0; vi < visited; ++vi)
             if (visited_keys[vi] == key) return;
         if (visited < visited_keys.size()) visited_keys[visited++] = key;

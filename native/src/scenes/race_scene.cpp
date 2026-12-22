@@ -44,7 +44,9 @@ bool RaceScene::load(Renderer& r, std::string& err) {
     }
     const uint32_t car_id = (has_save && save.usable()) ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
     const uint8_t cam_opt = (has_save && save.usable()) ? save.u8(0x21D69) : 2u;
-    if (!course_.load(r, game_, err, car_id, cam_opt)) return false;
+    game::CourseSelect sel;
+    game::dev_course(sel);
+    if (!course_.load(r, game_, sel, err, car_id, cam_opt)) return false;
     if (has_save) {
         std::string e;
         car_ok_ = car_.load(r, game_, save, e);

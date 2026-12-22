@@ -1,5 +1,5 @@
 #pragma once
-// Course road surface and wall edges (both from TOC 14189) collision queries.
+// Course road surface and wall edges (both from the road mesh package of the course) collision queries.
 // Spec: native/docs/scenes/race_driving_stage2.md sections 5 and 6.
 #include <cstdint>
 #include <string>
@@ -37,7 +37,8 @@ struct WallContact {
 
 class CourseCollision {
 public:
-    bool load(const IFileSource& game, std::string& err);
+    // road_toc = CourseInfo::road (14189 on the TEST COURSE).
+    bool load(const IFileSource& game, uint32_t road_toc, std::string& err);
     bool loaded() const { return loaded_; }
 
     // Port of gq.py / FUN_0018FA40 on TOC 14189: highest triangle/quad containing (x, z)
@@ -52,8 +53,9 @@ private:
     struct Vec3 {
         float x, y, z;
     };
+    static constexpr uint32_t kNoVertex = 0xFFFFFFFFu;
     struct Tri {
-        uint16_t v[4];   // v3 == 0xFFFF for triangle, else quad
+        uint32_t v[4];   // v3 == kNoVertex for a triangle, else quad
         uint16_t type;
         uint16_t flags;  // bit 0: use 2-diagonal quad average (FUN_0018FA40)
         uint8_t kind;
@@ -61,14 +63,14 @@ private:
     struct WallEdge {
         float a[3] = {};
         float b[3] = {};
-        uint16_t v0 = 0;
-        uint16_t v1 = 0;
+        uint32_t v0 = 0;
+        uint32_t v1 = 0;
         uint16_t type = 0xFFFF;
         int32_t strip = -1;
     };
     struct WallStrip {
-        uint16_t wall_start = 0;
-        uint16_t wall_count = 0;
+        uint32_t wall_start = 0;
+        uint32_t wall_count = 0;
     };
 
     void road_shade(const Tri& t, float x, float z, float out[3]) const;
@@ -89,6 +91,7 @@ private:
     std::vector<std::vector<uint32_t>> wall_grid_;
 
     static uint8_t type_to_kind(uint16_t type);
+    bool add_section(const std::vector<uint8_t>& d, size_t S, std::string& err);
     void build_grids();
 };
 
