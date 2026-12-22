@@ -221,6 +221,7 @@ void BgmStream::close() {
         std::lock_guard<std::mutex> lock(mu_);
         quit_ = true;
         pcm_.reset();
+        next_.reset();
     }
     cv_.notify_all();
     if (thread_.joinable()) {
@@ -229,6 +230,24 @@ void BgmStream::close() {
     game_ = nullptr;
     songs_.clear();
     threaded_ = false;
+}
+
+void BgmStream::prepare(int song, bool loop) {
+    if (!threaded_ || song < 0 || static_cast<size_t>(song) >= songs_.size()) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (next_ && next_song_ == song && next_loop_ == loop) {
+            return;
+        }
+        next_ = std::make_shared<Pcm>();
+        next_->song = songs_[static_cast<size_t>(song)];
+        next_->loop = loop;
+        next_song_ = song;
+        next_loop_ = loop;
+    }
+    cv_.notify_one();
 }
 
 void BgmStream::play(int song, bool loop) {
@@ -240,6 +259,10 @@ void BgmStream::play(int song, bool loop) {
     next->loop = loop;
     {
         std::lock_guard<std::mutex> lock(mu_);
+        if (next_ && next_song_ == song && next_loop_ == loop) {
+            next = std::move(next_);
+        }
+        next_.reset();
         pcm_ = std::move(next);
     }
     if (threaded_) {
@@ -369,19 +392,22 @@ void BgmStream::worker() {
         std::shared_ptr<Pcm> p;
         {
             std::unique_lock<std::mutex> lock(mu_);
-            cv_.wait(lock, [this]() {
+            cv_.wait(lock, [&]() {
                 if (quit_) {
                     return true;
                 }
-                if (!pcm_ || pcm_->eof || pcm_->released) {
-                    return false;
+                // The song that plays comes first.
+                for (const std::shared_ptr<Pcm>& q : {pcm_, next_}) {
+                    if (q && !q->eof && !q->released && q->fifo_frames() < ahead_frames_of(q->song.rate)) {
+                        p = q;
+                        return true;
+                    }
                 }
-                return pcm_->fifo_frames() < ahead_frames_of(pcm_->song.rate);
+                return false;
             });
             if (quit_) {
                 return;
             }
-            p = pcm_;
         }
         if (p) {
             fill(*p);

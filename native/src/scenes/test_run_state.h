@@ -89,6 +89,8 @@ public:
     TestRunView view(int64_t L) const;
     // True while the TEST RUN screen or its fades are on screen; false once the back fade-in has finished.
     bool active(int64_t L) const;
+    // The last screen change leads to a course list.
+    bool opens_list() const { return !ev_.empty() && ev_.back().to == kScreenList; }
     // Set by the race request (state 7 OK) for the log of the race hook.
     TestRaceRequest race() const { return race_; }
     // First draw label of the TUNE UP rebuilt by CANCEL on state 0 (-1 when none).

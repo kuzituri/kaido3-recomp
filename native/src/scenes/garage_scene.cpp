@@ -313,8 +313,12 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                                       {pad::kTriangle, TestRunTimeline::Cmd::kCancel, "cancel"}};
     for (const Button& b : kButtons) {
         if ((in.triggered & b.bit) == 0) continue;
+        const int screen_before = test_.view(L).screen;
         const TestRunTimeline::Outcome o = test_.press(L, b.cmd);
         if (o != TestRunTimeline::Outcome::kNone) audio::sound().cue(b.cmd == TestRunTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == TestRunTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
+        // The course lists are silent (PCSX2_ref): off 41 frames after OK, heard again 66 after CANCEL.
+        if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenTiles && test_.opens_list()) audio::sound().music_off(41);
+        if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenList && b.cmd == TestRunTimeline::Cmd::kCancel) audio::sound().music_again(66);
         if (o == TestRunTimeline::Outcome::kBackToTune) {
             // CANCEL on state 0: TUNE UP is rebuilt at the fade-in label with its cursor on TEST RUN (row 4).
             tune_.reset(test_.back_first(), kTuneItems - 1);

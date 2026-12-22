@@ -23,6 +23,7 @@ public:
     bool open(const IFileSource& game, const BuildToc& toc, bool threaded, std::string& err);
     void close();
 
+    void prepare(int song, bool loop);  // reads the start of a song ahead of its play(): a slow disk then does not delay it
     void play(int song, bool loop);  // from the start; replaces the song that plays
     void stop();                     // key-off: the short release of the game's voices, then silence
     bool playing() const;            // false once a song that does not loop has ended, or after stop()
@@ -42,6 +43,9 @@ private:
     const IFileSource* game_ = nullptr;
     std::vector<Song> songs_;
     std::shared_ptr<Pcm> pcm_;
+    std::shared_ptr<Pcm> next_;   // prepared, not playing yet
+    int next_song_ = -1;
+    bool next_loop_ = false;
     uint16_t vol_ = 0x3998;
     bool threaded_ = false;
     bool quit_ = false;

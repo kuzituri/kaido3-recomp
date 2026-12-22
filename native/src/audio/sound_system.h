@@ -56,6 +56,10 @@ public:
     // ticks and the new one starts after `start_in` ticks (kSongNone: only the stop).
     void music(int song, int stop_in = 0, int start_in = 0);
 
+    // The menu music pauses on the course lists of the TEST RUN; it starts again from its beginning.
+    void music_off(int stop_in) { music(kSongNone, stop_in); }
+    void music_again(int start_in) { music(last_song_, 0, start_in); }
+
     // The save's volume options, 0..15.
     void set_levels(int music15, int effects15);
 
@@ -87,6 +91,7 @@ private:
     int race_song_ = kSongNone, race_ambience_ = kSongNone;
     SoundBank bank0_;
     int wanted_ = kSongNone;
+    int last_song_ = kSongNone;   // the last wanted_ that was a song
     int stop_in_ = -1;         // ticks until the song before wanted_ stops, -1 = nothing to do
     int start_in_ = -1;        // ticks until wanted_ starts, -1 = nothing to do
     int effects15_ = 15;

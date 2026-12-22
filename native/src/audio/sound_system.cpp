@@ -16,7 +16,8 @@ constexpr int kCueNote = 0x3C;
 constexpr int kMaxPortVoices = 8;
 constexpr uint16_t kMenuPortVolume = 0x100;   // of every port until the first race
 constexpr int kFullPortVolume = 384;          // in a race, times the volume option
-constexpr int64_t kRaceMusicTick = 126;       // PCSX2_ref: the race music is heard 84 frames before GO
+constexpr int kRaceMusicStart = 20;           // PCSX2_ref: asked for on the first frame of a race, heard 16 .. 21 frames later
+constexpr int64_t kRaceAmbienceTick = 30;     // the same for the ambience
 constexpr int kRaceFadeOut = 42;
 constexpr int kFullMusicVolume = 0x3998;
 constexpr uint16_t kMasterVolume = 0x3FFF;
@@ -107,6 +108,9 @@ void SoundSystem::music(int song, int stop_in, int start_in) {
     wanted_ = song;
     stop_in_ = std::max(stop_in, 0);
     start_in_ = song == kSongNone ? -1 : std::max(start_in, stop_in_);
+    if (song == kSongNone) return;
+    last_song_ = song;
+    bgm_.prepare(song, true);
 }
 
 void SoundSystem::set_levels(int music15, int effects15) {
@@ -152,6 +156,8 @@ void SoundSystem::race_begin(const RaceSetup& setup) {
     ambience_.stop();
     race_song_ = race_song(setup);
     race_ambience_ = race_ambience(setup);
+    bgm_.prepare(race_song_, true);
+    ambience_.prepare(race_ambience_, true);
     {
         std::lock_guard<std::mutex> lock(mu_);
         car_.detach(synth_);
@@ -174,8 +180,8 @@ void SoundSystem::race_tick(int64_t n, const game::CarPhysicsState& st, const ga
     if (n == 0) set_ports(static_cast<uint16_t>(kFullPortVolume * effects15_ / 15));
     if (n == 32 || n == 92 || n == 152) cue(kCueCount);   // 3, 2, 1 (FUN_001F8800)
     if (n == 210) cue(kCueGo);
-    if (n == kRaceMusicTick) {
-        music(race_song_);
+    if (n == 0) music(race_song_, 0, kRaceMusicStart);
+    if (n == kRaceAmbienceTick) {
         if (race_ambience_ != kSongNone) ambience_.play(race_ambience_, true);
         if (log_) log_info("sound: ambience %d", race_ambience_);
     }
