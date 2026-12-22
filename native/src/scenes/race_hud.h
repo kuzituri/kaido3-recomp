@@ -40,8 +40,7 @@ public:
     bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, std::string& err);
     void unload(Renderer& r);
 
-    void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out,
-              bool odd_field = false) const;
+    void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     // Race-start countdown overlay (package 19191, motion bank 19077 seq 27 at c_seq = n - 2).
     void draw_countdown(const home::HomeArt& kit, int64_t n, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 

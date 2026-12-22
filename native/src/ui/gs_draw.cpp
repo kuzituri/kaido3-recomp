@@ -30,7 +30,8 @@ void emit_draw(const GsDraw& d, GsBatch& out) {
     auto texel_v = [&](double v) { return d.tme ? static_cast<float>(v / tex->h) : 0.0f; };
 
     if (d.prim == 4) {
-        const double ofx = d.ofx >> 4, ofy = d.ofy >> 4;
+        // sampled at integer GS coordinates, the offset keeps its fraction: + 0.5 for the target's pixel centres
+        const double ofx = d.ofx / 16.0 - 0.5, ofy = d.ofy / 16.0 - 0.5;
         GsVertex t[3];
         for (int k = 0; k < 3; ++k) {
             const GsVtx& s = d.verts[k];

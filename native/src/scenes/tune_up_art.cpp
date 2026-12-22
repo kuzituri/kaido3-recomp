@@ -17,8 +17,8 @@ constexpr uint32_t kLabelMsg0 = 0xB14;   // header label = message 0xB14 + row (
 constexpr uint32_t kHelpMsg0 = 0xB19;    // help line = message 0xB19 + row
 constexpr int kLabelFont = 2;            // Latin atlas 19072 (as GARAGE / HOME labels)
 constexpr int kHelpFont = 1;             // kanji / kana font 19068
-constexpr int kHelpX = 24, kHelpY = 394; // help text pen (as GARAGE)
-constexpr int kTextDy = 1;               // glyph cell top = box y + 1 (home_art.cpp rule)
+constexpr int kHelpX = 24, kHelpY = 393; // help text pen (as GARAGE)
+constexpr int kTextDy = 0;               // glyph cell top = text box y
 
 }  // namespace
 

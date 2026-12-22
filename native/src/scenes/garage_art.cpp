@@ -23,9 +23,9 @@ constexpr uint32_t kHlPart0 = 11;         // group 2 (9 highlight frames): parts
 constexpr uint32_t kLabelBoxPart = 29;    // text box record of 19501 (other 0): item label
 constexpr int kLabelFont = 2;             // Latin atlas 19072 (as the HOME icon label)
 constexpr int kHelpFont = 1;              // kanji / kana font 19068
-constexpr int kHelpX = 24, kHelpY = 394;  // help text pen (authored, garage_render.md 11.3)
+constexpr int kHelpX = 24, kHelpY = 393;  // help text pen (authored, garage_render.md 11.3)
 // Glyph cell top = text box y + 1 (garage_render.md 11.3, the HOME text rule of home_art.cpp).
-constexpr int kTextDy = 1;
+constexpr int kTextDy = 0;  // glyph cell top = text box y
 constexpr int kCpBank = 4, kPalDash = 22;  // as HOME car_text()
 
 }  // namespace
@@ -56,8 +56,8 @@ void GarageArt::backdrop(int64_t L, const GpuTexture& fb, std::vector<GsDraw>& o
     kit_.walk(cx, kTocBackdrop, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 }
 
-// Every element is placed from its package record (x, y of the group / part / text box) with the HOME emitters. The
-// vertical sample offset cx.ey is 0 as in HOME (home_art.cpp), so GARAGE and HOME use the same field rule.
+// Every element is placed from its package record (x, y of the group / part / text box) with the HOME emitters. GARAGE
+// and HOME use the same field rule (prog_dy, gs_draw.h).
 void GarageArt::ui(int64_t L, int64_t enter, const GarageState& st, const GpuTexture& fb,
                    std::vector<GsDraw>& out) const {
     home::HomeArt::Ctx cx;

@@ -31,7 +31,7 @@ constexpr double kVsAlpha = 0.3;
 constexpr int64_t kLabelMsg0 = 1880;     // message of the label of icon 0 (19075)
 constexpr int kFadeInLen = 20;
 constexpr int kTextBoxObj = 20;          // text box of the label (other part 20 of 19299)
-constexpr double kTextDy = 1.0;          // glyph cell top = text box y + 1
+constexpr double kTextDy = 0.0;          // glyph cell top = text box y
 constexpr int kLayerFb0Min = 0xC;        // layer >= 0xC: full-resolution backdrop stage
 
 // property ids (node setter table): 2 x, 3 y, 7 wipe, 12 / 13 scale, 15 alpha, 23 CLUT bank select
@@ -482,9 +482,9 @@ void ModeSelectArt::submenu_overrides(Ctx& cx) const {
 // ------------------------------------------------------------------ emitters (compose_modesel item_events, prog)
 void ModeSelectArt::emit_quad(Ctx& cx, bool field_stage, const GpuTexture* tex, double x0, double y0, double x1,
                               double y1, const double uv[4], const int rgba[4]) const {
-    // prog Geom (parity independent, mode_select.md section 17): x - 0.5; y - 1 for field-stage items, y - 0.5 for the
-    // backdrop stage
-    const double dy = field_stage ? -1.0 : -0.5;
+    // prog Geom (parity independent, mode_select.md section 17): x - 0.5, y - 0.5, which cancel the + 0.5 of the
+    // sampling rule (gs_draw.h)
+    const double dy = prog_dy(field_stage);
     const int32_t vx0 = kOfx + gs_q16(x0 - 0.5), vx1 = kOfx + gs_q16(x1 - 0.5);
     const int32_t vy0 = kOfyFb0 + gs_q16(y0 + dy), vy1 = kOfyFb0 + gs_q16(y1 + dy);
     const int32_t U0 = gs_q16(uv[0]), V0 = gs_q16(uv[1]), U1 = gs_q16(uv[2]), V1 = gs_q16(uv[3]);
@@ -550,7 +550,7 @@ void ModeSelectArt::emit_shape(Ctx& cx, int pkid, size_t off, double alpha, doub
     const uint32_t layer = u32_at(d, off + 0x40);
     const double nx = f32_at(d, off + 8), ny = f32_at(d, off + 12);
     const bool field = layer < kLayerFb0Min;
-    const double dy = field ? -1.0 : -0.5;
+    const double dy = prog_dy(field);
     std::vector<GsVtx> vs;
     for (uint32_t i = 0; i < nverts; ++i) {
         const size_t q = off + 0x4C + 12 * size_t(i);
@@ -594,12 +594,12 @@ void ModeSelectArt::emit_text(Ctx& cx, size_t box_off, double alpha) const {
 }
 
 // One glyph cell (32 x 16, prim 6 with the ATE test of the text pass). pen = left x, y_top = cell top before the
-// prog Geom offset (the field-stage y - 1 is applied here).
+// prog Geom offset (prog_dy is applied here).
 void ModeSelectArt::emit_glyph(Ctx& cx, uint32_t code, double pen, double y_top, int rgba_a) const {
     const GpuTexture* tex = glyph_texture(code);
-    // prog: field-stage item, x - 0.5, y - 1
+    // prog: field-stage item
     const double X0 = pen - 0.5, X1 = pen + 32 - 0.5;
-    const double dy = -1.0;
+    const double dy = prog_dy(true);
     const double Y0 = y_top + dy, Y1 = y_top + 16 + dy;
     const int32_t vx0 = kOfx + gs_q16(X0), vx1 = kOfx + gs_q16(X1);
     const int32_t vy0 = kOfyFb0 + gs_q16(Y0), vy1 = kOfyFb0 + gs_q16(Y1);

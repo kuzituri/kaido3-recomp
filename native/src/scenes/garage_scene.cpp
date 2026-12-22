@@ -412,7 +412,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     const RaceSnap* sh = snap_at(static_cast<int64_t>(frame) - hud_lag);
                     if (sh) hs = sh->hud;
                 }
-                race_hud_.draw(art_.kit(), hs, fb_, hud_draws, field_phase_odd());
+                race_hud_.draw(art_.kit(), hs, fb_, hud_draws);
                 for (const GsDraw& d : hud_draws) emit_draw(d, gs);
             }
             const int64_t n = Lr - race_first_;

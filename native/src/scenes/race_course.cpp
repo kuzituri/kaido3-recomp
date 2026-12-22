@@ -10,6 +10,7 @@
 #include "game/race_fx_params.h"
 #include "formats/tim2.h"
 #include "platform/log.h"
+#include "ui/gs_draw.h"
 
 namespace race {
 namespace {
@@ -604,7 +605,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
             d.sampler = 0;
             d.cvs.scr[0] = static_cast<float>(Renderer::kTargetW);
             d.cvs.scr[1] = static_cast<float>(Renderer::kTargetH);
-            d.cvs.scr[2] = 0.0f;
+            d.cvs.scr[2] = field_phase_odd() ? -0.5f : 0.0f;
             d.cvs.scr[3] = kNear;
             CoursePsUniform& ps = d.cps;
             ps.flags[2] = 1.0f;
@@ -779,6 +780,7 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
             ModelDraw& d = env_pass_.draws[i];
             std::memcpy(d.cvs.mvp, i < env_sky ? sky : course, sizeof course);
             d.cvs.scr[0] = d.cvs.scr[1] = static_cast<float>(kEnvSize);
+            d.cvs.scr[2] = 0.0f;
         }
         v.env = &env_color_;
     }

@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "ui/gs_draw.h"   // field_phase_odd()
+
 namespace {
 
 void flatten(const modelxf::Mat4& m, float out[16]) {
@@ -51,7 +53,7 @@ void fill_model_uniforms(ModelVsUniform& vs, const ModelDrawSpec& spec, float am
     vs.family[2] = env ? 1.0f : 0.0f;
     vs.family[3] = refl;
     vs.xyoff[0] = modelxf::kOffsetX;
-    vs.xyoff[1] = modelxf::kOffsetY;
+    vs.xyoff[1] = modelxf::kOffsetY + (field_phase_odd() ? modelxf::kOffsetYOddFraction : 0.0f);
     vs.xyoff[2] = vs.xyoff[3] = 0.0f;
     vs.target[0] = modelxf::kTargetW;
     vs.target[1] = modelxf::kTargetH;

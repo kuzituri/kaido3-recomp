@@ -29,11 +29,11 @@ constexpr double kDisabledAlpha = 0.3;
 constexpr uint32_t kIconLabelBox = 27;
 constexpr uint32_t kPartNickname = 29, kPartFan = 30;
 constexpr uint32_t kPartCpBox = 11;
-constexpr int kTextDy = 1;                                         // glyph cell top = text box y + 1
+constexpr int kTextDy = 0;               // glyph cell top = text box y
 constexpr int kKindLeft = 17, kKindCentre = 18, kKindRight = 20;
 constexpr int kPitchSmall = 10;
 constexpr int kPalDash = 22, kComma = 21, kCpCell = 33, kCpBank = 4;
-constexpr int kHelpX = 24, kHelpY = 394;
+constexpr int kHelpX = 24, kHelpY = 393;
 constexpr int kLayerFb0Min = 0xC;
 constexpr int kMaxMsgId = 709;
 constexpr int kCarTurboModel = 247;                                // TRACED turbo badge (database lookup not implemented)
@@ -417,7 +417,7 @@ const GpuTexture* HomeArt::cell_texture(int font, uint32_t code, int bank, int t
 // ------------------------------------------------------------------ emitters (compose_modesel item_events, prog)
 void HomeArt::emit_quad(Ctx& cx, bool field_stage, const GpuTexture* tex, double x0, double y0, double x1, double y1,
                         const double uv[4], const int rgba[4]) const {
-    const double dy = (field_stage ? -1.0 : -0.5) + cx.ey;
+    const double dy = prog_dy(field_stage);
     const int32_t vx0 = kOfx + gs_q16(x0 - 0.5), vx1 = kOfx + gs_q16(x1 - 0.5);
     const int32_t vy0 = kOfyFb0 + gs_q16(y0 + dy), vy1 = kOfyFb0 + gs_q16(y1 + dy);
     const int32_t U0 = gs_q16(uv[0]), V0 = gs_q16(uv[1]), U1 = gs_q16(uv[2]), V1 = gs_q16(uv[3]);
@@ -474,7 +474,7 @@ void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, doubl
     const auto& d = pkg(pkid).data;
     const uint32_t nverts = u32_at(d, off);
     const uint32_t layer = u32_at(d, off + 0x40);
-    const double dy = (layer < kLayerFb0Min ? -1.0 : -0.5) + cx.ey;
+    const double dy = prog_dy(layer < kLayerFb0Min);
     double c = 1.0, s = 0.0;
     if (rot_deg != 0.0) {
         constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
@@ -510,10 +510,10 @@ void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, doubl
     }
 }
 
-// One glyph cell: prim 6 with the ATE test of the text pass; the field-stage offset y - 1 (prog Geom) is applied here.
+// One glyph cell: prim 6 with the ATE test of the text pass; the field-stage offset (prog_dy) is applied here.
 void HomeArt::emit_glyph(Ctx& cx, const GpuTexture* tex, double pen, double y_top, int a) const {
     const double X0 = pen - 0.5, X1 = pen + tex->w - 0.5;
-    const double Y0 = y_top - 1.0 + cx.ey, Y1 = y_top + tex->h - 1.0 + cx.ey;
+    const double Y0 = y_top + prog_dy(true), Y1 = Y0 + tex->h;
     const int32_t vx0 = kOfx + gs_q16(X0), vx1 = kOfx + gs_q16(X1);
     const int32_t vy0 = kOfyFb0 + gs_q16(Y0), vy1 = kOfyFb0 + gs_q16(Y1);
     GsDraw dr;
@@ -548,7 +548,7 @@ void HomeArt::emit_black(Ctx& cx, int a128v) const {
 // home_scene._help_panel (TRACED draws 304-311): shadow gradient, grey panel, blue tab, dark line. Field stage.
 void HomeArt::help_panel(Ctx& cx) const {
     auto quad = [&](double x0, double y0, double x1, double y1, uint32_t ctop, uint32_t cbot) {
-        const double dy = -1.0 + cx.ey;
+        const double dy = prog_dy(true);
         const struct { double x, y; uint32_t col; } V[4] = {{x1, y0, ctop}, {x1, y1, cbot}, {x0, y0, ctop}, {x0, y1, cbot}};
         std::vector<GsVtx> vs;
         for (const auto& v : V) {
@@ -684,7 +684,7 @@ void HomeArt::help_text(Ctx& cx) const {
     const uint32_t mid = (cx.n8 ? kHelpMsg8 : kHelpMsg7)[cx.cursor];
     int pen = kHelpX;
     for (uint32_t code : msg(mid)) {
-        emit_glyph(cx, cell_texture(1, code, 0), pen, kHelpY + kTextDy - 1, 128);
+        emit_glyph(cx, cell_texture(1, code, 0), pen, kHelpY, 128);
         pen += code < 130 ? 11 : 22;
     }
 }

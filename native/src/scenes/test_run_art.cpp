@@ -39,8 +39,8 @@ constexpr uint32_t kMsgClockWise = 0xBC3, kMsgWeatherFine = 0x339;
 constexpr uint32_t kMsgYes = 0x2C7, kMsgNo = 0x2C8, kMsgShift = 0x343;
 constexpr int kLabelFont = 2;            // Latin atlas 19072
 constexpr int kHelpFont = 1;             // kanji / kana font 19068
-constexpr int kHelpX = 24, kHelpY = 394; // help text pen (as GARAGE / TUNE UP)
-constexpr int kTextDy = 1;               // glyph cell top = box y + 1
+constexpr int kHelpX = 24, kHelpY = 393; // help text pen (as GARAGE / TUNE UP)
+constexpr int kTextDy = 0;               // glyph cell top = text box y
 constexpr int kCourseTextRgb = 0x0B175E; // state 1 label / value colour: navy (11, 23, 94), the kanji font bank 4 colour
 
 constexpr int kPropX = 2, kPropY = 3;

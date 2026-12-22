@@ -3,10 +3,12 @@
 // The record mirrors the draw dict of native/tools/compose_load.py (base()): PRIM 4 = one triangle (3 vertices),
 // PRIM 6 = sprite (2 corner vertices). Coordinates are GS 1/16 units; the offset ofx/ofy is the XYOFFSET.
 // emit_draw() applies the rasteriser rules of the Python model:
-//   * triangles: vertex position = v / 16 - (ofs >> 4)  (the offset's half pixel is dropped), flat colour = the
-//     third vertex unless iip (Gouraud); texel = v / 16, sampled with the texture's normalised size;
-//   * sprites: corners (ofs / 16 applied exactly) shifted by +0.5 so that the pixel centres X + 0.5 cover the
-//     GS pixels X in [ceil(a), ceil(b)); texture coordinate linear between the corners (the GS _sprite rule).
+//   * both: the offset is applied exactly (ofs / 16) and a GS pixel is sampled at its integer coordinate, so the
+//     position moves by +0.5 (PCSX2's software renderer, native/docs/pcsx2_compare.md);
+//   * triangles: flat colour = the third vertex unless iip (Gouraud); texel = v / 16, sampled with the texture's
+//     normalised size;
+//   * sprites: the pixel centres X + 0.5 cover the GS pixels X in [ceil(a), ceil(b)); texture coordinate linear
+//     between the corners (the GS _sprite rule).
 #include <cstdint>
 #include <vector>
 
@@ -37,6 +39,19 @@ struct GsDraw {
 inline constexpr int64_t kGsAlphaBlend = 0x44;
 inline constexpr int64_t kGsAlphaHalf = (int64_t(0x40) << 32) | 0xA8;
 inline constexpr int64_t kGsAlphaAdd = (int64_t(0x40) << 32) | 0x68;
+
+// --field-phase-odd (dev): draw the picture of the other field. Its lines lie one frame line lower, so everything the
+// game draws into a field moves up by one line and everything in the full-height stage by half a line. Default false.
+inline bool& field_phase_odd() {
+    static bool v = false;
+    return v;
+}
+
+// Vertical emitter offset of the progressive picture (frame lines) for items emitted with an XYOFFSET without fraction.
+// -0.5 is the game's own half pixel and cancels the +0.5 of the sampling rule.
+inline double prog_dy(bool field_stage) {
+    return -0.5 - (field_phase_odd() ? (field_stage ? 1.0 : 0.5) : 0.0);
+}
 
 // floor(x * 16) as the GS emitter's float -> 1/16 conversion (compose_load2.q16).
 int32_t gs_q16(double x);

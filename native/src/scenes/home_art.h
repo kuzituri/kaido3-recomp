@@ -71,7 +71,6 @@ private:
         bool n8 = true;
         bool show = false;                     // texts and car panel: c >= 60
         uint32_t car_pkid = 19304;             // car panel package of the stats texts (19304 HOME, 19305 GARAGE)
-        double ey = 0.0;                       // extra vertical emitter offset in frame lines (0 for HOME and GARAGE)
         std::map<std::pair<uint32_t, uint32_t>, std::map<int, double>> ov;
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> frame_ov;
         const GpuTexture* fb = nullptr;

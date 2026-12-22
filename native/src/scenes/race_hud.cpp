@@ -104,8 +104,7 @@ void RaceHud::unload(Renderer& r) {
     loaded_ = false;
 }
 
-void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out,
-                   bool odd_field) const {
+void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const {
     if (!loaded_) return;
     home::HomeArt::Ctx cx;
     cx.fb = &fb;
@@ -115,14 +114,13 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     kit.walk(cx, kTocHud, 6, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 
     // 2. Dial face textures (19122 tach 112x112 centred at (552, 336); 19101 boost 64x64 at (456, 248)).
-    // Drawn as prim=6 GS sprites (tach before boost, oracle order); odd field shifts by -1.0 full-frame px.
+    // Drawn as prim=6 GS sprites (tach before boost, oracle order), field stage.
     const int rgba_white[4] = {128, 128, 128, 128};
-    const double dy_p6 = odd_field ? -1.0 : 0.0;
     const double uv_tach[4] = {0.0, 0.0, static_cast<double>(tach_tex_.w), static_cast<double>(tach_tex_.h)};
     const double uv_boost[4] = {0.0, 0.0, static_cast<double>(boost_tex_.w), static_cast<double>(boost_tex_.h)};
-    kit.emit_quad(cx, false, &tach_tex_, 552.5 - 56.0, 336.5 - 56.0 + dy_p6, 552.5 + 56.0, 336.5 + 56.0 + dy_p6,
+    kit.emit_quad(cx, true, &tach_tex_, 552.0 - 56.0, 336.0 - 56.0, 552.0 + 56.0, 336.0 + 56.0,
                   uv_tach, rgba_white);
-    kit.emit_quad(cx, false, &boost_tex_, 456.5, 248.5 + dy_p6, 456.5 + boost_tex_.w, 248.5 + boost_tex_.h + dy_p6,
+    kit.emit_quad(cx, true, &boost_tex_, 456.0, 248.0, 456.0 + boost_tex_.w, 248.0 + boost_tex_.h,
                   uv_boost, rgba_white);
 
     // 3. Needles (19190 group 4: part 24 boost, part 25 tach, after group 6 shadows and before group 2 hub/digits).
@@ -158,9 +156,7 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     kit.walk(cx, kTocHud, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 
     // 6. Top-left label (19272): car icon (prim=4) + TOC 19074 texts with narrow font 19067 (font 3, CLUT bank 3).
-    cx.ey = 0.0;
     kit.walk(cx, kTocLabel, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
-    cx.ey = odd_field ? -0.5 : 0.5;
     auto draw_label = [&](uint32_t part, const std::vector<uint32_t>& codes) {
         std::vector<int> advs;
         for (uint32_t c : codes) advs.push_back(c < 100 ? kPitchSmall : 24);

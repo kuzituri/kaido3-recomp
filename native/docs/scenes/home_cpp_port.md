@@ -48,7 +48,7 @@ No shader change, so no Vulkan / D3D12 identity run was needed.
   widths 19073; messages 19074 (ids < 709) and 19075 (ids >= 709). Everything is read at run time from the TOC.
 * Overrides, walk order, emitters and text placement are the Python rules of `home_scene.py` (`overrides`, `_walk`, `_sprite`,
   `_texts_19329`, `_texts_icons`, `_car_text`, `_help_panel`, `_help_text`, `_cp_text`). Emission order = `items()` order.
-  Geometry is the progressive `prog` rule of `compose_modesel` (x - 0.5, y - 1 for field-stage, y - 0.5 for fb0-stage), the same as
+  Geometry is the progressive `prog` rule of `compose_modesel` (was x - 0.5, y - 1 for field-stage, y - 0.5 for fb0-stage; now `prog_dy`, see `../pcsx2_compare.md`), the same as
   the select screen.
 * Texts and the car panel appear from c = 60, the highlight blink from c = 61, the fade-in is A = int(128 (20 - c) / 20),
   c = 1..18, with c = L - first + 1 (overlay drawn last).

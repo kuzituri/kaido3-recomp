@@ -35,6 +35,8 @@ Files the brief named that exist in GT3-revisited: `README.md`, `docs/ARCHITECTU
   build never writes game data to disk.
 
 ### Oracle and acceptance
+
+Since 2026-12-22 the accepted picture reference is PCSX2_ref, see `pcsx2_compare.md` (rules, scores). The oracle rules below are history; the 35 dB bar stays.
 - The oracle is the existing static recompiler plus GS emulation (`PS2Recomp\`), run with
   `PS2X_GS_BACKEND=gl` and `PS2X_FRAME_DUMP_DIR` set. Its frame dumps are the "correct picture".
 - Acceptance per scene: **PSNR >= 35 dB** between the native frame and the oracle frame for the

@@ -3,7 +3,8 @@
 // n / w (n = 0.5, the near plane of the prototype). Larger = nearer, so the pass uses GREATER (strict: the first drawn
 // fragment keeps a tie, as native/tools/course_render.py does). SV_Position.z = (n / w) * w = n, which also makes the
 // hardware clip at w = n with attributes interpolated linearly in object space (the prototype's clip_near).
-//   screen px = target / 2 + (clip.xy / clip.w - 2048) + (0, oy)      (no XYOFFSET half pixel, no 1/16 grid: oy = 0)
+//   screen px = target / 2 + (clip.xy / clip.w - 2048) + 0.5 + (0, oy)   (+0.5: a GS pixel is sampled at its integer
+//   coordinate, native/docs/pcsx2_compare.md; oy = -0.5 for the vsync whose XYOFFSET y has a fraction)
 // Vertex layout is the ModelVertex of render/model_gpu.h (40 bytes); only pos, uv and the colour bytes are read.
 #include "bindings.hlsli"
 
@@ -37,8 +38,8 @@ VSOut main(VSIn i)
     float w = p.w;
     if (abs(w) < 1e-6) w = 1e-6;
     // VU1 FTOI4 truncates X/W, Y/W: the vertices sit on the GS 1/16 sub-pixel grid (floor), race_start.md 16.3
-    const float px = scr.x * 0.5 + floor((p.x / w) * 16.0) / 16.0 - 2048.0;
-    const float py = scr.y * 0.5 + floor((p.y / w) * 16.0) / 16.0 - 2048.0 + scr.z;
+    const float px = scr.x * 0.5 + floor((p.x / w) * 16.0) / 16.0 - 2048.0 + 0.5;
+    const float py = scr.y * 0.5 + floor((p.y / w) * 16.0) / 16.0 - 2048.0 + 0.5 + scr.z;
     const float2 ndc = float2(px * 2.0 / scr.x - 1.0, 1.0 - py * 2.0 / scr.y);
     VSOut o;
     o.pos = float4(ndc * w, scr.w, w);       // z / w = near / w

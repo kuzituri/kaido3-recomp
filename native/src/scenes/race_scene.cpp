@@ -1,7 +1,7 @@
 #include "scenes/race_scene.h"
 
 #include "platform/log.h"
-#include "scenes/garage_scene.h"   // garage::field_phase_odd()
+#include "ui/gs_draw.h"   // field_phase_odd()
 
 namespace race {
 
@@ -64,7 +64,7 @@ void RaceScene::unload(Renderer& r) {
 void RaceScene::draw_gs(GsBatch& gs) {
     if (car_ok_) course_.attach_car(*r_, car_, gs);
     course_.emit(gs);
-    present_course(gs, course_.target(), fb_, out_, raw_, garage::field_phase_odd());
+    present_course(gs, course_.target(), fb_, out_, raw_, field_phase_odd());
 }
 
 }  // namespace race

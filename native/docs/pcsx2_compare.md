@@ -1,6 +1,7 @@
-# Screen comparison with PCSX2_ref (trial, 2026-12-22)
+# Screen comparison with PCSX2_ref (the accepted reference since 2026-12-22)
 
-A trial. The accepted reference is still the oracle; nothing in the acceptance rules changed.
+User decision 2026-12-22: pictures are judged against PCSX2_ref (software renderer), no longer against the oracle. The 35 dB rule stays. The oracle
+stays in the repo as a tool for tracing the game code. Older scores in the other documents are against the oracle and its triangle rule.
 
 Tool: `native/tools/pcsx2_capture.py` (only for `C:/myfiles/PCSX2_ref`, v2.8.2; the address of GS memory in `GS.bin` depends on the version).
 It cold boots, plays an input table and saves chosen frames. GARAGE takes about 7 s, about 0.15 s more per further frame.
@@ -17,12 +18,12 @@ Example inputs (counts): GARAGE `1200-1206:start,1560-1566:cross,1860-1866:cross
   fields at all five counts tried (2240..2370).
   Menu blink and other clocks that start before the loading ends can have another offset than the 3D scene.
 
-## Limits
-- The two fields are half a line apart in PCSX2. In the oracle the 2D of both fields has the same rows. `compare_native.py` has the oracle's
-  rule built in, so PCSX2 needs its own field rule: even rows against native rows one line higher, odd rows as now, `--field-phase-odd`.
-- With today's native build the GARAGE picture scores 25.5 dB without text and the blinking icon. The cause is known, see the next section.
-- Text (small sprites drawn into the field) has another half line rule than the rest and stays outside the score, as before.
-- The selected icon blinks on a clock with another offset; mask it.
+## Rules and limits
+- One offset per scene and per clock: drawn count - native frame. The clocks of a menu blink and of the idle animations can have another offset than the
+  3D scene; mask the blinking icon or match it on its own.
+- Even display rows are compared with the normal native capture, odd rows with a `--field-phase-odd` capture (rows 2r of both, `compare_pcsx2.py`).
+- In the LOAD SYSTEM DATA scene the two field buffers belong to the other rows (`--swap-rows`); native draws both fields there.
+- Text needs no exclusion any more: help line and CP digits are bit exact.
 - If a run is killed, the temporary `cheats/SLPM-66022_EC33CA0D.pnach`, `memcards/KAIDO_probe.ps2` and the slot 7 state can stay behind, and
   the ini may be the changed one (a copy of the original is in OUTDIR). The tool refuses to start while those files exist.
 
@@ -32,25 +33,29 @@ The oracle draws triangles with `XYOFFSET >> 4` (the half pixel of the offset is
 PCSX2's software renderer keeps the fraction and samples at whole coordinates for both (GSRendererSW.cpp ConvertVertexBuffer,
 GSRasterizer.cpp DrawSprite / DrawTriangle). Icons, panels, HUD and all 3D are triangles. OFX has no fraction here and OFY has 0.5 on every
 second vsync, so against the oracle the PCSX2 picture lies half a pixel to the right, and on the vsync without the fraction also half a pixel lower.
-Native copied the oracle's rule (`gs_draw.cpp` prim 4, `modelxf::kPixelCentre` 0).
-
-Checked with a separate test build (not in the repo; the native drawing is unchanged): triangles + 0.5 in x; for the even rows also
-+ 1 row (2D) and + 0.5 row (3D) in y. GARAGE, 20 moving frames, without text and the blinking icon, both fields:
-
-| | now | test build |
-|---|---|---|
-| picture | 25.5 dB | 39.7 dB (min 39.5) |
-| icons | 19 | 41..45 |
-| car box | 23..25 | 34..35 |
-
-Race start: car 26 -> 33 dB, HUD (odd rows) 26 -> 31. The course did not change because the test build did not shift its vertices, so its
-picture (far part 23 dB) is still open.
-
 Which one is like the console: not measured on hardware. For PCSX2 speak: the game moves OFY by half a pixel every vsync, which does nothing
 if the fraction is dropped; the oracle uses two different rules for sprites and triangles; PCSX2 gives both fields the half line of an
 interlaced picture.
 
-## Proposed scoring (not decided)
-`native/tools/compare_pcsx2.py`: one offset per scene, odd rows against a `--field-phase-odd` capture, even rows against a normal one, text and
-blinking parts masked, 35 dB as now. It only becomes useful as an acceptance test after native places triangles as PCSX2 does, which would
-lower the scores against the oracle. Test build captures: odd rows with the x shift, even rows with the x and y shift.
+## What native does now
+- `gs_draw.cpp`: triangles and sprites keep the offset's fraction and move by + 0.5 (pixel centres). `load_scene.cpp` emits the real field offsets.
+- HOME, menus, HUD (`prog_dy` in `gs_draw.h`): authored position - 0.5, so an item lands on its authored rows. `--field-phase-odd` moves field items
+  up by one line and full-height items by half a line.
+- Text cells start at the text box's y (the former + 1 was fitted to the oracle).
+- Car (`modelxf::kPixelCentre` 0.5) and course (`course_vs.hlsl`): + 0.5 in x and y, with `--field-phase-odd` + 0.5 in x only.
+
+## Scores (2026-12-22, whole picture with text)
+| scene | dB |
+|---|---|
+| LOAD SYSTEM DATA | 49.7 or more |
+| mode select | 38.3 or more (even rows 38.9, odd rows 37.8 at the lowest) |
+| CONQUEST sub menu | even rows 38.5, odd rows 37.5 at the lowest (best frame of the idle loop) |
+| HOME | even rows 42.4, odd rows 39.7 at the lowest (best frame of the idle loop) |
+| GARAGE, car turning, 20 frames, blinking icon masked | min 39.9, mean 40.1 (25.5 before, without text) |
+| TUNE UP menu, icon masked / second icon | 39.7 / 37.1 |
+| TEST RUN tiles, TEST COURSE options | 45.1, 36.9 |
+| TEST COURSE before the start | 34.8; 39.1 without the 4-tap road filter |
+| TEST COURSE driving | 32 falling to 24 (trend only: driving passes by state match and a visual check) |
+
+The 4-tap filter of distant road texels (`course_ps.hlsl`) is not in the game; the user chose to keep it. NVRHI and SDL_GPU, Direct3D 12 and
+Vulkan: GARAGE 9 frames and TEST COURSE 10 frames, renderers identical per driver, drivers differ by at most 1 of 255.
