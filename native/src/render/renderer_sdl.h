@@ -62,7 +62,7 @@ private:
     SDL_GPUShader* model_vs_ = nullptr;          // model_vs.hlsl (3D model pass)
     SDL_GPUShader* model_ps_ = nullptr;          // model_ps.hlsl
     // Model pipelines, made on first use: [ModelBlend][ModelDepth][ModelCull].
-    SDL_GPUGraphicsPipeline* pipe_model_[4][3][3] = {};
+    SDL_GPUGraphicsPipeline* pipe_model_[static_cast<int>(ModelBlend::kCount)][3][3] = {};
     SDL_GPUShader* course_vs_ = nullptr;         // course_vs.hlsl / course_ps.hlsl (race course program, ModelDraw::program 1)
     SDL_GPUShader* course_ps_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_course_[3] = {};   // [ModelDepth]

@@ -22,6 +22,7 @@ struct FxDesc {
     float speed = 0, speed_var = 0;   // +0x84 / +0x88 (m/s)
     float box = 0;                    // +0x8C side of the square the particles start on (FUN_00376DE0), 0 = a point
     float life = 1, life_var = 0;     // +0x94 / +0x98 (frames)
+    bool additive = false;            // draw mode +0xCA bit 4: ALPHA 0x48, otherwise 0x44
     std::vector<FxKey> alpha, size;   // +0xBC (integer values) / +0xC0 (floats); a key with t < 0 ends the list
 };
 
@@ -43,6 +44,7 @@ struct RaceFxParams {
     int skid_fade = 0;                      // +0x0C (frames)
     float skid_far = 0;                     // +0x10 (m)
     FxDesc smoke, dust, plume;              // types 0, 5, 8 of the descriptor table 0x3CC700
+    FxDesc flame[2];                        // exhaust flame: table 0x3CF0E0 (pictures 0 and 1)
 };
 
 const RaceFxParams& race_fx();

@@ -35,6 +35,8 @@ const FxDesc& desc_of(uint8_t type) {
         case 5: return race_fx().dust;
         case 8: return race_fx().plume;
         case 9: return wet_placeholder();
+        case 20: return race_fx().flame[0];
+        case 21: return race_fx().flame[1];
         default: return race_fx().smoke;
     }
 }
@@ -78,6 +80,61 @@ float RaceSmoke::alpha(const SmokeParticle& s) {
 void RaceSmoke::color(const SmokeParticle& s, uint8_t rgb[3]) {
     const FxDesc& d = desc_of(s.type);
     for (int i = 0; i < 3; ++i) rgb[i] = static_cast<uint8_t>(std::clamp(d.col[i], 0.0f, 255.0f));
+}
+
+bool RaceSmoke::additive(const SmokeParticle& s) { return desc_of(s.type).additive; }
+
+RaceFlame::Particles RaceFlame::off() {
+    Particles p;
+    for (auto& pipe : p)
+        for (SmokeParticle& s : pipe) s.life = 0.0f;
+    return p;
+}
+
+void RaceFlame::reset(uint32_t seed) {
+    rng_ = seed;
+    p_ = off();
+}
+
+float RaceFlame::rnd() {
+    rng_ = rng_ * 0x41c64e6du + 0x3039u;
+    return static_cast<float>((rng_ >> 16) & 0x7fff) * 3.051851e-05f;
+}
+
+// A new flame replaces the old one. The age kept here is the one the size and alpha curves use (the game counts it up afterwards).
+void RaceFlame::step(float scale) {
+    if (!race_fx().loaded) return;
+    auto spread = [this](float v) { return -v + 2.0f * v * rnd(); };
+    for (auto& pipe : p_) {
+        for (int k = 0; k < 2; ++k) {
+            SmokeParticle& s = pipe[k];
+            const FxDesc& d = race_fx().flame[k];
+            if (scale > 0.0f) {
+                s = SmokeParticle{};
+                s.type = static_cast<uint8_t>(20 + k);
+                s.life = std::trunc(d.life + spread(d.life_var));
+                // Cone around the up axis; FUN_00387848 then turns the upward part to the rear.
+                const float th = std::min(std::fabs((d.cone + spread(d.cone_var)) * 0.017453292f), 3.1415927f);
+                const float az = rnd() * 6.2831855f - 3.1415927f;
+                const float sp = (d.speed + spread(d.speed_var)) * 0.016666668f;
+                s.vel[0] = -std::cos(th) * sp;
+                s.vel[2] = std::sin(th) * std::cos(az) * sp;
+                s.mass = d.mass + spread(d.mass_var);
+                s.scale = k == 0 ? scale : std::max(1.5f * scale, 0.7f);
+                s.rot = rnd() * 6.2831855f;
+                s.age = 0.0f;
+            } else if (s.life > 0.0f && ++s.age >= s.life) {
+                s.life = 0.0f;
+            }
+            if (s.life <= 0.0f) continue;
+            const float v = std::sqrt(s.vel[0] * s.vel[0] + s.vel[2] * s.vel[2]);
+            const float drag = std::min(v, (0.2f + 0.6f * rnd()) * v / s.mass);
+            for (int i = 0; i < 3; ++i) {
+                s.vel[i] -= s.vel[i] * drag;
+                s.pos[i] += s.vel[i];
+            }
+        }
+    }
 }
 
 // FUN_00377960.

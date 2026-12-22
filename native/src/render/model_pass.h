@@ -9,6 +9,7 @@
 //          kNormal  ALPHA 0x44: Cs * As + Cd * (1 - As)
 //          kAdd     ALPHA 0x48: Cd + Cs * As          (also env pass B, 0x8000000048)
 //          kEnvDstAlpha  ALPHA 0x8000000058: Cd + Cs * Ad   (env pass A: strength = destination alpha)
+//          kPremul  the shader multiplies by As itself, because As goes above 1.0 (flags[2], exhaust flame)
 //   depth  kWrite       test GEQUAL, write           (TEST 0x50000 / alpha key)
 //          kTestOnly    test GEQUAL, no write        (TEST 0x51001: colour only; the shadow)
 //          kAlwaysWrite test ALWAYS, write           (the floor sprite: Z := 0 over its band)
@@ -20,7 +21,7 @@
 
 #include "render/sprite_batch.h"
 
-enum class ModelBlend : uint8_t { kOpaque = 0, kNormal = 1, kAdd = 2, kEnvDstAlpha = 3, kCount = 4 };
+enum class ModelBlend : uint8_t { kOpaque = 0, kNormal = 1, kAdd = 2, kEnvDstAlpha = 3, kPremul = 4, kCount = 5 };
 enum class ModelDepth : uint8_t { kWrite = 0, kTestOnly = 1, kAlwaysWrite = 2, kCount = 3 };
 enum class ModelCull : uint8_t { kBack = 0, kFront = 1, kNone = 2, kCount = 3 };
 

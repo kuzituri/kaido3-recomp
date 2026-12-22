@@ -3,6 +3,7 @@
 // dirt/grass type 5 desc 0x3CC040 + rear plume type 8 desc 0x3CC3D0, wet/snow type 9) + particle update
 // FUN_003778C0 / 003774E0 / 00377400 / 00377210 + spawn FUN_00377960 / 00377000 / 00376DE0. One step per 1/60 s frame.
 // Types 5 / 8 are the pair of course kinds 7 and 11 (effect object +0x1A1; 7 on the TEST COURSE), the others use 6 / 7.
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -16,7 +17,7 @@ struct SmokeParticle {
     float rot = 0.0f;           // quad rotation (rad), fixed
     float mass = 1.0f;          // particle +0x14
     float scale = 1.0f;         // particle +0x18, multiplies the size curve
-    uint8_t type = 0;           // 0 = asphalt smoke, 5 = dirt wheel dust, 8 = dirt rear plume, 9 = wet/snow spray
+    uint8_t type = 0;           // 0 = asphalt smoke, 5 = dirt wheel dust, 8 = dirt rear plume, 9 = wet/snow spray, 20 / 21 = exhaust flame
 };
 
 class RaceSmoke {
@@ -35,6 +36,7 @@ public:
     static float alpha(const SmokeParticle& s);
     // Descriptor base RGB colour (desc +0x18) in GS vertex colour units.
     static void color(const SmokeParticle& s, uint8_t rgb[3]);
+    static bool additive(const SmokeParticle& s);
 
 private:
     float rnd();   // FUN_00141480 / 32768
@@ -45,6 +47,22 @@ private:
     int dirt_left_[4] = {0, 0, 0, 0};   // effect object +0x84: dust still shed after the wheel left the dirt
     float acc_rear_ = 0.0f;
     std::vector<SmokeParticle> p_;
+};
+
+// Exhaust flame (FUN_00371F90, FUN_003874B0, FUN_00387800): two particles per exhaust pipe that live in the frame of the car.
+class RaceFlame {
+public:
+    static constexpr int kPipes = 4;
+    using Particles = std::array<std::array<SmokeParticle, 2>, kPipes>;   // life 0 = off; pos relative to the pipe
+    void reset(uint32_t seed = 0x2345678u);
+    void step(float scale);   // CarPhysicsState::flame_scale, 0 = no new flame in this frame
+    const Particles& particles() const { return p_; }
+
+private:
+    float rnd();
+    uint32_t rng_ = 1;
+    Particles p_ = off();
+    static Particles off();
 };
 
 }  // namespace game

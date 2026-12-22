@@ -634,6 +634,10 @@ bool SdlGpuRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mod
         ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
         ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         break;
+    case ModelBlend::kPremul:
+        ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        break;
     case ModelBlend::kEnvDstAlpha:
         ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_ALPHA;
         ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;

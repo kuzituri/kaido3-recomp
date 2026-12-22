@@ -138,12 +138,12 @@ void GarageScene::tick() {
                 }
                 if (log_phys_fp_) {
                     std::fprintf(log_phys_fp_,
-                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f smk%zu sl%.1f,%.1f,%.1f,%.1f vib%u k%u%u%u%u\n",
+                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f smk%zu sl%.1f,%.1f,%.1f,%.1f vib%u k%u%u%u%u ch%.3f fl%.4f\n",
                                  static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                  st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
                                  st.boost_bar, st.tyre_wear, brake_heat_, smoke_.particles().size(), st.wheel_slip_speed[0],
                                  st.wheel_slip_speed[1], st.wheel_slip_speed[2], st.wheel_slip_speed[3], static_cast<unsigned>(vibration_),
-                                 st.wheel_kind[0], st.wheel_kind[1], st.wheel_kind[2], st.wheel_kind[3]);
+                                 st.wheel_kind[0], st.wheel_kind[1], st.wheel_kind[2], st.wheel_kind[3], st.flame_charge, st.flame_scale);
                 }
             }
             push_history();
@@ -206,6 +206,7 @@ void GarageScene::step_smoke() {
     const game::CarPhysicsState& st = car_phys_.state();
     if (!st.started) {
         smoke_.reset();
+        flame_.reset();
         skids_.reset();
         return;
     }
@@ -229,6 +230,7 @@ void GarageScene::step_smoke() {
         grounded[w] = st.wheel_load[w] > 0.0f;
     }
     smoke_.step(contact, st.wheel_slip_speed, st.wheel_omega, grounded, st.wheel_kind);
+    flame_.step(st.flame_scale);
     skids_.step(static_cast<int64_t>(clock_), contact, st.wheel_slip_speed, grounded, st.wheel_kind, st.rot + 6, st.road_normal);
 }
 
@@ -240,6 +242,7 @@ void GarageScene::push_history() {
     sn.lamp = brake_lamp_;
     sn.reverse_lamp = reverse_lamp_;
     sn.smoke = smoke_.particles();
+    sn.flame = flame_.particles();
     hist_.push_back(sn);
     while (hist_.size() > 64) hist_.pop_front();
 }
@@ -338,7 +341,8 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                 const saveio::SaveData& save = art_.kit().save();
                 const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
                 const game::CarTune tune = save.usable()
-                    ? game::CarTune{save.car_s8(0x58), save.car_s8(0x59), save.car_s8(0x5A), save.car_s8(0x5B), save.car_s8(0x68), save.car_s8(0x69)}
+                    ? game::CarTune{save.car_s8(0x58), save.car_s8(0x59), save.car_s8(0x5A), save.car_s8(0x5B), save.car_s8(0x68), save.car_s8(0x69),
+                                    save.car_s8(0x1B)}
                     : game::CarTune{};
                 phys_ready_ = car_phys_.load_spec(*game_, car_id, tune, ep);
                 if (phys_ready_) {
@@ -395,7 +399,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     course_.update_car_pose(g3d_, body_pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamp : brake_lamp_,
                                             &st.ground_point[0][0], st.ground_shade, sn ? &sn->smoke : &smoke_.particles(),
                                             st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega,
-                                            sn ? sn->reverse_lamp : reverse_lamp_);
+                                            sn ? sn->reverse_lamp : reverse_lamp_, sn ? &sn->flame : &flame_.particles());
                 }
             }
             course_.emit(gs);

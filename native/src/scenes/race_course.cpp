@@ -453,12 +453,14 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
                     px[4 * i + 0] = c[0];
                     px[4 * i + 1] = c[1];
                     px[4 * i + 2] = c[2];
-                    px[4 * i + 3] = static_cast<uint8_t>(std::min(255, (c[3] * 255 * alpha_mul + 64) / 128));
+                    px[4 * i + 3] = static_cast<uint8_t>(alpha_mul ? std::min(255, (c[3] * 255 * alpha_mul + 64) / 128) : c[3]);   // 0 = raw
                 }
                 if (!r.create_texture(32, 32, px.data(), dst, es)) log_info("race course: %s texture: %s", name, es.c_str());
             };
             decode_fx(0x8780, 0x8B80, 1, smoke_tex_, "smoke");
             decode_fx(0x4C00, 0x5000, 1, dirt_tex_, "dirt");
+            decode_fx(0x0100, 0x0500, 0, flame_tex_[0], "flame 0");
+            decode_fx(0x0980, 0x0D80, 0, flame_tex_[1], "flame 1");
             decode_fx(0x1200, 0x1600, 1, skid_tex_, "skid");
         } else {
             log_info("race course: smoke texture not read (%s)", es.c_str());
@@ -910,7 +912,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
                                  const std::vector<game::SmokeParticle>* smoke,
                                  float steer_vis, const float* wheel_susp,
                                  const game::RaceSkidMarks* skids, int64_t display_tick,
-                                 const float* wheel_omega, float reverse_lamp) {
+                                 const float* wheel_omega, float reverse_lamp, const game::RaceFlame::Particles* flames) {
     if (!loaded_ || !car_built_ || !g.loaded()) return;
     brake_lamp_ = std::clamp(brake_lamp, 0.0f, 1.0f);
     RaceCamera cam = start_cam_;
@@ -1001,7 +1003,24 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     if (skids && !skids->empty()) build_skid_marks(v, *skids, display_tick);
     g.race_draws(v, car_pass_.draws);
     if (lamp_.tex && brake_lamp_ > 0.0f) build_tail_lamps(g, v, cam.eye);
-    if (smoke && !smoke->empty() && smoke_tex_.tex) build_smoke(v, *smoke);
+    std::vector<game::SmokeParticle> parts;
+    if (smoke) parts = *smoke;
+    if (flames) {
+        for (int p = 0; p < game::RaceFlame::kPipes; ++p) {
+            float n[3];
+            if (!g.exhaust_local(p, n)) continue;
+            // FUN_00371E70: the flame starts 5 cm further out, seen from the body origin.
+            const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            for (game::SmokeParticle s : (*flames)[p]) {
+                if (s.life <= 0.0f) continue;
+                float l[3];
+                for (int i = 0; i < 3; ++i) l[i] = n[i] + (len > 0.0f ? 0.05f * n[i] / len : 0.0f) + s.pos[i];
+                for (int i = 0; i < 3; ++i) s.pos[i] = static_cast<float>(pos[i]) + l[0] * rot[i] + l[1] * rot[3 + i] + l[2] * rot[6 + i];
+                parts.push_back(s);
+            }
+        }
+    }
+    if (!parts.empty() && smoke_tex_.tex) build_smoke(v, parts);
 }
 
 // Tyre skid marks (SLPM_660.22 FUN_00371cf0 / 0037b1d0, desc 0x003CB550): dark ribbon quads on the asphalt surface,
@@ -1214,6 +1233,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     }
     std::sort(order.begin(), order.end(), [](const Item& a, const Item& b) { return a.d > b.d; });   // far to near
     auto tex_for = [&](uint8_t type) -> GpuTextureObj* {
+        if (type == 20 || type == 21) return flame_tex_[type - 20].tex;
         if ((type == 5 || type == 8) && dirt_tex_.tex) return dirt_tex_.tex;
         return smoke_tex_.tex;
     };
@@ -1221,6 +1241,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         GpuTextureObj* tex;
         uint32_t first;
         uint32_t count;
+        float premul;   // ps.flags[2]: 0 = smoke, 1 / 2 = flame with ALPHA 0x44 / 0x48
     };
     std::vector<FxRun> runs;
     std::vector<ModelVertex> verts;
@@ -1257,10 +1278,11 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         }
         const uint32_t q[6] = {0, 1, 2, 1, 3, 2};
         for (uint32_t t : q) idx.push_back(base + t);
-        if (!runs.empty() && runs.back().tex == tx) {
+        const float bl = s.type < 20 ? 0.0f : game::RaceSmoke::additive(s) ? 2.0f : 1.0f;
+        if (!runs.empty() && runs.back().tex == tx && runs.back().premul == bl) {
             runs.back().count += 6;
         } else {
-            runs.push_back({tx, first_idx, 6});
+            runs.push_back({tx, first_idx, 6, bl});
         }
     }
     r_->release_buffer(smoke_vb_);
@@ -1289,7 +1311,6 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     ModelDraw d;
     d.vb = smoke_vb_;
     d.ib = smoke_ib_;
-    d.blend = ModelBlend::kNormal;
     d.depth = ModelDepth::kTestOnly;
     d.cull = ModelCull::kNone;
     d.sampler = 1;   // linear (TEX1 lin = 1)
@@ -1298,6 +1319,8 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     d.ps.flags[0] = 1.0f;
     for (const FxRun& run : runs) {
         d.tex = run.tex;
+        d.blend = run.premul > 0.0f ? ModelBlend::kPremul : ModelBlend::kNormal;
+        d.ps.flags[2] = run.premul;
         d.first_index = run.first;
         d.index_count = run.count;
         car_pass_.draws.push_back(d);
@@ -1350,6 +1373,7 @@ void RaceCourse::unload(Renderer& r) {
     r.release_buffer(lamp_ib_);
     r.release_texture(smoke_tex_);
     r.release_texture(dirt_tex_);
+    for (GpuTexture& t : flame_tex_) r.release_texture(t);
     r.release_texture(skid_tex_);
     r.release_buffer(smoke_vb_);
     r.release_buffer(smoke_ib_);

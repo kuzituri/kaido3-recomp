@@ -462,6 +462,10 @@ bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mode
         rt.srcBlend = nvrhi::BlendFactor::SrcAlpha;
         rt.destBlend = nvrhi::BlendFactor::One;
         break;
+    case ModelBlend::kPremul:
+        rt.srcBlend = nvrhi::BlendFactor::One;
+        rt.destBlend = nvrhi::BlendFactor::InvSrcAlpha;
+        break;
     case ModelBlend::kEnvDstAlpha:
         rt.srcBlend = nvrhi::BlendFactor::DstAlpha;
         rt.destBlend = nvrhi::BlendFactor::One;

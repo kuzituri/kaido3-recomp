@@ -203,6 +203,14 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         }
         if (n == 4) y_offset = -sum / 4.0f;
         log_info("garage3d: body y offset %.8f (4 hub nodes: %d)", y_offset, n);
+        // Exhaust pipes (FUN_0017A308): nodes 7..10 of the shared package. TODO: an aftermarket exhaust has its own nodes.
+        for (const auto& m : shared_pkg_.model.meshes) {
+            if (m.index < 7 || m.index > 10 || m.offset + 0x2C > shared_raw.size()) continue;
+            const int k = static_cast<int>(m.index) - 7;
+            exhaust_[k] = true;
+            for (int i = 0; i < 3; ++i) exhaust_local_[k][i] = f32(shared_raw, m.offset + 0x20 + 4 * i);
+            exhaust_local_[k][1] += y_offset;
+        }
     }
 
     carmat::Runtime rt;
@@ -749,6 +757,12 @@ bool Garage3D::wheel_contact_local(int w, float radius, float out[3]) const {
 bool Garage3D::tail_lamp_local(int side, float out[3]) const {
     if (!loaded_ || side < 0 || side > 1) return false;
     for (int i = 0; i < 3; ++i) out[i] = tail_lamp_local_[side][i];
+    return true;
+}
+
+bool Garage3D::exhaust_local(int pipe, float out[3]) const {
+    if (!loaded_ || pipe < 0 || pipe > 3 || !exhaust_[pipe]) return false;
+    for (int i = 0; i < 3; ++i) out[i] = exhaust_local_[pipe][i];
     return true;
 }
 

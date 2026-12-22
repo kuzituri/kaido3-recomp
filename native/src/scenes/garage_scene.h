@@ -112,9 +112,11 @@ private:
         race::HudState hud;
         float lamp = 1.0f;
         float reverse_lamp = 0.0f;
+        game::RaceFlame::Particles flame;
         std::vector<game::SmokeParticle> smoke;   // tyre smoke / dirt dust particles of this tick (fx3)
     };
     game::RaceSmoke smoke_;
+    game::RaceFlame flame_;
     game::RaceSkidMarks skids_;
     std::deque<RaceSnap> hist_;
     void push_history();

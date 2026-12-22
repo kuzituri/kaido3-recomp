@@ -70,6 +70,7 @@ public:
     bool wheel_contact_local(int w, float radius, float out[3]) const;
     // Tail-lamp lens centre (side 0 = left z < 0, side 1 = right z > 0) in car body local space (from shared mesh 90).
     bool tail_lamp_local(int side, float out[3]) const;
+    bool exhaust_local(int pipe, float out[3]) const;   // 0..3; false = the car does not have this pipe
 
     // Dump of the transformed vertices of the passes at `yaw_deg` (native/tools/check_xform_vs_oracle.py).
     bool dump_xform(const std::string& path, double yaw_deg, std::string& err) const;
@@ -110,6 +111,8 @@ private:
     GpuBufferObj* quad_ib_ = nullptr;
     bool env_built_ = false;
     ModelDrawSpec::RaceLight race_light_{};
+    bool exhaust_[4] = {};
+    float exhaust_local_[4][3] = {};
     float tail_lamp_local_[2][3] = {{-1.938f, 0.415f, -0.595f}, {-1.938f, 0.415f, 0.595f}};
     bool have_tail_lamp_ = false;
 

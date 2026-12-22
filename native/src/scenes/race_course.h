@@ -78,7 +78,8 @@ public:
                          const std::vector<game::SmokeParticle>* smoke = nullptr,
                          float steer_vis = 0.0f, const float* wheel_susp = nullptr,
                          const game::RaceSkidMarks* skids = nullptr, int64_t display_tick = -1,
-                         const float* wheel_omega = nullptr, float reverse_lamp = 0.0f);
+                         const float* wheel_omega = nullptr, float reverse_lamp = 0.0f,
+                         const game::RaceFlame::Particles* flames = nullptr);
     // ground, shade (optional): points {x, y, z} of the road under the four wheels and the mean road colour, for the ground shadow.
 
     // Adds the course pass to `gs`.
@@ -102,6 +103,7 @@ private:
     // Tyre smoke (fx3), tail-lamp glow, and skid marks: drawn into the race target (depth test, no depth write).
     Renderer* r_ = nullptr;
     GpuTexture smoke_tex_;   // TOC 19740 pic[13] (asphalt tyre smoke / wet spray)
+    GpuTexture flame_tex_[2];   // TOC 19740 pic[0] / pic[1] (exhaust flame)
     GpuTexture dirt_tex_;    // TOC 19740 pic[6] (dirt/grass billowing dust, types 5 & 8)
     GpuTexture skid_tex_;    // TOC 19740 pic[2] (tyre mark tread, black)
     GpuBufferObj* smoke_vb_ = nullptr;

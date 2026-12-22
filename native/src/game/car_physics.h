@@ -21,6 +21,7 @@ struct CarSpec {
     float total_mass = 0.0f;       // C+0x44 = mass + 2 * (front wheel + rear wheel mass) (FUN_001646D0)
     uint32_t drive_layout = 4;     // phys+0x950 (DB+0x474): 0=FWD, 1=RWD, else 4WD
     float front_share = 0.5f;      // spec+0x0B4 (DB+0x47C or the setting): front torque share of a 4WD car in N and reverse
+    int flame_level = 5;           // phys+0x9CC: 5 for the rival cars (DB+0x2E0 = 2), otherwise the part level; exhaust flames from 3 on
     float rev_ramp = 0.0f;         // spec+0x4F0 = 1 / DB+0x53C: ramp of the reverse throttle (/s)
     uint32_t gear_count = 6;       // spec+0x4F4 (DB+0x480)
     float gear_ratios[9] = {};     // spec+0x61C.. (DB+0x490..): 0=R, 1=N(dup), 2..=1..6 (or idx=gear)
@@ -114,6 +115,7 @@ struct CarTune {
     int8_t toe_f = 0, toe_r = 0;        // 0.5 mm steps at the tyre edge
     int8_t camber_f = 0, camber_r = 0;  // 0.25 deg steps
     int8_t split_set = 0, split_rear = 0;  // record+0x68 / 0x69: torque split setting of a 4WD car, rear share in 1/20
+    int flame_part = 0;                    // record+0x1B: level of the part behind the exhaust flames
 };
 
 struct CarInput {
@@ -186,6 +188,10 @@ struct CarPhysicsState {
     bool held = false;          // phys+0xB80: frozen at a standstill
     float rev_cut_timer = 0.0f; // phys+0x8D4 (s)
     bool rev_cut = false;       // phys+0x8D8
+    float thr_eng = 0.0f, thr_eng_prev = 0.0f;   // phys+0x9C4 / 0x9C8: throttle at the engine (rev limiter and shifts included)
+    bool shifted = false;       // phys+0x8F9: a gear change by button started in this frame
+    float flame_charge = 0.0f;  // phys+0x9B4
+    float flame_scale = 0.0f;   // phys+0x9BC, 0 = no exhaust flame in this frame (phys+0x9B8)
 
     // Body pose (rows F, U, Right of the car matrix, phys+0x10..) and the chase-camera filter state (race_camera_model.md).
     float rot[9] = {0, 0, -1, 0, 1, 0, 1, 0, 0};
@@ -236,6 +242,7 @@ private:
     Obb box_pose() const;
     ee::F engine_torque();
     void turn_engine(ee::F dw);
+    void exhaust_flame();
     void gearbox(const CarInput& in, ee::F v_fwd);
     void steer_ramp(float target);
     void steer_geometry();

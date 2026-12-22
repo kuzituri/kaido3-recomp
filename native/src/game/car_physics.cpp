@@ -269,6 +269,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
 
     for (int i = 0; i < 9; ++i) spec_.shift_times[i] = lef(rec + 0x1EC + i * 4);
     spec_.rev_ramp = 1.0f / lef(rec + 0x22C);
+    spec_.flame_level = le32(rec + 0x2E0) == 2 ? 5 : tune.flame_part;
     spec_.drag_scale = lef(rec + 0x23C);
     spec_.downforce_f = ee_mul(lef(rec + 0x230), 0.00092774292f);
     spec_.downforce_r = ee_mul(lef(rec + 0x234), 0.00092774292f);
@@ -865,6 +866,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             st_.tyre_grip[a] = (F(a ? spec_.tyre_grip_r : spec_.tyre_grip_f) * (F(1.0f) - F(spec_.tyre_wear_loss[a]) * m4)).v;
     }
 
+    exhaust_flame();
+
     // 8. Wheel spin angle integration (FUN_00168FF0).
     for (int w = 0; w < 4; ++w) {
         float d = -st_.wheel_omega[w] * kDt;
@@ -992,6 +995,7 @@ void CarPhysics::wall_step(F inv_mass) {
 // Gearbox and clutch (FUN_00167C90, manual mode). v_fwd: speed along the road's forward axis (C+0x190).
 void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
     const F one = 1.0f, step = 0.05f, frac = st_.rpm_frac;
+    st_.shifted = false;
     const auto close_clutch = [&] { st_.clutch = ee::fmin(F(st_.clutch) + step, one).v; };
 
     const bool rev = st_.rev_throttle != 0.0f;
@@ -1037,6 +1041,7 @@ void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
         st_.clutch = 0.0f;
         st_.shift_timer = gear != 0 ? spec_.shift_times[st_.old_gear] : 0.0f;
         if (gear != 0) st_.shift_inv = 1.0f / st_.shift_timer;
+        st_.shifted = true;
     };
     if (in.cross_up && st_.gear > 0) {
         if (st_.gear < static_cast<int>(spec_.gear_count)) return shift(st_.gear + 1);
@@ -1104,6 +1109,8 @@ ee::F CarPhysics::engine_torque() {
         if (st_.gear < st_.old_gear) thr = one;
         else if (st_.gear > st_.old_gear) thr = zero;
     }
+    st_.thr_eng_prev = st_.thr_eng;
+    st_.thr_eng = thr.v;
 
     const F t_full = F(spec_.torque_scale) * (eval_torque_curve(spec_, frac) * (F(spec_.peak_torque) * F(st_.boost_fac)));
     const F t_brake = ((t_full * (F(spec_.engine_brake_scale) * (one - thr))) * (frac - idle)) / (redline - idle);
@@ -1132,6 +1139,33 @@ ee::F CarPhysics::engine_torque() {
         st_.boost_fac = 1.0f;
     }
     return t_eng;
+}
+
+// Exhaust flame (FUN_001693F0): full throttle at high revs charges it; when it is charged, a throttle cut (rev limiter, lift) or a
+// gear change fires it for one frame.
+void CarPhysics::exhaust_flame() {
+    st_.flame_scale = 0.0f;
+    const F zero = 0.0f, dt = kDt, level = static_cast<float>(spec_.flame_level), limit = spec_.redline_frac, frac = st_.rpm_frac;
+    if (spec_.flame_level < 3) {
+        st_.flame_charge = 0.0f;
+        return;
+    }
+    F charge = st_.flame_charge;
+    if (F(st_.thr_eng) <= F(0.8f) || frac <= F(0.5f) * limit || st_.gear <= 0) {
+        charge = charge - dt;
+    } else {
+        const F rate = dt * level / F(static_cast<float>(st_.gear));
+        charge = charge + (spec_.turbo ? (F(spec_.boost_max) / F(3.0f)) * rate : rate / F(3.0f));
+    }
+    charge = ee::fmin(ee::fmax(charge, zero), F(5.0f) + F(4.0f) * (dt * level));
+    st_.flame_charge = charge.v;
+    if (charge < F(5.0f)) return;
+    const bool cut = !(F(st_.thr_eng_prev) - F(st_.thr_eng) <= F(0.2f));
+    if (!cut && !(st_.shifted && st_.old_gear != 0)) return;
+    st_.flame_charge = 0.0f;
+    const F low = F(0.7f) * limit;
+    if (frac <= low || st_.gear <= 0) return;
+    st_.flame_scale = (level * ((frac - low) / limit) / F(static_cast<float>(st_.gear))).v;
 }
 
 // Engine speed after one substep (end of FUN_0016A190). The game keeps the rev fraction and rebuilds the speed from it.

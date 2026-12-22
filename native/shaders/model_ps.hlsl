@@ -11,7 +11,8 @@
 PS_UNIFORMS
 cbuffer ModelPsParams : REG_PS_UNIFORMS
 {
-    float4 flags;              // x = textured (sample the texture), y = alpha-key AREF (0 = none), zw unused
+    float4 flags;              // x = textured (sample the texture), y = alpha-key AREF (0 = none),
+                               // z = 1 / 2: blend kPremul for a texture with raw CLUT alpha (0..255, 128 = 1.0), w unused
 };
 
 // Texture and sampler in space2 (set 2 for SPIR-V), as in gs_ps.hlsl.
@@ -35,6 +36,14 @@ float4 shade(PSIn i)
         const float4 t = modelTex.Sample(modelSamp, i.uv);
         c.rgb = t.rgb * i.col.rgb / 128.0;
         c.a = t.a * i.col.a / 128.0;
+        if (flags.z > 0.5)
+        {
+            // As may reach 255 / 128. 1: Cs As + Cd (1 - As), where a negative 1 - As counts as 0; 2: Cs As + Cd.
+            const float as = min(t.a * 255.0 * i.col.a / 128.0, 255.0) / 128.0;
+            c.rgb = min(c.rgb, 1.0) * as;
+            c.a = flags.z > 1.5 ? 0.0 : as;
+            return saturate(c);
+        }
         // Alpha key (TEST ATST GREATER AREF, AFAIL KEEP): GS alpha = (At * Av) >> 7 with At = 0..128 (a texel of 255 is 128).
         if (flags.y > 0.5)
         {

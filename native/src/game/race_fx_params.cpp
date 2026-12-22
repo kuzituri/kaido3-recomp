@@ -10,6 +10,7 @@ namespace {
 constexpr uint32_t kEmitterTable = 0x3CB570;
 constexpr uint32_t kSkidDesc = 0x3CB550;
 constexpr uint32_t kDescTable = 0x3CC700;   // {descriptor address, picture number} per particle type
+constexpr uint32_t kFlameTable = 0x3CF0E0;  // the same layout, the two particles of the exhaust flame
 constexpr size_t kMaxKeys = 16;
 
 RaceFxParams g_fx;
@@ -34,9 +35,9 @@ bool read_curve(const IFileSource& game, uint32_t va, bool integer, std::vector<
     return !out.empty();
 }
 
-bool read_desc(const IFileSource& game, uint32_t type, FxDesc& d, std::string& err) {
+bool read_desc(const IFileSource& game, uint32_t table, uint32_t type, FxDesc& d, std::string& err) {
     uint8_t e[4], b[0xD0];
-    if (!cardb::elf_read(game, kDescTable + 8 * type, e, sizeof e, err)) return false;
+    if (!cardb::elf_read(game, table + 8 * type, e, sizeof e, err)) return false;
     if (!cardb::elf_read(game, at<uint32_t>(e, 0), b, sizeof b, err)) return false;
     d.mass = at<float>(b, 0x04);
     d.mass_var = at<float>(b, 0x08);
@@ -50,6 +51,7 @@ bool read_desc(const IFileSource& game, uint32_t type, FxDesc& d, std::string& e
     d.box = b[0x70] ? at<float>(b, 0x8C) : 0.0f;   // +0x70 selects the spawn function: 0 = from a point
     d.life = at<float>(b, 0x94);
     d.life_var = at<float>(b, 0x98);
+    d.additive = (at<uint16_t>(b, 0xCA) & 4) != 0;
     return read_curve(game, at<uint32_t>(b, 0xBC), true, d.alpha, err) && read_curve(game, at<uint32_t>(b, 0xC0), false, d.size, err);
 }
 
@@ -80,7 +82,10 @@ bool load_race_fx(const IFileSource& game, std::string& err) {
     p.skid_alpha = at<float>(s, 0x08);
     p.skid_fade = at<int32_t>(s, 0x0C);
     p.skid_far = at<float>(s, 0x10);
-    if (!read_desc(game, 0, p.smoke, err) || !read_desc(game, 5, p.dust, err) || !read_desc(game, 8, p.plume, err)) return false;
+    if (!read_desc(game, kDescTable, 0, p.smoke, err) || !read_desc(game, kDescTable, 5, p.dust, err) ||
+        !read_desc(game, kDescTable, 8, p.plume, err) || !read_desc(game, kFlameTable, 0, p.flame[0], err) ||
+        !read_desc(game, kFlameTable, 1, p.flame[1], err))
+        return false;
     p.loaded = true;
     g_fx = p;
     return true;
