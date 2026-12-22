@@ -89,7 +89,7 @@ private:
         float boost_prev = 0.0f;
         int turbo_bend = 0, turbo_hold = 0;
         bool road_on = false;
-        float dirt_smooth = 0.0f, dirt_sum = 0.0f;
+        float dirt_smooth = 0.0f;
         int dirt_hold = 0;
         bool bump[2] = {};
         struct Skid { bool on = false; int frames = 0, off = 0, release = 0; };

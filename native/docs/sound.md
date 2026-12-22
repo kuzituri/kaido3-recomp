@@ -47,10 +47,13 @@ velocity, in the voice velocity and in the channel volume; pan and doppler follo
 
 ## 5. Checks (2026-12-23)
 - Movie sound: 432000 frames identical to the build before the change.
-- Against SPU2 registers of PCSX2_ref: music volume, pitch and ADSR; menu sounds 5 and 7, countdown and GO (volume, pitch, ADSR);
-  engine at idle (both voices: volume equal, pitch equal / 1 step off); road, turbo and exhaust flame while driving (volume equal).
-- Not compared with PCSX2_ref, only with the game's code: tyre squeal, off-road, wall hits, landing, bumps, blow-off, rain banks,
-  ambience.
+- Against SPU2 registers of PCSX2_ref: music volume, pitch and ADSR; menu sounds 5 and 7, countdown and GO; engine at idle (volume
+  equal, pitch equal or 1 step off); road, turbo and exhaust flame while driving; tyre squeal, off-road squeal, blow-off and the softest
+  wall scrape in a run that leaves the road and hits the wall (the same register volumes appear in both).
+- Off-road rumble: same formula, within 1 % where the wheel speeds of the save state could be put in. Loud wall hits depend on the
+  impulse of the crash, which differs between the two runs, so only the sample and the pitch were compared.
+- Not compared, only taken from the game's code: landing, bumps, rain banks, ambience, races on other courses.
+- `cut()` in `car_sound.cpp`: the game's float unit cuts products toward zero, which changes some volumes by one step.
 
 ## 6. Open points
 - HOME song 3 (a rival waits) and the sound of skipping the opening movie.

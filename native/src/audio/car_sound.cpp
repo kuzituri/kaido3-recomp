@@ -78,6 +78,11 @@ void norm3(const float v[3], float out[3]) {
     }
 }
 
+// n * f cut toward zero from the exact product. The game's float unit cuts, so 80 * 0.9f is 71 there; a rounded float product gives 72.
+int cut(int n, float f) {
+    return static_cast<int>(static_cast<double>(n) * static_cast<double>(f));
+}
+
 template <typename PointT>
 float eval_curve(const std::vector<PointT>& pts, float x) {
     if (pts.empty()) return 0.0f;
@@ -344,7 +349,7 @@ void CarSound::play_layers(Synth& s, const LayerTable& t, LayerPlayer& p, int po
     for (size_t i = 0; i < t.layers.size() && i < static_cast<size_t>(kLayers); ++i) {
         const Layer& layer = t.layers[i];
         const int v = static_cast<int>(eval_curve(layer.volume, xc) * 127.0f);
-        const int vel = static_cast<int>(static_cast<float>(v) * scale);
+        const int vel = cut(v, scale);
         const int bend_raw = static_cast<int>(eval_curve(layer.bend, xc));
         const int bend = static_cast<int>(static_cast<float>(bend_raw - 0x2000) * 0.75f) + 0x2000;
         if (v != 0) {
@@ -436,11 +441,11 @@ void CarSound::road(Synth& s, const game::CarPhysicsState& st) {
 
     if (n8 > 0) {
         s_.dirt_hold = 0;
-        s_.dirt_sum = sum / static_cast<float>(n8);
     } else if (dirt_sounding && s_.dirt_hold < 8) {
         ++s_.dirt_hold;
         n8 = 1;
-        sum = s_.dirt_sum;
+        sum = 0.0f;
+        for (int i = 0; i < 4; ++i) sum += std::fabs(st.wheel_omega[i]) * 0.25f;
     }
 
     if (n8 == 0) {
@@ -458,7 +463,7 @@ void CarSound::road(Synth& s, const game::CarPhysicsState& st) {
                 start(s, kPortRoad, 3, 1, kDefaultKey);
                 s_.road_on = true;
             }
-            const int vel = static_cast<int>(static_cast<float>(v) * 0.9f);
+            const int vel = cut(v, 0.9f);
             const int bend = road_bend_lo_ + (v * (road_bend_hi_ - road_bend_lo_)) / 127 + 0x2000;
             set(s, kPortRoad, 3, 1, kDefaultKey, vel, bend, false);
         } else if (s_.road_on) {
@@ -489,7 +494,7 @@ void CarSound::bumps(Synth& s, const game::CarPhysicsState& st) {
         if (hit && !s_.bump[axle]) {
             const int prog = (axle == 0) ? 8 : 9;
             const int raw = static_cast<int>(std::min(127.0f, kmh * 127.0f / 128.0f));
-            const int vel = static_cast<int>(static_cast<float>(raw) * 0.9f);
+            const int vel = cut(raw, 0.9f);
             start(s, kPortCar, 0, prog, kDefaultKey);
             set(s, kPortCar, 0, prog, kDefaultKey, vel, 0x2000, true);
         }
@@ -563,8 +568,8 @@ void CarSound::tyres(Synth& s, const game::CarPhysicsState& st) {
     for (int i = 0; i < 3; ++i) {
         const SkidVoice& vc = voices[i];
         State::Skid& sk = s_.skid[i];
-        const int raw_vel = static_cast<int>(std::min(127.0f, static_cast<float>(s_.skid_level) * vc.gain));
-        const int vel = static_cast<int>(static_cast<float>(raw_vel) * 0.9f);
+        const int raw_vel = static_cast<int>(static_cast<float>(s_.skid_level) * vc.gain);   // above 127 off the road: set() limits it
+        const int vel = cut(raw_vel, 0.9f);
 
         if (!vc.surface_present) {
             if (sk.on) {
@@ -630,7 +635,7 @@ void CarSound::hits(Synth& s, const game::CarPhysicsState& st) {
 
     const float imp = max_imp * kmh / 120.0f;
     const int base = static_cast<int>(std::min(1.0f, imp / 4500.0f) * 95.0f + 32.0f);
-    const int vel = static_cast<int>(static_cast<float>(base) * 0.9f);
+    const int vel = cut(base, 0.9f);
 
     if (count > 0 && imp > 10.0f) {
         if (!s_.scrape_on) {
@@ -654,7 +659,7 @@ void CarSound::hits(Synth& s, const game::CarPhysicsState& st) {
 
     if (landed > 0) {
         const int land_raw = static_cast<int>(std::min(1.0f, static_cast<float>(landed) / 60.0f) * 127.0f);
-        const int land_vel = static_cast<int>(static_cast<float>(land_raw) * 0.9f);
+        const int land_vel = cut(land_raw, 0.9f);
         start(s, kPortCar, 0, 6, kDefaultKey);
         set(s, kPortCar, 0, 6, kDefaultKey, land_vel, 0x2000, true);
     }
@@ -689,7 +694,7 @@ void CarSound::blow_off(Synth& s, const game::CarPhysicsState& st, const game::C
 void CarSound::flame(Synth& s, const game::CarPhysicsState& st) {
     if (st.flame_scale > 0.0f) {
         const int raw = std::min(127, static_cast<int>(st.flame_scale * 31.75f + 95.25f));
-        const int vel = static_cast<int>(static_cast<float>(raw) * 0.9f);
+        const int vel = cut(raw, 0.9f);
         start(s, kPortCar, 0, 2, kDefaultKey);
         set(s, kPortCar, 0, 2, kDefaultKey, vel, 0x2000, true);
     }
