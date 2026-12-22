@@ -46,16 +46,22 @@ Engine class comes from the car data base (record +0x288, +0x2C4), the variant f
 velocity, in the voice velocity and in the channel volume; pan and doppler follow the chase camera.
 
 ## 5. Checks (2026-12-23)
+- Waveform, against an independent decoder: title song 0.9995 correlation on both channels (not swapped), its loop seam 0.9995, engine
+  loop at idle 0.9995. At most 11 full-scale samples in any second of a race.
 - Movie sound: 432000 frames identical to the build before the change.
 - Against SPU2 registers of PCSX2_ref: music volume, pitch and ADSR; menu sounds 5 and 7, countdown and GO; engine at idle (volume
   equal, pitch equal or 1 step off); road, turbo and exhaust flame while driving; tyre squeal, off-road squeal, blow-off and the softest
   wall scrape in a run that leaves the road and hits the wall (the same register volumes appear in both).
-- Off-road rumble: same formula, within 1 % where the wheel speeds of the save state could be put in. Loud wall hits depend on the
+- Off-road rumble: in 25 save states the register divided by the channel volume of the formula is constant (104.1) in 20; the others
+  are 1 % or, right after wheels touched or left the ground, up to 15 % off (the register is one frame behind the state). Loud wall hits depend on the
   impulse of the crash, which differs between the two runs, so only the sample and the pitch were compared.
 - Not compared, only taken from the game's code: landing, bumps, rain banks, ambience, races on other courses.
 - `cut()` in `car_sound.cpp`: the game's float unit cuts products toward zero, which changes some volumes by one step.
 
 ## 6. Open points
+- There is no way out of a race yet. Who adds one must also stop the race music, the ambience and the car (`SoundSystem` has no
+  `race_end`).
+- The ambience table has two songs per entry; the game switches between them at course events that are not traced. The first is used.
 - HOME song 3 (a rival waits) and the sound of skipping the opening movie.
 - Reverb in tunnels, sounds of other cars, the in-car camera banks.
 - The random choice among three race songs follows the tick of the request, so a scripted run always gets the same song.

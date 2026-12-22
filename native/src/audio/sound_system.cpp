@@ -134,10 +134,11 @@ int SoundSystem::race_song(const RaceSetup& s) const {
     return b == 0xFF ? kSongNone : b;
 }
 
-// FUN_001E0C40: table of 0x40 bytes per course, 0x20 per time of day, 8 per kind of weather; the first word is for the chase camera.
+// FUN_001E0C40: table of 0x40 bytes per course, 0x20 per time of day, 8 per kind of weather. The game switches between
+// the two words of an entry at course events (not traced); the first one is the state at the start.
 int SoundSystem::race_ambience(const RaceSetup& s) const {
     static constexpr int kWeather[6] = {0, 1, 1, 2, 3, 3};
-    const int c = s.course <= 6 ? std::max(s.course, 0) : s.course <= 9 ? 7 : std::min(s.course - 2, 11);
+    const int c = s.course == 7 || s.course == 8 ? 12 : s.course <= 6 ? std::max(s.course, 0) : std::min(s.course - 2, 11);   // 12: silent
     const uint32_t va = 0x3D5760u + static_cast<uint32_t>(0x40 * c + (s.night ? 0x20 : 0) + 8 * kWeather[std::clamp(s.car.weather, 0, 5)]);
     uint8_t b = 0xFF;
     std::string err;
