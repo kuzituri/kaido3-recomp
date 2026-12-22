@@ -15,7 +15,7 @@ struct Options {
     bool fixed_step = false;  // one logic tick per rendered frame, no vsync wait
     bool stats = false;       // print fps and tick rate once per second
     bool show_fps = false;    // --show-fps: FPS overlay on the window (F3 toggles it at run time)
-    std::string renderer = "sdlgpu";  // --renderer NAME: sdlgpu or nvrhi (validated by create_renderer)
+    std::string renderer;     // --renderer NAME: nvrhi or sdlgpu; empty = nvrhi, with sdlgpu if it does not start
     std::string driver;       // GPU API: direct3d12 or vulkan; empty = the renderer's choice
     bool prefer_low_power = false;  // --prefer-low-power: ask SDL for the low-power GPU (iGPU) if there is one
     std::string scene = "boot";  // "boot" (default) or "test"

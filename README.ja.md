@@ -6,7 +6,7 @@ KAIDO-峠の伝説-（`SLPM_660.22`）を、エミュレーターより軽く Wi
 
 リポジトリは 2 つの部分からできています。
 
-- **ネイティブ版**（`native/`）: SDL3 と SDL_GPU（Direct3D 12 または Vulkan）の上で、ゲームを C++ で作り直したものです。実行中に PS2 のコードは使いません（EE、IOP、VU、GS のエミュレーションはありません）。画面ごとに、ゲーム自身のディスクのデータと処理を読み解いて書き直します。これがこのプロジェクトの目標です。
+- **ネイティブ版**（`native/`）: SDL3 と NVRHI（Direct3D 12 または Vulkan）の上で、ゲームを C++ で作り直したものです。実行中に PS2 のコードは使いません（EE、IOP、VU、GS のエミュレーションはありません）。画面ごとに、ゲーム自身のディスクのデータと処理を読み解いて書き直します。これがこのプロジェクトの目標です。
 - **オラクル**（`PS2Recomp/`）: 静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) のフォークに、GS の再現（CPU と OpenGL の描画）を加えたものです。元のゲームのコードを動かし、ネイティブ版の画面と見比べるための正解のフレームと追跡ログを作ります。
 
 > ゲームのデータは含まれていません。正規に入手したゲームが必要です。ディスクから抜き出したデータ、生成したゲームのコード（`PS2Recomp/ps2xRuntime/src/runner/sub_*.cpp`）、正解のフレームはコミットしません。ネイティブ版は、すべてを実行時にディスクとメモリーカードから読みます。
@@ -73,7 +73,8 @@ build\native\Release\kaido_native.exe --game game --memcard <メモリーカー�
 |---|---|
 | `--game <フォルダーまたは ISO>` | ゲームのファイル。抜き出したフォルダーか ISO イメージ（省略するとゲームのフォルダーを探す） |
 | `--memcard DIR` | メモリーカードのフォルダー。セーブは読むだけで書かない |
-| `--driver direct3d12\|vulkan` | GPU のバックエンド |
+| `--renderer nvrhi\|sdlgpu` | レンダラー。既定は `nvrhi`（起動できない環境では自動で `sdlgpu` になる） |
+| `--driver direct3d12\|vulkan` | GPU の API。既定は `direct3d12` |
 | `--show-fps` | FPS の表示（F3 で切り替え） |
 | `--fixed-step --frames N --capture-dir DIR [--capture-from F]` | 比較用にフレームを書き出す、決まった進み方の実行 |
 | `--input-script SCRIPT` | 入力の台本 `秒:ボタン:押す時間ms,...`（オラクルの `PS2X_INPUT_SCRIPT` と同じ時刻の単位） |

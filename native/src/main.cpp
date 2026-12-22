@@ -243,6 +243,37 @@ bool run_dump_save(const Options& opt, const std::string& game_dir) {
     return true;
 }
 
+// Opens the window for the named renderer and starts it. On failure, both are closed again and err is set.
+static bool start_renderer(App& app, const std::string& name, std::string& err) {
+    app.renderer = create_renderer(name, err);
+    if (!app.renderer) return false;
+    app.window = SDL_CreateWindow("KAIDO native", kWindowW, kWindowH,
+                                  SDL_WINDOW_RESIZABLE | (app.opt.fixed_step ? SDL_WINDOW_HIDDEN : 0) |
+                                      app.renderer->window_flags(app.opt.driver.c_str()));
+    if (!app.window) {
+        err = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
+        app.renderer.reset();
+        return false;
+    }
+    if (app.opt.fixed_step) {
+#if defined(_WIN32)
+        // HWND_BOTTOM, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+        void* hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(app.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+        SetWindowPos(hwnd, reinterpret_cast<void*>(1), 0, 0, 0, 0, 0x0001u | 0x0002u | 0x0010u | 0x0040u);
+#else
+        SDL_ShowWindow(app.window);
+#endif
+    }
+    if (!app.renderer->init(app.window, app.opt.fixed_step, app.opt.driver.c_str(), app.opt.prefer_low_power, err)) {
+        app.renderer->shutdown();
+        app.renderer.reset();
+        SDL_DestroyWindow(app.window);
+        app.window = nullptr;
+        return false;
+    }
+    return true;
+}
+
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     auto* app = new App();
     *appstate = app;
@@ -345,29 +376,17 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         log_error("SDL_Init failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
-    app->renderer = create_renderer(app->opt.renderer, err);
-    if (!app->renderer) {
-        log_error("renderer: %s", err.c_str());
-        return SDL_APP_FAILURE;
-    }
-    app->window = SDL_CreateWindow("KAIDO native", kWindowW, kWindowH,
-                                   SDL_WINDOW_RESIZABLE | (app->opt.fixed_step ? SDL_WINDOW_HIDDEN : 0) |
-                                       app->renderer->window_flags(app->opt.driver.c_str()));
-    if (!app->window) {
-        log_error("SDL_CreateWindow failed: %s", SDL_GetError());
-        return SDL_APP_FAILURE;
-    }
-    if (app->opt.fixed_step) {
-#if defined(_WIN32)
-        // HWND_BOTTOM, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
-        void* hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(app->window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
-        SetWindowPos(hwnd, reinterpret_cast<void*>(1), 0, 0, 0, 0, 0x0001u | 0x0002u | 0x0010u | 0x0040u);
-#else
-        SDL_ShowWindow(app->window);
-#endif
-    }
-
-    if (!app->renderer->init(app->window, app->opt.fixed_step, app->opt.driver.c_str(), app->opt.prefer_low_power, err)) {
+    if (app->opt.renderer.empty()) {
+        // Default: NVRHI, or SDL_GPU where NVRHI is not built in or does not start (an old GPU or driver).
+        if (!start_renderer(*app, "nvrhi", err)) {
+            log_error("renderer: nvrhi did not start (%s); using sdlgpu", err.c_str());
+            err.clear();
+            if (!start_renderer(*app, "sdlgpu", err)) {
+                log_error("renderer: %s", err.c_str());
+                return SDL_APP_FAILURE;
+            }
+        }
+    } else if (!start_renderer(*app, app->opt.renderer, err)) {
         log_error("renderer: %s", err.c_str());
         return SDL_APP_FAILURE;
     }

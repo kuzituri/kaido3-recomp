@@ -1187,8 +1187,11 @@ type. `--renderer NAME` picks the implementation, `--driver direct3d12|vulkan` t
 
 | Name | Files | Use |
 |---|---|---|
-| `sdlgpu` (default) | `render/renderer_sdl.*` | Baseline for comparisons, and for GPUs without Vulkan 1.3 or hardware ray tracing |
-| `nvrhi` | `render/nvrhi/` | Own D3D12 / Vulkan 1.3 device and swapchain, drawing through NVRHI; does not use SDL_GPU. Base for hardware ray tracing later (none yet) |
+| `sdlgpu` | `render/renderer_sdl.*` | Baseline for comparisons, and the fallback for GPUs or drivers NVRHI does not start on |
+| `nvrhi` (default) | `render/nvrhi/` | Main renderer (user decision 2026-12-22). Own D3D12 / Vulkan 1.3 device and swapchain, drawing through NVRHI; does not use SDL_GPU. Base for hardware ray tracing later (none yet) |
+
+Without `--renderer`, `main.cpp` starts `nvrhi` and falls back to `sdlgpu` (logged) if that fails; a renderer named on the
+command line has no fallback.
 
 SDL still makes the window and handles input and audio. `render/present_common.*` holds the letterbox and overlay code both share.
 
@@ -1207,6 +1210,6 @@ SDL still makes the window and handles input and audio. `render/present_common.*
 Checked with `tools/compare_renderers.py` (test scene, movie, menus, GARAGE, tuning, driving; 5,392 frames): `nvrhi` is
 byte-identical to `sdlgpu` on D3D12 and on Vulkan (Radeon RX 9070 XT). The integrated AMD GPU, on
 Vulkan, matches too (all cases but movie, tuning and driving). The D3D12 debug layer reports nothing up to the driving
-scene (the log leaves out its hint about clear values that differ from the creation-time one, which only concerns speed). The Vulkan validation layer was not installed, so that check is still open. Run at most four captures at once:
-with 14 at once, before the fence and exception fixes, four runs lost the device or aborted at start. All four passed alone. The
-cause is not known for certain.
+scene (the log leaves out its hint about clear values that differ from the creation-time one, which only concerns speed). The Vulkan validation layer was not installed, so that check is still open. Run at most eight
+copies at once: with 14 started together, `vkCreateSwapchainKHR` returned VK_ERROR_DEVICE_LOST in 12 of 21 Vulkan runs with either
+renderer, so it is a driver limit and not the renderer's. With 8 at once nothing failed (3 rounds).

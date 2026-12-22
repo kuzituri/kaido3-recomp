@@ -38,7 +38,7 @@ if(NOT EXISTS "${KAIDO_FFMPEG_DIR}/include/libavcodec/avcodec.h")
 endif()
 set(KAIDO_FFMPEG_DLLS avcodec-62.dll avutil-60.dll swscale-9.dll swresample-6.dll)   # avcodec-62 imports swresample-6
 
-# Second renderer on NVRHI (Direct3D 12 and Vulkan, --renderer nvrhi). OFF leaves only the SDL_GPU renderer.
+# Main renderer on NVRHI (Direct3D 12 and Vulkan). OFF leaves only the SDL_GPU renderer.
 option(KAIDO_WITH_NVRHI "Build the NVRHI renderer" ON)
 if(KAIDO_WITH_NVRHI)
     if(NOT WIN32)

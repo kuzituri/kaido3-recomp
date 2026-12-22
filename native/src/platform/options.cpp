@@ -145,7 +145,7 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
 
 const char* usage_text() {
     return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
-           "                    [--fixed-step] [--stats] [--renderer NAME] [--driver NAME] [--prefer-low-power] [--scene boot|test]\n"
+           "                    [--fixed-step] [--stats] [--renderer nvrhi|sdlgpu] [--driver NAME] [--prefer-low-power] [--scene boot|test]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"
