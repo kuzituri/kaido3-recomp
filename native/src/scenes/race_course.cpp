@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "formats/car_db.h"
+#include "formats/model_pkg.h"
 #include "game/race_fx_params.h"
 #include "formats/tim2.h"
 #include "platform/log.h"
@@ -45,12 +46,13 @@ constexpr uint8_t kDefaultCameraAngleIdx = 2;   // 12 deg (FUN_00313B20(0)+0x21D
 constexpr double kDegToRad = 0.017453292519943295;
 constexpr double kFocalX = 614.714, kFocalAspect = 0.9125;
 constexpr uint32_t kEnvSize = 128;
-constexpr double kEnvPitch = 0.0605, kEnvEyeUp = 0.5, kEnvFocal = 32.0;
-constexpr uint32_t kGlowSize = 64;
-constexpr double kGlowX = 83.75, kGlowY = 47.25, kGlowPeak = 206.0;   // traced glare mesh: centre of the max vertex, peak (race_start.md 15.2)
-// Radial mean of the traced glare vertices (race_start.md 15.2): bin centres r = 1, 3, ... 27 -> rgb.
-constexpr double kGlowProfile[14] = {206, 189, 165, 131, 103, 65, 49, 38, 17, 11, 6, 2.5, 1.4, 0};
-constexpr double kEnvDarkAlpha = 93.0;   // of 128: black overlay = (Cd - 0) * 35 >> 7 (race_start.md 15.2, draw 5000 FIX 0x23)
+// Reflection map camera (FUN_00155F20, race_start.md 28): from the body origin + kEnvEyeUp toward the main eye lowered by kEnvTargetDown; the sky
+// uses the main camera turned round, with 1/5 of its focal length.
+constexpr double kEnvEyeUp = 0.5, kEnvTargetDown = 1.57, kEnvFocal = 32.0, kEnvSkyFocal = kFocalX / 5.0;
+// Sun glare of the map: a half sphere (TOC 2857, radius 10) seen with focal length 1000 so that it fills the map, black material, specular only.
+constexpr size_t kEntryGlare = 2857;
+constexpr double kGlareRadius = 10.0, kGlareFocal = 1000.0;
+constexpr double kGlareLight = 1.016235;   // light 0 of the car pass (race_start.md 15.1), times +0x48 of the scene record
 constexpr double kCarPitch = 0.00242;
 // Tail-lamp glow (race_start.md 15.4): two camera-facing 3D quads of side 0.5115 m anchored at the car's mesh-90 lens
 // centres and shifted along the lamp-to-camera ray by kLampCameraShift * rear_dot so the quad sits in front of the rear
@@ -62,7 +64,7 @@ constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_st
 // Stage environment record of the TEST COURSE (ELF SLPM_660.22 at 0x3ADFA0, race_start.md 16.1): FOGCOL +4, course fog window
 // near / far +8 / +0xC, hill window near +0x1C and far = 1.1 x +0x10 [GUESS factor], sky window +0x80 / +0x84. The constants are
 // the fallback when the ELF cannot be read.
-constexpr uint32_t kSceneRecord = 0x3ADF40;      // sun angles +0x24 / +0x28 (degrees), ground glow stretch +0x34 / +0x38 (FUN_0018B5F0)
+constexpr uint32_t kSceneRecord = 0x3ADF40;      // sun angles +0x24 / +0x28 (degrees), ground glow stretch +0x34 / +0x38 (FUN_0018B5F0), map darkening +0x40, glare +0x48
 constexpr uint32_t kSceneTextures = 0x3A3540;    // +0x0C: picture number of the sun; the ground glow is 2 further (code)
 constexpr uint32_t kStageRecord = 0x3ADFA0;
 struct FogWin {
@@ -595,7 +597,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
     road_pics_.assign(texs.size(), GpuTexture{});
     size_t glow_pic = texs.size();
     {
-        uint8_t rec[0x3C], tx[0x10];
+        uint8_t rec[0x4C], tx[0x10];
         std::string e;
         if (cardb::elf_read(game, kSceneRecord, rec, sizeof rec, e) && cardb::elf_read(game, kSceneTextures, tx, sizeof tx, e)) {
             glow_pic = static_cast<size_t>(le32(tx + 0x0C)) + 2;
@@ -604,11 +606,38 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, std::string& err, ui
             sun_.dir[1] = -std::sin(el);
             sun_.dir[2] = -std::cos(el) * std::sin(az);
             sun_.scale[0] = lef(rec + 0x34);
+            sun_.map_keep = std::min(le32(rec + 0x40), 128u) / 128.0;
+            sun_.glare = lef(rec + 0x48);
             sun_.scale[1] = lef(rec + 0x38);
             if (glow_pic < texs.size()) sun_.side = texs[glow_pic].w;
             sun_.ok = glow_pic < static_cast<size_t>(n_a) && texs[glow_pic].w == texs[glow_pic].h && sun_.scale[0] > 0 && sun_.scale[1] > 0;
         }
         if (!sun_.ok) log_info("race course: no sun glow (%s)", e.c_str());
+    }
+    {   // half sphere of the sun glare: map position, unit normal in the camera frame, triangle list
+        glare_.clear();
+        std::vector<uint8_t> d;
+        std::string e;
+        modelpkg::Package pkg;
+        if (toc.read_entry(game, kEntryGlare, d, e) && modelpkg::parse_package(d, pkg, e)) {
+            const double half = 0.5 * kEnvSize, dist = std::hypot(kGlareRadius * kGlareFocal / half, kGlareRadius);
+            std::vector<uint32_t> tris;
+            for (const modelpkg::Mesh& me : pkg.model.meshes)
+                for (const modelpkg::SubPart& sp : me.subs)
+                    for (const modelpkg::Batch& b : sp.batches) {
+                        modelpkg::strip_to_list(b, tris, false);
+                        for (uint32_t t : tris) {
+                            const modelpkg::Vertex& p = b.verts[t];
+                            const double q = kGlareFocal / (dist - p.pos[2]);
+                            GlareVertex g;
+                            g.x = static_cast<float>(half - p.pos[0] * q);
+                            g.y = static_cast<float>(half + p.pos[1] * q);
+                            for (int k = 0; k < 3; ++k) g.n[k] = p.nrm16[k] / 32768.0f;
+                            glare_.push_back(g);
+                        }
+                    }
+        }
+        if (glare_.empty()) log_info("race course: no sun glare (%s)", e.c_str());
     }
     for (const auto& [ty, ru] : rules) {
         const Pic& p = texs[ru.pic];
@@ -758,6 +787,59 @@ void RaceCourse::set_camera(const RaceCamera& cam) {
     }
 }
 
+void RaceCourse::update_env(const RaceCamera& cam) {
+    if (env_pass_.draws.empty()) return;
+    // Mirrored camera: right = up0 x forward.
+    const auto matrix = [](const double fw[3], double f, const double eye[3], float out[16]) {
+        const double up0[3] = {0, 1, 0};
+        double rt[3], up[3], col[4][3];
+        cross(up0, fw, rt);
+        normalise(rt);
+        cross(fw, rt, up);
+        for (int i = 0; i < 3; ++i) {
+            col[0][i] = 2048 * fw[i] + f * rt[i];
+            col[1][i] = 2048 * fw[i] - f * up[i];
+            col[2][i] = 0;
+            col[3][i] = fw[i];
+        }
+        for (int c = 0; c < 4; ++c) {
+            for (int r = 0; r < 3; ++r) out[r * 4 + c] = static_cast<float>(col[c][r]);
+            out[12 + c] = static_cast<float>(-dot(col[c], eye));
+        }
+    };
+    const double eye[3] = {cam.car[12], cam.car[13] + kEnvEyeUp, cam.car[14]};
+    double fw[3] = {cam.eye[0] - eye[0], cam.eye[1] - kEnvTargetDown - eye[1], cam.eye[2] - eye[2]};
+    normalise(fw);
+    double back[3] = {-cam.mvp[3], -cam.mvp[7], -cam.mvp[11]};
+    normalise(back);
+    const double origin[3] = {0, 0, 0};
+    float course[16], sky[16];
+    matrix(fw, kEnvFocal, eye, course);
+    matrix(back, kEnvSkyFocal, origin, sky);
+    sky[14] = static_cast<float>(kSkyTransZ);
+    for (size_t i = 0; i < env_pass_.draws.size(); ++i)
+        std::memcpy(env_pass_.draws[i].cvs.mvp, i < rv_sky_.size() ? sky : course, sizeof course);
+
+    // Sun glare (VU1 program 0x11A0): colour = light x (R . V)^8 per vertex, R = L - 2 (L . N) N, V = forward of the main camera; the half sphere faces
+    // the camera, so its axes are -right, -up and back.
+    const double fwd[3] = {-back[0], -back[1], -back[2]}, up0[3] = {0, 1, 0};
+    double rt[3], up[3];
+    cross(fwd, up0, rt);
+    normalise(rt);
+    cross(rt, fwd, up);
+    const double L[3] = {sun_.dir[0], -sun_.dir[1], sun_.dir[2]};   // sun_.dir is the mirror image
+    const double lx = -dot(L, rt), ly = -dot(L, up), lz = dot(L, back), lv = -lz;
+    for (GlareVertex& g : glare_) {
+        const double d = lx * g.n[0] + ly * g.n[1] + lz * g.n[2];
+        double s = d > 0.0 ? std::max(0.0, lv + 2.0 * d * g.n[2]) : 0.0;   // N . V = -n.z
+        s *= std::min(1.0, 1000.0 * std::max(d, 0.0));
+        s *= s;
+        s *= s;
+        s *= s;
+        g.c = static_cast<float>(std::min(1.0, kGlareLight * sun_.glare * s));
+    }
+}
+
 void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     if (!loaded_ || car_built_ || !g.loaded()) return;
     g.ensure_env(gs);
@@ -777,8 +859,6 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     }
     v.near = kNear;
     // Rear-view picture = the reflection map of the car (oracle: FBP 280, 128 x 128, sampled as TBP 8960 by the env passes).
-    // Camera (race_start.md 14.2): eye = car + (0, 0.5, 0) [trace fit], forward = back along the car, pitched down by 0.0605
-    // [trace constant], mirrored (right = up0 x forward), focal 32 px for both axes [trace: 31.85 / 0.9952], 128 x 128.
     if (!env_color_.tex) {
         std::string e;
         if (!r.create_render_target(kEnvSize, kEnvSize, env_color_, e) ||
@@ -786,27 +866,6 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
             log_info("race course: env target: %s", e.c_str());
             return;
         }
-    }
-    if (!glow_.tex) {
-        std::vector<uint8_t> px(kGlowSize * kGlowSize * 4);
-        for (uint32_t y = 0; y < kGlowSize; ++y)
-            for (uint32_t x = 0; x < kGlowSize; ++x) {
-                const double dx = x + 0.5 - 0.5 * kGlowSize, dy = y + 0.5 - 0.5 * kGlowSize;
-                const double r = std::sqrt(dx * dx + dy * dy);
-                double v = kGlowProfile[13];
-                if (r <= 1.0) v = kGlowProfile[0];
-                else {
-                    const double f = 0.5 * (r - 1.0);
-                    const int i = static_cast<int>(f);
-                    v = i >= 13 ? kGlowProfile[13] : kGlowProfile[i] + (f - i) * (kGlowProfile[i + 1] - kGlowProfile[i]);
-                }
-                const double g = v / kGlowProfile[0];
-                uint8_t* p = &px[(y * kGlowSize + x) * 4];
-                p[0] = p[1] = p[2] = static_cast<uint8_t>(std::lround(255.0 * g));
-                p[3] = 255;
-            }
-        std::string e;
-        if (!r.create_texture(kGlowSize, kGlowSize, px.data(), glow_, e)) log_info("race course: glow texture: %s", e.c_str());
     }
     if (!lamp_.tex) {
         std::vector<uint8_t> px(64 * 64 * 4);
@@ -821,54 +880,18 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
         std::string e;
         if (!r.create_texture(64, 64, px.data(), lamp_, e)) log_info("race course: lamp texture: %s", e.c_str());
     }
-    {
-        double fw[3] = {-c.car[0], -kEnvPitch, -c.car[2]};   // -(car forward) with the pitch (y) replaced
-        {
-            const double l = std::sqrt(fw[0] * fw[0] + fw[2] * fw[2]);
-            fw[0] /= l;
-            fw[2] /= l;
-            const double sy = std::sqrt(1.0 - kEnvPitch * kEnvPitch);
-            fw[0] *= sy;
-            fw[2] *= sy;
-        }
-        const double up0[3] = {0, 1, 0};
-        double rt[3], up[3];
-        cross(up0, fw, rt);
-        normalise(rt);
-        cross(fw, rt, up);
-        double eye[3] = {c.car[12], c.car[13] + kEnvEyeUp, c.car[14]};
-        double col[4][3];
-        for (int i = 0; i < 3; ++i) {
-            col[0][i] = 2048 * fw[i] + kEnvFocal * rt[i];
-            col[1][i] = 2048 * fw[i] - kEnvFocal * up[i];
-            col[2][i] = 0;
-            col[3][i] = fw[i];
-        }
-        float course[16], sky[16];
-        for (int cc = 0; cc < 4; ++cc) {
-            for (int r = 0; r < 3; ++r) course[r * 4 + cc] = static_cast<float>(col[cc][r]);
-            course[12 + cc] = static_cast<float>(-dot(col[cc], eye));
-        }
-        std::memcpy(sky, course, sizeof sky);
-        sky[12] = 0.0f;
-        sky[13] = 0.0f;
-        sky[14] = static_cast<float>(kSkyTransZ);
-        sky[15] = 0.0f;
-        env_pass_ = pass_;
-        env_pass_.color = &env_color_;
-        env_pass_.depth = &env_depth_;
-        env_pass_.draws.erase(env_pass_.draws.begin(), env_pass_.draws.begin() + static_cast<std::ptrdiff_t>(sky_draws_));
-        env_pass_.draws.insert(env_pass_.draws.begin(), rv_sky_.begin(), rv_sky_.end());
-        const size_t env_sky = rv_sky_.size();
-        for (size_t i = 0; i < env_pass_.draws.size(); ++i) {
-            ModelDraw& d = env_pass_.draws[i];
-            std::memcpy(d.cvs.mvp, i < env_sky ? sky : course, sizeof course);
-            d.cvs.scr[0] = d.cvs.scr[1] = static_cast<float>(kEnvSize);
-            d.cvs.scr[2] = 0.0f;
-            d.cps.glowu[3] = 0.0f;   // the sun glow belongs to the main view
-        }
-        v.env = &env_color_;
+    env_pass_ = pass_;
+    env_pass_.color = &env_color_;
+    env_pass_.depth = &env_depth_;
+    env_pass_.draws.erase(env_pass_.draws.begin(), env_pass_.draws.begin() + static_cast<std::ptrdiff_t>(sky_draws_));
+    env_pass_.draws.insert(env_pass_.draws.begin(), rv_sky_.begin(), rv_sky_.end());
+    for (ModelDraw& d : env_pass_.draws) {
+        d.cvs.scr[0] = d.cvs.scr[1] = static_cast<float>(kEnvSize);
+        d.cvs.scr[2] = 0.0f;
+        d.cps.glowu[3] = 0.0f;   // the sun glow belongs to the main view
     }
+    update_env(c);
+    v.env = &env_color_;
     car_pass_ = ModelPass{};
     car_pass_.color = &color_;
     car_pass_.depth = &depth_;
@@ -941,6 +964,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         cam.target[i] = tgt[i];
     }
     set_camera(cam);
+    update_env(cam);
 
     garage::Garage3D::RaceView v;
     for (int i = 0; i < 4; ++i)
@@ -1281,31 +1305,21 @@ void RaceCourse::emit(GsBatch& gs) {
     if (!loaded_) return;
     if (!env_pass_.draws.empty()) {
         gs.add_model(env_pass_);
-        // The reflection map is the rear-view picture darkened: oracle map mean 0.25 of the plain render [trace fit]; black
-        // overlay with alpha kEnvDarkAlpha / 128.
-        const float S = static_cast<float>(kEnvSize), a = static_cast<float>(kEnvDarkAlpha);
+        // The map is darkened: colour x +0x40 / 128 of the scene record (FUN_00162350).
+        const float S = static_cast<float>(kEnvSize), a = static_cast<float>(128.0 * (1.0 - sun_.map_keep));
         const GsVertex t1[3] = {{0, 0, 0, 0, 0, 0, 0, a, 0}, {S, 0, 0, 0, 0, 0, 0, a, 0}, {0, S, 0, 0, 0, 0, 0, a, 0}};
         const GsVertex t2[3] = {{S, 0, 0, 0, 0, 0, 0, a, 0}, {0, S, 0, 0, 0, 0, 0, a, 0}, {S, S, 0, 0, 0, 0, 0, a, 0}};
         gs.add_triangle(env_color_, nullptr, GsBlend::kNormal, t1);
         gs.add_triangle(env_color_, nullptr, GsBlend::kNormal, t2);
-        if (glow_.tex) {   // sun glare of the rear-view picture (oracle map: gaussian, centre (82.5, 45.5), 1/e radius 9.5 px, peak ~195)
-            const float h = 0.5f * static_cast<float>(kGlowSize), cx = static_cast<float>(kGlowX), cy = static_cast<float>(kGlowY);
-            const float c = static_cast<float>(kGlowPeak / 255.0 * 128.0);
-            const GsVertex g1[3] = {{cx - h, cy - h, 0, 0, c, c, c, 128, 1}, {cx + h, cy - h, 1, 0, c, c, c, 128, 1}, {cx - h, cy + h, 0, 1, c, c, c, 128, 1}};
-            const GsVertex g2[3] = {{cx + h, cy - h, 1, 0, c, c, c, 128, 1}, {cx - h, cy + h, 0, 1, c, c, c, 128, 1}, {cx + h, cy + h, 1, 1, c, c, c, 128, 1}};
-            gs.add_triangle(env_color_, &glow_, GsBlend::kAdd, g1);
-            gs.add_triangle(env_color_, &glow_, GsBlend::kAdd, g2);
-        }
-        {   // alpha lane of the map: the GS replaces the frame alpha by the source alpha of every draw; the oracle glare mesh leaves
-            // alpha 128 (1.0) inside the disc r <= 63.5 (race_start.md 15.2): an add of black with As = 128 restores it.
-            const float cc = 0.5f * S, rr = 63.75f;
-            const int n = 48;
-            for (int i = 0; i < n; ++i) {
-                const float a0 = 6.2831853f * i / n, a1 = 6.2831853f * (i + 1) / n;
-                const GsVertex d[3] = {{cc, cc, 0, 0, 0, 0, 0, 128, 0}, {cc + rr * std::cos(a0), cc + rr * std::sin(a0), 0, 0, 0, 0, 0, 128, 0},
-                                       {cc + rr * std::cos(a1), cc + rr * std::sin(a1), 0, 0, 0, 0, 0, 128, 0}};
-                gs.add_triangle(env_color_, nullptr, GsBlend::kAdd, d);
+        // Sun glare, added. The half sphere also leaves alpha 1.0 in the disc it covers (the GS writes the source alpha).
+        for (size_t i = 0; i + 2 < glare_.size(); i += 3) {
+            GsVertex t[3];
+            for (int k = 0; k < 3; ++k) {
+                const GlareVertex& g = glare_[i + k];
+                const float c = 255.0f * g.c;   // untextured: 255 = full
+                t[k] = {g.x, g.y, 0, 0, c, c, c, 128, 0};
             }
+            gs.add_triangle(env_color_, nullptr, GsBlend::kAdd, t);
         }
     }
     gs.add_model(pass_);
@@ -1328,7 +1342,6 @@ void RaceCourse::unload(Renderer& r) {
     env_pass_ = ModelPass{};
     r.release_texture(env_color_);
     r.release_texture(env_depth_);
-    r.release_texture(glow_);
     r.release_texture(lamp_);
     r.release_buffer(lamp_vb_);
     r.release_buffer(lamp_ib_);

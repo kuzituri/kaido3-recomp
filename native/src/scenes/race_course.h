@@ -93,7 +93,7 @@ private:
     ModelPass pass_;
     ModelPass car_pass_;
     ModelPass env_pass_;      // the rear-view picture (128 x 128): the car's reflection map (race_start.md 14)
-    GpuTexture env_color_, env_depth_, glow_;   // glow_: the sun glare added to the rear-view picture
+    GpuTexture env_color_, env_depth_;
     GpuTexture lamp_;                           // tail-lamp glow picture (race_start.md 17: analytic stand-in)
     GpuBufferObj* lamp_vb_ = nullptr;
     GpuBufferObj* lamp_ib_ = nullptr;
@@ -124,7 +124,17 @@ private:
         double dir[3] = {0, 0, 0};          // toward the mirror image of the sun below the ground
         double scale[2] = {0, 0};           // stretch of the glow picture
         double side = 0;                    // its side (texels)
+        double map_keep = 0;                // darkening of the reflection map (factor)
+        double glare = 0;                   // strength of the sun glare in the reflection map
     } sun_;
+    // Half sphere of the sun glare in the reflection map (race_start.md 28), a triangle list.
+    struct GlareVertex {
+        float x = 0, y = 0;                 // map pixels
+        float n[3] = {0, 0, 0};             // normal in the camera frame
+        float c = 0;                        // colour of this frame
+    };
+    std::vector<GlareVertex> glare_;
+    void update_env(const RaceCamera& cam);
     std::vector<GpuTexture> road_pics_;     // road pictures with their raw alpha, the glow picture below
     std::vector<size_t> road_draws_;        // draws of pass_ that receive the glow
 };

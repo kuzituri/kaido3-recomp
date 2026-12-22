@@ -430,6 +430,7 @@ FACT = read from the traced VU1 data memory / GS draw list of V4590 or measured 
 - `Garage3D::race_draws` only appends model-program-0 draws; the GARAGE code paths are untouched (race placement is optional parameters of `append_wheels`; `ensure_env` is the old env build split out).
 
 ### 14.2 Reflection map = the rear-view picture (FACT)
+(Camera, darkening and glare: section 28 replaces the values fitted here and in 15.2, which hold for the start heading only.)
 - The env passes of the race (alpha 0x8000000058 x1534 / 0x8000000048 x226 draws per frame) sample **TBP 8960 = FBP 280, 128 x 128 CT32, TEX1 0x60, CLAMP 5**: the small view that the oracle renders before the main view (10.2). It is *not* the GARAGE room map.
   It is a render of the course from the car, looking back: VF01..04 of its runs decompose to **fx = fy = 32.0 px, eye = P + (0, 0.5, 0) [FIT of the translation row], forward = (0.0977, -0.0605, 0.9934) (= minus the car forward, pitched down 0.0605 [trace constant]),
   mirrored (right = up0 x forward)**, centre 64 / 64. The native pass re-renders the course draw list with that matrix into a 128 x 128 target (sky and sections, no car) before the main pass.
@@ -803,5 +804,19 @@ ALPHA 0x58 = **Cd + Cs x Ad / 128**, TEST 0x33001 (colour only) (FUN_001621A0); 
 - Native: `RaceCourse::set_camera` works out the quad, `course_ps.hlsl` `sun_glow` adds picture x road alpha after the fog. The road pictures are kept a second time with their raw alpha
   (it goes above 0x80) and the glow picture below them, so there is no extra pass. Difference: no 16-bit steps in the map, the mean loss of 3.5 / 255 is subtracted instead.
 - Check: same inputs in PCSX2_ref and native, right turn across a kerb: kerb, grass and asphalt agree by eye; start view and GARAGE unchanged; nvrhi = sdlgpu, D3D12 / Vulkan within 1 / 255.
-- **Open**: FUN_0018B5F0 also draws the sun disc (view 0) and 4 + 12 lens-flare quads, not in native. The glare in the car's reflection map (15.2) is still a fixed table for the
-  start heading, probably why the carbon roof and rear glass are brighter in PCSX2 in turns (GUESS).
+- **Open**: FUN_0018B5F0 also draws the sun disc (view 0) and 4 + 12 lens-flare quads, not in native.
+
+## 28. Reflection map while driving
+
+Until 6a923d5 native built the map camera once, at the start slot, and added a fixed glare picture: the map did not follow the car. The rules of the game (FACT, code + display list):
+- **Course camera** (FUN_00155F20, copies into camera +0x3C0): eye = body origin + (0, 0.5, 0), target = main camera eye - (0, 1.57, 0) (immediates in the code), focal length 32 px, mirrored. The
+  "pitch 0.0605" of 14.2 is this rule at the start slot.
+- **Sky camera** of the map: the main camera turned round (forward negated, so it looks up by the chase pitch), focal length = main / 5, mirrored.
+- **Darkening** (FUN_00162350): FIX = scene record 0x3ADF40 + 0x40, over 128.
+- **Glare**: model TOC 2857, a half sphere of radius 10 (1785 vertices, 37 strips), focal length 1000, at the distance where its outline has a radius of 64 px. It turns with the main camera. Black material,
+  so VU1 program 0x11A0 leaves the specular part only: colour = light 0 x strength x (R . V)^8 per vertex, R = L - 2 (L . N) N, V = main camera forward, zero where L . N <= 0. The program squares
+  while the exponent (20 in the material) lasts, which gives 8. Strength = scene record + 0x48. L = the sun direction of section 27 without the mirror.
+  It is a small spot with the sun behind the camera and a wide arc with the sun ahead. The mesh also writes the alpha disc of 15.2.
+- Native: `RaceCourse::update_env` each frame (two matrices, vertex colours on the CPU), record values and mesh read from the game files.
+- Check: the native map agrees with the PCSX2_ref map at the start slot and in the right turn across the kerb (left: noise of the minified pictures); roof, rear glass and boot lid agree by eye. The start view
+  changes by 0.3 dB and stays above 35 dB. nvrhi = sdlgpu; D3D12 / Vulkan: up to 8 / 255 in a few hundred pixels at the boot lid edge, the map itself is identical.
