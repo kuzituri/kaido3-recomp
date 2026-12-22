@@ -71,6 +71,7 @@ struct FogWin {
     float nearv, farv;
 };
 constexpr float kNear = 0.5f;
+constexpr float kEnvNear = 0.2f;   // the reflection map camera is 0.5 m above the ground
 constexpr float kSmokeSide = 2.0f;   // smoke quad side / particle size (GUESS, fitted on the oracle)
 constexpr float kBackground[3] = {150.0f / 255.0f, 175.0f / 255.0f, 210.0f / 255.0f};
 
@@ -888,6 +889,7 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     for (ModelDraw& d : env_pass_.draws) {
         d.cvs.scr[0] = d.cvs.scr[1] = static_cast<float>(kEnvSize);
         d.cvs.scr[2] = 0.0f;
+        d.cvs.scr[3] = kEnvNear;
         d.cps.glowu[3] = 0.0f;   // the sun glow belongs to the main view
     }
     update_env(c);

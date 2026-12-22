@@ -509,7 +509,7 @@ GS draws of FBP 280 (128 x 128 map, 6625 draws): 20 sprites (clear stripes), 178
 ### 15.8 Unknown
 - The glow texture; whether 0.5 red is animated (brake lamps, GUESS) or constant; how the game derives the lamp points (car record vs lens mesh centre).
 - Why the carbon trunk is 1.25 x too bright / rear glass 0.8 x too dark in the native (14.4 2): with the exact light constants the trunk (class A, textured lit, qw53.w = 0) should drop with L2/L0 corrections only for down-facing parts; the darken factor 0.2734 vs 0.25 raises class-B glass by 1.09 x (explains about half of the 0.8). The rest is not identified; check E's rgb and alpha at the rim first.
-- The sun-glare position rule (screen projection of the sun?) and the 14A8 program that draws the glare mesh (the mesh comes from the EE, not read here).
+- (Solved in section 28: the sun-glare position rule and the mesh that draws it.)
 - The 0x11A0 specular formula (15.6).
 - No native build or oracle run was done; none of the numeric gains above is measured.
 
@@ -809,14 +809,15 @@ ALPHA 0x58 = **Cd + Cs x Ad / 128**, TEST 0x33001 (colour only) (FUN_001621A0); 
 ## 28. Reflection map while driving
 
 Until 6a923d5 native built the map camera once, at the start slot, and added a fixed glare picture: the map did not follow the car. The rules of the game (FACT, code + display list):
-- **Course camera** (FUN_00155F20, copies into camera +0x3C0): eye = body origin + (0, 0.5, 0), target = main camera eye - (0, 1.57, 0) (immediates in the code), focal length 32 px, mirrored. The
+- **Course camera** (FUN_00155F20, the look-at pair at camera +0x120): eye = body origin + (0, 0.5, 0), target = main camera eye - (0, 1.57, 0) (immediates in the code), focal length 32 px, mirrored, near plane
+  0.2 m (with the 0.5 m of the main view, D3D12 cut the ground at the lower edge of the map; Vulkan did not). The
   "pitch 0.0605" of 14.2 is this rule at the start slot.
 - **Sky camera** of the map: the main camera turned round (forward negated, so it looks up by the chase pitch), focal length = main / 5, mirrored.
 - **Darkening** (FUN_00162350): FIX = scene record 0x3ADF40 + 0x40, over 128.
 - **Glare**: model TOC 2857, a half sphere of radius 10 (1785 vertices, 37 strips), focal length 1000, at the distance where its outline has a radius of 64 px. It turns with the main camera. Black material,
   so VU1 program 0x11A0 leaves the specular part only: colour = light 0 x strength x (R . V)^8 per vertex, R = L - 2 (L . N) N, V = main camera forward, zero where L . N <= 0. The program squares
-  while the exponent (20 in the material) lasts, which gives 8. Strength = scene record + 0x48. L = the sun direction of section 27 without the mirror.
+  while the exponent of the material lasts, which gives the power 8. Strength = scene record + 0x48. L = the sun direction of section 27 without the mirror.
   It is a small spot with the sun behind the camera and a wide arc with the sun ahead. The mesh also writes the alpha disc of 15.2.
 - Native: `RaceCourse::update_env` each frame (two matrices, vertex colours on the CPU), record values and mesh read from the game files.
 - Check: the native map agrees with the PCSX2_ref map at the start slot and in the right turn across the kerb (left: noise of the minified pictures); roof, rear glass and boot lid agree by eye. The start view
-  changes by 0.3 dB and stays above 35 dB. nvrhi = sdlgpu; D3D12 / Vulkan: up to 8 / 255 in a few hundred pixels at the boot lid edge, the map itself is identical.
+  changes by 0.3 dB and stays above 35 dB. nvrhi = sdlgpu, D3D12 / Vulkan within 1 / 255 (map and picture).
