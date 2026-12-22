@@ -123,6 +123,7 @@ struct Rule {
     bool road = false;               // header flag 0x01000000 (types 0..3): its texture alpha is the strength of the sun glow
     bool ate = false;
     bool cull = false;               // header flag 0x10: the VU program drops back faces
+    uint8_t blend = 0;               // PRIM ABE: low byte of ALPHA (0x44 mix, 0x48 add, 0x42 subtract), 0 = opaque
 };
 
 struct VBatch {
@@ -521,8 +522,9 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         ru.maxu = static_cast<int>((cl >> 14) & 0x3FF);
         ru.minv = static_cast<int>((cl >> 24) & 0x3FF);
         ru.maxv = static_cast<int>((cl >> 34) & 0x3FF);
-        ru.ate = (test & 1) != 0;
-        ru.road = (le32(h) & 0x01000000u) != 0;
+        ru.ate = (test & 1) != 0 && (test & 0x0E) != 0;   // ATST NEVER with AFAIL FB_ONLY only keeps the depth
+        ru.blend = (le32(h + 0x48) & 0x40) != 0 ? h[0x50] : 0;
+        ru.road = (le32(h) & 0x01000000u) != 0 && !ru.blend;
         ru.cull = (le32(h) & 0x10u) != 0;
         rules[id] = ru;
         return true;
@@ -650,9 +652,17 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 show_sky = le32(show) != 0;
                 show_hills = le32(show + 8) != 0;
             }
-            fog_course = {lef(rec + 0x08), lef(rec + 0x0C)};
-            fog_hill = {lef(rec + 0x1C), lef(rec + 0x20)};
-            fog_sky = {lef(rec + 0x80), lef(rec + 0x84)};
+            // Groups {draw distance, -, colour, near, far} from scene record +0x5C on, 0x14 bytes each: 0 course, 1 hills, 6 sky.
+            // FUN_0018EADC: far = max(1.1 * draw distance, far).
+            const auto window = [&](uint32_t group) {
+                uint8_t g[0x14] = {};
+                cardb::elf_read(game, ci.scene_record + 0x5C + 0x14 * group, g, sizeof g, e);
+                return FogWin{lef(g + 0x0C), std::max(1.1f * lef(g), lef(g + 0x10))};
+            };
+            fog_course = window(0);
+            fog_hill = window(1);
+            fog_sky = window(6);
+            // Group 4 (the window of the car runs in a trace of the TEST COURSE) does not fit the car on the other courses; the course window does.
             car_fog_[0] = fog_course.nearv;
             car_fog_[1] = fog_course.farv;
             std::copy(fog_col, fog_col + 3, car_fog_ + 2);
@@ -762,6 +772,10 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         return false;
     banner_rest_ = std::move(banner_bld.verts);
     pics_.resize(texs.size());
+    for (const StreetLamp& l : street_lamps_) {   // the glow picture keeps its raw alpha
+        Pic& p = texs[l.pic];
+        for (size_t i = 0; i < p.alpha.size(); ++i) p.rgba[4 * i + 3] = p.alpha[i];
+    }
     for (size_t i = 0; i < texs.size(); ++i)
         if (!r.create_texture(texs[i].w, texs[i].h, texs[i].rgba.data(), pics_[i], err)) return false;
     // Sun glow on the road: the picture and the direction come from the scene record of the ELF; the road pictures are kept once more
@@ -869,6 +883,12 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             d.cvs.scr[2] = field_phase_odd() ? -0.5f : 0.0f;
             d.cvs.scr[3] = kNear;
             CoursePsUniform& ps = d.cps;
+            const uint8_t blend = run.key.kind == 1 ? rules.at(run.key.id).blend : uint8_t{0};
+            if (blend) {
+                d.blend = blend == 0x42 ? ModelBlend::kSubtract : ModelBlend::kPremul;
+                d.depth = ModelDepth::kTestOnly;
+                ps.blend[0] = blend == 0x44 ? 1.0f : 2.0f;
+            }
             ps.flags[2] = 1.0f;
             ps.flags[3] = road_filter() ? 1.0f : 0.0f;
             const FogWin fw = sky ? fog_sky : (run.key.kind == 2 ? fog_hill : fog_course);
@@ -876,6 +896,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             d.cvs.fog[1] = static_cast<float>(255.0 / (static_cast<double>(fw.farv) - fw.nearv));   // k = float32(255 / (far - near))
             d.cvs.fog[2] = 1.0f;
             for (int i = 0; i < 3; ++i) ps.fogc[i] = (sky ? sky_col : run.key.kind == 2 ? hill_col : fog_col)[i];
+            if (blend && blend != 0x44) std::fill(ps.fogc, ps.fogc + 3, 0.0f);   // the fog only dims what is added or taken away
             int gi = -1;
             if (run.key.kind == 1) {
                 const Rule& ru = rules.at(run.key.id);
@@ -927,6 +948,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             }
         }
     };
+    // Blended objects (joints between road surfaces, stains, glows) come after the opaque ones.
+    std::stable_partition(course_runs.begin(), course_runs.end(), [&](const Run& run) { return run.key.kind != 1 || !rules.at(run.key.id).blend; });
     all_draws_.clear();
     boxes_.clear();
     add_runs(sky_runs, true);
@@ -1438,7 +1461,8 @@ void RaceCourse::draw_street_lamps(const garage::Garage3D::RaceView& v) {
             for (int i = 0; i < 3; ++i) mv.pos[i] = eye[i] + near * (l.pos[i] + x * v.view.m[i][0] + y * v.view.m[i][1] - eye[i]);
             mv.uv[0] = (k & 1) ? 1.0f : 0.0f;
             mv.uv[1] = (k & 2) ? 1.0f : 0.0f;
-            for (int i = 0; i < 3; ++i) mv.col[i] = static_cast<uint8_t>(std::clamp(l.col[i], 0.0f, 255.0f));
+            // The colour counts 128 as full light (255). FIT: PCSX2_ref shows twice the light of the plain value at every distance.
+            for (int i = 0; i < 3; ++i) mv.col[i] = static_cast<uint8_t>(std::clamp(l.col[i] * 255.0f / 128.0f, 0.0f, 255.0f));
             mv.col[3] = 255;
             mv.spare = 1.0f;
             verts.push_back(mv);
@@ -1470,13 +1494,20 @@ void RaceCourse::draw_street_lamps(const garage::Garage3D::RaceView& v) {
     d.ib = street_ib_;
     d.index_count = static_cast<uint32_t>(idx.size());
     d.tex = pics_[pic].tex;
-    d.blend = ModelBlend::kAdd;
+    d.blend = ModelBlend::kPremul;   // shader path with the integer steps of the GS, for a raw alpha: Cs As + Cd
     d.depth = ModelDepth::kTestOnly;
     d.cull = ModelCull::kNone;
     d.sampler = 1;
     const float mat[4] = {1, 1, 1, 1};
     fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
     d.ps.flags[0] = 1.0f;
+    d.ps.flags[2] = 2.0f;
+    // The course fog dims the glow with the distance (FOGCOL 0 for added pictures).
+    if (v.fog_far > v.fog_near) {
+        d.vs.fog[0] = v.fog_far;
+        d.vs.fog[1] = 255.0f / (v.fog_far - v.fog_near);
+        d.vs.fog[2] = 1.0f;
+    }
     car_pass_.draws.push_back(d);
 }
 

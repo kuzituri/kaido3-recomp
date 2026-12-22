@@ -833,5 +833,7 @@ Until 6a923d5 native built the map camera once, at the start slot, and added a f
 - To do together with the first course whose scene record has a low sun; it can only be checked there.
 
 ## 30. Tail glow and car light (2026-12-23, replaces the fits of 14.3, 20.2 and 23.3)
-- The tail-lamp glow is the real picture of TOC 18 (FUN_00182BE0), no longer the gaussian stand-in with a fitted colour.
+- The tail-lamp glow is the real picture of TOC 18 (FUN_00182BE0), no longer the gaussian stand-in with a fitted colour. FIT: strength 0.25 for the brake lamps
+  by day (whole TEST COURSE start picture 38.45 dB against PCSX2_ref, 38.34 before).
+- The far end of the hill fog is the larger of 1.1 * draw distance and far (race_courses.md 3), which gives the traced 2640.
 - The car light comes from the scene record (+0x50, +0x54, +0x58), no longer from a fitted factor. Weather, night and lamps: race_courses.md.

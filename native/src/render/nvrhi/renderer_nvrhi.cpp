@@ -433,7 +433,7 @@ bool NvrhiRenderer::make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandl
 
 nvrhi::IGraphicsPipeline* NvrhiRenderer::model_pipeline(const ModelDraw& d) {
     nvrhi::GraphicsPipelineHandle& slot =
-        d.program == 1 ? pipe_course_[static_cast<int>(d.depth)][static_cast<int>(d.cull)]
+        d.program == 1 ? pipe_course_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)]
                        : pipe_model_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)];
     if (!slot) {
         std::string err;
@@ -447,10 +447,6 @@ nvrhi::IGraphicsPipeline* NvrhiRenderer::model_pipeline(const ModelDraw& d) {
 
 bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program,
                                         nvrhi::GraphicsPipelineHandle& out, std::string& err) {
-    if (program == 1) {
-        blend = ModelBlend::kOpaque;
-    }
-
     nvrhi::BlendState::RenderTarget rt;
     rt.blendEnable = blend != ModelBlend::kOpaque;
     switch (blend) {
@@ -466,6 +462,10 @@ bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mode
         rt.srcBlend = nvrhi::BlendFactor::One;
         rt.destBlend = nvrhi::BlendFactor::InvSrcAlpha;
         break;
+    case ModelBlend::kSubtract:
+        rt.srcBlend = nvrhi::BlendFactor::One;
+        rt.destBlend = nvrhi::BlendFactor::One;
+        break;
     case ModelBlend::kEnvDstAlpha:
         rt.srcBlend = nvrhi::BlendFactor::DstAlpha;
         rt.destBlend = nvrhi::BlendFactor::One;
@@ -475,7 +475,7 @@ bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mode
         rt.destBlend = nvrhi::BlendFactor::Zero;
         break;
     }
-    rt.blendOp = nvrhi::BlendOp::Add;
+    rt.blendOp = blend == ModelBlend::kSubtract ? nvrhi::BlendOp::ReverseSubtract : nvrhi::BlendOp::Add;
     rt.srcBlendAlpha = nvrhi::BlendFactor::One;
     rt.destBlendAlpha = nvrhi::BlendFactor::Zero;
     rt.blendOpAlpha = nvrhi::BlendOp::Add;
@@ -499,7 +499,7 @@ bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mode
         program == 1 ? (depth == ModelDepth::kWrite) : (depth != ModelDepth::kTestOnly);
     desc.renderState.depthStencilState.depthFunc =
         depth == ModelDepth::kAlwaysWrite ? nvrhi::ComparisonFunc::Always
-                                          : (program == 1 ? nvrhi::ComparisonFunc::Greater
+                                          : (program == 1 && blend == ModelBlend::kOpaque ? nvrhi::ComparisonFunc::Greater
                                                           : nvrhi::ComparisonFunc::GreaterOrEqual);
     desc.renderState.depthStencilState.stencilEnable = false;
     desc.bindingLayouts.push_back(bl_model_);
@@ -1126,7 +1126,8 @@ void NvrhiRenderer::shutdown() {
             for (auto& p : row) p = nullptr;
         }
     }
-    for (auto& plane : pipe_course_)
+    for (auto& kind : pipe_course_)
+        for (auto& plane : kind)
         for (auto& p : plane) p = nullptr;
 
     bl_2d_ = nullptr;

@@ -32,7 +32,15 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
 | +0x78, +0x7C, +0x80 | hills: fog colour, near, far |
 | +0xDC, +0xE0, +0xE4 | sky: fog colour, near, far |
 
+- The fog windows are groups of 0x14 bytes from +0x5C on: {draw distance, -, colour, near, far}; 0 course, 1 hills, 6 sky. FUN_0018EADC: far = the larger
+  of 1.1 * draw distance and far. Group 4 is the window of the car runs in the old TEST COURSE trace, but on the other courses the car fits the course window.
 - Fog on added draws uses FOGCOL 0, so it only dims them.
+
+### 3.1 Blended course objects
+Sub-part header of a type: +0x48 PRIM, +0x50 ALPHA, +0x60 TEST. With PRIM bit 0x40 the object is blended: ALPHA 0x44 mix (the joints between road
+surfaces of course 11), 0x42 subtract (stains; courses 0, 4, 10, 12, 18), 0x48 add (courses 10, 13, 14). TEST 0x51001 (ATST NEVER, AFAIL FB_ONLY) only means that
+no depth is written. Native draws them after the opaque objects, without writing depth. Before 2026-12-23 they were opaque: a pale strip across the road.
+GUESS: the fog of 0x42 and 0x48 uses FOGCOL 0.
 
 ## 4. Weather objects (FUN_00380250)
 Counts: 0x3CB6D0, one row of 8 per weather. Which weathers create which object is in the code, not only in the counts.
@@ -62,7 +70,7 @@ Counts: 0x3CB6D0, one row of 8 per weather. Which weathers create which object i
   road FUN_001833C4. Pictures: TOC 18. GUESS: headlight kind 0 and full beam size.
 - Shadow strength from the brightness of the road FUN_00182FB0, with other limits when the lamps are on or the road is wet.
 - Street lamps: part 2 of the class packages, type 0x200, places of 0x30 bytes {position, size, colour}. GUESS: drawn 1 m in front of the lamp.
-  Near lamps are brighter in PCSX2_ref than here; the cause was not found.
+  The course fog dims them. FIT: the colour counts 128 as full light (255); with that they agree with PCSX2_ref near and far.
 - Night gauges FUN_001FE500: other faces for tachometer and boost.
 - Not ported: car shadows from street lamps FUN_001885A0.
 
@@ -71,5 +79,5 @@ Counts: 0x3CB6D0, one row of 8 per weather. Which weathers create which object i
 - Full throttle in rain, storm, snow, blizzard, cloudy and dirt against PCSX2_ref: distance along the road within about 1 cm for the first 4 s
   (dirt 3 cm later); the sideways drift is larger, some decimetres.
 - Pictures side by side: sky, hills, mist, rain, snow and spray look the same. The mist of heavy rain is slightly denser over the road.
-- Open: on course 11 a paler strip of road with a hard edge is seen for a few frames in native only.
+- Night on courses 1 and 0 (Hakone, Haruna) side by side: head, tail, plate and street lamps look the same.
 - D3D12 against Vulkan: at most 1 level on a few pixels.

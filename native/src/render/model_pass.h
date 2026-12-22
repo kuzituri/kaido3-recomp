@@ -21,7 +21,7 @@
 
 #include "render/sprite_batch.h"
 
-enum class ModelBlend : uint8_t { kOpaque = 0, kNormal = 1, kAdd = 2, kEnvDstAlpha = 3, kPremul = 4, kCount = 5 };
+enum class ModelBlend : uint8_t { kOpaque = 0, kNormal = 1, kAdd = 2, kEnvDstAlpha = 3, kPremul = 4, kSubtract = 5, kCount = 6 };   // kSubtract: Cd - Cs
 enum class ModelDepth : uint8_t { kWrite = 0, kTestOnly = 1, kAlwaysWrite = 2, kCount = 3 };
 enum class ModelCull : uint8_t { kBack = 0, kFront = 1, kNone = 2, kCount = 3 };
 
@@ -60,7 +60,7 @@ struct CoursePsUniform {
     float pic[4];           // atlas tw, th, picture pw, ph
     float wrap[4];          // CLAMP_1 ws, wt (0 repeat, 1 clamp, 2 region clamp, 3 region repeat), atlas offset u, v
     float clmp[4];          // MINU, MAXU, MINV, MAXV
-    float fogp[4];          // fog F = clamp(A + B w, 0, 255) / 255: A, B
+    float blend[4];         // x: 0 opaque, 1 Cs As + Cd (1 - As), 2 only Cs As (added or subtracted by the blend state)
     float fogc[4];          // FOGCOL rgb (0..255)
     float tsize[4];         // x, y = size of the texture (the picture, plus the glow picture below it for the road types),
                             // z = first row of the glow picture, w = its side

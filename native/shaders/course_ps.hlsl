@@ -15,7 +15,7 @@ cbuffer CoursePsParams : REG_PS_UNIFORMS
     float4 pic;     // atlas tw, th, picture pw, ph
     float4 wrap;    // ws, wt, offu, offv
     float4 clmp;    // minu, maxu, minv, maxv
-    float4 fogp;    // A, B
+    float4 blend;   // x: 0 opaque, 1 Cs As + Cd (1 - As), 2 only Cs As (the blend state adds or subtracts it)
     float4 fogc;    // FOGCOL rgb (0..255)
     float4 tsize;   // texture w, h, first row of the glow picture, side of the glow picture
     float4 glowu;   // sun glow: u = dot(glowu.xyz, (px, py, 1)), w = 1 enables
@@ -120,5 +120,10 @@ float4 main(PSIn i) : SV_Target0
     }
     if (glowu.w > 0.5) c = saturate(c + sun_glow(i.pos.xy) * (ta * 255.0 / 128.0));   // road pictures keep the raw GS alpha (128 = 1.0)
     c = floor(c * 255.0 + 1e-3) / 255.0;
+    if (blend.x > 0.5)
+    {
+        const float as = min(1.0, ta);   // the pictures hold min(255, 2 * GS alpha)
+        return float4(c * as, blend.x > 1.5 ? 0.0 : as);
+    }
     return float4(c, 1.0);
 }

@@ -593,7 +593,7 @@ void SdlGpuRenderer::draw_gs(SDL_GPUCommandBuffer* cmd, const GsBatch& gs, uint3
 
 SDL_GPUGraphicsPipeline* SdlGpuRenderer::model_pipeline(const ModelDraw& d) {
     SDL_GPUGraphicsPipeline*& slot =
-        d.program == 1 ? pipe_course_[static_cast<int>(d.depth)][static_cast<int>(d.cull)]
+        d.program == 1 ? pipe_course_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)]
                        : pipe_model_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)];
     if (!slot) {
         std::string err;
@@ -607,9 +607,7 @@ SDL_GPUGraphicsPipeline* SdlGpuRenderer::model_pipeline(const ModelDraw& d) {
 
 bool SdlGpuRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program,
                                    SDL_GPUGraphicsPipeline*& out, std::string& err) {
-    if (program == 1) {   // race course: opaque; kWrite GREATER + write, kAlwaysWrite no test and no write
-        blend = ModelBlend::kOpaque;
-    }
+    // Race course (program 1): kWrite GREATER + write, kAlwaysWrite no test and no write; blended objects pass on an equal depth.
     SDL_GPUVertexBufferDescription vb{};
     vb.slot = 0;
     vb.pitch = 40;  // ModelVertex (render/model_gpu.h)
@@ -639,6 +637,10 @@ bool SdlGpuRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mod
         ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
         break;
+    case ModelBlend::kSubtract:
+        ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        break;
     case ModelBlend::kEnvDstAlpha:
         ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_ALPHA;
         ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
@@ -648,7 +650,7 @@ bool SdlGpuRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mod
         ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
         break;
     }
-    ctd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    ctd.blend_state.color_blend_op = blend == ModelBlend::kSubtract ? SDL_GPU_BLENDOP_REVERSE_SUBTRACT : SDL_GPU_BLENDOP_ADD;
     ctd.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
     ctd.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
     ctd.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
@@ -671,7 +673,7 @@ bool SdlGpuRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mod
     pci.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     pci.depth_stencil_state.compare_op =
         depth == ModelDepth::kAlwaysWrite ? SDL_GPU_COMPAREOP_ALWAYS
-                                          : (program == 1 ? SDL_GPU_COMPAREOP_GREATER : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL);
+                                          : (program == 1 && blend == ModelBlend::kOpaque ? SDL_GPU_COMPAREOP_GREATER : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL);
     pci.depth_stencil_state.enable_depth_test = true;
     pci.depth_stencil_state.enable_depth_write = program == 1 ? depth == ModelDepth::kWrite : depth != ModelDepth::kTestOnly;
     pci.depth_stencil_state.enable_stencil_test = false;
@@ -993,7 +995,7 @@ void SdlGpuRenderer::shutdown() {
             }
         }
     }
-    for (auto& plane : pipe_course_) for (SDL_GPUGraphicsPipeline*& p : plane) {
+    for (auto& kind : pipe_course_) for (auto& plane : kind) for (SDL_GPUGraphicsPipeline*& p : plane) {
         SDL_ReleaseGPUGraphicsPipeline(device_, p);
         p = nullptr;
     }

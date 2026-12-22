@@ -828,7 +828,7 @@ void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const model
     for (int i = 0; i < 3; ++i) ahead += v.car.m[0][i] * v.view.m[i][2];
     for (const LampPoint& p : lamp_points_) {
         const float level = p.kind == 'h' ? v.lamps.head : p.kind == 't' ? v.lamps.tail * (v.lamps.night ? 0.6f : 0.5f)
-                                                                         : v.lamps.brake * (v.lamps.night ? 0.6f : 0.5f);
+                                                                         : v.lamps.brake * (v.lamps.night ? 0.6f : v.lamps.tail > 0.0f ? 0.5f : 0.25f);   // FIT: 0.25, TEST COURSE
         const float face = p.kind == 'h' ? -ahead * ahead * ahead : ahead;
         if (!lamp_pics_[kPicGlow].tex || level <= 0.0f || face <= 0.0f) continue;
         float at[3], to[3], len = 0.0f, depth = v.view.m[3][2];
