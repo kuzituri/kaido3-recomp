@@ -45,8 +45,9 @@ VSOut main(VSIn i)
     o.pos = float4(ndc * w, scr.w, w);       // z / w = near / w
     o.uv = i.uv;
     o.col = float4(round(i.col.rgb * 255.0) * 0.5, 1.0);
-    // F = min(k (c - w), 255), FTOI4, low 16 bits of the XYZF2 word (F < 0 wraps), GS F = bits 4..11 (race_start.md 16.1)
-    const float fv = min(fog.y * (fog.x - p.w), 255.0);
+    // F = min(k (c - w), 255), FTOI4, GS F = bits 4..11 (race_start.md 16.1). The game leaves out objects past the end of the fog; F < 0
+    // on the rest of a larger object is held at 0 here.
+    const float fv = clamp(fog.y * (fog.x - p.w), 0.0, 255.0);
     const int fi = ((int)(fv * 16.0)) & 0xFFFF;
     o.fogf = fog.z > 0.5 ? (float)((fi >> 4) & 0xFF) : 255.0;
     return o;

@@ -226,12 +226,14 @@ struct Key {
 struct Run {
     Key key;
     uint32_t first = 0, count = 0;   // index range
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
 };
 
 struct Builder {
     std::vector<ModelVertex> verts;
     std::vector<uint32_t> idx;
     std::vector<Run>* runs = nullptr;
+    bool split = false;   // the next batch starts a new run
 
     // Triangle assembly of course_render.triangles: strip of the batch, restart on ADC (col[i][3] & 1).
     void add(const VBatch& b, const Key& key, bool drop_textured = false) {
@@ -273,10 +275,16 @@ struct Builder {
         }
         const uint32_t cnt = static_cast<uint32_t>(idx.size()) - first;
         if (!cnt) return;
-        if (!runs->empty() && runs->back().key == k && runs->back().first + runs->back().count == first) {
+        if (!split && !runs->empty() && runs->back().key == k && runs->back().first + runs->back().count == first) {
             runs->back().count += cnt;
         } else {
             runs->push_back(Run{k, first, cnt});
+            split = false;
+        }
+        Run& run = runs->back();
+        for (size_t i = 0; i < 3 * n; ++i) {
+            run.lo[i % 3] = std::min(run.lo[i % 3], b.pos[i]);
+            run.hi[i % 3] = std::max(run.hi[i % 3], b.pos[i]);
         }
     }
 };
@@ -571,6 +579,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             if (d.size() < 16) continue;
             const uint32_t n = le32(d.data());
             const auto chains = find_chains(d);
+            bld.split = true;
             const size_t cnt = std::min<size_t>(n, chains.size());
             for (size_t k = 0; k < cnt; ++k) {
                 const uint32_t ty = 16 * (k + 1) + 4 <= d.size() ? le32(d.data() + 16 * (k + 1)) : 0xFFFF;
@@ -580,6 +589,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             }
             ++sections;
         }
+    bld.split = true;
     {   // hills: c3 chain 0 = picture 1024 (24, alpha test), wrap sampling, drawn with the course matrix and fog
         const std::vector<uint8_t> c3 = part(d1, 3);
         const auto chains = find_chains(c3);
@@ -736,26 +746,53 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                     ps.tsize[1] = static_cast<float>(texs[gi].h + texs[glow_pic].h);
                     ps.tsize[2] = ps.pic[3];
                     ps.tsize[3] = static_cast<float>(texs[glow_pic].w);
-                    road_draws_.push_back(pass_.draws.size());
+                    road_draws_.push_back(all_draws_.size());
                 }
             }
-            pass_.draws.push_back(d);
+            all_draws_.push_back(d);
+            if (!sky) {
+                Box b;
+                std::copy(run.lo, run.lo + 3, b.lo);
+                std::copy(run.hi, run.hi + 3, b.hi);
+                b.far = run.key.kind == 2 ? 0.0f : fog_course.farv;
+                boxes_.push_back(b);
+            }
         }
     };
+    all_draws_.clear();
+    boxes_.clear();
     add_runs(sky_runs, true);
-    sky_draws_ = pass_.draws.size();
+    sky_draws_ = all_draws_.size();
     add_runs(course_runs, false);
     {   // the rear-view sky draws are kept apart (not part of the main pass)
-        const size_t n0 = pass_.draws.size();
+        const size_t n0 = all_draws_.size();
         add_runs(rv_sky_runs, true);
-        rv_sky_.assign(pass_.draws.begin() + static_cast<std::ptrdiff_t>(n0), pass_.draws.end());
-        pass_.draws.resize(n0);
+        rv_sky_.assign(all_draws_.begin() + static_cast<std::ptrdiff_t>(n0), all_draws_.end());
+        all_draws_.resize(n0);
     }
     set_camera(start_cam_);
     loaded_ = true;
     log_info("race course: %d sections, %zu triangles, %zu vertices, %zu draws (%zu sky), %zu pictures, %zu rules", sections,
-             tri_count_, bld.verts.size(), pass_.draws.size(), sky_draws_, texs.size(), rules.size());
+             tri_count_, bld.verts.size(), all_draws_.size(), sky_draws_, texs.size(), rules.size());
     return true;
+}
+
+// False when the box lies wholly outside one side of the view, behind the camera or beyond its draw distance.
+bool RaceCourse::visible(const Box& b, const float m[16], float half_w, float half_h) {
+    int out[6] = {};
+    for (int i = 0; i < 8; ++i) {
+        const float p[3] = {i & 1 ? b.hi[0] : b.lo[0], i & 2 ? b.hi[1] : b.lo[1], i & 4 ? b.hi[2] : b.lo[2]};
+        const float w = p[0] * m[3] + p[1] * m[7] + p[2] * m[11] + m[15];
+        const float x = p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12] - 2048.0f * w;
+        const float y = p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13] - 2048.0f * w;
+        out[0] += x < -half_w * w - 1.0f;
+        out[1] += x > half_w * w + 1.0f;
+        out[2] += y < -half_h * w - 1.0f;
+        out[3] += y > half_h * w + 1.0f;
+        out[4] += w <= 0.0f;
+        out[5] += b.far > 0.0f && w > b.far;
+    }
+    return std::none_of(out, out + 6, [](int n) { return n == 8; });
 }
 
 void RaceCourse::set_camera(const RaceCamera& cam) {
@@ -765,9 +802,17 @@ void RaceCourse::set_camera(const RaceCamera& cam) {
     sky[13] = 0.0f;
     sky[14] = static_cast<float>(kSkyTransZ);
     sky[15] = 0.0f;
-    for (size_t i = 0; i < pass_.draws.size(); ++i)
-        std::memcpy(pass_.draws[i].cvs.mvp, i < sky_draws_ ? sky : course, sizeof course);
+    set_glow(cam);
+    pass_.draws.clear();
+    for (size_t i = 0; i < all_draws_.size(); ++i) {
+        const bool is_sky = i < sky_draws_;
+        if (!is_sky && !visible(boxes_[i - sky_draws_], course, Renderer::kTargetW * 0.5f + 1.0f, Renderer::kTargetH * 0.5f + 1.0f)) continue;
+        pass_.draws.push_back(all_draws_[i]);
+        std::memcpy(pass_.draws.back().cvs.mvp, is_sky ? sky : course, sizeof course);
+    }
+}
 
+void RaceCourse::set_glow(const RaceCamera& cam) {
     // Sun glow on the road (FUN_0018B5F0 for the 128 x 128 map, FUN_001621A0 adds the map to the frame; race_start.md 27): the picture sits
     // at the mirror image of the sun, turned toward the map centre and stretched. Nothing is drawn when the sun is behind the camera.
     if (!sun_.ok) return;
@@ -794,13 +839,13 @@ void RaceCourse::set_camera(const RaceCamera& cam) {
         gv[2] = static_cast<float>(half - (-sn * cx + cs * cy) / sy);
     }
     for (size_t i : road_draws_) {
-        std::memcpy(pass_.draws[i].cps.glowu, gu, sizeof gu);
-        std::memcpy(pass_.draws[i].cps.glowv, gv, sizeof gv);
+        std::memcpy(all_draws_[i].cps.glowu, gu, sizeof gu);
+        std::memcpy(all_draws_[i].cps.glowv, gv, sizeof gv);
     }
 }
 
 void RaceCourse::update_env(const RaceCamera& cam) {
-    if (env_pass_.draws.empty()) return;
+    if (env_all_draws_.empty()) return;
     // Mirrored camera: right = up0 x forward.
     const auto matrix = [](const double fw[3], double f, const double eye[3], float out[16]) {
         const double up0[3] = {0, 1, 0};
@@ -829,8 +874,13 @@ void RaceCourse::update_env(const RaceCamera& cam) {
     matrix(fw, kEnvFocal, eye, course);
     matrix(back, kEnvSkyFocal, origin, sky);
     sky[14] = static_cast<float>(kSkyTransZ);
-    for (size_t i = 0; i < env_pass_.draws.size(); ++i)
-        std::memcpy(env_pass_.draws[i].cvs.mvp, i < rv_sky_.size() ? sky : course, sizeof course);
+    env_pass_.draws.clear();
+    for (size_t i = 0; i < env_all_draws_.size(); ++i) {
+        const bool is_sky = i < rv_sky_.size();
+        if (!is_sky && !visible(boxes_[i - rv_sky_.size()], course, kEnvSize * 0.5f + 1.0f, kEnvSize * 0.5f + 1.0f)) continue;
+        env_pass_.draws.push_back(env_all_draws_[i]);
+        std::memcpy(env_pass_.draws.back().cvs.mvp, is_sky ? sky : course, sizeof course);
+    }
 
     // Sun glare (VU1 program 0x11A0): colour = light x (R . V)^8 per vertex, R = L - 2 (L . N) N, V = forward of the main camera; the half sphere faces
     // the camera, so its axes are -right, -up and back.
@@ -895,9 +945,9 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     env_pass_ = pass_;
     env_pass_.color = &env_color_;
     env_pass_.depth = &env_depth_;
-    env_pass_.draws.erase(env_pass_.draws.begin(), env_pass_.draws.begin() + static_cast<std::ptrdiff_t>(sky_draws_));
-    env_pass_.draws.insert(env_pass_.draws.begin(), rv_sky_.begin(), rv_sky_.end());
-    for (ModelDraw& d : env_pass_.draws) {
+    env_all_draws_ = rv_sky_;
+    env_all_draws_.insert(env_all_draws_.end(), all_draws_.begin() + static_cast<std::ptrdiff_t>(sky_draws_), all_draws_.end());
+    for (ModelDraw& d : env_all_draws_) {
         d.cvs.scr[0] = d.cvs.scr[1] = static_cast<float>(kEnvSize);
         d.cvs.scr[2] = 0.0f;
         d.cvs.scr[3] = kEnvNear;
@@ -1369,6 +1419,9 @@ void RaceCourse::unload(Renderer& r) {
     for (GpuTexture& t : road_pics_) r.release_texture(t);
     road_pics_.clear();
     road_draws_.clear();
+    all_draws_.clear();
+    env_all_draws_.clear();
+    boxes_.clear();
     sun_ = SunGlow{};
     r.release_texture(color_);
     r.release_texture(depth_);

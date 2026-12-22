@@ -115,6 +115,14 @@ private:
     void build_tail_lamps(const garage::Garage3D& g, const garage::Garage3D::RaceView& v, const double eye[3]);
     void build_smoke(const garage::Garage3D::RaceView& v, const std::vector<game::SmokeParticle>& smoke);
     std::vector<ModelDraw> rv_sky_;   // sky of the rear-view picture (chain 5, picture 14191:52)
+    // Course draws outside the view or beyond the end of the fog are left out of the passes.
+    struct Box {
+        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+        float far = 0;            // draw distance, 0 = none
+    };
+    static bool visible(const Box& b, const float mvp[16], float half_w, float half_h);
+    std::vector<ModelDraw> all_draws_, env_all_draws_;   // sky draws first, then the course draws; the passes hold the visible ones
+    std::vector<Box> boxes_;                             // one per course draw
     size_t sky_draws_ = 0;      // the first sky_draws_ draws of pass_ use the camera-centred sky matrix
     size_t tri_count_ = 0;
     GpuTexture color_, depth_;
@@ -138,8 +146,9 @@ private:
     };
     std::vector<GlareVertex> glare_;
     void update_env(const RaceCamera& cam);
+    void set_glow(const RaceCamera& cam);
     std::vector<GpuTexture> road_pics_;     // road pictures with their raw alpha, the glow picture below
-    std::vector<size_t> road_draws_;        // draws of pass_ that receive the glow
+    std::vector<size_t> road_draws_;        // draws of all_draws_ that receive the glow
 };
 
 }  // namespace race
