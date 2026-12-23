@@ -118,6 +118,8 @@ add_executable(kaido_native
     src/scenes/info_text.cpp
     src/scenes/prize_info.cpp
     src/scenes/prize_model.cpp
+    src/scenes/course_info.cpp
+    src/scenes/course_map.cpp
     src/scenes/tune_up_state.cpp
     src/scenes/tune_up_art.cpp
     src/scenes/test_run_state.cpp

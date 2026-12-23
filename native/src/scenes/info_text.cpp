@@ -102,7 +102,7 @@ void InfoText::put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk
     }
 }
 
-void InfoText::cut(std::vector<GsDraw>& out, size_t from, double y0, double y1) {
+void InfoText::cut(std::vector<GsDraw>& out, size_t from, double y0, double y1, bool columns) {
     std::vector<GsDraw> kept;
     const auto mix = [](const GsVtx& a, const GsVtx& b, double t) {
         const auto m = [t](int32_t p, int32_t q) { return static_cast<int32_t>(std::lround(p + (q - p) * t)); };
@@ -110,20 +110,23 @@ void InfoText::cut(std::vector<GsDraw>& out, size_t from, double y0, double y1) 
     };
     for (size_t k = from; k < out.size(); ++k) {
         GsDraw& d = out[k];
-        const int32_t lo = d.ofy + gs_q16(y0 + prog_dy(false)), hi = d.ofy + gs_q16(y1 + prog_dy(false));
+        int32_t GsVtx::* const at_ = columns ? &GsVtx::x : &GsVtx::y;
+        int32_t GsVtx::* const tex_ = columns ? &GsVtx::u : &GsVtx::v;
+        const int32_t lo = columns ? d.ofx + gs_q16(y0 - 0.5) : d.ofy + gs_q16(y0 + prog_dy(false));
+        const int32_t hi = columns ? d.ofx + gs_q16(y1 - 0.5) : d.ofy + gs_q16(y1 + prog_dy(false));
         std::vector<GsVtx> p = d.verts;
         for (int side = 0; side < 2; ++side) {
             const int32_t at = side == 0 ? lo : hi;
-            const auto in = [&](const GsVtx& v) { return side == 0 ? v.y >= at : v.y <= at; };
-            const auto cross = [&](const GsVtx& a, const GsVtx& b) { return mix(a, b, static_cast<double>(at - a.y) / (b.y - a.y)); };
+            const auto in = [&](const GsVtx& v) { return side == 0 ? v.*at_ >= at : v.*at_ <= at; };
+            const auto cross = [&](const GsVtx& a, const GsVtx& b) { return mix(a, b, static_cast<double>(at - a.*at_) / (b.*at_ - a.*at_)); };
             if (d.prim == 6) {   // two corners
                 if (p.size() != 2) break;
                 const GsVtx a = p[0], b = p[1];
                 if (!in(a) && !in(b)) p.clear();
                 else for (GsVtx* v : {&p[0], &p[1]}) {
                     if (in(*v)) continue;
-                    v->v = cross(a, b).v;
-                    v->y = at;
+                    v->*tex_ = cross(a, b).*tex_;
+                    v->*at_ = at;
                 }
                 continue;
             }
@@ -136,7 +139,7 @@ void InfoText::cut(std::vector<GsDraw>& out, size_t from, double y0, double y1) 
             p = std::move(q);
         }
         if (d.prim == 6) {
-            if (p.size() == 2 && p[0].y != p[1].y) {
+            if (p.size() == 2 && p[0].*at_ != p[1].*at_) {
                 d.verts = p;
                 kept.push_back(d);
             }

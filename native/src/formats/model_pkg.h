@@ -122,6 +122,8 @@ struct Package {
 
 // Parses a whole package (the bytes of one BUILD.TOC entry). Returns false with err set on malformed input.
 bool parse_package(const std::vector<uint8_t>& data, Package& out, std::string& err);
+// Packages with several models and no textures (course maps): the model in chunk `chunk`.
+bool parse_model_chunk(const std::vector<uint8_t>& data, size_t chunk, Package& out, std::string& err);
 
 // Triangle index list of one batch (convention in the header comment). Clears `tris` first.
 // s8_is_flag: the S-8 slot holds the strip flag (unlit vertex-colour family, vi09 bit 0). In the lit families the S-8

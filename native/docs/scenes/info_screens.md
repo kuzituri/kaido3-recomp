@@ -96,3 +96,31 @@ bit that it is owned at `+0xD03C`.
 
 Measured against PCSX2_ref, both fields: list, scrolling, pages and the prizes 1 and 40 at 36 to 51 dB, every frame that was taken. GARAGE after it
 comes 4 labels later in the original in one of the runs (time of the disc), the picture is the same (48 dB).
+
+## 5. COURSE INFO (screen 0x04, FUN_0024A640)
+
+Code: `course_info.*`, `course_map.*`, the film from `course_preview.h`. Packages 19622 (tiles, backdrop, texts of the list), 19623 to 19625,
+19652 (cover with the ring). Five pages: LONG / SHORT tiles, course list, direction, map by SECTION, map by CA AREA.
+
+### 5.1 Pages
+
+- Tiles to list and direction to map go through black; list to direction and back do not. OK and CANCEL on the map both go back to the direction
+  page; the direction is kept.
+- List and direction show the film of the course by day (tune_up.md 9.4). LENGTH and HEIGHT are sums over the sections: tables of the ELF at 0x3DCEF0
+  (LONG) and 0x3DD250 (SHORT, two entries for each course).
+- Names on the map: message 0x2C9 + number of the map (kanji), 0x2DE + number (latin).
+- The arrows of the list are gone while it moves.
+
+### 5.2 Map
+
+- One package for each course: road (one sub-part for each section, for the outline and for the CA areas), ground with grid and shadow, marks of start
+  and goal, their places, one camera for each section and one for the whole course.
+- Order: ground, road, marks, and then the shadow of the ground, which is translucent.
+- LEFT / RIGHT change the section, the camera moves in 15 frames. RIGHT from FULL shows section 9 first for DOWNHILL. L1 / R1 change the tab, for the
+  SHORT courses too. A CA area that is not known in the save has the colour of a closed one.
+- Cover 19652: sequences 0x2E6 (in), 0x2E8 (turning), 0x2E7 (out, 30 labels). It grows when the tab changes and turns already when the page comes out
+  of the black. The waits are there in comparison runs only.
+
+Measured against PCSX2_ref, both fields: tiles, texts, maps, camera moves and the way back at 36 to 51 dB. The time that the original needs to read a page
+changes from run to run (up to 61 labels between two runs of the same inputs), so pages and films were compared at the same time since their own
+beginning: films 49 to 51 dB in the even field, 37 to 47 dB in the odd one. D3D12 and Vulkan give the same pixels.

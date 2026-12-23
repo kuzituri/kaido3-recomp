@@ -65,6 +65,7 @@ GarageState GarageTimeline::state(int64_t L) const {
     const int64_t fade = ok_ >= 0 && opens_info(cursor()) ? ok_ : cancel_;
     s.fade_k = (fade >= 0 && L >= fade) ? L - fade : -1;
     if (fade == ok_) s.ok_label = -1;   // no exit animation
+    if (fade >= 0 && fade == ok_ && L > ok_) s.blink_origin = -1;   // the highlight goes at once
     return s;
 }
 

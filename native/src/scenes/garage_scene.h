@@ -26,6 +26,7 @@
 #include "scenes/garage_art.h"
 #include "scenes/garage_state.h"
 #include "scenes/prize_model.h"
+#include "scenes/course_map.h"
 #include "scenes/race_course.h"
 #include "scenes/race_hud.h"
 #include "scenes/scene.h"
@@ -205,7 +206,9 @@ private:
     int64_t enter_ = 0;
     uint64_t clock_ = 0;
     void draw_prize(int64_t L, GsBatch& gs);
+    void draw_course(int64_t L, GsBatch& gs);
     PrizeModel prize_model_;
+    CourseMap course_map_;
     Garage3D g3d_;    // the 3D layer (car, mirror, floor, composite source)
     bool g3d_ok_ = false;
     DevPin pin_;

@@ -49,6 +49,7 @@ void GarageScene::unload(Renderer& r) {
     if (course_.loaded()) course_.unload(r);
     preview_.close(r);
     prize_model_.release(r);
+    course_map_.release(r);
     art_.unload(r);
     r.release_texture(fb_);
 }
@@ -125,6 +126,7 @@ void GarageScene::tick() {
             info_.item = tl_.cursor();
             info_.first = L + kCancelFade + info_open_delay(info_.item);
             info_.prize.open(info_.first);
+            info_.course.open(info_.first, save_.usable() ? save_.u32(0x49C4) : 0x7FFFFu);
             info_.keep(L);
             info_pad_.reset();
             if (log_) log_info("garage: OK tick=%llu (label %lld): item %d", static_cast<unsigned long long>(clock_), static_cast<long long>(L), info_.item);
@@ -448,6 +450,13 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
             case PrizeInfo::Event::kCancel: audio::sound().cue(audio::kCueCancel); return;
             case PrizeInfo::Event::kLeave: audio::sound().cue(audio::kCueCancel); break;
         }
+    } else if (info_.item == kCourseInfoItem) {
+        const CourseInfo::Event e = info_.course.tick(L, edges);
+        info_.keep(L);
+        if (e == CourseInfo::Event::kNone) return;
+        audio::sound().cue(e == CourseInfo::Event::kMove ? audio::kCueMove : e == CourseInfo::Event::kBlocked ? audio::kCueBlocked
+                           : e == CourseInfo::Event::kOk ? audio::kCueOk : audio::kCueCancel);
+        if (e != CourseInfo::Event::kLeave) return;
     } else {
         if (L < info_.first + kInfoInput) return;
         const bool ok = (edges & pad::kCross) != 0;
@@ -494,6 +503,35 @@ void GarageScene::draw_prize(int64_t L, GsBatch& gs) {
     if (!shown || !load_waits::reference) return;
     std::vector<GsDraw> ring;
     art_.car_select().loading(art_.kit(), L, v.asked() - (v.turn < 0 ? 0 : 1), v.fade_from(), fb_, ring, false, v.turn < 0);
+    for (const GsDraw& d : ring) emit_draw(d, gs);
+}
+
+// The map of COURSE INFO under the texts of the page. The original covers it while it reads the map, also when the tab changes.
+void GarageScene::draw_course(int64_t L, GsBatch& gs) {
+    if (!g3d_ok_ || !r_) return;
+    const CourseInfo& v = info_.course_at(L);
+    if (L >= v.map_from()) {
+        std::string err;
+        if (!course_map_.load(*r_, *game_, v.course, err)) {
+            log_info("garage: map of course %d: %s", v.course, err.c_str());
+            return;
+        }
+        CourseMap::View m;
+        m.start = v.start();
+        m.goal = v.goal();
+        m.ca = v.page == CourseInfo::Page::kCaMap;
+        m.ca_open = save_.usable() && save_.u8(0xD14) != 0 ? save_.u32(0xCE4 + 4 * static_cast<size_t>(v.course)) : 0;
+        m.moves = v.camera;
+        course_map_.emit(gs, g3d_.target(), g3d_.depth(), m, L);
+        const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH), f = field_phase_odd() ? 192.0f : 64.0f;
+        const auto vtx = [&](float x, float y) { return GsVertex{x * W, y * H, x, y, 128, 128, 128, 128, f}; };
+        const GsVertex t1[3] = {vtx(0, 0), vtx(1, 0), vtx(0, 1)}, t2[3] = {vtx(1, 0), vtx(0, 1), vtx(1, 1)};
+        gs.add_triangle(fb_, &g3d_.target(), GsBlend::kNormal, t1);
+        gs.add_triangle(fb_, &g3d_.target(), GsBlend::kNormal, t2);
+    }
+    if (!load_waits::reference) return;
+    std::vector<GsDraw> ring;
+    art_.info().course_cover(art_.kit(), L, v, fb_, ring);
     for (const GsDraw& d : ring) emit_draw(d, gs);
 }
 
@@ -794,9 +832,22 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
         update_car(L);
         if (info_.active() && L >= info_.first && (info_.end() < 0 || L < info_.end())) {
             std::vector<GsDraw> ui;
-            const size_t under = art_.info().draw(art_.kit(), L, info_, fb_, ui);
+            GsDraw film;
+            bool has_film = false;
+            if (r_ && info_.item == kCourseInfoItem) {
+                const CourseInfo& ci = info_.course_at(L);
+                TestRunView fv;
+                fv.mode = ci.film(L) ? TestMode::kTest : TestMode::kTune;
+                fv.screen = kScreenList;
+                fv.list = ci.course;
+                fv.list_first = ci.film_from();
+                preview_.update(*r_, *game_, fv, L);
+                has_film = preview_.picture(fb_, film);
+            }
+            const size_t under = art_.info().draw(art_.kit(), L, info_, fb_, ui, has_film ? &film : nullptr);
             for (size_t i = 0; i < under; ++i) emit_draw(ui[i], gs);
-            if (under > 0) draw_prize(L, gs);
+            if (under > 0 && info_.item == kCourseInfoItem) draw_course(L, gs);
+            else if (under > 0) draw_prize(L, gs);
             for (size_t i = under; i < ui.size(); ++i) emit_draw(ui[i], gs);
         } else if (L >= enter_) {
             std::vector<GsDraw> ui;

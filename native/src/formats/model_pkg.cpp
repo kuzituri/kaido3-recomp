@@ -393,6 +393,15 @@ bool parse_package(const std::vector<uint8_t>& data, Package& out, std::string& 
     return true;
 }
 
+bool parse_model_chunk(const std::vector<uint8_t>& data, size_t chunk, Package& out, std::string& err) {
+    out = Package();
+    if (!has(data, 4 + 4 * chunk, 4) || chunk >= le32(data.data())) {
+        err = "no such chunk";
+        return false;
+    }
+    return parse_model(data, le32(data.data() + 4 + 4 * chunk), out.model, err);
+}
+
 void strip_to_list(const Batch& batch, std::vector<uint32_t>& tris, bool s8_is_flag) {
     tris.clear();
     const size_t n = batch.verts.size();

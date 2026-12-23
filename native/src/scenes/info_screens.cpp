@@ -19,7 +19,8 @@ constexpr double kValueX = 48.0, kNameX = 332.0, kRowsY = 120.0;   // groups 34 
 
 }  // namespace
 
-size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, const GpuTexture& fb, std::vector<GsDraw>& out,
+                     const GsDraw* film) const {
     home::HomeArt::Ctx cx;
     cx.L = L;
     cx.show = true;
@@ -35,13 +36,26 @@ size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, con
     if (v.item == kStatePlayerItem) player(kit, cx, c);
     size_t under = 0;
     if (v.item == kPrizeInfoItem) under = prize(kit, cx, v.prize_at(L), v.leave >= 0 && L >= v.leave);
+    int64_t in = c, gone = v.leave >= 0 ? L - v.leave : 0;
+    bool header = true, help = true;
+    if (v.item == kCourseInfoItem) {
+        const CourseInfo& ci = v.course_at(L);
+        if (ci.black(L)) return 0;
+        under = course(kit, cx, ci, film);
+        header = !ci.map();
+        in = CourseInfo::fades(ci.before, ci.page) ? L - ci.page_from : kFadeInLen;
+        if (ci.page_out >= 0 && CourseInfo::fades(ci.page, ci.next)) gone = L - ci.page_out;
+        help = ci.map();   // else the page has written its help line on the panel
+    }
 
-    kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    kit.cp_text(cx);
+    if (header) {
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+    }
     cx.ov[{kTocHelp, 0}][kPropBank] = 2.0;   // SELECT / SHORT CUT MENU is off, as in GARAGE
-    kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    if (c + 1 < kFadeInLen - 1) kit.emit_black(cx, static_cast<int>(128 * (kFadeInLen - c - 1) / kFadeInLen));
-    if (v.leave >= 0 && L > v.leave) kit.emit_black(cx, static_cast<int>(128 * (L - v.leave) / kCancelFade));
+    kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, help);
+    if (in + 1 < kFadeInLen - 1) kit.emit_black(cx, static_cast<int>(128 * (kFadeInLen - in - 1) / kFadeInLen));
+    if (gone > 0) kit.emit_black(cx, static_cast<int>(128 * gone / kCancelFade));
     return under;
 }
 
