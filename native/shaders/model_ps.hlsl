@@ -31,6 +31,12 @@ float3 fogged(float3 c, float f)
     return f < 254.5 ? (c * 255.0 * f + fogc.rgb * (255.0 - f)) / (256.0 * 255.0) : c;
 }
 
+// The GS keeps whole bytes and drops the fraction after every step (the offset keeps exact products).
+float3 gs_byte(float3 c)
+{
+    return floor(c * 255.0 + 1.0 / 256.0) / 255.0;
+}
+
 float4 shade(PSIn i)
 {
     float4 c;
@@ -50,8 +56,9 @@ float4 shade(PSIn i)
                 const float av = floor(min(t.a * 255.0 * i.col.a / 128.0, 255.0) + e);
                 return float4(saturate(floor(cs * av / 128.0 + e) / 255.0), 0.0);
             }
-            const float as = min(t.a * 255.0 * i.col.a / 128.0, 255.0) / 128.0;
-            c.rgb = fogged(min(c.rgb, 1.0), i.fogf) * as;
+            const float as = floor(min(t.a * 255.0 * i.col.a / 128.0, 255.0) + 1.0 / 256.0) / 128.0;
+            // Cd + floor((Cs - Cd) As): the target rounds to the nearest byte, so half a step less gives the floor.
+            c.rgb = gs_byte(fogged(gs_byte(min(c.rgb, 1.0)), i.fogf)) * as - 0.498 / 255.0;
             c.a = as;
             return saturate(c);
         }
@@ -69,7 +76,7 @@ float4 shade(PSIn i)
         if (flags.y > 0.5 && !(floor(i.col.a) > flags.y)) discard;
     }
     c = saturate(c);
-    c.rgb = fogged(c.rgb, i.fogf);
+    c.rgb = gs_byte(fogged(gs_byte(c.rgb), i.fogf));
     return c;
 }
 
