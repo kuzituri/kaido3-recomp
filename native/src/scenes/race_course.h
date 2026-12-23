@@ -22,6 +22,7 @@
 #include "game/race_air.h"
 #include "game/race_skid.h"
 #include "game/race_smoke.h"
+#include "game/race_lens.h"
 #include "game/race_petals.h"
 #include "game/race_weather.h"
 #include "render/gs_batch.h"
@@ -93,6 +94,7 @@ public:
     void set_mirror(bool on) { mirror_wanted_ = on; }   // the mirror of the view from the seat (OPTION)
     bool mirror_on() const { return mirror_wanted_; }
     void emit_mirror(GsBatch& gs, const GpuTexture& fb) const;
+    void emit_lens(GsBatch& gs, const game::RaceLens::Drops& drops);   // after emit(), before the picture is copied
     // ground, shade (optional): points {x, y, z} of the road under the four wheels and the mean road colour, for the ground shadow.
 
     // Adds the course pass to `gs`.
@@ -176,6 +178,7 @@ private:
     // Mirror of the view from the seat (view 6 of the game): 256 x 64 at (192, 72), with a draw distance and a fog of its own, no sky.
     bool mirror_wanted_ = true;
     GpuTexture mirror_color_, mirror_depth_;
+    GpuTexture lens_;   // small copy of the picture
     ModelPass mirror_pass_;
     std::vector<ModelDraw> mirror_all_draws_;   // like boxes_
     float mirror_far_ = 0.0f;                   // draw distance
@@ -183,8 +186,7 @@ private:
     float draw_ = 0.0f;   // draw distance of the view                     // that of the reflection map
     float mirror_fog_[5] = {};                  // like env_fog_
     float mirror_back_[3] = {};
-    GpuBufferObj *mirror_lamp_vb_ = nullptr, *mirror_lamp_ib_ = nullptr, *mirror_smoke_vb_ = nullptr, *mirror_smoke_ib_ = nullptr;
-    void update_mirror(const RaceCamera& cam, const double up[3], const garage::Garage3D::RaceView& main, const std::vector<game::SmokeParticle>& parts);
+    void update_mirror(const RaceCamera& cam, const double up[3]);
     std::vector<ModelDraw> rv_sky_;   // sky of the rear-view picture (chain 5, picture 14191:52)
     // Course draws outside the view or beyond the end of the fog are left out of the passes.
     struct Box {

@@ -157,9 +157,11 @@ private:
         garage::Garage3D::CarLamps lamps;
         game::RaceFlame::Particles flame;
         game::ViewState view;
+        game::RaceLens::Drops lens;
         std::vector<game::SmokeParticle> smoke;   // tyre smoke / dirt dust particles of this tick (fx3)
     };
     game::DriverView driver_view_;
+    game::RaceLens lens_;
     game::RaceSmoke smoke_;
     game::RaceFlame flame_;
     game::RaceSkidMarks skids_;

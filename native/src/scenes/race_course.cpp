@@ -1371,7 +1371,7 @@ void RaceCourse::set_sub_view(ModelDraw& d, const SubView& sub) {
 }
 
 // The course seen backwards from the seat, left and right exchanged.
-void RaceCourse::update_mirror(const RaceCamera& cam, const double up0[3], const garage::Garage3D::RaceView& main, const std::vector<game::SmokeParticle>& parts) {
+void RaceCourse::update_mirror(const RaceCamera& cam, const double up0[3]) {
     mirror_pass_.draws.clear();
     if (!mirror_color_.tex) {
         std::string e;
@@ -1402,27 +1402,9 @@ void RaceCourse::update_mirror(const RaceCamera& cam, const double up0[3], const
         col[3][i] = fw[i];
     }
     float course[16];
-    garage::Garage3D::RaceView v = main;
-    v.fx = static_cast<float>(kMirrorFocal);
-    v.fy = static_cast<float>(kMirrorFocal * kFocalAspect);
-    v.width = kMirrorW;
-    v.height = kMirrorH;
     for (int c = 0; c < 4; ++c) {
         for (int k = 0; k < 3; ++k) course[k * 4 + c] = static_cast<float>(col[c][k]);
         course[12 + c] = static_cast<float>(-dot(col[c], cam.eye));
-    }
-    for (int r = 0; r < 3; ++r) {
-        v.view.m[r][0] = static_cast<float>(rt[r]);
-        v.view.m[r][1] = static_cast<float>(-up[r]);
-        v.view.m[r][2] = static_cast<float>(fw[r]);
-    }
-    v.view.m[3][0] = static_cast<float>(-dot(rt, cam.eye));
-    v.view.m[3][1] = static_cast<float>(dot(up, cam.eye));
-    v.view.m[3][2] = static_cast<float>(-dot(fw, cam.eye));
-    if (mirror_fog_[0] > 0.0f) {
-        v.fog_far = mirror_fog_[0];
-        v.fog_near = mirror_fog_[0] - 255.0f / mirror_fog_[1];
-        std::copy(mirror_fog_ + 2, mirror_fog_ + 5, v.fog_col);
     }
     const float hw = 0.5f * kMirrorW + 1.0f, hh = 0.5f * kMirrorH + 1.0f;
     sections_of_view(course, hw, hh, mirror_far_);
@@ -1435,8 +1417,49 @@ void RaceCourse::update_mirror(const RaceCamera& cam, const double up0[3], const
         mirror_pass_.draws.back().cvs.light[7] = far_plane(b, course, b.far);
     }
     add_banners(mirror_pass_, course, hw, hh, &sub);
-    const FxTarget to{&mirror_pass_, &mirror_lamp_vb_, &mirror_lamp_ib_, &mirror_smoke_vb_, &mirror_smoke_ib_};
-    if (!parts.empty() && smoke_tex_.tex) build_smoke(v, parts, to);   // no glows of the street lamps in the mirror
+    // No smoke, spray or lamp glows: PCSX2_ref shows none of them in the mirror.
+}
+
+// Drops on the lens (FUN_00382370, VU1 program 0x390590): fans that show the picture turned over, taken from a copy of 64 x 64 pixels.
+// The program reads the copy as if it had 44.8 rows, and only the first 44 of them.
+void RaceCourse::emit_lens(GsBatch& gs, const game::RaceLens::Drops& drops) {
+    constexpr float kSide = 64.0f, kRows = 44.0f;
+    if (std::none_of(drops.begin(), drops.end(), [](const game::LensDrop& d) { return d.on; })) return;
+    if (!lens_.tex) {
+        std::string e;
+        if (!r_->create_render_target(static_cast<int>(kSide), static_cast<int>(kRows), lens_, e)) {
+            log_info("race course: lens: %s", e.c_str());
+            return;
+        }
+    }
+    const float v1 = kRows / kSide;
+    const GsVertex a[3] = {{0, 0, 0, 0, 128, 128, 128, 128, 32}, {kSide, 0, 1, 0, 128, 128, 128, 128, 32}, {0, kRows, 0, v1, 128, 128, 128, 128, 32}};
+    const GsVertex b[3] = {{kSide, 0, 1, 0, 128, 128, 128, 128, 32}, {0, kRows, 0, v1, 128, 128, 128, 128, 32}, {kSide, kRows, 1, v1, 128, 128, 128, 128, 32}};
+    gs.add_triangle(lens_, &color_, GsBlend::kNormal, a);
+    gs.add_triangle(lens_, &color_, GsBlend::kNormal, b);
+    for (const game::LensDrop& d : drops) {
+        if (!d.on) continue;
+        const float cx = d.pos[0] + 320.0f, cy = d.pos[1] + 224.0f, r = d.drawn_radius(), fade = d.alpha();
+        // The texture is opaque (255), vertex alpha 0x80 = 1.0.
+        const auto vertex = [&](float x, float y, float sx, float sy, float alpha) {
+            const float u = std::max(0.0f, 0.1f * sx) / kSide, v = std::max(0.0f, 0.1f * sy) / kRows;
+            return GsVertex{x + 0.5f, y + 0.5f, u, v, 136, 136, 136, (std::floor(alpha * fade) + 0.01f) * 128.0f / 255.0f, 1};
+        };
+        const GsVertex mid = vertex(cx, cy, cx, cy, 64.0f);
+        GsVertex rim[17];
+        for (int i = 0; i <= 16; ++i) {
+            const float t = game::RaceLens::kTurn * static_cast<float>(16 - i), dx = std::sin(t), dy = std::cos(t);
+            int k = (i == 0 ? 0 : 17 - i) - d.phase;
+            if (k < 0) k += 16;
+            const bool tail = k >= 7 && k <= 12;   // the side away from the direction of travel
+            const float lag = tail ? 0.05f : 0.0f;
+            rim[i] = vertex(cx + r * dx - lag * d.vel[0], cy + r * dy - lag * d.vel[1], cx - 100.0f * dx, cy - 100.0f * dy, tail ? 48.0f : 128.0f);
+        }
+        for (int i = 0; i < 16; ++i) {
+            const GsVertex t[3] = {mid, rim[i], rim[i + 1]};
+            gs.add_triangle(color_, &lens_, GsBlend::kNormal, t);
+        }
+    }
 }
 
 // Copied over the finished picture, before the dials.
@@ -1706,7 +1729,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     }
     car_pass_.draws.clear();
     mirror_pass_.draws.clear();
-    if (mirror_wanted_ && view.driver && !view.back) update_mirror(cam, up0, v, parts);
+    if (mirror_wanted_ && view.driver && !view.back) update_mirror(cam, up0);
     const FxTarget to{&car_pass_, &street_vb_, &street_ib_, &smoke_vb_, &smoke_ib_};
     draw_street_lamps(v, to);
     cones_.draw_numbers(*r_, v, car_pass_);
@@ -2414,7 +2437,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         }
         d.first_index = run.first;
         d.index_count = run.count;
-        car_pass_.draws.push_back(d);
+        to.pass->draws.push_back(d);
     }
 }
 
@@ -2483,8 +2506,8 @@ void RaceCourse::unload(Renderer& r) {
     sun_ = SunGlow{};
     r.release_texture(headlight_tex_);
     r.release_texture(color_);
-    for (GpuBufferObj** b : {&mirror_lamp_vb_, &mirror_lamp_ib_, &mirror_smoke_vb_, &mirror_smoke_ib_}) r.release_buffer(*b);
     r.release_texture(mirror_color_);
+    r.release_texture(lens_);
     r.release_texture(mirror_depth_);
     mirror_all_draws_.clear();
     mirror_pass_ = ModelPass{};

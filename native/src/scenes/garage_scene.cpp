@@ -251,6 +251,11 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         const bool hold = car_phys_.state().idle_frames >= 60;   // brake hold of the previous step
         car_phys_.step(cin, go);
         driver_view_.step(in, car_phys_);
+        {
+            const game::CarPhysicsState& s = car_phys_.state();
+            const auto along = [&s](int row) { return s.vel[0] * s.rot[row] + s.vel[1] * s.rot[row + 1] + s.vel[2] * s.rot[row + 2]; };
+            lens_.step(along(0), along(6), s.speed_ms * 3.6f);
+        }
         race_hud_state_.seat = driver_view_.view().seat();
         race_hud_state_.handbrake = car_phys_.state().handbrake > 0.0f;
         race_hud_state_.mirror = course_.mirror_on() && driver_view_.view().driver && !driver_view_.view().back;
@@ -357,6 +362,7 @@ void GarageScene::push_history(int64_t n) {
     sn.hud = race_hud_state_;
     sn.lamps = lamps_;
     sn.view = driver_view_.view();
+    sn.lens = lens_.drops();
     sn.smoke = smoke_.particles();
     sn.flame = flame_.particles();
     hist_.push_back(sn);
@@ -563,6 +569,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     hist_.clear();
     pause_.reset();
     driver_view_.reset();
+    lens_.reset(sel.weather);
     wrong_way_.reset();
     has_wrong_way_ = sel.course != 7 && sel.course != 8;
     held_ticks_ = 0;
@@ -646,6 +653,8 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 }
             }
             course_.emit(gs);
+            if (const RaceSnap* sl = phys_ready_ ? snap_at(static_cast<int64_t>(frame) - modesel::kDisplayLag) : nullptr; sl && sl->view.seat())
+                course_.emit_lens(gs, sl->lens);
             race::composite_course(gs, course_.target(), fb_, field_phase_odd());
             course_.emit_mirror(gs, fb_);
             if (hud_ready_) {
