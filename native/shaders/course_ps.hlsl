@@ -32,6 +32,7 @@ struct PSIn
     noperspective float fogf : TEXCOORD1;
     float2 luv : TEXCOORD2;
     noperspective float lamp : TEXCOORD3;
+    float ahead : TEXCOORD4;
 };
 
 int wrap_coord(int x, int mode, int size, int mn, int mx)
@@ -92,6 +93,7 @@ float4 bilerp_uv(float2 uv_px)
 
 float4 main(PSIn i) : SV_Target0
 {
+    if (i.ahead < 0.0) discard;   // beyond the draw distance
     float3 c;
     float ta = 0.0;
     if (flags.x > 0.5)

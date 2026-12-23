@@ -136,6 +136,7 @@ struct Rule {
     bool full = false;               // header flag 0x40 clear: the VU program does not halve the vertex colours
     bool env = true;                 // drawn into the reflection map as well
     bool cull = false;               // header flag 0x10: the VU program drops back faces
+    uint32_t cut = 0;                // header flags 0x60000: what happens at the draw distance (RaceCourse::far_plane)
     uint8_t blend = 0;               // PRIM ABE: low byte of ALPHA (0x44 mix, 0x48 add, 0x42 subtract), 0 = opaque
 };
 
@@ -574,6 +575,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         ru.blend = (le32(h + 0x48) & 0x40) != 0 ? h[0x50] : 0;
         ru.road = (le32(h) & 0x01000000u) != 0 && !ru.blend;
         ru.cull = (le32(h) & 0x10u) != 0;
+        ru.cut = le32(h) & 0x60000u;
         rules[id] = ru;
         return true;
     };
@@ -1045,6 +1047,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 }
                 b.section = run.section;
                 b.lit = run.section >= 0 || sections_.empty();
+                if (run.key.kind == 1) b.cut = rules.at(run.key.id).cut;
                 b.main = (run.key.views & 1) != 0;
                 b.mirror = run.key.kind != 2 && (run.key.views & 2) != 0;
                 b.env = (run.key.views & 8) != 0 && (run.key.kind == 0 || (run.key.kind == 1 && rules.at(run.key.id).env));   // no hills in the map (FUN_0018D370)
@@ -1107,6 +1110,21 @@ bool RaceCourse::visible(const Box& b, const float m[16], float half_w, float ha
         out[5] += b.far > 0.0f && w > b.far;
     }
     return std::none_of(out, out + 6, [](int n) { return n == 8; });
+}
+
+// Choice between the two VU1 programs of an object (FUN_0019A4B0): an object that crosses the near plane or the edge of the GS coordinates is
+// cut at all planes; the draw distance alone is a reason only with the flag 0x40000. The other program leaves out whole triangles (negative).
+float RaceCourse::far_plane(const Box& b, const float m[16], float far) {
+    if (far <= 0.0f) return 0.0f;
+    if (b.cut & 0x20000u) return -far;
+    if (b.cut & 0x40000u) return far;
+    for (int i = 0; i < 8; ++i) {
+        const float p[3] = {i & 1 ? b.hi[0] : b.lo[0], i & 2 ? b.hi[1] : b.lo[1], i & 4 ? b.hi[2] : b.lo[2]};
+        const float w = p[0] * m[3] + p[1] * m[7] + p[2] * m[11] + m[15];
+        const float x = p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12], y = p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13];
+        if (w < kNear || x < 0.0f || y < 0.0f || x > 4096.0f * w || y > 4096.0f * w) return far;
+    }
+    return -far;
 }
 
 // Table of the sections (part 4 of the texture package): one list per class, {n, ..} and n x 0x80 bytes {number, stretch, -, -, centre,
@@ -1220,6 +1238,7 @@ void RaceCourse::set_camera(const RaceCamera& cam) {
         if (!is_sky && (!boxes_[i - sky_draws_].main || !box_shown(boxes_[i - sky_draws_], cam.eye, course, half_w, half_h))) continue;
         pass_.draws.push_back(all_draws_[i]);
         std::memcpy(pass_.draws.back().cvs.mvp, is_sky ? sky : course, sizeof course);
+        if (!is_sky) pass_.draws.back().cvs.light[7] = far_plane(boxes_[i - sky_draws_], course, boxes_[i - sky_draws_].far);
         if (!is_sky && boxes_[i - sky_draws_].lit) light_draw(pass_.draws.back(), nullptr);
     }
     add_banners(pass_, course, half_w, half_h, nullptr);
@@ -1294,7 +1313,9 @@ void RaceCourse::set_headlights(const double car[16], const garage::Garage3D::Ca
 void RaceCourse::light_draw(ModelDraw& d, const float* world) const {
     if (headlight_[3] == 0.0f || d.blend != ModelBlend::kOpaque || d.cps.flags[0] < 0.5f) return;
     d.light = headlight_tex_.tex;
+    const float far = d.cvs.light[7];
     std::copy(headlight_, headlight_ + 16, d.cvs.light);
+    d.cvs.light[7] = far;
     if (world)
         for (int r = 0; r < 4; ++r)
             for (int c = 0; c < 3; ++c) {
@@ -1411,6 +1432,7 @@ void RaceCourse::update_mirror(const RaceCamera& cam, const double up0[3], const
         if (!b.mirror || !box_shown(b, cam.eye, course, hw, hh)) continue;
         mirror_pass_.draws.push_back(mirror_all_draws_[i]);
         std::memcpy(mirror_pass_.draws.back().cvs.mvp, course, sizeof course);
+        mirror_pass_.draws.back().cvs.light[7] = far_plane(b, course, b.far);
     }
     add_banners(mirror_pass_, course, hw, hh, &sub);
     const FxTarget to{&mirror_pass_, &mirror_lamp_vb_, &mirror_lamp_ib_, &mirror_smoke_vb_, &mirror_smoke_ib_};
@@ -1469,6 +1491,7 @@ void RaceCourse::update_env(const RaceCamera& cam) {
         }
         env_pass_.draws.push_back(env_all_draws_[i]);
         std::memcpy(env_pass_.draws.back().cvs.mvp, is_sky ? sky : course, sizeof course);
+        if (!is_sky) env_pass_.draws.back().cvs.light[7] = far_plane(boxes_[i - rv_sky_.size()], course, boxes_[i - rv_sky_.size()].env_far);
         if (!is_sky && boxes_[i - rv_sky_.size()].lit) light_draw(env_pass_.draws.back(), nullptr);
     }
     const SubView sub{static_cast<float>(kEnvSize), static_cast<float>(kEnvSize), kEnvNear, env_fog_};

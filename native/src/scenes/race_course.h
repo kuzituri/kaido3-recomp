@@ -196,6 +196,7 @@ private:
         bool env = true;          // drawn into the reflection map as well
         bool mirror = true;       // and into the mirror
         int section = -1;         // section it belongs to
+        uint32_t cut = 0;         // header flags 0x20000 (never cut) and 0x40000 (cut at the far plane)
         bool lit = true;          // the headlights reach it: not the gates and cones
     };
     // Sections are drawn as a whole or not at all (FUN_0018E100): by distance, by view, and not when a wall or a hill stands between
@@ -220,6 +221,7 @@ private:
     void sections_of_view(const float mvp[16], float half_w, float half_h, float far);   // far 0 = that of the section
     bool box_shown(const Box& b, const double eye[3], const float mvp[16], float half_w, float half_h) const;
     static bool in_reach(const Box& b, const double eye[3]);
+    static float far_plane(const Box& b, const float mvp[16], float far);   // CourseVsUniform::light[7]
     static bool visible(const Box& b, const float mvp[16], float half_w, float half_h);
     std::vector<ModelDraw> all_draws_, env_all_draws_;   // sky draws first, then the course draws; the passes hold the visible ones
     std::vector<Box> boxes_;                             // one per course draw
