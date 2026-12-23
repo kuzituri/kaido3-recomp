@@ -27,17 +27,21 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
 |---|---|
 | +0x18, +0x1C, +0x20 | sky (part 2), hills (part 3), sun glow on the ground shown (FUN_0018D370) |
 | +0x24, +0x28, +0x34, +0x38 | sun angles, stretch of the ground glow (race_start.md 27) |
-| +0x40, +0x48 | darkening and glare of the reflection map |
+| +0x40, +0x48, +0x4C | darkening of the reflection map, strength and exponent of its sun glare |
 | +0x50, +0x54, +0x58 | car light: ambient, sun, from above (RGB bytes, 128 = 1) |
 | +0x60 | background colour |
 | +0x64, +0x68, +0x6C | course fog: colour, near, far (also used for the car) |
 | +0x78, +0x7C, +0x80 | hills: fog colour, near, far |
 | +0xDC, +0xE0, +0xE4 | sky: fog colour, near, far |
 
-- The fog windows are groups of 0x14 bytes from +0x5C on: {draw distance, -, colour, near, far}; 0 course, 1 hills, 6 sky. FUN_0018EADC: far = the larger
+- The fog windows are groups of 0x14 bytes from +0x5C on: {draw distance, background colour, fog colour, near, far}; 0 course, 1 hills, 6 sky. FUN_0018EADC: far = the larger
   of 1.1 * draw distance and far. Group 4 is the window of the car runs in the old TEST COURSE trace, but on the other courses the car fits the course window.
 - An object is drawn when a corner of its ground area is within draw distance + 50 m (FUN_0018E100) and its box reaches into the view, whose far plane is the
-  draw distance (FUN_001AC820). The reflection map uses the draw distance of group 2.
+  draw distance (FUN_001AC820).
+- Reflection map (view tables 0x3B1680, 0x3B1700, 0x3B1760): the course uses group 4, with its own draw distance, window and colour (often black, so only what is
+  near shows on the car). Its sky is under the same switch +0x18 as the sky of the main view and has no fog. The hills are not in the map.
+- Sun glare of the map: the VU program (0x11A0) squares the cosine while 2 + 4 + 8 + .. is below the exponent, so 20 gives the 8th power, 7 the 4th, 35 the 16th, 6 the 2nd.
+- Open: on course 1 in cloudy weather nothing is seen through the rear window in PCSX2_ref, native shows the road behind it (same tint and alpha in the record; cause not known).
 - Fog on added draws uses FOGCOL 0, so it only dims them.
 
 ### 3.1 Blended course objects
@@ -51,7 +55,7 @@ Parts 2 (sky, drawn around the camera) and 3 (hills, course coordinates) of the 
 header}, sub-entry 2 = {n, 0, 0, 0, n x {number, views, -, 0}}. Views: bit 0 = picture of the player, bit 3 = reflection map.
 - The headers work like those of the course types: picture, CLAMP inside the TEX0 size (the mountains of course 2 use the lower half of a 128 x 128 texture).
 - PRIM without bit 0x10: vertex colours without a picture (sky of course 12). Header flag 0x40 clear: the VU program does not halve the vertex colours.
-- The reflection map is cleared to black (seen on course 16, which has no sky for it).
+- The reflection map is cleared to the background colour of group 4 (seen where it has no sky: course 16, most bad-weather records).
 - The gates come after the sun glow of the road, the painted start line gets none.
 
 ## 4. Weather objects (FUN_00380250)

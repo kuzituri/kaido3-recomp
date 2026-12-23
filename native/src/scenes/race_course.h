@@ -106,6 +106,8 @@ private:
     GpuTexture env_color_, env_depth_;
     float window_tint_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     float car_fog_[5] = {};                     // near, far, colour of the course fog
+    float env_back_[3] = {};                    // colour behind everything in the reflection map
+    float env_fog_[5] = {};                     // far, 255 / (far - near), colour of the fog of the reflection map
     bool wet_ = false;                          // any weather but fine
     bool car_built_ = false;
     // Tyre smoke (fx3), tail-lamp glow, and skid marks: drawn into the race target (depth test, no depth write).
@@ -187,6 +189,7 @@ private:
         double side = 0;                    // its side (texels)
         double map_keep = 0;                // darkening of the reflection map (factor)
         double glare = 0;                   // strength of the sun glare in the reflection map
+        int glare_squares = 3;              // its exponent as a number of squarings
     } sun_;
     // Half sphere of the sun glare in the reflection map (race_start.md 28), a triangle list.
     struct GlareVertex {
@@ -199,6 +202,7 @@ private:
     float sun_level_ = 0.0f;                    // light of the sun on the car, this frame
     void set_car_light(garage::Garage3D& g, const float* shade);
     void update_env(const RaceCamera& cam);
+    void set_env_fog(ModelDraw& d) const;
     void set_glow(const RaceCamera& cam);
     // Banners over the road (race_courses.md): one geometry for all places, moved by the wind on the CPU (FUN_0018A7B0).
     struct BannerPlace {

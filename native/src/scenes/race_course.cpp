@@ -53,7 +53,7 @@ constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_st
 // Stage environment record of the TEST COURSE (ELF SLPM_660.22 at 0x3ADFA0, race_start.md 16.1): FOGCOL +4, course fog window
 // near / far +8 / +0xC, hill colour +0x18 and window +0x1C / +0x20, sky colour +0x7C and window +0x80 / +0x84, background +0. The constants
 // are the fallback when the ELF cannot be read.
-// Scene record of a course (CourseInfo::scene_record): sun angles +0x24 / +0x28 (degrees), ground glow stretch +0x34 / +0x38 (FUN_0018B5F0), map darkening +0x40, glare +0x48
+// Scene record of a course (CourseInfo::scene_record): sun angles +0x24 / +0x28 (degrees), ground glow stretch +0x34 / +0x38 (FUN_0018B5F0), map darkening +0x40, glare +0x48 and its exponent +0x4C
 // +0x18 sky, +0x1C hills and +0x20 ground glow of the sun shown (FUN_0018D370); without the sky only the background colour and the mist are seen,
 // +0x5C draw distance of the course objects [GUESS]; the stage (fog) record is at +0x60. The ground glow is 2 pictures after the sun.
 constexpr uint32_t kStageOffset = 0x60;
@@ -690,7 +690,13 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             fog_course = window(0);
             draw_distance_ = fog_course.draw;
             fog_hill = window(1);
-            env_draw = window(2).draw;
+            // The reflection map has a draw distance and a fog of its own, group 4 (often black: only what is near shows on the car).
+            const FogWin map = window(4);
+            env_draw = map.draw;
+            env_fog_[0] = map.farv;
+            env_fog_[1] = static_cast<float>(255.0 / (static_cast<double>(map.farv) - map.nearv));
+            colour(4 * 0x14 + 0x04, env_fog_ + 2, 1.0f);
+            colour(4 * 0x14, env_back_, 1.0f / 255.0f);
             fog_sky = window(6);
             // Group 4 (the window of the car runs in a trace of the TEST COURSE) does not fit the car on the other courses; the course window does.
             car_fog_[0] = fog_course.nearv;
@@ -721,7 +727,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             }
         };
         if (show_sky) add_sky(sky_runs, 1);
-        add_sky(rv_sky_runs, 8);   // most courses have a small sky of its own for the reflection map
+        if (show_sky) add_sky(rv_sky_runs, 8);   // most courses have a small sky of its own for the reflection map (FUN_0018D370: the same switch)
     }
     bld.runs = &course_runs;
     int sections = 0;
@@ -842,6 +848,12 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             sun_.scale[0] = lef(rec + 0x34);
             sun_.map_keep = std::min(le32(rec + 0x40), 128u) / 128.0;
             sun_.glare = lef(rec + 0x48);
+            // Exponent of the material: the program squares while 2 + 4 + 8 + .. stays below it.
+            sun_.glare_squares = 0;
+            for (int left = static_cast<int>(le32(rec + 0x4C)) - 2, step = 4; left > 0 && step < 1 << 16; step *= 2) {
+                left -= step;
+                ++sun_.glare_squares;
+            }
             sun_.scale[1] = lef(rec + 0x38);
             if (glow_pic < texs.size()) sun_.side = texs[glow_pic].w;
             sun_.ok = glow_pic < static_cast<size_t>(n_a) && texs[glow_pic].w == texs[glow_pic].h && le32(rec + 0x20) != 0 && sun_.scale[0] > 0 && sun_.scale[1] > 0;
@@ -976,7 +988,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 } else {
                     b.far = b.env_far = run.key.kind == 2 ? 0.0f : fog_course.farv;
                 }
-                b.env = run.key.kind == 0 || rules.at(run.key.id).env;
+                b.env = run.key.kind == 0 || (run.key.kind == 1 && rules.at(run.key.id).env);   // no hills in the map (FUN_0018D370)
                 boxes_.push_back(b);
             }
         }
@@ -1088,7 +1100,9 @@ void RaceCourse::move_banners(int64_t tick) {
 
 void RaceCourse::add_banners(ModelPass& pass, const float course[16], float half_w, float half_h, bool env) {
     for (const BannerPlace& b : banners_) {
-        if (!visible(b.box, course, half_w, half_h)) continue;
+        Box box = b.box;
+        if (env && env_fog_[0] > 0.0f) box.far = env_fog_[0];
+        if (!visible(box, course, half_w, half_h)) continue;
         ModelDraw d = banner_draws_[static_cast<size_t>(b.look)];
         d.vb = banner_vb_;
         if (env) {
@@ -1096,6 +1110,7 @@ void RaceCourse::add_banners(ModelPass& pass, const float course[16], float half
             d.cvs.scr[2] = 0.0f;
             d.cvs.scr[3] = kEnvNear;
             if (d.cull == ModelCull::kBack) d.cull = ModelCull::kFront;
+            set_env_fog(d);
         }
         for (int i = 0; i < 4; ++i)
             for (int j = 0; j < 4; ++j) {
@@ -1137,6 +1152,14 @@ void RaceCourse::set_glow(const RaceCamera& cam) {
         std::memcpy(all_draws_[i].cps.glowu, gu, sizeof gu);
         std::memcpy(all_draws_[i].cps.glowv, gv, sizeof gv);
     }
+}
+
+// The fog of the reflection map instead of the one of the main view.
+void RaceCourse::set_env_fog(ModelDraw& d) const {
+    if (env_fog_[0] <= 0.0f) return;   // scene record not read
+    d.cvs.fog[0] = env_fog_[0];
+    d.cvs.fog[1] = env_fog_[1];
+    if (d.blend != ModelBlend::kSubtract && d.cps.blend[0] < 1.5f) std::copy(env_fog_ + 2, env_fog_ + 5, d.cps.fogc);
 }
 
 void RaceCourse::update_env(const RaceCamera& cam) {
@@ -1182,7 +1205,7 @@ void RaceCourse::update_env(const RaceCamera& cam) {
     }
     add_banners(env_pass_, course, kEnvSize * 0.5f + 1.0f, kEnvSize * 0.5f + 1.0f, true);
 
-    // Sun glare (VU1 program 0x11A0): colour = light x (R . V)^8 per vertex, R = L - 2 (L . N) N, V = forward of the main camera; the half sphere faces
+    // Sun glare (VU1 program 0x11A0): colour = light x (R . V)^(2^glare_squares) per vertex, R = L - 2 (L . N) N, V = forward of the main camera; the half sphere faces
     // the camera, so its axes are -right, -up and back.
     const double fwd[3] = {-back[0], -back[1], -back[2]}, up0[3] = {0, 1, 0};
     double rt[3], up[3];
@@ -1195,9 +1218,7 @@ void RaceCourse::update_env(const RaceCamera& cam) {
         const double d = lx * g.n[0] + ly * g.n[1] + lz * g.n[2];
         double s = d > 0.0 ? std::max(0.0, lv + 2.0 * d * g.n[2]) : 0.0;   // N . V = -n.z
         s *= std::min(1.0, 1000.0 * std::max(d, 0.0));
-        s *= s;
-        s *= s;
-        s *= s;
+        for (int k = 0; k < sun_.glare_squares; ++k) s *= s;
         g.c = static_cast<float>(std::min(1.0, sun_level_ * sun_.glare * s));
     }
 }
@@ -1243,10 +1264,11 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     env_pass_ = pass_;
     env_pass_.color = &env_color_;
     env_pass_.depth = &env_depth_;
-    std::fill(env_pass_.clear_rgba, env_pass_.clear_rgba + 3, 0.0f);   // seen on the course without a sky for the map (16)
+    std::copy(env_back_, env_back_ + 3, env_pass_.clear_rgba);   // seen where the map has no sky
     env_all_draws_ = rv_sky_;
     env_all_draws_.insert(env_all_draws_.end(), all_draws_.begin() + static_cast<std::ptrdiff_t>(sky_draws_), all_draws_.end());
     for (size_t i = 0; i < rv_sky_.size(); ++i) env_all_draws_[i].cull = ModelCull::kNone;
+    for (size_t i = rv_sky_.size(); i < env_all_draws_.size(); ++i) set_env_fog(env_all_draws_[i]);
     for (ModelDraw& d : env_all_draws_) {
         d.cvs.scr[0] = d.cvs.scr[1] = static_cast<float>(kEnvSize);
         d.cvs.scr[2] = 0.0f;

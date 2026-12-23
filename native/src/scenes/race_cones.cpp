@@ -86,7 +86,8 @@ void RaceCones::draw_numbers(Renderer& r, const garage::Garage3D::RaceView& v, M
         if (s[0][2] <= v.near || s[1][2] <= v.near) continue;
         const float half = 0.5f * std::fabs(s[1][1] - s[0][1]);
         if (half <= 0.0f || std::fabs(s[0][0]) > 320.0f + half) continue;
-        quads.push_back({i, s[0][0], 0.5f * (s[0][1] + s[1][1]), half, s[0][2]});
+        // A GS sprite samples at whole coordinates, half a pixel before the pixel centres of the triangles drawn here.
+        quads.push_back({i, s[0][0] - 0.5f, 0.5f * (s[0][1] + s[1][1]) - 0.5f, half, s[0][2]});
     }
     r.release_buffer(vb_);
     r.release_buffer(ib_);

@@ -819,7 +819,7 @@ Until 6a923d5 native built the map camera once, at the start slot, and added a f
 - **Darkening** (FUN_00162350): FIX = scene record 0x3ADF40 + 0x40, over 128.
 - **Glare**: model TOC 2857, a half sphere of radius 10 (1785 vertices, 37 strips), focal length 1000, at the distance where its outline has a radius of 64 px. It turns with the main camera. Black material,
   so VU1 program 0x11A0 leaves the specular part only: colour = light 0 x strength x (R . V)^8 per vertex, R = L - 2 (L . N) N, V = main camera forward, zero where L . N <= 0. The program squares
-  while the exponent of the material lasts, which gives the power 8. Strength = scene record + 0x48. L = the sun direction of section 27 without the mirror.
+  while the exponent of the material lasts, which gives the power 8 for the exponent of this record (+0x4C; race_courses.md 3). Strength = scene record + 0x48. L = the sun direction of section 27 without the mirror.
   It is a small spot with the sun behind the camera and a wide arc with the sun ahead. The mesh also writes the alpha disc of 15.2.
 - Native: `RaceCourse::update_env` each frame (two matrices, vertex colours on the CPU), record values and mesh read from the game files.
 - Check: the native map agrees with the PCSX2_ref map at the start slot and in the right turn across the kerb (left: noise of the minified pictures); roof, rear glass and boot lid agree by eye. The start view
