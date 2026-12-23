@@ -26,7 +26,7 @@ Reference: PCSX2_ref recordings of the whole flow, even and odd fields measured 
 - GARAGE -> this screen: OK label + 20. The label of the GARAGE item disappears with the press.
 - Leaving on another car than the current one puts the current one back on the turntable.
 - R1 on the cars opens the car list (section 7).
-- Not ported: the pages of STATE CAR. OK on STATE CAR does nothing.
+- STATE CAR opens its pages (section 8).
 
 ## 3. Pictures
 
@@ -94,3 +94,28 @@ turntable stands still behind the list; another car than before is read again, u
 
 Compared with PCSX2_ref, both fields: list, scrolling, pages, sort menu, results of FR, 4WD and RANGE SORT 41 to 61 dB; the way
 in and out 35.5 dB or more. The time that the original needs to read a car varies between runs.
+
+## 8. Pages of STATE CAR (`car_sheet_art.cpp`, `CarPages::open_sheet`)
+
+SPEC, EQUIPMENT (four pages, one under the other) and PARTS (the parts in the store) stand side by side. LEFT / RIGHT move by one: the old page
+goes out for 20 labels, then the next one comes in for 20. UP / DOWN / L2 / R2 turn the pages of EQUIPMENT (10 labels) or move the cursor of PARTS.
+OK and CANCEL fade back to the menu, which comes in again with the cursor on STATE CAR. EQUIPMENT is left out for the rival cars of kind 2 and 3 (record +0xC4).
+EQUIPMENT always opens on its last page seen.
+
+| Package | Content | Sequences |
+| --- | --- | --- |
+| 19429 | SPEC: values 0..12, labels 13..25 (msg 0xE17+i, bank 4) | 0xDD in, 0xDF out to the left, 0xE0 in from the left |
+| 19430 | tabs 2..4 (bank 1 = on) | 0xE1 in |
+| 19431 | EQUIPMENT: sheet 235 with 8 blocks 220..227, cut to y 96..358; badges 18 and 47 (`game::parts_match`) | 0xE3 / 0xE5 in, 0xE4 / 0xE6 out, 0xE8..0xEA down, 0xEB..0xED up |
+| 19432 | title PARTS | 0xEE in, 0xEF out |
+| 19580 | PARTS: 10 lines of 24 from (56,112), cut to y 112..350; texts 29+3i, icons 18+i, "fitted" 7+i, light 93+i | 0x20E in, 0x20F out, 0x210 / 0x211 scroll (6) |
+
+- Part numbers (`game/part_list.*`, table at 0x3DEB00: first number and four digits for each category), the store at `sys+0x4650` (counts) and
+  `sys+0x4960` (bits). Stock parts (level 0), ROMs and the categories 0x23 and 0x26 are not on the list.
+- "Fitted" compares the number with the parts of the record (FUN_0031AE80); the column is off while the rival car is in use.
+- The thumb of the scroll bar of PARTS shows only once the page has come in. The arrows start to blink again with every move.
+- Texts stand on whole pixels; a line that begins left of the screen is left out.
+- In the menu of the car in use the picture of CHANGE CAR (part 2) is at alpha 0.3, its frame is not.
+
+Compared with PCSX2_ref, both fields, with the NSX-R, the RS6 and the rival car: all pages, moves and scrolls 46 to 53 dB, the first and the last
+frames of the fades 36.9 dB or more. D3D12 and Vulkan give the same frames.

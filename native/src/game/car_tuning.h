@@ -20,6 +20,9 @@ struct TunedCar {
 // `db` = the stock record (cardb::kCarDbRecBytes bytes), `r` = the car record of the save (kSaveCarBytes), null = stock.
 bool tune_car(const IFileSource& game, const uint8_t* db, const uint8_t* r, TunedCar& out, std::string& err);
 
+// Do the engine or the turbo parts of the record belong together (FUN_0035EAF0, FUN_0035E840)? 2 = all three, 1 = in part, 0 = no.
+int parts_match(const uint8_t* r, bool turbo);
+
 // The numbers of the stats block (FUN_00222AF0).
 struct CarStats {
     int maker_msg = 0;

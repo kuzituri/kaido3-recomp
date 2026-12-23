@@ -26,6 +26,14 @@ void CarSelectTimeline::resume(int64_t from, int index) {
     show_cars(from, v);
 }
 
+void CarSelectTimeline::resume_menu(int64_t from) {
+    CarSelectView v = steps_.back().v;
+    v.logo = v.fade_in = v.menu = from;
+    v.menu_out = v.fade_out = -1;
+    v.menu_cursor = 1;
+    show_menu(from, v);
+}
+
 void CarSelectTimeline::show_cars(int64_t from, CarSelectView v) {
     v.cars = from;
     v.cars_out = v.menu = v.menu_out = v.popup = v.popup_out = -1;
@@ -94,7 +102,13 @@ CarSelectTimeline::Outcome CarSelectTimeline::press(int64_t Lp, Cmd cmd) {
             show_cars(La + kCarSelMenuOut, v);
             return Outcome::kCancel;
         }
-        if (cmd != Cmd::kOk || v.menu_cursor != 0) return Outcome::kNone;   // the pages of STATE CAR are not ported yet
+        if (cmd != Cmd::kOk) return Outcome::kNone;
+        if (v.menu_cursor != 0) {
+            v.fade_out = Lp;
+            v.input = INT64_MAX;
+            put(Lp, v);
+            return Outcome::kState;
+        }
         v.popup = La;
         v.popup_cursor = 0;
         v.blink = v.input = La + kCarSelPopupIn;

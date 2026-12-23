@@ -32,19 +32,21 @@ struct Record {
     void mul(size_t o, F v) { if (v != F(1.0f)) set(o, f(o) * v); }
 };
 
-// Bonus of three parts of the makers that go together. `p` = level, maker pairs after the first byte; `kind` = record+0x0A.
+// Three parts of the makers that go together: 2 = all, 1 = in part. `p` = level, maker pairs after the first byte; `kind` = record+0x0A.
 // FUN_0035EAF0 (engine) and FUN_0035E840 (turbo) differ only in the makers.
-F set_bonus(int kind, const uint8_t* p, const uint8_t want[4][3], int mixed_a, int mixed_b) {
-    if (kind > 3) return F(1.0f);
+int set_match(int kind, const uint8_t* p, const uint8_t want[4][3], int mixed_a, int mixed_b) {
+    if (kind > 3) return 0;
     int n = 0;
     for (int k = 0; k < 3; ++k) n += p[1 + 2 * k] != 0 && p[2 + 2 * k] == want[kind][k];
-    if (n == 3) return F(1.05f);
+    if (n == 3) return 2;
     if (kind == 2) {   // any two parts of the two makers
         const auto has = [p](int m) { return p[2] == m || p[4] == m || p[6] == m; };
-        return has(mixed_a) && has(mixed_b) ? F(1.03f) : F(1.0f);
+        return has(mixed_a) && has(mixed_b) ? 1 : 0;
     }
-    return n == 2 ? F(1.03f) : F(1.0f);
+    return n == 2 ? 1 : 0;
 }
+
+F set_bonus(int match) { return match == 2 ? F(1.05f) : match == 1 ? F(1.03f) : F(1.0f); }
 
 // Torque curve with the power band moved by `shift` x 100 rpm (FUN_001871F0, FUN_00186F50); also the peaks of the stats block.
 struct Band {
@@ -99,9 +101,7 @@ void apply_parts(const Tables& t, const uint8_t* r, int lv, Record& d) {
     F low = F(1.0f), high = F(1.0f);             // the exhaust lifts the curve below or above its peak
     const bool factory_turbo = d.d[0x2C5] != 0;
 
-    static constexpr uint8_t kEngineMakers[4][3] = {{0, 1, 3}, {2, 1, 3}, {3, 4, 1}, {4, 4, 1}};
-    static constexpr uint8_t kTurboMakers[4][3] = {{1, 0, 3}, {3, 4, 2}, {2, 1, 0}, {4, 3, 2}};
-    d.mul(kPeak, set_bonus(r[0x0A], r + 0x0A, kEngineMakers, 3, 4));
+    d.mul(kPeak, set_bonus(parts_match(r, false)));
     if (lv > 0) {
         static constexpr float kClass[8] = {0.8f, 1.0f, 1.4f, 1.15f, 1.55f, 1.55f, 1.8f, 1.0f};   // engine size class
         const uint8_t cls = d.d[0x2C4];
@@ -128,7 +128,7 @@ void apply_parts(const Tables& t, const uint8_t* r, int lv, Record& d) {
         if (const int k = part(0x13)) { front += t.at(0x396BC0, k) * F(5.0f); d.mul(kPeak, t.at(0x396BA0, k)); }
         if (const int k = part(0x15)) { front += t.at(0x396C00, k) * F(15.0f); d.mul(kPeak, t.at(0x396BE0, k)); }
         if (const int k = part(0x17)) d.mul(kPeak, t.at(0x396C20, k));
-        d.mul(kPeak, set_bonus(r[0x0A], r + 0x12, kTurboMakers, 2, 1));
+        d.mul(kPeak, set_bonus(parts_match(r, true)));
     }
     if (const int n = level(0x1E)) { front += t.at(0x396C60, n) * F(15.0f); d.mul(kPeak, t.at(0x396C40, n)); }
     const F gears = d.i(0x170) / F(5.0f);
@@ -297,6 +297,12 @@ bool tune(const IFileSource& game, const uint8_t* db, const uint8_t* r, bool shi
 }
 
 }  // namespace
+
+int parts_match(const uint8_t* r, bool turbo) {
+    static constexpr uint8_t kEngineMakers[4][3] = {{0, 1, 3}, {2, 1, 3}, {3, 4, 1}, {4, 4, 1}};
+    static constexpr uint8_t kTurboMakers[4][3] = {{1, 0, 3}, {3, 4, 2}, {2, 1, 0}, {4, 3, 2}};
+    return turbo ? set_match(r[0x0A], r + 0x12, kTurboMakers, 2, 1) : set_match(r[0x0A], r + 0x0A, kEngineMakers, 3, 4);
+}
 
 bool tune_car(const IFileSource& game, const uint8_t* db, const uint8_t* r, TunedCar& out, std::string& err) {
     return tune(game, db, r, true, out, err);

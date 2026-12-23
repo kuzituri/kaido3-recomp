@@ -109,10 +109,11 @@ void InfoText::put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk
         while (e < g.size() && g[e] != kBreak) ++e;
         const Glyphs line(g.begin() + static_cast<std::ptrdiff_t>(i), g.begin() + static_cast<std::ptrdiff_t>(e));
         const int w = width(kit, line, font);
-        double pen = gx + b.x + (b.kind == kRight ? b.w - w : b.kind == kCentre ? std::floor((b.w - w) / 2.0) : 0.0);
+        double pen = std::floor(gx + b.x + 0.5) + (b.kind == kRight ? b.w - w : b.kind == kCentre ? std::floor((b.w - w) / 2.0) : 0.0);
+        const bool outside = pen < 0.0;   // so is a line that is wider than its box
         for (uint32_t c : line) {
             const uint32_t code = c & 0xFFFF;
-            if (code != 0) kit.emit_glyph(cx, kit.cell_texture(font == kBig ? kFontBig : font == kNarrow ? kFontNarrow : font == kLatin && code < kAtlasCells ? kFontAtlas : kFontSmall, code, static_cast<int>(c >> 16)), pen, y, alpha);
+            if (code != 0 && !outside) kit.emit_glyph(cx, kit.cell_texture(font == kBig ? kFontBig : font == kNarrow ? kFontNarrow : font == kLatin && code < kAtlasCells ? kFontAtlas : kFontSmall, code, static_cast<int>(c >> 16)), pen, y, alpha);
             pen += advance(kit, code, font);
         }
         y += line_height;

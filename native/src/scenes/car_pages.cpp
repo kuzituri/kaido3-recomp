@@ -38,7 +38,24 @@ bool CarCatalog::load(const IFileSource& game, std::string& err) {
     uint8_t rank[32 * 4];
     if (!cardb::elf_read(game, kMakerRankVa, rank, sizeof rank, err)) return false;
     for (size_t i = 0; i < maker_rank_.size(); ++i) maker_rank_[i] = rank[4 * i];
-    return true;
+    return parts_.load(game, err);
+}
+
+CarSheet CarCatalog::sheet(const saveio::SaveData& s, int index) const {
+    CarSheet out;
+    saveio::SaveData sv = s;
+    sv.select_car(index);
+    out.index = index;
+    out.car = static_cast<uint16_t>(sv.car_model());
+    if (out.car < cars_.size()) {
+        out.maker = cars_[out.car].maker;
+        out.drive = cars_[out.car].drive;
+    }
+    if (const uint8_t* r = sv.car_record()) std::memcpy(out.rec.data(), r, out.rec.size());
+    out.engine_match = game::parts_match(out.rec.data(), false);
+    out.turbo_match = game::parts_match(out.rec.data(), true);
+    out.spares = parts_.spares(s, out.rec.data());
+    return out;
 }
 
 OwnedCars CarCatalog::owned(const saveio::SaveData& s) const {
@@ -107,9 +124,25 @@ void CarPages::open_list(int64_t from, std::shared_ptr<const OwnedCars> owned, i
     list.open(static_cast<int>(cars->size()), kLines, from + kListIn);
 }
 
+void CarPages::open_sheet(int64_t from, std::shared_ptr<const CarSheet> of, int cur) {
+    *this = CarPages{};
+    first = page_from = fade_from = from;
+    page = Page::kSpec;
+    sheet = std::move(of);
+    current = cur;
+}
+
 bool CarPages::update(int64_t L) {
     if (page_out < 0 || L < next_from()) return false;
     const int64_t at = next_from();
+    if (sheet) {
+        page = next;
+        page_from = at;
+        page_out = turned = -1;
+        aside_in = aside_out;
+        if (page == Page::kSpare) spare.open(static_cast<int>(sheet->spares.size()), kSpareLines, at + length_in());
+        return false;
+    }
     const bool faded = fading();
     page = Page::kList;
     page_from = at;
@@ -130,6 +163,7 @@ void CarPages::resorted(std::shared_ptr<const OwnedCars> owned, int cur) {
 
 CarPages::Event CarPages::tick(int64_t L, uint16_t edges) {
     if (!open_at(L)) return Event::kNone;
+    if (sheet) return tick_sheet(L, edges);
     const auto pressed = [&](uint16_t b) { return (edges & b) != 0; };
     const bool ok = pressed(pad::kCross), cancel = pressed(pad::kTriangle);
     const int step = pressed(pad::kDown) ? 1 : pressed(pad::kUp) ? -1 : 0;
@@ -157,6 +191,39 @@ CarPages::Event CarPages::tick(int64_t L, uint16_t edges) {
     const int page_step = pressed(pad::kR2) ? 1 : pressed(pad::kL2) ? -1 : 0;
     if (page_step != 0) return list.page(page_step, L) ? Event::kMove : Event::kBlocked;
     return Event::kNone;
+}
+
+void CarPages::aside(int64_t L, Page to, int dir) {
+    next = to;
+    aside_out = dir;
+    page_out = L;
+}
+
+CarPages::Event CarPages::tick_sheet(int64_t L, uint16_t edges) {
+    const auto pressed = [&](uint16_t b) { return (edges & b) != 0; };
+    if (pressed(pad::kCross) || pressed(pad::kTriangle)) {
+        close(L);
+        return pressed(pad::kCross) ? Event::kChosen : Event::kLeave;
+    }
+    if (pressed(pad::kRight) || pressed(pad::kLeft)) {
+        const bool right = pressed(pad::kRight);
+        if (page == (right ? Page::kSpare : Page::kSpec)) return Event::kBlocked;
+        const Page over = right ? Page::kSpare : Page::kSpec;
+        aside(L, page == Page::kParts || sheet->no_parts() ? over : Page::kParts, right ? 1 : -1);
+        return Event::kMove;
+    }
+    const int step = pressed(pad::kDown) ? 1 : pressed(pad::kUp) ? -1 : 0, page_step = pressed(pad::kR2) ? 1 : pressed(pad::kL2) ? -1 : 0;
+    if (step == 0 && page_step == 0) return Event::kNone;
+    if (page == Page::kParts) {
+        const int to = part + (step != 0 ? step : page_step);
+        if (to < 0 || to >= kPartPages) return Event::kBlocked;
+        part_before = part;
+        part = to;
+        turned = L;
+        return Event::kMove;
+    }
+    if (page != Page::kSpare || sheet->spares.empty()) return Event::kNone;
+    return (step != 0 ? spare.step(step, L) : spare.page(page_step, L)) ? Event::kMove : Event::kBlocked;
 }
 
 }  // namespace garage

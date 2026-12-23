@@ -41,7 +41,8 @@ void CarPagesArt::draw(const home::HomeArt& kit, int64_t L, const CarPages& v, c
     if (gone >= kCancelFade) return;
     kit.play_seq(cx, kTocBack, kSeqBackIn, L - v.fade_from + 1, false, true);
     kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    list(kit, cx, v);
+    if (v.sheet) sheet(kit, cx, v);
+    else list(kit, cx, v);
     if (v.page == CarPages::Page::kSort) sort_menu(kit, cx, v);
     kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     kit.cp_text(cx);

@@ -34,14 +34,15 @@ struct CarSelectView {
 class CarSelectTimeline {
 public:
     enum class Cmd { kLeft, kRight, kUp, kDown, kOk, kCancel, kList };
-    enum class Outcome { kNone, kMove, kCar, kOk, kCancel, kChange, kLeave, kList };
+    enum class Outcome { kNone, kMove, kCar, kOk, kCancel, kChange, kLeave, kList, kState };
 
     // `current` = the car in use, `count` = owned cars.
     void open(int64_t build, int current, int count);
     // kCar = another car is on show, kChange = the car on show becomes the current one, kLeave = back to GARAGE at end(),
-    // kList = the car list opens with a black fade: resume() brings this screen back.
+    // kList = the car list opens with a black fade: resume() brings this screen back. kState = the pages of STATE CAR do, and then resume_menu().
     Outcome press(int64_t Lp, Cmd cmd);
     void resume(int64_t from, int index);
+    void resume_menu(int64_t from);
     void set_current(int index) { current_ = index; }   // the cars have been sorted
     CarSelectView view(int64_t L) const;
     int index() const { return steps_.back().v.index; }

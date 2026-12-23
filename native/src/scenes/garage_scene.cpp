@@ -430,8 +430,8 @@ void GarageScene::tick_car_select(int64_t L, const PadFrame& in) {
         if (o == Outcome::kNone) continue;
         audio::sound().cue(cmd == Cmd::kOk || cmd == Cmd::kList ? audio::kCueOk : cmd == Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
         if (o == Outcome::kCar) show_car(cars_.index(), L);
-        if (o == Outcome::kList) {
-            open_car_pages(L);
+        if (o == Outcome::kList || o == Outcome::kState) {
+            open_car_pages(L, o == Outcome::kState);
             return;
         }
         if (o == Outcome::kChange) {
@@ -450,15 +450,17 @@ void GarageScene::tick_car_select(int64_t L, const PadFrame& in) {
     }
 }
 
-void GarageScene::open_car_pages(int64_t L) {
+void GarageScene::open_car_pages(int64_t L, bool state_car) {
     pages_ = {};
-    pages_.now.open_list(L + kCancelFade + car_pages_open_delay(), std::make_shared<const OwnedCars>(art_.car_pages().catalog().owned(save_)),
-                         save_.current_index(), cars_.index());
+    const int64_t from = L + kCancelFade + car_pages_open_delay();
+    const CarCatalog& catalog = art_.car_pages().catalog();
+    if (state_car) pages_.now.open_sheet(from, std::make_shared<const CarSheet>(catalog.sheet(save_, cars_.index())), save_.current_index());
+    else pages_.now.open_list(from, std::make_shared<const OwnedCars>(catalog.owned(save_)), save_.current_index(), cars_.index());
     pages_.keep(L);
     pages_on_ = true;
     cars_sorted_ = false;
     info_pad_.reset();
-    if (log_) log_info("garage: car list (label %lld)", static_cast<long long>(L));
+    if (log_) log_info("garage: %s (label %lld)", state_car ? "STATE CAR" : "car list", static_cast<long long>(L));
 }
 
 void GarageScene::tick_car_pages(int64_t L, const PadFrame& in) {
@@ -478,12 +480,18 @@ void GarageScene::tick_car_pages(int64_t L, const PadFrame& in) {
     if (e == Event::kNone) return;
     audio::sound().cue(e == Event::kMove ? audio::kCueMove : e == Event::kBlocked ? audio::kCueBlocked : e == Event::kOk || e == Event::kChosen ? audio::kCueOk : audio::kCueCancel);
     if (e != Event::kLeave && e != Event::kChosen) return;
+    pages_on_ = false;
+    const int64_t still = p.end() - p.first + 1;   // the car stands still behind the page
+    if (p.sheet) {
+        turntable_from_ = turntable_start() + still;
+        cars_.resume_menu(p.end());
+        return;
+    }
     // After sorting the first car is on show, or the rival car while that one is in use.
     const int index = e == Event::kChosen ? p.list.cursor : cars_sorted_ ? std::min(save_.current_index(), 0) : cars_.index();
     if (cars_sorted_ || index != cars_.index()) bring_back_car(p.end(), index, true);
-    else turntable_from_ = turntable_start() + p.end() - p.first + 1;   // it stood still behind the page
+    else turntable_from_ = turntable_start() + still;
     cars_.resume(p.end(), index);
-    pages_on_ = false;
 }
 
 void GarageScene::bring_back_car(int64_t first, int index, bool reload) {

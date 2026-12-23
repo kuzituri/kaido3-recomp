@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "formats/save_data.h"
+#include "game/part_list.h"
 #include "scenes/garage_state.h"
 #include "scenes/list_view.h"
 #include "vfs/file_source.h"
@@ -25,12 +26,26 @@ struct OwnedCar {
 };
 using OwnedCars = std::vector<OwnedCar>;
 
+// What the pages of STATE CAR show.
+struct CarSheet {
+    int index = -1;                         // owned car, -1 = the rival car
+    uint32_t car = 0;                       // car DB id
+    int maker = 0, drive = 0;
+    std::array<uint8_t, 0xD8> rec{};        // its record of the save
+    int engine_match = 0, turbo_match = 0;  // game::parts_match
+    std::vector<game::PartList::Spare> spares;
+    // Two kinds of rival cars have no list of their parts.
+    bool no_parts() const { return rec[0xC4] == 2 || rec[0xC4] == 3; }
+};
+
 // What the pages need of the car DB.
 class CarCatalog {
 public:
     enum Sort { kFf, kFr, kMr, k4wd, kRange, kPrice, kDefault, kSorts };
     bool load(const IFileSource& game, std::string& err);
     OwnedCars owned(const saveio::SaveData& s) const;
+    CarSheet sheet(const saveio::SaveData& s, int index) const;
+    const game::PartList& parts() const { return parts_; }
     // FUN_00325D30: the places the cars have now, in their new order.
     std::vector<int> sorted(const OwnedCars& cars, int by) const;
 
@@ -40,6 +55,7 @@ private:
         std::array<uint8_t, 16 * 16> paints{};   // rows of four colours: hue, saturation, value
     };
     std::vector<Facts> cars_;
+    game::PartList parts_;
     std::array<uint8_t, 32> maker_rank_{};
 };
 
@@ -47,12 +63,14 @@ private:
 inline int64_t car_pages_open_delay() { return load_waits::frames(1, 1); }
 
 struct CarPages {
-    enum class Page { kList, kSort };
-    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kChosen, kLeave };   // kChosen, kLeave: back to the cars
-    static constexpr int kLines = 7;
+    enum class Page { kList, kSort, kSpec, kParts, kSpare };
+    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kChosen, kLeave };   // kChosen, kLeave: back to the cars or their menu
+    static constexpr int kLines = 7, kSpareLines = 10, kPartPages = 4;
     static constexpr int64_t kListIn = 30, kSortIn = 32, kSortOut = 24;
+    static constexpr int64_t kSpecIn = 30, kAside = 20, kTurn = 10;   // a page of STATE CAR grows, moves sideways, moves up or down
 
     void open_list(int64_t from, std::shared_ptr<const OwnedCars> owned, int current, int shown);
+    void open_sheet(int64_t from, std::shared_ptr<const CarSheet> of, int current);
     // Call before the input and before drawing. true = the list is to be sorted by `by` now: see resorted().
     bool update(int64_t L);
     void resorted(std::shared_ptr<const OwnedCars> owned, int current);
@@ -61,10 +79,11 @@ struct CarPages {
 
     bool active(int64_t L) const { return first >= 0 && L >= first && (leave < 0 || L < end()); }
     int64_t end() const { return leave + kCancelFade + car_pages_open_delay(); }   // first label of the cars or their menu
-    int64_t length_in() const { return page == Page::kList ? still ? 0 : kListIn : kSortIn; }
-    int64_t length_out() const { return fading() ? kCancelFade : kSortOut; }
+    int64_t length_in() const { return page == Page::kList ? still ? 0 : kListIn : page == Page::kSort ? kSortIn : aside_in == 0 ? kSpecIn : kAside; }
+    int64_t length_out() const { return fading() ? kCancelFade : page == Page::kSort ? kSortOut : kAside; }
     int64_t next_from() const { return page_out + length_out() + 1; }
-    bool open_at(int64_t L) const { return page_out < 0 && leave < 0 && L > page_from + length_in(); }
+    bool open_at(int64_t L) const { return page_out < 0 && leave < 0 && L > steady_from(); }
+    int64_t steady_from() const { return std::max(page_from + length_in(), turned >= 0 ? turned + kTurn : 0); }
     bool fading() const { return page_out >= 0 && sorted; }
 
     int64_t first = -1, leave = -1;
@@ -77,6 +96,18 @@ struct CarPages {
     ListView list, sorts;
     std::shared_ptr<const OwnedCars> cars;
     int current = -1;          // the car in use, -1 = the rival car
+    // STATE CAR: SPEC, EQUIPMENT (four pages, one under the other) and PARTS stand side by side.
+    std::shared_ptr<const CarSheet> sheet;
+    Page next = Page::kSpec;   // the page that follows a move sideways
+    int aside_in = 0;          // where the page came from: +1 = from the right, -1 = from the left, 0 = from the menu
+    int aside_out = 0;         // and where the view goes: +1 = to the right
+    int part = 0, part_before = 0;
+    int64_t turned = -1;       // press that changed `part`
+    ListView spare;
+
+private:
+    Event tick_sheet(int64_t L, uint16_t edges);
+    void aside(int64_t L, Page to, int dir);
 };
 
 // The picture is some labels behind the input: the states of the last labels.

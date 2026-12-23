@@ -10,7 +10,7 @@
 
 namespace garage {
 
-constexpr uint32_t kCarPagesPackages[] = {19433, 19434};
+constexpr uint32_t kCarPagesPackages[] = {19433, 19434, 19429, 19430, 19431, 19432, 19580};
 
 class CarPagesArt {
 public:
@@ -22,6 +22,11 @@ public:
 private:
     void list(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CarPages& v) const;
     void sort_menu(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CarPages& v) const;
+    // The pages of STATE CAR (car_sheet_art.cpp).
+    void sheet(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CarPages& v) const;
+    void spec(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CarPages& v) const;
+    void equipment(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CarPages& v) const;
+    void spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CarPages& v) const;
     CarCatalog catalog_;
 };
 

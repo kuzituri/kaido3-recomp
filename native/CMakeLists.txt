@@ -92,6 +92,7 @@ add_executable(kaido_native
     src/input/live_input.cpp
     src/game/car_physics.cpp
     src/game/car_tuning.cpp
+    src/game/part_list.cpp
     src/game/drive_input.cpp
     src/game/race_smoke.cpp
     src/game/race_skid.cpp
@@ -113,6 +114,7 @@ add_executable(kaido_native
     src/scenes/garage_state.cpp
     src/scenes/car_pages.cpp
     src/scenes/car_pages_art.cpp
+    src/scenes/car_sheet_art.cpp
     src/scenes/car_select_art.cpp
     src/scenes/car_select_state.cpp
     src/scenes/garage_art.cpp

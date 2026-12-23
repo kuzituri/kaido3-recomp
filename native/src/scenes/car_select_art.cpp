@@ -24,7 +24,7 @@ constexpr int kPropAlpha = 15, kPropBank = 23;
 constexpr uint32_t kNumberBox = 45, kArrows = 46, kEndCaps = 47;
 constexpr uint32_t kLitDot0 = 4, kDot0 = 24;
 constexpr int kDots = 20;
-constexpr uint32_t kMenuIcon0 = 6, kMenuLight0 = 4, kMenuBox = 8;
+constexpr uint32_t kMenuIcon0 = 2, kMenuLight0 = 4, kMenuBox = 8;
 constexpr uint32_t kMsgMenu = 0xE15, kMsgYes = 0x2C7, kMsgNo = 0x2C8, kMsgAsk = 0xE3D;
 constexpr double kDisabledAlpha = 0.3;
 constexpr int64_t kBlinkLabels = 31;

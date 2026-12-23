@@ -92,7 +92,7 @@ private:
     // PLAYER'S CAR (screen 0x19, car_select.md): input while it is open.
     void tick_car_select(int64_t L, const PadFrame& in);
     int64_t turntable_start() const { return turntable_from_ >= 0 ? turntable_from_ : entry_3d() + kTurntableResetAfterEnter; }
-    void open_car_pages(int64_t L);
+    void open_car_pages(int64_t L, bool state_car);
     void tick_car_pages(int64_t L, const PadFrame& in);
     // The turntable after a screen without it, seen from label `first` on. As after a car change the ring turns while the car is read;
     // with `reload` = false it is still in memory.
