@@ -278,3 +278,24 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 - Blend: draw mode (descriptor +0xCA) bit 4 = ALPHA 0x48 (added), bit 8 = 0x44. The alpha of these pictures goes above 128 and As reaches 255 / 128, so the pixel shader multiplies by As itself (ModelBlend::kPremul, flags z). With 0x44 and As above 1 the GS would also subtract some of the background; this part is left out.
 - Check: first gear at the limiter against PCSX2_ref: charge, frame and scale of the flame agree, and the size and colours in the picture agree. The angle and small offsets are random in the game too. The flame at a gear change follows the same code but was not compared.
 - Not ported: the sound of the flame (FUN_001CDAC4).
+
+## 14. Every car of the save: drive layouts, tyres, assists, brakes (2026-12-23)
+* **Checked** against PCSX2_ref with five cars and the same buttons (full throttle, right, left, brake, throttle, handbrake, steering
+  under throttle; 500 frames): Altezza (FR), NSX-R (MR) and a 4WD car of layout 2 are equal in position and wheel speeds to all printed
+  digits on every stop, the car of the save (layout 4) up to 440 frames, the RS6 (layout 3) to the end of the braking (300 frames), then
+  1 mm to 10 cm because of the last bit of the height of its collision box or of another value not found.
+  The clutch still closes after GO (+0.05 per frame), so two runs only agree when the throttle comes at the same frame after GO.
+* **Layout** (DB+0x474): 0 front, 1 rear (FR and MR), 4WD: 2 = the share moves to the front with the speed difference of the axles
+  (gain from the table 0x396AA0[DB+0x168], +8; front at most 0.5), 3 = fixed share, 4 and 5 = wr / (wf + wr), at most 0.5 (FUN_0016B5D0).
+* **Tyres**: nominal load = T+0x90 * T+0x8C per axle. Grip per surface from the compound (record+0x29 / +0x2D) and the level (+0x2A / +0x2E) of
+  each axle. Only a rival car (record+0xC4 = 2 or 3) gets the compound for the weather at the start; the TEST RUN keeps what the car has.
+* **Weight**: centre of mass = mean of the hubs + DB+0x30 / +0x34; the static load of each axle follows from its lever (FUN_001646D0).
+* **Worn engine** (FUN_0032C7B0): up to 30 % less torque from the wear and the distance of the record.
+* **Steering**: a step uses the pad value read at the end of the frame before, like the pedals.
+* **Traction control** (FUN_0016C410): record+0x56 = 0 is off, otherwise the limit is 1 - 0.09 * setting on the mean slip of the driven axle
+  (above 30 rad/s); the throttle closes by 1/30 per frame and opens as slowly. ABS on / off: record+0x57. Both read the slip of the last
+  substep, which the game also computes for a wheel in the air.
+* **Brakes** (FUN_00169670): the force the disc really applied heats it; above DB+0x12C the BRAKE bar fills, and hot brakes lose up to 80 %.
+* **Rounding**: `car_tuning.cpp` and `derive_chassis` use the PS2 arithmetic (`ee::F`) in the order of the game. An error of 1e-7 in the mass grows to
+  centimetres within two seconds, because the differentials decide on the last bits. The torque curve always runs through the power band
+  interpolation (FUN_00186F50), also with a shift of 0; points below 0.01 become 0.

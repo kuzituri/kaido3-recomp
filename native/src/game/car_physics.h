@@ -5,7 +5,8 @@
 // native/docs/scenes/race_driving_stage2.md and stage1.md.
 //
 // Spec is loaded from BUILD.TOC 2870 (car DB record, stride 0x1C00, spec+Y = DB+Y+0x280).
-// TODO(car_physics): apply save-dependent tuning/wear (FUN_00173630, FUN_00174ED0).
+// The parts and settings of the save record are applied by car_tuning.h.
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -19,8 +20,11 @@ struct CarSpec {
     uint32_t car_id = 247;
     float mass = 908.0f;           // spec+0x000 (DB+0x524)
     float total_mass = 0.0f;       // C+0x44 = mass + 2 * (front wheel + rear wheel mass) (FUN_001646D0)
-    uint32_t drive_layout = 4;     // phys+0x950 (DB+0x474): 0=FWD, 1=RWD, else 4WD
-    float front_share = 0.5f;      // spec+0x0B4 (DB+0x47C or the setting): front torque share of a 4WD car in N and reverse
+    // phys+0x950 (DB+0x474): 0 = FWD, 1 = RWD, 4WD: 2 = the split moves with the wheel speeds, 3 = fixed split, 4 and 5 = centre
+    // differential driven by the wheel speeds.
+    uint32_t drive_layout = 4;
+    float front_share = 0.5f;      // spec+0x0B4 (DB+0x47C or the setting): front torque share of a 4WD car; also in N and reverse
+    float split_gain = 0.0f;       // spec+0x0BC: layout 2, share moved to the front per rad/s
     int flame_level = 5;           // phys+0x9CC: 5 for the rival cars (DB+0x2E0 = 2), otherwise the part level; exhaust flames from 3 on
     float rev_ramp = 0.0f;         // spec+0x4F0 = 1 / DB+0x53C: ramp of the reverse throttle (/s)
     uint32_t gear_count = 6;       // spec+0x4F4 (DB+0x480)
@@ -58,13 +62,14 @@ struct CarSpec {
     float wheelbase = 2.4f;         // spec+0x004 (DB+0x528)
     float lsd_f[3] = {};            // S_f+0x104: limited-slip differential: locking on the throttle, off it, preload (N m)
     float lsd_r[3] = {};            // S_r+0x104
+    float tyre_load[2] = {7521.6f, 7521.6f};   // T+0x90 * T+0x8C per axle: nominal load of the tyre (N)
     float tyre_grip_f = 0.0f;      // T_f+0x60
     float tyre_grip_r = 0.0f;      // T_r+0x60
     float tyre_wear_rate[2] = {};  // S+0xB4
     float tyre_wear_loss[2] = {};  // S+0xB8: part of the grip lost at full wear
     float wheel_inertia_f = 0.0f;  // S_f+0xC8 = wheel mass * radius^2 (both wheels of the axle)
     float wheel_inertia_r = 0.0f;  // S_r+0xC8
-    float surface_mu[9] = {};      // per surface kind (spec+0x95C + 0x18 * kind)
+    float surface_mu[2][9] = {};   // front / rear tyres, per surface kind (C+0x160C / +0x16E4 + 0x18 * kind)
     float camber_f_rad = 0.0f;     // -(S_f+0xCC)
     float camber_r_rad = 0.0f;     // -(S_r+0xCC)
     float hub_f[3] = {};           // S_f+0x50: tyre contact point in the car frame (forward, up, side of the left wheel < 0)
@@ -92,7 +97,8 @@ struct CarSpec {
     float susp_bump_r = 0.0f;        // S_r+0x78 (m)
     float susp_min_f = 0.0f;         // S_f+0x7C (m)
     float susp_min_r = 0.0f;         // S_r+0x7C (m)
-    float susp_preload = 0.0f;       // S+0x80: static load of one wheel (N)
+    float susp_preload_f = 0.0f;     // S_f+0x80: static load of one wheel (N)
+    float susp_preload_r = 0.0f;     // S_r+0x80
     float antiroll_f = 0.0f;         // S_f+0x84 (N/m)
     float antiroll_r = 0.0f;         // S_r+0x84 (N/m)
 
@@ -107,14 +113,23 @@ struct CarSpec {
     float disc_fade = 650.0f;        // spec+0xA8 (DB+0x12C): the BRAKE bar fills above it
     float handbrake_str = 0.0f;      // spec+0x94 (DB+0x138); rear wheels, 0 = no handbrake
     float brake_bias = 0.5f;         // spec+0x138 (DB+0x140); front share (0..1)
-    bool abs_enabled = true;         // phys+0x95A (ABS assist flag)
+    bool abs_enabled = true;         // phys+0x95A (ABS assist flag, record+0x57)
+    bool tcs_enabled = false;        // phys+0x959 (record+0x56, the setting 0..10)
+    float tcs_slip = 1.0f;           // phys+0x964: slip ratio of the driven wheels above which the traction control works
 
     float body_inertia[3] = {};      // spec+0x40..0x48: roll, yaw, pitch
     float body_inv_inertia[3] = {};  // 1 / body_inertia
     float box_min[3] = {};           // spec+0x6E0: collision box in the car frame (forward, up, side)
     float box_max[3] = {};           // spec+0x6F0
     double hub_drop() const { return -0.5 * (static_cast<double>(hub_f[1]) + hub_r[1]); }   // body origin above the mean wheel hub
-    float com_y = 0.0f;              // spec+0x64 = rb+0xC4: centre of mass above the body origin
+    float com_x = 0.0f;              // spec+0x60: centre of mass before the body origin (the middle of the wheelbase)
+    float com_y = 0.0f;              // spec+0x64 = rb+0xC4: the same, above it
+    // The body origin of a state: pos = centre of mass, rot = forward, up, side (FUN_0016DF60).
+    std::array<double, 3> body_position(const double pos[3], const float rot[9]) const {
+        std::array<double, 3> p{};
+        for (int i = 0; i < 3; ++i) p[i] = pos[i] - static_cast<double>(com_x) * rot[i] - static_cast<double>(com_y) * rot[3 + i];
+        return p;
+    }
 };
 
 // Alignment settings of the save car record (record+0x58..0x5B, 0x68, 0x69), used by FUN_00174ED0.
@@ -161,6 +176,7 @@ struct CarPhysicsState {
 
     // Steering & slip
     float steer_s = 0.0f;       // phys+0x128 (-1..1)
+    float steer_pad = 0.0f;     // steering input of the last frame, used by the next step
     float steer_angle = 0.0f;   // phys+0x140 (rad, positive = right turn)
     float steer_vis = 0.0f;     // phys+0x14C (rad, smoothed visual front-wheel steer angle, FUN_0016C200)
     float slip_est = 0.0f;      // phys+0x6C
@@ -181,6 +197,7 @@ struct CarPhysicsState {
     float wheel_load[4] = {};
     float wheel_slip_speed[4] = {};  // wheel+0x314 (m/s): |hub velocity - rolling velocity| of the last substep (tyre wear input, FUN_00169110)
     float wheel_slip_x[4] = {};      // wheel+0x108: signed longitudinal slip ratio (negated when vx < 0; < 0 = braking slip)
+    int tcs_count = 0;               // phys+0x960: frames of wheel spin (0..29), traction control
     float wheel_slip_y[4] = {};      // wheel+0x104: lateral slip ratio (-vlat / den)
     bool abs_active[4] = {};         // per-wheel ABS release active on last substep (FUN_00165DA0)
     float ground_point[4][3] = {};   // road under each wheel (C+0x1460 + 0x60 * w)
@@ -193,6 +210,9 @@ struct CarPhysicsState {
     float susp_z[4] = {};       // wheel+0x1B0: wheel travel state of the unsprung masses (m)
     float tyre_wear = 0.0f;     // wheel+0x120 (0..1, the same on all four wheels)
     float tyre_grip[2] = {};    // T+0x60: front / rear grip with the wear
+    float brake_x[4] = {};      // wheel+0x280: force the brake disc applied in the last substep (N)
+    float disc_temp[4] = {20.0f, 20.0f, 20.0f, 20.0f};   // wheel+0x288 (C)
+    float brake_heat = 0.0f;    // phys+0xCA0 (0..100): the BRAKE bar; hot brakes are weaker
     bool held = false;          // phys+0xB80: frozen at a standstill
     float rev_cut_timer = 0.0f; // phys+0x8D4 (s)
     bool rev_cut = false;       // phys+0x8D8
@@ -252,6 +272,7 @@ private:
     ee::F engine_torque();
     void turn_engine(ee::F dw);
     void exhaust_flame();
+    void brake_discs();
     void gearbox(const CarInput& in, ee::F v_fwd);
     void steer_ramp(float target);
     void steer_geometry();

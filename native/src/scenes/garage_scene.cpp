@@ -114,36 +114,9 @@ void GarageScene::tick() {
             const bool brake_on = !go || cin.brake > 0.0f || hold;
             lamps_.brake = std::clamp(lamps_.brake + (brake_on ? 0.2f : -0.2f), 0.0f, 1.0f);
             lamps_.reverse = std::clamp(lamps_.reverse + (st.gear < 0 ? 0.2f : -0.2f), 0.0f, 1.0f);
-            // hud+0x5C = mean tyre wear (CarPhysics). The BRAKE bar is the brake-disc heat below.
+            // hud+0x5C = mean tyre wear, hud BRAKE bar = heat of the brakes (CarPhysics).
             race_hud_state_.tire_frac = st.tyre_wear;
-            // Brake-disc heat (FUN_00169670; FACT: reproduces the oracle's car+0xCA0 to 4 digits on every frame of the V8014..8134
-            // full brake of the fx2 run; the disc temperatures match to +-2.5 C). Per wheel: T += 0.01 * dt * omega * X * 0.3179
-            // (X = wheel+0x280 = brake force), T -= f4 * (T - 20) / (800 - 20) with f4 = 150 * dt (the speed term fRam003f82a0 is
-            // 0 at run time), T clamped to 20..800; while braking and f4 < the heating step and T > 650 the heat gains
-            // (T - 650) * 0.2 / 800; heat loses dt * 0.5 per frame and is clamped to 0..100. The HUD BRAKE bar is heat / 100.
-            // FIT: X = 0.67 * 6272.8 * brake. The oracle's X is 2.509 * the decel the brake really applied (6272.8 at full
-            // brake) and 0 on the frames where the brake step stops the wheel; over the 110 full-brake frames of the run the
-            // four wheels had X > 0 on 91 / 76 / 48 / 36 frames (mean X / 6272.8 = 0.87 / 0.69 / 0.65 / 0.47, all 0.67), which
-            // native cannot see from outside CarPhysics. With the factor, the heat curve fed by the oracle's own omega and
-            // brake stays within 0.39 of the oracle's 0..100 over V8000..8300. 800 / 650 / 0.3179 / 6272.8
-            // are the values of car 247 (spec+0xA4, +0xA8, +0x184, static load * brake strength).
-            {
-                const float dt = 1.0f / 60.0f, f4 = 150.0f * dt;
-                const bool braking = st.brake > 0.0f;
-                const game::CarSpec& cs = car_phys_.spec();
-                for (int w = 0; w < 4; ++w) {
-                    const float force = cs.susp_preload * (w < 2 ? cs.brake_str_f * 2.0f * cs.brake_bias : cs.brake_str_r * 2.0f * (1.0f - cs.brake_bias));
-                    float f3 = 0.0f;
-                    if (braking) f3 = 0.01f * dt * st.wheel_omega[w] * (0.67f * force * st.brake) * (w < 2 ? cs.wheel_radius_f : cs.wheel_radius_r);
-                    float t = brake_disc_t_[w] + f3;
-                    t -= f4 * (t - 20.0f) / (cs.disc_max - 20.0f);
-                    t = std::clamp(t, 20.0f, cs.disc_max);
-                    brake_disc_t_[w] = t;
-                    if (braking && f4 < f3 && cs.disc_fade < t) brake_heat_ = std::clamp(brake_heat_ + (t - cs.disc_fade) * 0.2f / cs.disc_max, 0.0f, 100.0f);
-                }
-                brake_heat_ = std::clamp(brake_heat_ - dt * 0.5f, 0.0f, 100.0f);
-                race_hud_state_.brake_frac = brake_heat_ / 100.0f;
-            }
+            race_hud_state_.brake_frac = st.brake_heat / 100.0f;
 
             if (log_phys_env_ || log_phys_fp_) {
                 // Mapping: native tick t reads script at vsync V = t + input_vsync_offset_ (oracle frame = V - 13 approx).
@@ -152,14 +125,14 @@ void GarageScene::tick() {
                     std::printf("%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f\n",
                                 static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                 st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
-                                st.boost_bar, st.tyre_wear, brake_heat_);
+                                st.boost_bar, st.tyre_wear, st.brake_heat);
                 }
                 if (log_phys_fp_) {
                     std::fprintf(log_phys_fp_,
                                  "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f smk%zu sl%.1f,%.1f,%.1f,%.1f vib%u k%u%u%u%u ch%.3f fl%.4f w%.2f,%.2f,%.2f,%.2f\n",
                                  static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                  st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
-                                 st.boost_bar, st.tyre_wear, brake_heat_, smoke_.particles().size(), st.wheel_slip_speed[0],
+                                 st.boost_bar, st.tyre_wear, st.brake_heat, smoke_.particles().size(), st.wheel_slip_speed[0],
                                  st.wheel_slip_speed[1], st.wheel_slip_speed[2], st.wheel_slip_speed[3], static_cast<unsigned>(vibration_),
                                  st.wheel_kind[0], st.wheel_kind[1], st.wheel_kind[2], st.wheel_kind[3], st.flame_charge, st.flame_scale,
                                  st.wheel_omega[0], st.wheel_omega[1], st.wheel_omega[2], st.wheel_omega[3]);
@@ -242,8 +215,7 @@ void GarageScene::step_smoke() {
         skids_.reset();
         return;
     }
-    const double com = -car_phys_.spec().com_y;
-    const double bp[3] = {st.pos[0] + com * st.rot[3], st.pos[1] + com * st.rot[4], st.pos[2] + com * st.rot[5]};
+    const std::array<double, 3> bp = car_phys_.spec().body_position(st.pos, st.rot);
     float contact[4][3] = {};
     bool grounded[4] = {};
     for (int w = 0; w < 4; ++w) {
@@ -497,8 +469,6 @@ void GarageScene::start_race(int64_t L, int64_t first) {
             race_vibration_.reset();
             // FUN_00313B20(0) + 0x21D64, a 32-bit value.
             vibration_on_ = !save.usable() || (save.u8(0x21D64) | save.u8(0x21D65) | save.u8(0x21D66) | save.u8(0x21D67)) != 0;
-            for (float& t : brake_disc_t_) t = 20.0f;
-            brake_heat_ = 0.0f;
             race_hud_state_.brake_frac = 0.0;
         } else {
             log_info("race: car_physics not loaded: %s", ep.c_str());
@@ -533,10 +503,9 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     const RaceSnap* sn = snap_at(static_cast<int64_t>(frame) - modesel::kDisplayLag);
                     const game::CarPhysicsState& st = sn ? sn->st : car_phys_.state();
                     // The drawn car and camera use the body origin; st.pos is the centre of mass (FUN_0016DF60).
-                    const double com = -car_phys_.spec().com_y;
-                    const double body_pos[3] = {st.pos[0] + com * st.rot[3], st.pos[1] + com * st.rot[4], st.pos[2] + com * st.rot[5]};
+                    const std::array<double, 3> body_pos = car_phys_.spec().body_position(st.pos, st.rot);
                     const int64_t display_tick = sn ? sn->tick : static_cast<int64_t>(clock_);
-                    course_.update_car_pose(g3d_, body_pos, st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamps : lamps_,
+                    course_.update_car_pose(g3d_, body_pos.data(), st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamps : lamps_,
                                             &st.ground_point[0][0], st.ground_shade, sn ? &sn->smoke : &smoke_.particles(),
                                             st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega,
                                             sn ? &sn->flame : &flame_.particles());

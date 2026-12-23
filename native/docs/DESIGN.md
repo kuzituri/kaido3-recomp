@@ -1208,7 +1208,7 @@ input and audio; its GPU part is not built.
   byte for byte in 5,392 frames on both APIs. Run at most eight copies at once: with 14 started together the driver returned
   VK_ERROR_DEVICE_LOST in some Vulkan runs, with either renderer.
 
-## Loading times (`scenes/load_waits.h`)
+## 21. Implemented: loading times (`scenes/load_waits.h`)
 
 The scene documents give the times of the original, and some of them are only the time it reads the disc. A normal run leaves these out;
 runs with `--fixed-step` or `--input-script` keep them, so that their frames meet those of PCSX2_ref. `--load-waits on|off` overrides.

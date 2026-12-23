@@ -102,7 +102,7 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, const float ride[2]
 
     // Per axle: alignment, wheel and contact point. Tyre records of 0x5C bytes at 0xBD4 (front) / 0x1360 (rear), the first is stock.
     struct Axle {
-        float x, z, radius, wheel_mass, mass, inv_mass, k, c_comp, c_reb, min_z, antiroll;
+        float x, z, radius, wheel_mass, mass, inv_mass, k, c_comp, c_reb, min_z, antiroll, arm, preload;
     } ax[2];
     const float half_wb = ee_mul(0.5f, s.wheelbase);
     for (int a = 0; a < 2; ++a) {
@@ -128,6 +128,7 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, const float ride[2]
         s.tyre_wear_rate[a] = db(tyre + 0x38);
         s.tyre_wear_loss[a] = db(tyre + 0x3C);
         (a ? s.tyre_grip_r : s.tyre_grip_f) = db(tyre + 0x40);
+        s.tyre_load[a] = ee_mul(db(tyre + 0x4C), db(tyre + 0x48));
         (a ? s.toe_r : s.toe_f) = toe;
         (a ? s.camber_r_rad : s.camber_f_rad) = -camber;
     }
@@ -139,28 +140,38 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, const float ride[2]
         s.body_inertia[i] = inertia[i];
         s.body_inv_inertia[i] = 1.0f / inertia[i];
     }
-    // The wheelbase is symmetric around the origin, so each axle carries half of the weight.
-    s.susp_preload = ee_mul(0.5f, ee_mul(kG, ee_mul(0.5f, s.total_mass)));
+    // Centre of mass (spec+0x60, FUN_001646D0): mean of the four hub points + the offset of the record.
+    const auto centre = [&](int i, float offset) {
+        F sum = 0.0f;
+        for (float v : {s.hub_f[i], s.hub_f[i], s.hub_r[i], s.hub_r[i]}) sum = ee::vu_add(sum.v, v);
+        return ee::vu_add(ee::vu_mul(sum.v, 0.25f), offset);
+    };
+    s.com_x = centre(0, db(0x30));
+    s.com_y = centre(1, db(0x34));
+    // Lever of each axle on the centre of mass; the static load is shared by the levers.
+    ax[0].arm = ee_sub(ax[0].x, s.com_x);
+    ax[1].arm = ee_sub(ax[1].x, s.com_x);
+    const float base = ee_sub(ax[0].x, ax[1].x);
+    for (int a = 0; a < 2; ++a)
+        ax[a].preload = ee_mul(0.5f, ee_mul(kG, ee_mul(ee::fabs(F(ax[1 - a].arm) / F(base)).v, s.total_mass)));
 
     for (int a = 0; a < 2; ++a) {
         Axle& x = ax[a];
         const size_t sp = a ? 0xF4 : 0xE0;
         // FUN_0016E650: 1 / (1/m + ((I^-1 (r x up)) x r) . up), with the mass without the wheels.
-        const float rot = ee_add(ee_mul(ee_mul(x.x, s.body_inv_inertia[2]), x.x), ee_mul(ee_mul(x.z, s.body_inv_inertia[0]), x.z));
-        x.mass = 1.0f / ee_add(1.0f / s.mass, rot);
+        const V3 lever = {ee::vu_add(x.x, -s.com_x), 0.0f, x.z}, c = ee::cross(lever, {0.0f, 1.0f, 0.0f});
+        const float rot = ee::cross({c.x * F(s.body_inv_inertia[0]), 0.0f, c.z * F(s.body_inv_inertia[2])}, lever).y.v;
+        x.mass = 1.0f / ee::vu_add(1.0f / s.mass, rot);
         x.inv_mass = 1.0f / x.mass;
         x.k = ee_mul(kG, ee_mul(1000.0f, db(sp)));
         const float crit = chop(std::sqrt(static_cast<double>(ee_mul(ee_mul(4.0f, x.mass), x.k))));   // critical damping
         x.c_comp = ee_mul(db(sp + 4), crit);
         x.c_reb = ee_mul(db(sp + 8), crit);
         x.antiroll = ee_mul(kG, ee_mul(1000.0f, db(sp + 0x10)));
-        x.min_z = std::min(0.0f, std::max(-s.susp_preload / x.k, db(a ? 0xDC : 0x9C)));
+        x.min_z = std::min(0.0f, std::max(-x.preload / x.k, db(a ? 0xDC : 0x9C)));
     }
-    // Centre of mass (spec+0x60, FUN_001646D0): mean of the four hub points + the offset of the record.
-    F hub_sum = 0.0f;
-    for (float y : {s.hub_f[1], s.hub_f[1], s.hub_r[1], s.hub_r[1]}) hub_sum = ee::vu_add(hub_sum.v, y);
-    s.com_y = ee::vu_add(ee::vu_mul(hub_sum.v, 0.25f), db(0x34));
 
+    s.susp_preload_f = ax[0].preload;    s.susp_preload_r = ax[1].preload;
     s.susp_mass_f = ax[0].mass;          s.susp_mass_r = ax[1].mass;
     s.susp_inv_mass_f = ax[0].inv_mass;  s.susp_inv_mass_r = ax[1].inv_mass;
     s.susp_k_f = ax[0].k;                s.susp_k_r = ax[1].k;
@@ -172,23 +183,32 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, const float ride[2]
 }
 
 // Grip of each surface kind (spec+0x950 + 0x18 * kind, +0x0C; FUN_00170D80), from the tables of the executable:
-// (0.8 + 0.04 * grade) * factor * weather. The grade depends on the weather, the tyre compound (save car record +0x1F) and its level
-// (+0x20, 0..5); the loose kinds 1 and 8 have their own grade table. A race fits the tyres for the weather (FUN_00327370). Full level.
-bool load_surface_mu(const IFileSource& game, int course, int weather, CarSpec& s, std::string& err) {
+// (0.8 + 0.04 * grade) * factor * weather. The grade depends on the weather, the tyre compound (car record +0x29 front, +0x2D rear) and its
+// level (+0x2A, +0x2E, 0..5); the loose kinds 1 and 8 have their own grade table. Only a rival car (record+0xC4 = 2: full level, 3: its own
+// level) gets the compound for the weather at the start (FUN_002C3A50, FUN_00327370); the others keep the tyres they have.
+bool load_surface_mu(const IFileSource& game, int course, int weather, const uint8_t* record, CarSpec& s, std::string& err) {
     static constexpr uint32_t kTyres[6] = {1, 2, 3, 0, 2, 3};
-    const uint32_t w = static_cast<uint32_t>(std::clamp(weather, 0, 5)), compound = course == 11 ? 0 : kTyres[w];
-    uint8_t road[8], loose[8], factor[36], wet[4];
-    if (!cardb::elf_read(game, 0x3966F0 + 32 * w + 8 * compound, road, sizeof road, err) ||
-        !cardb::elf_read(game, 0x3967B0 + 8 * compound, loose, sizeof loose, err) ||
-        !cardb::elf_read(game, 0x3967D0 + 36 * compound, factor, sizeof factor, err) ||
-        !cardb::elf_read(game, 0x3966D0 + 4 * w, wet, sizeof wet, err))
-        return false;
-    const auto grade = [](const uint8_t* t) {
-        const F lo = lef(t), hi = lef(t + 4);
-        return F(0.8f) + F(0.04f) * (lo + F(1.0f) * (hi - lo));
-    };
-    const F mu_road = grade(road), mu_loose = grade(loose);
-    for (int k = 0; k < 9; ++k) s.surface_mu[k] = (((k == 1 || k == 8) ? mu_loose : mu_road) * F(lef(factor + 4 * k)) * F(lef(wet))).v;
+    const uint32_t w = static_cast<uint32_t>(std::clamp(weather, 0, 5));
+    const int type = record ? record[0xC4] : 2;
+    for (int a = 0; a < 2; ++a) {
+        const int steps = type == 2 ? 5 : record[0x2A + 4 * a];
+        const F level = F(static_cast<float>(steps)) / F(5.0f);
+        uint32_t compound = record ? std::min<uint32_t>(record[0x29 + 4 * a], 3u) : 0;
+        if ((type == 2 || type == 3) && steps != 0) compound = course == 11 ? 0 : kTyres[w];
+        uint8_t road[8], loose[8], factor[36], wet[4];
+        if (!cardb::elf_read(game, 0x3966F0 + 32 * w + 8 * compound, road, sizeof road, err) ||
+            !cardb::elf_read(game, 0x3967B0 + 8 * compound, loose, sizeof loose, err) ||
+            !cardb::elf_read(game, 0x3967D0 + 36 * compound, factor, sizeof factor, err) ||
+            !cardb::elf_read(game, 0x3966D0 + 4 * w, wet, sizeof wet, err))
+            return false;
+        const auto grade = [&](const uint8_t* t) {
+            const F lo = lef(t), hi = lef(t + 4);
+            return (level * (hi - lo) + lo) * F(0.04f) + F(0.8f);
+        };
+        const F mu_road = grade(road), mu_loose = grade(loose);
+        for (int k = 0; k < 9; ++k)
+            s.surface_mu[a][k] = (((k == 1 || k == 8) ? mu_loose : mu_road) * F(lef(factor + 4 * k)) * F(lef(wet))).v;
+    }
     return true;
 }
 
@@ -210,8 +230,8 @@ bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, boo
     const F drop = sum / F(4.0f);
     const modelpkg::Mesh& m = body.model.meshes[0];
     for (int i = 0; i < 3; ++i) {
-        s.box_min[i] = (i == 1 ? F(m.bmin[i]) - drop : F(m.bmin[i])).v;
-        s.box_max[i] = (i == 1 ? F(m.bmax[i]) - drop : F(m.bmax[i])).v;
+        s.box_min[i] = i == 1 ? ee::vu_add(m.bmin[i], -drop.v) : m.bmin[i];
+        s.box_max[i] = i == 1 ? ee::vu_add(m.bmax[i], -drop.v) : m.bmax[i];
     }
     return true;
 }
@@ -253,11 +273,25 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
         spec_.redline_frac = clampf(spec_.redline_rpm / spec_.max_rpm, 0.0f, 1.0f);
     }
 
+    if (tune.record) {   // assists of the car settings (FUN_00170B60, FUN_00168D60)
+        const int tcs = static_cast<int8_t>(tune.record[0x56]);
+        spec_.tcs_enabled = tcs != 0;
+        spec_.tcs_slip = std::clamp((F(1.0f) - (F(static_cast<float>(tcs)) * F(0.1f)) * F(0.9f)).v, 0.0f, 1.0f);
+        spec_.abs_enabled = tune.record[0x57] != 0;
+    }
+
     spec_.peak_torque = lef(rec + 0x328);
+    if (tune.record) {
+        // Worn engine (FUN_0032C7B0, applied by FUN_00172D40): up to 30 % less torque, in whole percent, from the wear (record+0xC8,
+        // 0..100) and the distance (record+0xCC).
+        const F wear = std::min(100.0f, lef(tune.record + 0xC8));
+        const F part = ((F(lef(tune.record + 0xCC)) / F(10.0f)) * F(0.001f) + wear) / F(100.0f);
+        const int percent = static_cast<int>((F(std::clamp(part.v, 0.0f, 1.0f)) * F(30.0f)).v);
+        spec_.peak_torque = (F(spec_.peak_torque) * (F(100.0f - static_cast<float>(percent)) / F(100.0f))).v;
+    }
     float curve_sum = 0.0f;
     for (int i = 0; i < 32; ++i) {
-        // FUN_00173630 scales the curve to N*m and normalises it again.
-        spec_.torque_curve[i] = ((F(lef(rec + 0x32C + i * 4)) * F(spec_.peak_torque)) / F(spec_.peak_torque)).v;
+        spec_.torque_curve[i] = lef(rec + 0x32C + i * 4);
         curve_sum = ee_add(curve_sum, spec_.torque_curve[i]);
     }
     spec_.torque_curve[32] = lef(rec + 0x32C + 32 * 4);
@@ -304,7 +338,13 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
 
     const float ride[2] = {tuned.ride_f, tuned.ride_r};
     derive_chassis(rec, tune, ride, spec_);
-    if (!load_surface_mu(game, course, weather, spec_, err)) return false;
+    if (!load_surface_mu(game, course, weather, tune.record, spec_, err)) return false;
+    if (spec_.drive_layout == 2) {   // spec+0xBC, from the table of the split type (DB+0x168, FUN_00172D40)
+        uint8_t ptr[4], gain[4];
+        if (!cardb::elf_read(game, 0x396AA0 + 4 * le32(rec + 0x168), ptr, sizeof ptr, err) || !cardb::elf_read(game, le32(ptr) + 8, gain, sizeof gain, err))
+            return false;
+        spec_.split_gain = lef(gain);
+    }
 
     log_info("car_physics: loaded car %u (mass=%.0f/%.0f, layout=%u, gears=%u, max_rpm=%.0f, peak_tq=%.1f)",
              car_id, spec_.mass, spec_.total_mass, spec_.drive_layout, spec_.gear_count, spec_.max_rpm,
@@ -327,7 +367,7 @@ void CarPhysics::reset(const float slot[3], const float ahead[3], const float be
     GroundHit road;
     if (!col_ || !col_->query_ground(p0.x.v, p0.y.v, p0.z.v, road)) road.surface_y = slot[1];
     const V3 org = {p0.x, F(0.300000012f) + F(road.surface_y), p0.z};
-    const V3 pos = ee::add(org, ee::mul(rot, {0.0f, spec_.com_y, 0.0f}));   // FUN_0016F2C0
+    const V3 pos = ee::add(org, ee::mul(rot, {spec_.com_x, spec_.com_y, 0.0f}));   // FUN_0016F2C0
     ee::store3(st_.origin, org);
     st_.placed = true;
     st_.pos[0] = pos.x.v; st_.pos[1] = pos.y.v; st_.pos[2] = pos.z.v;
@@ -434,7 +474,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             const F bump = F(0.8f) * F(fr ? spec_.susp_bump_f : spec_.susp_bump_r);
             const F min_tr = fr ? spec_.susp_min_f : spec_.susp_min_r;
             const F arb = fr ? spec_.antiroll_f : spec_.antiroll_r;
-            const F preload = spec_.susp_preload, zero = 0.0f;
+            const F preload = fr ? spec_.susp_preload_f : spec_.susp_preload_r, zero = 0.0f;
             const uint8_t kind = ghit[w].kind;
             // Road texture (FUN_00166570): sinusoid of the hub x/z with the surface amplitude (table +0x08).
             const F amp = (kind == 7) ? 0.01f : (kind == 8 ? 0.02f : 0.005f);
@@ -478,11 +518,23 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     // FUN_0016CF00 (0x0016CF50..0x0016CF90): collision body +0x80 = -min(wheel+0x1B0) after FUN_0016C5D0 suspension.
     st_.box_b80 = -std::min(std::min(st_.susp_z[0], st_.susp_z[1]), std::min(st_.susp_z[2], st_.susp_z[3]));
 
+    // Traction control (FUN_0016C410): while the driven wheels spin the throttle closes by 1/30 per frame, and it opens again as slowly.
+    if (spec_.tcs_enabled) {
+        const int w0 = spec_.front_share < 0.5f ? 2 : 0;
+        const F slip = (F(st_.wheel_slip_x[w0]) + F(st_.wheel_slip_x[w0 + 1])) / F(2.0f);
+        const F spin = ee::fabs(F(st_.wheel_omega[w0]) + F(st_.wheel_omega[w0 + 1]));
+        if (slip <= F(spec_.tcs_slip) || spin / F(2.0f) <= F(30.0f)) st_.tcs_count = std::max(st_.tcs_count - 1, 0);
+        else st_.tcs_count = std::min(st_.tcs_count + 1, 29);
+        const F open = F(1.0f) - F(static_cast<float>(st_.tcs_count)) * F(0.033333335f);
+        st_.throttle = (F(st_.throttle) * ee::fmin(ee::fmax(open, 0.0f), 1.0f)).v;
+    }
+
     // 3. Gearbox & clutch.
     if (control_active) gearbox(in, v_road.x);
 
-    // 4. Steering ramp and steering geometry (FUN_0016C200), using the current slip and yaw rate.
-    steer_ramp(in.steer);
+    // 4. Steering ramp and steering geometry (FUN_0016C200), using the current slip and yaw rate. The pad is the one of the previous
+    // frame: like the pedals, the game reads it at the end of a frame (FUN_001709A0).
+    steer_ramp(st_.steer_pad);
     steer_geometry();
     const F steer_g = -st_.steer_angle;   // C+0x140
 
@@ -525,26 +577,32 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     F grip_peak[4];
     for (int w = 0; w < 4; ++w) {
         if (!contact[w]) continue;
-        const F nominal = F(6268.0f) * F(1.2f);
+        const F nominal = spec_.tyre_load[w / 2];
         const F align = F(1.0f) - ee::fabs((roll_g + camber[w]) / F(1.57079637f));
-        const F mu = F(spec_.surface_mu[ghit[w].kind < 9 ? ghit[w].kind : 1]) * pac((F(0.2f) * f_susp[w]) / nominal, 5.4f, 1.855f, 1.0f, -0.207f);
+        const F mu = F(spec_.surface_mu[w / 2][ghit[w].kind < 9 ? ghit[w].kind : 1]) * pac((F(0.2f) * f_susp[w]) / nominal, 5.4f, 1.855f, 1.0f, -0.207f);
         const F g = ee::fmax(align * mu, 0.0f);
         grip_peak[w] = (F(st_.tyre_grip[w / 2]) * g) * nominal;
     }
 
     // 7. Centre diff split for 4WD (FUN_0016B5D0) and engine torque/boost (FUN_0016B3C0 / FUN_0016B070).
-    F front_share = 0.5f;   // in N and in reverse the fixed share of the record
+    F front_share = spec_.front_share;   // layout 3 always, the others in N and in reverse
+    F rear_share = F(1.0f) - front_share;
     if (spec_.drive_layout == 0) front_share = 1.0f;
     else if (spec_.drive_layout == 1) front_share = 0.0f;
-    else if (st_.gear > 0) {
+    else if (spec_.drive_layout == 2 && st_.gear > 0) {
+        // The more the axles differ in speed, the more goes to the front. The term with the acceleration (C+0x60) is always 0 in the game.
+        const F diff = ee::fabs((F(st_.wheel_omega[2]) + F(st_.wheel_omega[3])) - (F(st_.wheel_omega[0]) + F(st_.wheel_omega[1])));
+        const F move = (F(spec_.split_gain) * diff) * F(0.5f);
+        front_share = ee::fmin(front_share + move, 0.5f);
+        rear_share = ee::fmax(rear_share - move, 0.5f);
+    } else if (spec_.drive_layout >= 4 && st_.gear > 0) {
         const F wf = ee::fabs(F(0.5f) * ee::fabs(F(st_.wheel_omega[0]) + F(st_.wheel_omega[1])));
         const F wr = ee::fabs(F(0.5f) * ee::fabs(F(st_.wheel_omega[2]) + F(st_.wheel_omega[3])));
         const F sum = wf + wr;
+        front_share = 0.5f;
         if (sum > F(0.0f)) front_share = ee::fmin(wr / sum, 0.5f);
-    } else {
-        front_share = spec_.front_share;
     }
-    const F rear_share = F(1.0f) - front_share;
+    if (spec_.drive_layout != 2) rear_share = F(1.0f) - front_share;
     const F t_eng = engine_torque();
 
     F ratio = 0.0f;   // negative in reverse (0x0016A220)
@@ -592,13 +650,19 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
 
         // Per-wheel brake force (FUN_00165C90): static load * (brake_str * (2 * bias)) * wheel_brake_eff; the handbrake is added on the rear
         // wheels, outside the ABS factor.
-        F brake_force[4];
+        F brake_force[4], disc_part[4] = {1.0f, 1.0f, 1.0f, 1.0f};   // disc_part: share of the discs (without the handbrake)
+        for (float& x : st_.brake_x) x = 0.0f;
         if (st_.brake > 0.0f || st_.handbrake > 0.0f) {
-            const F pre = spec_.susp_preload, bias = spec_.brake_bias;
-            const F bf_f = pre * (F(spec_.brake_str_f) * (F(2.0f) * bias));
-            const F bf_r = pre * (F(spec_.brake_str_r) * (F(2.0f) * (F(1.0f) - bias)));
-            const F hand = F(st_.handbrake) * (pre * F(spec_.handbrake_str));
-            for (int w = 0; w < 4; ++w) brake_force[w] = (w < 2) ? wheel_brake_eff[w] * bf_f : wheel_brake_eff[w] * bf_r + hand;
+            const F pre_f = spec_.susp_preload_f, pre_r = spec_.susp_preload_r, bias = spec_.brake_bias;
+            const F bf_f = pre_f * (F(spec_.brake_str_f) * (F(2.0f) * bias));
+            const F bf_r = pre_r * (F(spec_.brake_str_r) * (F(2.0f) * (F(1.0f) - bias)));
+            const F hand = F(st_.handbrake) * (pre_r * F(spec_.handbrake_str));
+            const F fade = F(1.0f) - (F(st_.brake_heat) * F(0.8f)) / F(100.0f);   // hot brakes lose up to 80 %
+            for (int w = 0; w < 4; ++w) {
+                const F disc = wheel_brake_eff[w] * (w < 2 ? bf_f : bf_r) * fade;
+                brake_force[w] = (w < 2) ? disc : disc + hand;
+                if (w >= 2) disc_part[w] = brake_force[w] == F(0.0f) ? F(0.0f) : disc / brake_force[w];
+            }
         }
 
         // Tyre forces (FUN_00165650, spec 4.1): slip from the frozen rigid-body velocity at the hub point +0x200.
@@ -628,15 +692,11 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
                 fx[w] = fx_n * grip_peak[w] - (grip_peak[w] * (vx * ee::fabs(vx))) * drag;
                 fy[w] = fy_n * grip_peak[w] - (grip_peak[w] * (vlat * ee::fabs(vlat))) * drag;
             }
-            if (contact[w]) {
-                // wheel+0x108 is negated when vx < 0, so that < 0 is always braking.
-                st_.wheel_slip_x[w] = (vx < F(0.0f)) ? -sr.v : sr.v;
-                st_.wheel_slip_y[w] = -sl.v;
-                st_.wheel_slip_speed[w] = slip_speed.v;   // wheel+0x314 (the last substep's value is what the wear reads)
-            } else {
-                st_.wheel_slip_x[w] = 0.0f;
-                st_.wheel_slip_y[w] = 0.0f;
-            }
+            // Also for a wheel in the air: the ABS and the traction control of the next frame read it.
+            // wheel+0x108 is negated when vx < 0, so that < 0 is always braking.
+            st_.wheel_slip_x[w] = (vx < F(0.0f)) ? -sr.v : sr.v;
+            st_.wheel_slip_y[w] = -sl.v;
+            st_.wheel_slip_speed[w] = slip_speed.v;   // wheel+0x314 (the last substep's value is what the wear reads)
             fy_acc[w] = fy_acc[w] + fy[w] * frac;
             Fw[w] = ee::add(Fw[w], ee::scale(ee::add(ee::scale(fwd_w[w], fx[w]), ee::scale(lat_w[w], fy[w])), frac));
         }
@@ -750,7 +810,10 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             }
             for (int q = 0; q < 2; ++q) {
                 float& wo = st_.wheel_omega[w0 + q];
+                const F old = wo, torque = r * ee::fabs(brake_force[w0 + q]);
                 wo = stopped[q] ? 0.0f : (F(wo) + sdt * xs[q]).v;
+                if (torque > zero && old != zero)
+                    st_.brake_x[w0 + q] = ee::fabs((((F(wo) - old) * I) / sdt - (ee::fabs(I * xs[q]) - torque)) / r * disc_part[w0 + q]).v;
             }
             const F half = 0.5f, sum = F(st_.wheel_omega[w0]) + F(st_.wheel_omega[w1]), mean = st_.w_mean_prev;
             st_.w_mean_prev = (mean == zero ? half * sum : half * (mean + half * sum)).v;
@@ -764,6 +827,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
                 if (free > F(0.0f)) wn = (free <= d) ? F(0.0f) : free - d;
                 else if (free < F(0.0f)) wn = (free < -d) ? free + d : F(0.0f);
                 st_.wheel_omega[w] = wn.v;
+                if (ee::fabs(brake_force[w]) > F(0.0f)) st_.brake_x[w] = ee::fabs((((wn - free) * I) / sdt) / r * disc_part[w]).v;
             }
         };
         if (spec_.drive_layout == 1) roll_free(0, i_axle_f, spec_.wheel_radius_f);
@@ -859,6 +923,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
 
     update_camera_filter();
 
+    brake_discs();
+
     // Tyre wear (FUN_00169110) on the ground kinds of the new pose: every wheel gets the mean of the four, and the grip of the next
     // step falls with the 4th power of the wear.
     {
@@ -873,7 +939,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             st_.wheel_kind[w] = hit.kind;
             ee::store3(st_.ground_point[w], {h.x, hit.hit ? F(hit.draw_y) : h.y, h.z});
             for (int i = 0; i < 3; ++i) st_.ground_shade[i] += 0.25f * hit.shade[i];
-            const F mu = spec_.surface_mu[hit.kind < 9 ? hit.kind : 1];
+            const F mu = spec_.surface_mu[w / 2][hit.kind < 9 ? hit.kind : 1];
             const F work = F(9.99999975e-06f) * (F(st_.wheel_slip_speed[w]) * F(st_.wheel_load[w]));
             const F x = F(0.1f) * ((mu * mu) * (dt * (F(spec_.tyre_wear_rate[w / 2]) * work)));
             sum += ee::fmin(ee::fmax(x, 0.0f), 0.05f) * F(0.15625f);   // wear setting 1
@@ -900,12 +966,29 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
 
     // 9. Pad filtering + auto-brake hold at the end of the step.
     pad_filter(in, !control_active);
+    st_.steer_pad = in.steer;
+}
+
+// Temperature of the brake discs and the heat of the brakes, which weakens them (FUN_00169670).
+void CarPhysics::brake_discs() {
+    const F dt = kDt, cool = F(150.0f) * dt, zero = 0.0f, low = 20.0f, top = spec_.disc_max;
+    const bool braking = st_.brake > 0.0f;
+    F heat = st_.brake_heat, warm = 0.0f;
+    for (int w = 0; w < 4; ++w) {
+        if (braking) warm = F(0.01f) * dt * F(st_.wheel_omega[w]) * F(st_.brake_x[w]) * F(spec_.wheel_radius_f);
+        F t = F(st_.disc_temp[w]) + warm;
+        t = ee::fmin(ee::fmax(t - (cool * (t - low)) / (top - low), low), top);
+        st_.disc_temp[w] = t.v;
+        if (braking && cool < warm && F(spec_.disc_fade) < t)
+            heat = ee::fmin(ee::fmax(heat + ((t - F(spec_.disc_fade)) * F(0.2f)) / top, zero), 100.0f);
+    }
+    st_.brake_heat = ee::fmin(ee::fmax(heat - dt * F(0.5f), zero), 100.0f).v;
 }
 
 // Body frame origin (FUN_0016DF60). Right after the placement it is the given point, which can differ from this in the last bit.
 V3 CarPhysics::body_origin() const {
     if (st_.placed) return ee::load3(st_.origin);
-    return ee::sub(ee::load3f(st_.pos), ee::mul(ee::load9(st_.rot), {0.0f, spec_.com_y, 0.0f}));
+    return ee::sub(ee::load3f(st_.pos), ee::mul(ee::load9(st_.rot), {spec_.com_x, spec_.com_y, 0.0f}));
 }
 
 // Collision box at the current pose (FUN_00159720, FUN_0015B4E0): its bottom follows the lowest wheel.

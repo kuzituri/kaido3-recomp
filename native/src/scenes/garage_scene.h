@@ -135,8 +135,6 @@ private:
     race::HudState race_hud_state_;
     game::CornerArrows arrows_;
     garage::Garage3D::CarLamps lamps_;   // brake = 1 before GO (standstill hold brake)
-    float brake_disc_t_[4] = {20.0f, 20.0f, 20.0f, 20.0f};   // brake disc temperatures (wheel+0x288), C
-    float brake_heat_ = 0.0f;  // car+0xCA0 (0..100), HUD BRAKE bar = heat / 100
     // Per-tick snapshots (physics state, HUD state, lamp): frame F shows the snapshot of tick F - kDisplayLag (= oracle trace row
     // F + 11), like every other scene (label = frame - kDisplayLag + kLabelOfTick).
     struct RaceSnap {

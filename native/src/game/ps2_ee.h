@@ -40,6 +40,7 @@ struct F {
     float v = 0.0f;
     F() = default;
     F(float f) : v(f) {}
+    F(int i) : v(static_cast<float>(i)) {}
 };
 
 inline F fpu_sum(float a, float b) {
