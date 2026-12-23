@@ -140,6 +140,8 @@ private:
         size_t pic;
     };
     std::vector<StreetLamp> street_lamps_;
+    std::vector<std::array<float, 3>> shadow_lamps_;   // the lamps of them that throw shadows (flag 1)
+    void lamp_shadows(garage::Garage3D::RaceView& v) const;
     RaceCones cones_;   // GYMKHANA
     game::RaceWeather weather_;
     int64_t weather_tick_ = -1;

@@ -584,6 +584,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
     // (+4 bank and picture, +0x30 number of places) and 0x30 bytes per place {position, size, colour, ...}. Type 0x200 = lamp glows; the
     // others are spectators, not shown in TEST RUN.
     street_lamps_.clear();
+    shadow_lamps_.clear();
     const auto read_street_lamps = [&](const std::vector<uint8_t>& b) {
         const uint32_t groups = b.size() >= 4 ? le32(b.data()) : 0;
         for (uint32_t g = 0; g < groups && 8 + 4 * static_cast<size_t>(g) <= b.size(); ++g) {
@@ -593,9 +594,11 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             for (uint32_t n = le32(b.data() + at); n > 0 && p + 0x60 <= b.size(); --n) {
                 const uint32_t places = le32(b.data() + p + 0x30), pic = le32(b.data() + p + 4);
                 const bool glow = (le32(b.data() + p) & 0x200) != 0 && (pic & 0xFFFF) == 0 && static_cast<int>(pic >> 16) < n_a;
+                const bool shadows = (le32(b.data() + p) & 0x201) == 0x201;
                 p += 0x60;
                 if (p + 0x30 * static_cast<size_t>(places) > b.size()) return;
                 for (uint32_t k = 0; k < places; ++k, p += 0x30) {
+                    if (shadows) shadow_lamps_.push_back({lef(b.data() + p), lef(b.data() + p + 4), lef(b.data() + p + 8)});
                     if (!glow) continue;
                     StreetLamp l;
                     for (int i = 0; i < 3; ++i) {
@@ -1709,6 +1712,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         const bool dark = lamps.night || wet_;
         v.shadow_alpha = std::clamp(0.587f * shade[0] + 0.114f * shade[1] + 0.29f * shade[2], dark ? 0.7f : 0.5f, dark ? 1.0f : 0.9f);
     }
+    if (lamps.night) lamp_shadows(v);
 
     std::vector<game::SmokeParticle> parts;
     if (smoke) parts = *smoke;
@@ -1836,6 +1840,30 @@ void RaceCourse::build_skid_marks(const garage::Garage3D::RaceView& v, const gam
     fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
     d.ps.flags[0] = 1.0f;
     car_pass_.draws.push_back(d);
+}
+
+// FUN_001885A0: the three nearest lamps above the car within 18 m, one per post; FUN_00182FB0: the shadow fades out toward 18 m.
+void RaceCourse::lamp_shadows(garage::Garage3D::RaceView& v) const {
+    constexpr float kReach = 18.0f, kSamePost = 1.0f;
+    const float* at = v.car.m[3];
+    struct Near {
+        std::array<float, 3> pos;
+        float dist;
+    };
+    std::vector<Near> near;
+    for (const auto& l : shadow_lamps_) {
+        const float d = std::hypot(l[0] - at[0], l[2] - at[2]);
+        if (l[1] < at[1] || d > kReach) continue;
+        if (std::any_of(near.begin(), near.end(), [&](const Near& n) { return std::hypot(n.pos[0] - l[0], n.pos[2] - l[2]) < kSamePost; })) continue;
+        near.insert(std::find_if(near.begin(), near.end(), [&](const Near& n) { return n.dist > d; }), {l, d});
+        if (near.size() > 3) near.pop_back();
+    }
+    for (const Near& n : near) {
+        garage::Garage3D::RaceView::LampShadow s{};
+        for (int i = 0; i < 3; ++i) s.dir[i] = at[i] - n.pos[i];
+        s.alpha = std::max(0.0f, kReach - std::hypot(s.dir[0], s.dir[1], s.dir[2])) / kReach;
+        v.lamp_shadows.push_back(s);
+    }
 }
 
 void RaceCourse::draw_street_lamps(const garage::Garage3D::RaceView& v, const FxTarget& to) {

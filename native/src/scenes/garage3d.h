@@ -80,6 +80,11 @@ public:
         bool have_ground = false;
         float ground[4][3] = {};
         float shadow_alpha = 0.9f;
+        // Night: a shadow away from each of the nearest street lamps (at most 3) in place of the one away from the sun.
+        struct LampShadow {
+            float dir[3], alpha;
+        };
+        std::vector<LampShadow> lamp_shadows;
     };
     // Builds the environment maps once (call before the pass that holds the race draws; no-op when already built).
     void ensure_env(GsBatch& gs);

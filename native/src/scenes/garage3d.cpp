@@ -856,8 +856,8 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         // camera, so a kerb or bump that rises above the plane does not hide it.
         modelxf::Mat4 near_proj = proj;
         near_proj.m[3][2] *= 1.1f;
-        for (int layer = 0; layer < 2; ++layer) {
-            const modelxf::Mat4 obj = shadow_matrix(v.car, g, layer == 0 ? down : sun);
+        const auto shadow = [&](int layer, const float dir[3], float alpha) {
+            const modelxf::Mat4 obj = shadow_matrix(v.car, g, dir);
             ModelDrawSpec sl = sh;
             sl.screen = modelxf::mul(modelxf::mul(obj, view), near_proj);
             sl.mv = modelxf::mul(obj, view);
@@ -865,9 +865,12 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
                 if (s->sub != 0) continue;   // the trace draws sub 0 of both meshes only
                 const size_t first = pass.draws.size();
                 shared_.append(pass, sl, *s, banks_);
-                for (size_t i = first; i < pass.draws.size(); ++i) pass.draws[i].vs.mat[3] = v.shadow_alpha;
+                for (size_t i = first; i < pass.draws.size(); ++i) pass.draws[i].vs.mat[3] = alpha;
             }
-        }
+        };
+        shadow(0, down, v.shadow_alpha);
+        if (!v.lamps.night) shadow(1, sun, v.shadow_alpha);
+        for (const RaceView::LampShadow& l : v.lamp_shadows) shadow(1, l.dir, l.alpha);
 
         ModelDrawSpec u;
         u.screen = modelxf::mul(modelxf::mul(v.car, view), proj);

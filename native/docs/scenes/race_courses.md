@@ -74,7 +74,8 @@ Counts: 0x3CB6D0, one row of 8 per weather. Which weathers create which object i
 | rain | 1, 4 | FUN_0037F790 | 0x3CB3C0, 0x3CB3E0 |
 
 - Rain is GS lines, one pixel of the 640 x 224 field. Snowflakes are quads with a picture, see 4.2. The shade makes the picture (Cd - colour) * factor.
-- Not ported (object number in FUN_00380260): 8 lens drops 0x37F6E0, the wet layer on the car FUN_00184C40.
+- Lens drops (object 8, 0x37F6E0): race_view.md. FUN_00184C40 is a third layer of the sky object (vtable 0x3E0950), not of the car; its flag (+0x40 bit 2) is clear in
+  every capture, dry, night and rain, so it is not in native.
 
 ### 4.1 Petals (object 3: courses 1, 9 and 20 in fine weather, day and night)
 Code: `src/game/race_petals.h`, `RaceCourse::draw_petals`. Parameters 0x3CB300, night 0x3CB340; trees (points in units of 10 m) 0x3CC790,
@@ -152,7 +153,9 @@ thunder follows 10 to 59 frames after the end: program 0x10 of bank 0 (0x11 in t
 - Street lamps: part 2 of the class packages, type 0x200, places of 0x30 bytes {position, size, colour}. GUESS: drawn 1 m in front of the lamp.
   The course fog dims them. FIT: the colour counts 128 as full light (255); with that they agree with PCSX2_ref near and far.
 - Night gauges FUN_001FE500: other faces for tachometer and boost.
-- Not ported: car shadows from street lamps FUN_001885A0.
+- Car shadows at night (FUN_0013AE20, FUN_001885A0, FUN_00182FB0): the shadow away from the sun (mesh 1) is not drawn; in its place one shadow for each of
+  the three nearest street lamps (flags 0x200 and 1, higher than the car, within 18 m on the ground, one per post), away from the lamp, strength
+  `(18 - distance) / 18`. The chosen lamps agree with PCSX2_ref at seven moments of course 1.
 
 ## 8. Checks
 - All 115 combinations of course, direction, weather and night load and draw.
