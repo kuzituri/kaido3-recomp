@@ -246,6 +246,7 @@ void SoundSystem::race_tick(int64_t n, const game::CarPhysicsState& st, const ga
     }
     if (!car_ready_) return;
     std::lock_guard<std::mutex> lock(mu_);
+    seat_ = cam.seat;
     car_.step(synth_, st, spec, cam);
 }
 
@@ -283,7 +284,7 @@ void SoundSystem::cue(int program) {
 void SoundSystem::thunder(int volume) {
     if (!open_) return;
     std::lock_guard<std::mutex> lock(mu_);
-    synth_.program(kCuePort, 0, 0x10);
+    synth_.program(kCuePort, 0, seat_ ? 0x11 : 0x10);
     synth_.note_on(kCuePort, 0, kCueNote, volume * effects15_ / 15);
     if (log_) log_info("sound: thunder %d", volume);
 }

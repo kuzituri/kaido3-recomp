@@ -102,6 +102,7 @@ private:
     BgmStream ambience_;       // wind, rain, insects of a course
     CarSound car_;
     bool car_ready_ = false;
+    bool seat_ = false;   // view from the driver's seat
     int race_song_ = kSongNone, race_ambience_ = kSongNone, pause_ambience_ = kSongNone;
     bool race_ports_ = false;  // since the first race the port volumes hold the effects option
     SoundBank bank0_;

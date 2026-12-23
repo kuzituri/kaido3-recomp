@@ -20,10 +20,27 @@ constexpr int kPortDirt = 6;
 constexpr int kPortEngine = 7;
 constexpr int kDefaultKey = 60;
 
+// Every cue has a second entry for the view from the seat (FUN_001CB5E0): another port, or another program or key of the same bank.
+struct Cue {
+    int port, prog, key;
+};
+Cue place(bool seat, int port, int prog, int key) {
+    if (!seat) return {port, prog, key};
+    switch (port) {
+        case kPortRoad: return {2, prog, key};
+        case kPortCar: return {4, prog, key};
+        case kPortEngine: return {9, prog, key};
+        case kPortDirt: return {port, prog + 1, key};
+        case kPortBlowOff: return {port, prog, key + 1};
+        default: return {port, prog, key};
+    }
+}
+
 constexpr size_t kLayerEntryBytes = 0x84u;
 constexpr size_t kLayerTableBytes = 4u + 6u * kLayerEntryBytes;
 constexpr uint32_t kCurveTableAddr = 0x3BE280u;
 constexpr uint32_t kDirtTableAddr = 0x3BE2B8u;
+constexpr uint32_t kDirtSeatTableAddr = 0x3BE5E8u;   // four layers in place of one
 constexpr uint32_t kRoadCurveAddr = 0x3D5520u;
 
 uint32_t read_u32(const uint8_t* p) {
@@ -210,6 +227,11 @@ bool CarSound::load(const IFileSource& game, const BuildToc& toc, const CarSound
         road_bend_lo_ = -0x2000;
     }
 
+    // The banks of the seat: engines after the 30 of the other views, the rest right before those.
+    if (!engine_seat_bank_.load(game, toc, 0xB61u + n, 0xBA8u + n, err)) return false;
+    if (!car_seat_bank_.load(game, toc, 0xB3Au, 0xB81u, err)) return false;
+    if (!road_seat_bank_.load(game, toc, road_hdr - 3u, road_body - 3u, err)) return false;
+    outside_only_ = setup.outside_only;
     if (!engine_bank_.load(game, toc, 0xB43u + n, 0xB8Au + n, err)) return false;
     if (!car_bank_.load(game, toc, 0xB3Bu, 0xB82u, err)) return false;
     if (!blow_bank_.load(game, toc, 0xB42u, 0xB89u, err)) return false;
@@ -237,6 +259,7 @@ bool CarSound::load(const IFileSource& game, const BuildToc& toc, const CarSound
     if (!read_table(game, curve + 0x10u, load_table_, err)) return false;
     if (!read_table(game, curve + 0x32Cu, base_table_, err)) return false;
     if (!read_table(game, kDirtTableAddr, dirt_table_, err)) return false;
+    if (!read_table(game, kDirtSeatTableAddr, dirt_seat_table_, err)) return false;
 
     std::array<uint8_t, 16u * 8u> rc_buf{};
     if (!cardb::elf_read(game, kRoadCurveAddr, rc_buf.data(), rc_buf.size(), err)) return false;
@@ -257,6 +280,9 @@ void CarSound::attach(Synth& synth) {
     synth.set_bank(kPortBlowOff, &blow_bank_);
     synth.set_bank(kPortDirt, &dirt_bank_);
     synth.set_bank(kPortEngine, &engine_bank_);
+    synth.set_bank(2, &road_seat_bank_);
+    synth.set_bank(4, &car_seat_bank_);
+    synth.set_bank(9, &engine_seat_bank_);
 }
 
 void CarSound::detach(Synth& synth) {
@@ -265,6 +291,19 @@ void CarSound::detach(Synth& synth) {
     synth.set_bank(kPortBlowOff, nullptr);
     synth.set_bank(kPortDirt, nullptr);
     synth.set_bank(kPortEngine, nullptr);
+    for (int port : {2, 4, 9}) synth.set_bank(port, nullptr);
+}
+
+// All sounds of the car end and start again from the other entries (FUN_001DD760, FUN_001CBBB0).
+void CarSound::change_view(Synth& s, bool seat) {
+    for (int port : {kPortRoad, 2, kPortCar, 4, kPortBlowOff, kPortDirt, kPortEngine, 9}) s.all_off(port);
+    State n;
+    n.throttle = s_.throttle;
+    n.first = s_.first;
+    n.boost_prev = s_.boost_prev;
+    n.air_frames = s_.air_frames;
+    s_ = n;
+    seat_ = seat;
 }
 
 void CarSound::listen(const float pos[3], const Listener& cam) {
@@ -324,22 +363,25 @@ void CarSound::listen(const float pos[3], const Listener& cam) {
 }
 
 void CarSound::start(Synth& s, int port, int ch, int prog, int key) {
-    s.program(port, ch, prog);
-    s.note_on(port, ch, key, 0x7F * s_.heard.volume / 127, static_cast<uint8_t>(prog));   // the distance counts here and again in set()
+    const Cue c = place(seat_, port, prog, key);
+    s.program(c.port, ch, c.prog);
+    s.note_on(c.port, ch, c.key, 0x7F * s_.heard.volume / 127, static_cast<uint8_t>(c.prog));   // the distance counts here and again in set()
 }
 
 void CarSound::stop(Synth& s, int port, int ch, int prog, int key) {
-    s.note_off(port, ch, key, static_cast<uint8_t>(prog));
+    const Cue c = place(seat_, port, prog, key);
+    s.note_off(c.port, ch, c.key, static_cast<uint8_t>(c.prog));
 }
 
 void CarSound::set(Synth& s, int port, int ch, int prog, int key, int velocity, int bend, bool doppler) {
-    const uint8_t id = static_cast<uint8_t>(prog);
+    const Cue c = place(seat_, port, prog, key);
+    const uint8_t id = static_cast<uint8_t>(c.prog);
     const int vel = std::min(127, (velocity * s_.heard.volume) / 127);
     const int pan = std::clamp(0x40 + s_.heard.pan, 0, 127);
     const int b = std::clamp(bend + (doppler ? s_.heard.doppler : 0), 0, 0x3FFF);
-    s.voice_expression(port, ch, key, id, vel);
-    s.voice_pan(port, ch, key, id, pan);
-    s.voice_bend(port, ch, key, id, b);
+    s.voice_expression(c.port, ch, c.key, id, vel);
+    s.voice_pan(c.port, ch, c.key, id, pan);
+    s.voice_bend(c.port, ch, c.key, id, b);
 }
 
 void CarSound::play_layers(Synth& s, const LayerTable& t, LayerPlayer& p, int port, int ch, int prog,
@@ -365,7 +407,7 @@ void CarSound::play_layers(Synth& s, const LayerTable& t, LayerPlayer& p, int po
     }
     if (any) {
         const int master = static_cast<int>(std::min(127.0f, static_cast<float>(t.master) * gain));
-        s.control(port, ch, 7, std::min(127, (master * s_.heard.volume) / 127));
+        s.control(place(seat_, port, prog, 0).port, ch, 7, std::min(127, (master * s_.heard.volume) / 127));
     }
 }
 
@@ -422,6 +464,7 @@ void CarSound::turbo(Synth& s, const game::CarPhysicsState& st, const game::CarS
 }
 
 void CarSound::road(Synth& s, const game::CarPhysicsState& st) {
+    const LayerTable& dirt = seat_ ? dirt_seat_table_ : dirt_table_;
     int n8 = 0;
     float sum = 0.0f;
     for (int i = 0; i < 4; ++i) {
@@ -449,9 +492,9 @@ void CarSound::road(Synth& s, const game::CarPhysicsState& st) {
     }
 
     if (n8 == 0) {
-        for (size_t i = 0; i < dirt_table_.layers.size() && i < static_cast<size_t>(kLayers); ++i) {
+        for (size_t i = 0; i < dirt.layers.size() && i < static_cast<size_t>(kLayers); ++i) {
             if (s_.dirt.on[i] != 0) {
-                stop(s, kPortDirt, 3, 0, dirt_table_.layers[i].key);
+                stop(s, kPortDirt, 3, 0, dirt.layers[i].key);
                 s_.dirt.on[i] = 0;
             }
         }
@@ -477,7 +520,7 @@ void CarSound::road(Synth& s, const game::CarPhysicsState& st) {
         }
         const float m = std::max(static_cast<float>(n8) / 4.0f, 0.3f);
         s_.dirt_smooth += (m - s_.dirt_smooth) * 0.5f;
-        play_layers(s, dirt_table_, s_.dirt, kPortDirt, 3, 0, sum / static_cast<float>(n8), s_.dirt_smooth, 1.0f, false);
+        play_layers(s, dirt, s_.dirt, kPortDirt, 3, 0, sum / static_cast<float>(n8), s_.dirt_smooth, 1.0f, false);
     }
 }
 
@@ -706,6 +749,7 @@ void CarSound::step(Synth& synth, const game::CarPhysicsState& st, const game::C
         static_cast<float>(st.pos[1]),
         static_cast<float>(st.pos[2]),
     };
+    if (const bool seat = cam.seat && !outside_only_; seat != seat_) change_view(synth, seat);
     listen(pos, cam);
     engine(synth, st, spec);
     turbo(synth, st, spec);

@@ -58,8 +58,15 @@ first race, then `0x180 * option / 15`. Countdown at race frames 32, 92, 152; GO
 | 7 | 0xB43 + 5 * class + variant | engine: a base and a load part, up to 6 layers each, volume and pitch curves over the engine speed |
 
 Engine class comes from the car data base (record +0x288, +0x2C4), the variant from +0x2E0 or the tuning levels (car record +0xB, +0xD,
-+0xF). Curves are at `*(*(0x3BE280 + 8 * class) + 4 * variant)` in the ELF. The distance volume of the camera counts in the note-on
-velocity, in the voice velocity and in the channel volume; pan and doppler follow the chase camera.
++0xF).
+
+View from the driver's seat (`Listener::seat`, `place()` in `car_sound.cpp`): every cue of the car sound object `*(0x4C9780)` has a second
+entry 0x18 bytes after the first. Road and tyres use port 2 (the bank three entries before that of port 1), car sounds port 4 (0xB3A),
+the engine port 9 (0xB61 + class and variant) with the same programs, keys and curves. The off-road bank takes the next program, with a
+layer table of its own (0x3BE5E8, four layers; outside 0x3BE2B8, one), the blow-off valve the next key, thunder program 0x11 of port 0
+in place of 0x10. A change of the view ends all car sounds and starts them from the other entries (FUN_001DD760). System save +0x21D70
+not 0 keeps the outside sounds. Curves are at `*(*(0x3BE280 + 8 * class) + 4 * variant)` in the ELF. The distance volume of the camera counts in the note-on
+velocity, in the voice velocity and in the channel volume; pan and doppler follow the camera in use.
 
 ## 5. Checks (2026-12-23)
 - Waveform, against an independent decoder: title song 0.9995 correlation on both channels (not swapped), its loop seam 0.9995, engine
@@ -80,6 +87,9 @@ velocity, in the voice velocity and in the channel volume; pan and doppler follo
 - Not compared, only taken from the game's code: landing, bumps, rain banks, ambience, races on other courses.
 - `cut()` in `car_sound.cpp`: the game's float unit cuts products toward zero, which changes some volumes by one step.
 
+- View from the seat (course 1, dry): engine, turbo and road voices equal in volume, pitch and ADSR standing and at two moments of driving;
+  at a third the pan differs by one step. Not compared: off-road, squeal, rain and thunder from the seat.
+
 - Start of the race music and ambience: traced in PCSX2_ref on TEST COURSE, LONG COURSE (night) and SHORT COURSE. The first version started it 106
   frames too late (the first race frame had been estimated wrongly).
 - A song is read ahead when it is asked for (`BgmStream::prepare`): a first read from an idle USB hard disk takes about 0.1 s.
@@ -90,5 +100,5 @@ velocity, in the voice velocity and in the channel volume; pan and doppler follo
 
 ## 6. Open points
 - HOME song 3 (a rival waits) and the sound of skipping the opening movie.
-- Reverb in tunnels, sounds of other cars, the in-car camera banks.
+- Reverb in tunnels, sounds of other cars.
 - The random choice among three race songs follows the tick of the request, so a scripted run always gets the same song.

@@ -265,7 +265,21 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         const game::CarPhysicsState& st = car_phys_.state();
         const auto org = car_phys_.body_origin();
         const float org3[3] = {org.x.v, org.y.v, org.z.v};
-        audio::sound().race_tick(n, st, car_phys_.spec(), audio::chase_listener(org3, st.rot, st.cam_q, course_.start_camera().follow_back, course_.start_camera().follow_up, course_.start_camera().hub_drop));
+        const race::RaceCamera& rc = course_.start_camera();
+        audio::Listener ear = audio::chase_listener(org3, st.rot, st.cam_q, rc.follow_back, rc.follow_up, rc.hub_drop);
+        if (const game::ViewState& view = driver_view_.view(); view.seat()) {
+            double pos[3], rot[9], eye[3], target[3];
+            for (int i = 0; i < 3; ++i) pos[i] = org3[i];
+            for (int i = 0; i < 9; ++i) rot[i] = st.rot[i];
+            game::seat_camera(rc.seat, view, pos, rot, eye, target);
+            for (int i = 0; i < 3; ++i) {
+                ear.eye[i] = static_cast<float>(eye[i]);
+                ear.target[i] = static_cast<float>(target[i]);
+                ear.up[i] = st.rot[3 + i];
+            }
+            ear.seat = true;
+        }
+        audio::sound().race_tick(n, st, car_phys_.spec(), ear);
         // phys+0x40 (length of the displacement velocity), truncated to km/h.
         race_hud_state_.speed_kmh = static_cast<int>(st.speed_ms * 3.6f);
         race_hud_state_.gear = st.gear;
@@ -589,6 +603,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         if (save.usable()) for (int i = 0; i < 3; ++i) rs.car.part_levels[i] = save.car_s8(static_cast<size_t>(0xB + 2 * i));
         smoke_.set_course(sel.course, sel.weather);
         rs.car.weather = sel.weather;
+        rs.car.outside_only = save.usable() && save.u32(0x21D70) != 0;
         rs.course = sel.course;
         rs.night = sel.night;
         rs.pick = static_cast<unsigned>(clock_ % 3);

@@ -18,13 +18,15 @@ struct CarSoundSetup {
     uint32_t car_id = 0;
     int part_levels[3] = {};  // car record +0xB, +0xD, +0xF
     int weather = 0;          // 0..5
+    bool outside_only = false;   // system save +0x21D70: the seat has the sounds of the other views
 };
 
-// Chase camera of this tick (world space).
+// Camera of this tick (world space).
 struct Listener {
     float eye[3] = {};
     float target[3] = {};
     float up[3] = {0, 1, 0};
+    bool seat = false;   // view from the driver's seat: the sounds have banks of their own
 };
 
 class CarSound {
@@ -70,9 +72,13 @@ private:
     void blow_off(Synth& s, const game::CarPhysicsState& st, const game::CarSpec& spec);
     void flame(Synth& s, const game::CarPhysicsState& st);
 
-    // Banks of the ports 1, 3, 5, 6, 7.
+    // Banks of the ports 1, 3, 5, 6, 7, and those of 2, 4, 9 for the view from the seat.
     SoundBank road_bank_, car_bank_, blow_bank_, dirt_bank_, engine_bank_;
-    LayerTable load_table_, base_table_, dirt_table_;
+    SoundBank road_seat_bank_, car_seat_bank_, engine_seat_bank_;
+    bool seat_ = false;               // the cues of the seat are in use
+    bool outside_only_ = false;
+    void change_view(Synth& s, bool seat);
+    LayerTable load_table_, base_table_, dirt_table_, dirt_seat_table_;
     std::vector<Point> road_curve_;   // speed (km/h) -> 0..100
     int road_bend_hi_ = 0, road_bend_lo_ = 0;
     float blow_off_level_ = 0.0f;     // car data base +0x3C8
