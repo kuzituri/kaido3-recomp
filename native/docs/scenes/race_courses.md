@@ -173,6 +173,8 @@ thunder follows 10 to 59 frames after the end: program 0x10 of bank 0 (0x11 in t
   the car and pointing 0.05 rad down. Side / (0.6 k) and distance / k give the place in the picture (k = reach of the lamp), strength = min(1000 / distance^2, 128),
   colour = course colour * (1 + A / 128). Only types with header flag 0x01000000
   are lit, and not gates, start line or cones. No road of the short courses 13, 14 and 18 has the flag, so the beam does not show there.
+- Fog (weather 3): the road glow (view 3) is not drawn on any course (FUN_0013A7C0 clears the bit 0x1000 of the course). OPEN: in the wet the game draws the car into
+  that view, so the road mirrors the car and the sun does not shine there; it shows most on the short courses 14 and 15 in rain.
 - The glows of the car lamps grow by 1 + 10 * depth / draw distance.
 - Shadow strength from the brightness of the road FUN_00182FB0, with other limits when the lamps are on or the road is wet.
 - Street lamps: part 2 of the class packages, type 0x200, places of 0x30 bytes {position, size, colour}. GUESS: drawn 1 m in front of the lamp.

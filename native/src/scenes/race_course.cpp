@@ -661,7 +661,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             const uint8_t* h = tb.data() + ho;
             // The game adds the glow map after the types with a key below 50 and draws the others over it.
             const int id = static_cast<int>(ic) * kClassStride + static_cast<int>(ty);
-            if (add_rule(id, h, n_c) && le32(tb.data() + 0x10 * (1 + static_cast<size_t>(ty))) < 50) rules[id].road = !rules[id].flat && !rules[id].blend;
+            if (add_rule(id, h, n_c) && le32(tb.data() + 0x10 * (1 + static_cast<size_t>(ty))) < 50) rules[id].road = !rules[id].flat && !rules[id].blend && sel.weather != 3;   // FUN_0013A7C0: no glow in the fog
         }
     }
 
