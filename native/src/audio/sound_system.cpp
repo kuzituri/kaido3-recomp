@@ -18,7 +18,6 @@ constexpr uint16_t kMenuPortVolume = 0x100;   // of every port until the first r
 constexpr int kFullPortVolume = 384;          // in a race, times the volume option
 constexpr int kRaceMusicStart = 20;           // PCSX2_ref: asked for on the first frame of a race, heard 16 .. 21 frames later
 constexpr int64_t kRaceAmbienceTick = 30;     // the same for the ambience
-constexpr int kRaceFadeOut = 42;
 constexpr int kFullMusicVolume = 0x3998;
 constexpr uint16_t kMasterVolume = 0x3FFF;
 constexpr size_t kMovieLead = 1600 * AudioOut::kChannels;   // kAudioPrimeFrames of the movie scene

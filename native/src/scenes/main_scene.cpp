@@ -3,6 +3,8 @@
 #include "audio/sound_system.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
+#include "scenes/boot_timeline.h"
+#include "scenes/load_waits.h"
 
 #include <utility>
 
@@ -12,10 +14,9 @@ namespace {
 constexpr uint16_t kSkipButtons = pad::kStart | pad::kCross | pad::kCircle;
 
 // Music timing in ticks, from PCSX2_ref: a menu song is heard 16 frames after the first visible picture of its
-// screen. Title music: ticks from the request of the select screen; HOME: from CONTINUE (the old song stops after 42).
-constexpr int kTitleMusicDelay = 47;
+// screen. Ticks from the constructor of the select screen and from the first draw label of HOME; the old song stops 42 after CONTINUE.
+constexpr int kMenuMusicDelay = 23;
 constexpr int kHomeMusicStop = 42;
-constexpr int kHomeMusicStart = 78;
 
 }  // namespace
 
@@ -53,7 +54,18 @@ void MainScene::unload(Renderer& r) {
     if (flow_.enabled) r.release_texture(white_);
 }
 
+void MainScene::jump(int frame) {
+    boot_.jump(frame);
+    movie_.jump(frame);
+    ticks_ = static_cast<uint64_t>(frame);
+}
+
 void MainScene::tick() {
+    if (!load_waits::reference) {
+        // No "LOAD SYSTEM DATA" screen (the save is read already) and no black screen before the film.
+        if (ticks_ == 0) jump(kBootScreens[kLoadScreenIndex + 1].first_frame);
+        if (ticks_ == static_cast<uint64_t>(kBootScreens[kBootScreenCount - 1].last_frame) + 1) jump(MovieScene::kStartFrame - 4);   // 4: the film is opened
+    }
     // Both scenes tick every frame; each one draws only its own frames.
     boot_.tick();
     // The movie stops once the skip fade is over (its teardown): nothing reads it from kBlack on, and its audio
@@ -61,6 +73,12 @@ void MainScene::tick() {
     if (!flow_.enabled || phase_ == Phase::kMovie || phase_ == Phase::kSkipFade) movie_.tick();
     const uint64_t t = ticks_++;
     if (flow_.enabled) flow_tick(t);
+}
+
+void MainScene::leave(Phase to, uint64_t t) {
+    left_ = phase_;
+    left_tick_ = t;
+    phase_ = to;
 }
 
 void MainScene::flow_tick(uint64_t t) {
@@ -98,11 +116,11 @@ void MainScene::flow_tick(uint64_t t) {
             // Before that label HOME draws black, as the select screen does after its 40-frame fade.
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const modesel::SubView v = select_->submenu().view(L);
-            if (v.selected) audio::sound().music(home_song_, kHomeMusicStop, kHomeMusicStart);
-            if (v.selected && L >= v.sel_L + home::kFirstDelayFromSelect) {
-                phase_ = Phase::kHome;
-                home_->start(v.sel_L + home::kFirstDelayFromSelect);
-                if (flow_.log_events) log_info("flow: HOME tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(v.sel_L + home::kFirstDelayFromSelect));
+            if (v.selected) audio::sound().music(home_song_, kHomeMusicStop, static_cast<int>(home::first_delay_from_select()) + kMenuMusicDelay);
+            if (v.selected && L >= v.sel_L + home::first_delay_from_select()) {
+                leave(Phase::kHome, t);
+                home_->start(v.sel_L + home::first_delay_from_select());
+                if (flow_.log_events) log_info("flow: HOME tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(v.sel_L + home::first_delay_from_select()));
             }
         } else if (phase_ == Phase::kHome) {
             home_->set_pad(p);
@@ -113,7 +131,7 @@ void MainScene::flow_tick(uint64_t t) {
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const int64_t gl = home_->garage_label();
             if (gl >= 0 && L >= gl) {
-                phase_ = Phase::kGarage;
+                leave(Phase::kGarage, t);
                 garage_->start(gl);
                 if (flow_.log_events) log_info("flow: GARAGE tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
             }
@@ -125,7 +143,7 @@ void MainScene::flow_tick(uint64_t t) {
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const int64_t ex = garage_->exit_label();
             if (ex >= 0 && L >= ex) {
-                phase_ = Phase::kHome;
+                leave(Phase::kHome, t);
                 home_->select_car(garage_->current_car());
                 home_->start(ex);
                 if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
@@ -137,20 +155,22 @@ void MainScene::flow_tick(uint64_t t) {
     // k = ticks since the skip tick P: the fade runs k = 0..30, the screen request and the constructor follow.
     const int64_t k = static_cast<int64_t>(t - skip_tick_);
     const int request = skip_title_ ? modesel::kRequestDelayTitle : modesel::kRequestDelayOpening;
-    const int ctor = skip_title_ ? modesel::kCtorDelayTitle : modesel::kCtorDelayOpening;
+    // Without the loading time the select screen starts under the last steps of the fade (they are drawn kDisplayLag ticks later).
+    const int64_t ctor = load_waits::frames(skip_title_ ? modesel::kCtorDelayTitle : modesel::kCtorDelayOpening, modesel::kSkipFadeSteps + 1);
+    constexpr int64_t kFadeEnd = modesel::kSkipFadeSteps + modesel::kDisplayLag;
     // The fade is drawn with the display lag, so its last (black) step is seen kDisplayLag ticks after k = 30.
-    if (phase_ == Phase::kSkipFade && k >= modesel::kSkipFadeSteps + modesel::kDisplayLag) {
+    if (phase_ == Phase::kSkipFade && k >= kFadeEnd) {
         phase_ = Phase::kBlack;
         if (flow_.log_events) log_info("flow: fade end (black) tick=%llu k=%lld", static_cast<unsigned long long>(t), static_cast<long long>(k));
     }
-    if (k == request) audio::sound().music(audio::kSongTitle, 0, kTitleMusicDelay);
+    if (k == ctor) audio::sound().music(audio::kSongTitle, 0, kMenuMusicDelay);
     if (k == request && flow_.log_events) {
         log_info("flow: screen request 0xF tick=%llu (P+%d)", static_cast<unsigned long long>(t), request);
     }
-    if (k == ctor) {
-        phase_ = Phase::kSelect;
-        if (flow_.log_events) {
-            log_info("flow: mode-select constructor tick=%llu (C = P+%d)", static_cast<unsigned long long>(t), ctor);
+    if (k >= ctor) {
+        if (k >= kFadeEnd) phase_ = Phase::kSelect;
+        if (k == ctor && flow_.log_events) {
+            log_info("flow: mode-select constructor tick=%llu (C = P+%lld)", static_cast<unsigned long long>(t), static_cast<long long>(ctor));
         }
         select_->set_pad(p);
         select_->set_clock(t);
@@ -168,9 +188,12 @@ bool MainScene::movie(MoviePass& out) const {
 
 void MainScene::draw_gs(GsBatch& gs) {
     boot_.draw_gs(gs);
-    if (flow_.enabled && phase_ == Phase::kSelect) select_->draw_gs(gs, ticks_ - 1);
-    if (flow_.enabled && phase_ == Phase::kHome) home_->draw_gs(gs, ticks_ - 1);
-    if (flow_.enabled && phase_ == Phase::kGarage) garage_->draw_gs(gs, ticks_ - 1);
+    if (!flow_.enabled) return;
+    const uint64_t frame = ticks_ - 1;
+    const Phase shown = frame < left_tick_ + modesel::kDisplayLag ? left_ : phase_;
+    if (shown == Phase::kSelect) select_->draw_gs(gs, frame);
+    if (shown == Phase::kHome) home_->draw_gs(gs, frame);
+    if (shown == Phase::kGarage) garage_->draw_gs(gs, frame);
 }
 
 void MainScene::draw(SpriteBatch& batch) {

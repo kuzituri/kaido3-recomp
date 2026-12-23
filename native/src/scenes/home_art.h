@@ -18,6 +18,7 @@
 #include "formats/save_data.h"
 #include "game/car_tuning.h"
 #include "scenes/home_state.h"
+#include "scenes/load_waits.h"
 #include "scenes/mode_select_art.h"
 #include "ui/gs_draw.h"
 #include "ui/ui_resource.h"
@@ -39,7 +40,7 @@ class RaceHud;
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
-constexpr int kFirstDelayFromSelect = 55;
+inline int64_t first_delay_from_select() { return load_waits::frames(55, 41); }   // the fade takes 40
 constexpr int kFadeLen = 20;             // fade-in overlay A = int(128 (20 - c) / 20), c = L - first + 1 (c = 1..18)
 constexpr int kTextShowC = 60;           // texts / car panel appear from the sequence counter c = 60
 constexpr int kBlinkStartC = 61;         // highlight blink starts at c = 61 (first + 1 + 61 label)

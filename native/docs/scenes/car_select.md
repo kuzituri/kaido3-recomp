@@ -45,7 +45,8 @@ The ring turns about its position (property 14, degrees).
 
 From the press on there is no car and no floor, only the backdrop. The ring starts one label later. When the car is read
 (PCSX2_ref: 37 labels for the RS6, 54 for the NSX-R; native: at least 37) the cover fades for 20 labels over the new car, and the
-turntable starts again. The native build reads the car on a thread; fixed-step runs wait for it at label 37.
+turntable starts again. The native build reads the car on a thread. A normal run shows it as soon
+as it is read (1 to 4 labels), comparison runs at label 37 (`scenes/load_waits.h`).
 
 ## 5. Parts and settings (`tune_car`)
 

@@ -33,6 +33,7 @@ extern "C" __declspec(dllimport) int __stdcall SetWindowPos(void *hwnd, void *in
 #include "scenes/course_preview.h"
 #include "scenes/dev_garage3d_scene.h"
 #include "scenes/env_layer_b.h"
+#include "scenes/load_waits.h"
 #include "scenes/main_scene.h"
 #include "scenes/race_scene.h"
 #include "scenes/mode_select_scene.h"
@@ -381,6 +382,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     if (automated(app->opt)) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
 
     garage::CoursePreview::wait_for_pictures = app->opt.fixed_step;
+    load_waits::reference = app->opt.load_waits.empty() ? automated(app->opt) : app->opt.load_waits == "on";
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         log_error("SDL_Init failed: %s", SDL_GetError());

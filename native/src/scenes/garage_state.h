@@ -9,8 +9,10 @@
 //   E+36       (c = 37)     label 983 + cursor and the highlight (blink from alpha 1.0) appear; input accepted
 //                           (first entry tick 2130 = label 2130 in the native log).
 //   CANCEL     at label Lp: 40-frame fade-out (A = floor(128 k / 40), k = L - Lp), then HOME is rebuilt at
-//              exit = Lp + 40 + kRebuildDelay (garage_render.md 11.4: 40-frame fade + 14 black frames).
+//              exit = Lp + 40 + rebuild_delay() (garage_render.md 11.4: 40-frame fade + 14 black frames).
 // LEFT / RIGHT step over the 9 items with wrap (8 -> 0, 0 -> 8); OK works on PLAYER'S CAR and TUNE UP.
+
+#include "scenes/load_waits.h"
 
 #include <cstdint>
 #include <vector>
@@ -23,9 +25,9 @@ constexpr int64_t kFadeInLen = 20;        // fade-in overlay length (mgr+0x48 = 
 constexpr int64_t kVisualC = 36;          // label and highlight from E + 36 (oracle c = 37, garage_render.md 11.2)
 constexpr int64_t kInputC = 36;           // input accepted from E + 36 (oracle c = 37: P[0] = 1 at tick ctor + 37)
 constexpr int64_t kCancelFade = 40;       // CANCEL fade-out length (target HOME 0x0D, a2 = 1)
-// HOME first draw label = CANCEL press + 40 (fade end) + kRebuildDelay: the oracle's 40-frame fade-out is followed by
+// HOME first draw label = CANCEL press + 40 (fade end) + rebuild_delay(): the oracle's 40-frame fade-out is followed by
 // 14 black frames (F 3990..4003 for the press at tick 3960, garage_render.md 11.4).
-constexpr int64_t kRebuildDelay = 14;
+inline int64_t rebuild_delay() { return load_waits::frames(14, 1); }
 constexpr int kBlinkPeriod = 31;          // highlight blink period (home.md 10.4, garage_render.md 6)
 constexpr uint32_t kLabelMsg0 = 983;      // item label message = 983 + cursor (garage.md 11.2)
 constexpr uint32_t kHelpMsg0 = 2827;      // item help message = 2827 + cursor
@@ -55,7 +57,7 @@ public:
     int cursor() const { return moves_.empty() ? cur0_ : moves_.back().to; }
     bool cancelled() const { return cancel_ >= 0; }
     int64_t cancel_label() const { return cancel_; }                          // -1 = no CANCEL
-    int64_t exit_label() const { return cancel_ >= 0 ? cancel_ + kCancelFade + kRebuildDelay : -1; }
+    int64_t exit_label() const { return cancel_ >= 0 ? cancel_ + kCancelFade + rebuild_delay() : -1; }
     int64_t enter() const { return enter_; }
     // OK on PLAYER'S CAR or TUNE UP: the label of the press (-1 = none). After it the timeline takes no input.
     int64_t ok_label() const { return ok_; }

@@ -37,6 +37,12 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             }
         } else if (a == "--fixed-step") {
             out.fixed_step = true;
+        } else if (a == "--load-waits") {
+            if (!next(out.load_waits)) return false;
+            if (out.load_waits != "on" && out.load_waits != "off") {
+                err = "--load-waits must be on or off, not '" + out.load_waits + "'";
+                return false;
+            }
         } else if (a == "--stats") {
             out.stats = true;
         } else if (a == "--show-fps") {
@@ -151,7 +157,7 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
 
 const char* usage_text() {
     return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
-           "                    [--fixed-step] [--stats] [--driver direct3d12|vulkan] [--prefer-low-power] [--scene boot|test]\n"
+           "                    [--fixed-step] [--load-waits on|off] [--stats] [--driver direct3d12|vulkan] [--prefer-low-power] [--scene boot|test]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"

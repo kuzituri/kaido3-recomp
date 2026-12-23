@@ -13,7 +13,7 @@ void TestRunTimeline::enter(int64_t Lp) {
     e.fade = true;
     e.fadein = true;
     e.fade_start = Lp;
-    e.first = Lp + kTestFadeLen + kTestBlack;
+    e.first = Lp + kTestFadeLen + test_black();
     ev_.push_back(e);
 }
 
@@ -89,7 +89,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             const int tile = field(kFieldTile, L);
             if (tile == 3) return Outcome::kNone;
             for (Field f : {kFieldDir, kFieldSel, kFieldWeather, kFieldNight}) mv_.push_back(Move{Lp, f, 0});
-            if (tile != 0) return open(Lp, kScreenList, Lp + kTestFadeLen + kTestBlack, true, 0);
+            if (tile != 0) return open(Lp, kScreenList, Lp + kTestFadeLen + test_black(), true, 0);
             Ev e;
             e.Lp = Lp;
             e.to = kScreenCourse;
@@ -106,7 +106,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             e.fade = true;
             e.fadein = true;
             e.fade_start = Lp;
-            e.first = Lp + kTestFadeLen + kTestBlack;
+            e.first = Lp + kTestFadeLen + test_black();
             ev_.push_back(e);
             return Outcome::kBackToTune;
         }
@@ -151,7 +151,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             }
             return open(Lp, kScreenOption, Lp, false, 0);   // PCSX2_ref: at once, without the exit sequences of the list
         }
-        if (cmd == Cmd::kCancel) return open(Lp, kScreenTiles, Lp + kTestFadeLen + kTestBlack, true, 0);
+        if (cmd == Cmd::kCancel) return open(Lp, kScreenTiles, Lp + kTestFadeLen + test_black(), true, 0);
         return Outcome::kNone;
     }
     case kScreenOption: {
@@ -194,7 +194,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             e.fade = true;
             e.fadein = false;
             e.fade_start = Lp;
-            e.first = Lp + kTestFadeLen + kTestBlack;
+            e.first = Lp + kTestFadeLen + test_black();
             ev_.push_back(e);
             return Outcome::kRaceRequested;
         }

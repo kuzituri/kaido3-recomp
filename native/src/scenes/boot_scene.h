@@ -23,6 +23,9 @@ public:
     // Frame shown by the last tick (tick N shows frame N-1); -1 before the first tick.
     int current_frame() const { return static_cast<int>(ticks_) - 1; }
 
+    // Goes on at frame f: the next tick is that of frame f.
+    void jump(int f) { ticks_ = static_cast<uint32_t>(f); }
+
 private:
     const IFileSource* game_;
     BuildToc toc_;

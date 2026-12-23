@@ -4,6 +4,8 @@
 // the 40-frame black fades and the race request. Spec: native/docs/scenes/tune_up.md sections 9 and 10.
 // Labels: a press label Lp (the same clock as TuneUpTimeline / GarageTimeline), and the draw label L of the frame.
 // Fade rule as GARAGE CANCEL (garage_state.h): fade-out k = L - Lp, A = floor(128 k / 40), black from k = 40.
+#include "scenes/load_waits.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -13,7 +15,7 @@ enum class TestMode { kTune, kTest, kBlack };  // what the frame shows: TUNE UP 
 
 constexpr int kTestTiles = 4;               // tiles 0..3 (tile 3, GYMKHANA, leads nowhere for now)
 constexpr int64_t kTestFadeLen = 40;        // black fade length (oracle F3110..F3150 for a press at F3107)
-constexpr int64_t kTestBlack = 10;          // FIT: black hold after the fade (oracle F3150..F3159), then the fade-in
+inline int64_t test_black() { return load_waits::frames(10, 1); }   // FIT: black hold after the fade (oracle F3150..F3159), then the fade-in
 constexpr int64_t kTestFadeInLen = 20;      // fade-in overlay, as GARAGE: A = 128 (20 - c) / 20, c = L - first + 1
 constexpr int64_t kTestEnter1 = 19;         // FIT: tile 0 OK -> state 1 drawn from press + 19 (its entry 0x272 starts at oracle F3426)
 constexpr int64_t kTestShow1 = 36;          // FIT: state 1 selection markers and cursor frame shown from first + 36 (hard step between the two fields of oracle F3465)

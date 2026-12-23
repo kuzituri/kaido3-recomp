@@ -1207,3 +1207,24 @@ input and audio; its GPU part is not built.
 - **Comparing:** `tools/compare_renderers.py` compares two builds or the two APIs byte by byte. Before the removal, NVRHI matched SDL_GPU
   byte for byte in 5,392 frames on both APIs. Run at most eight copies at once: with 14 started together the driver returned
   VK_ERROR_DEVICE_LOST in some Vulkan runs, with either renderer.
+
+## Loading times (`scenes/load_waits.h`)
+
+The scene documents give the times of the original, and some of them are only the time it reads the disc. A normal run leaves these out;
+runs with `--fixed-step` or `--input-script` keep them, so that their frames meet those of PCSX2_ref. `--load-waits on|off` overrides.
+
+| Place | Original | Normal run |
+| --- | --- | --- |
+| Before the first logo, with LOAD SYSTEM DATA (the save is read already) | 180 | 0 |
+| Last logo to the opening film | 136 | 4 (the film is opened) |
+| Opening film to title, title to opening film | 51, 32 | 0; the end of the old sound goes on under the new film |
+| START in a film to the select screen | 91 / 109 | 31 (length of the fade) |
+| CONTINUE to HOME, HOME to GARAGE, GARAGE to HOME | 55, 53, 54 | 41 (fade 40) |
+| GARAGE: first label with the car | 25 | 0; turntable and veil follow at the same distance |
+| Car change | 37 or more | when the car is read |
+| Black before and after the TEST RUN pages | 10 | 1 |
+| Preview film: first picture, change of course | 8, 17 | when it is decoded |
+| OK on the popup to the race | 197 | fade 40, then the time the course needs |
+
+Fades, entry and exit animations are part of the picture and stay. Menu songs are counted from the first label of their screen, race
+sounds from the first label of the race, so both follow a shorter load.

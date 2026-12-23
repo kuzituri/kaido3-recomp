@@ -53,7 +53,7 @@ public:
             const bool first = key_ < 0;
             key_ = key;   // the old picture stays until the first one of the new film is there
             // FIT: disc and decoder start-up of PCSX2_ref (it varies by a few labels). Picture 0 stands still until then.
-            start_ = first ? v.list_first + kFirstRun : L + kChangeRun;
+            start_ = first ? v.list_first + load_waits::frames(kFirstRun) : L + load_waits::frames(kChangeRun);
             next_ = 0;
             request(&game, key);
         }

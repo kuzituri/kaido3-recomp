@@ -42,6 +42,9 @@ public:
     // Global frame of the last tick (tick N is frame N-1, as in BootScene).
     int current_frame() const { return static_cast<int>(ticks_) - 1; }
 
+    // Goes on at global frame f: the next tick is that of frame f.
+    void jump(int f) { ticks_ = static_cast<uint32_t>(f); }
+
     static constexpr int kStartFrame = 960;  // global frame of 00_OP picture 0 (the first movie frame)
 
     // True when the movie of global frame f is the title (01_TITLE), false for 00_OP. In the black gaps the

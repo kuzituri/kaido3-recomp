@@ -13,6 +13,9 @@ struct Options {
     std::string capture_dir;  // write the 640x448 target of every frame as PPM; empty = off
     uint64_t capture_from = 0; // --capture-from N: frames before N are rendered but not written
     bool fixed_step = false;  // one logic tick per rendered frame, no vsync wait
+    // --load-waits on|off: waits that stand for the disc loading of the original (scenes/load_waits.h). Default: on in runs with
+    // --fixed-step or --input-script (comparisons), off otherwise.
+    std::string load_waits;
     bool stats = false;       // print fps and tick rate once per second
     bool show_fps = false;    // --show-fps: FPS overlay on the window (F3 toggles it at run time)
     std::string driver;       // GPU API: direct3d12 or vulkan; empty = direct3d12

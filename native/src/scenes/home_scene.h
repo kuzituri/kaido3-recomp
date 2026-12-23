@@ -27,7 +27,7 @@ public:
 
     // Clock of the tick being run (the input clock: the pad tick). Called before tick().
     void set_clock(uint64_t t) { clock_ = t; }
-    // First HOME draw label (CONTINUE select label + kFirstDelayFromSelect). Set once, when HOME takes the screen.
+    // First HOME draw label (CONTINUE select label + first_delay_from_select()). Set once, when HOME takes the screen.
     void start(int64_t first_label);
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);

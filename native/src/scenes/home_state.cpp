@@ -59,7 +59,7 @@ HomeState HomeTimeline::state(int64_t L) const {
     }
     s.hl_visible = !(fade_ >= 0 && L >= fade_ + 1);
     s.fade_k = (fade_ >= 0 && L >= fade_) ? L - fade_ : -1;
-    s.garage = fade_ >= 0 && L >= fade_ + kGarageAt;
+    s.garage = fade_ >= 0 && L >= fade_ + garage_at();
     return s;
 }
 

@@ -5,6 +5,8 @@
 // A pad press at vsync V has label Lp = V + 1 (the press label). Its effect starts at L = Lp: every effect is a
 // function of c = L - Lp. Presses before first + 62 (input open) are ignored, and after an accepted OK on
 // GARAGE (cursor 0) nothing is accepted.
+#include "scenes/load_waits.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -25,7 +27,7 @@ class HomeTimeline {
 public:
     static constexpr int64_t kUnlock = 62;     // input open from label first + 62
     static constexpr int64_t kFadeLen = 40;    // overlay A = floor(128 k / 40), black from k = 40
-    static constexpr int64_t kGarageAt = 53;   // first GARAGE draw = Lp + 53
+    static int64_t garage_at() { return load_waits::frames(53, kFadeLen + 1); }   // first GARAGE draw, from Lp
 
     enum class Cmd { kLeft, kRight, kCancel, kOk };
 
@@ -37,7 +39,7 @@ public:
 
     bool fading() const { return fade_ >= 0; }
     int64_t fade_label() const { return fade_; }                                     // -1 = no fade
-    int64_t garage_label() const { return fade_ >= 0 ? fade_ + kGarageAt : -1; }     // -1 = no fade
+    int64_t garage_label() const { return fade_ >= 0 ? fade_ + garage_at() : -1; }     // -1 = no fade
     int cursor() const { return moves_.empty() ? cur0_ : moves_.back().to; }
 
 private:

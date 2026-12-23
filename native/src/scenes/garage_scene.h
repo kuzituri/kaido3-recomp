@@ -75,12 +75,14 @@ public:
 
 private:
     // garage_render 11.2 (first entry; c = L - ctor_L, E = ctor_L + 1): turntable reset at c = 37, first 3D draws at c = 26
-    // (mirror + env layers one later), veil start at c = 39. Re-entry differs (35 / 25 / 38): the 3D start is event driven.
+    // (mirror + env layers one later), veil start at c = 39. Re-entry differs (35 / 25 / 38): the 3D start is event driven
+    // (the car is read), so a normal run has all three kFirst3dAfterEnter labels earlier.
     // TODO(garage_render 11): re-entry constants.
     static constexpr int kTurntableResetAfterEnter = 36;   // c = 37 -> L = E + 36
     static constexpr int kFirst3dAfterEnter = 25;          // c = 26 -> L = E + 25
     static constexpr int kVeilStartAfterEnter = 38;        // c = 39 -> L = E + 38
     static constexpr int kVeilLen = 20;
+    int64_t entry_3d() const { return enter_ - kFirst3dAfterEnter + load_waits::frames(kFirst3dAfterEnter); }   // the three times count from here
     double turntable_yaw(int64_t L) const;
     // PLAYER'S CAR (screen 0x19, car_select.md): input while it is open.
     void tick_car_select(int64_t L, const PadFrame& in);
@@ -92,6 +94,8 @@ private:
     void tick_tune_up(int64_t L, const PadFrame& in);
     // TEST RUN (screen 0x2A, tune_up.md 9): input while it is on screen (fades refuse input).
     void tick_test_run(int64_t L, const PadFrame& in);
+    // Loads the race that was asked for; its first draw label is `first`.
+    void start_race(int64_t L, int64_t first);
 
     bool log_;
     const IFileSource* game_;
@@ -103,7 +107,7 @@ private:
     bool cars_on_ = false;     // it takes the input
     bool from_home_ = true;    // GARAGE was entered from HOME (fade-in), not from PLAYER'S CAR
     // Car change on the turntable: labels from swap_from_ to swap_ready_ have no car (swap_ready_ = -1: still loading).
-    static constexpr int64_t kSwapMinLen = 37;
+    static int64_t swap_min_len() { return load_waits::frames(37); }
     static constexpr int64_t kSwapTurntable = -2;   // turntable reset after swap_ready_
     BuildToc toc_;
     std::future<std::shared_ptr<CarFiles>> car_load_;
@@ -121,8 +125,9 @@ private:
     // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request
     // (OK on the popup, T0 = oracle F4067, press label L = 4081) and shown from L + kRaceShowAfterPress (black until
     // oracle F4267 = T0+200, Lr = 4278 = L+197; fade-in linearly over 20 frames F4267..F4287 = T0+200..T0+220; race_start.md 24.1).
-    static constexpr int64_t kRaceShowAfterPress = 197;   // oracle F4267 (T0+200)
-    static constexpr int64_t kRaceFadeAfterPress = 197;   // oracle F4267 (T0+200): fade-in overlay starts
+    // A normal run loads when the faded screen is black (race_load_at_) and shows the race at the next label.
+    static constexpr int64_t kRaceShowAfterPress = 197;   // oracle F4267 (T0+200); the fade-in overlay starts at the same label
+    int64_t race_load_at_ = -1;
     static constexpr int64_t kRaceFadeLen = 20;           // oracle F4287 (T0+220)
     Renderer* r_ = nullptr;
     race::RaceCourse course_;

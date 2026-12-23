@@ -25,6 +25,8 @@ struct SoundOptions {
 // Songs (index of the stream table, BUILD.TOC 0xBD2).
 enum Song : int { kSongNone = -1, kSongTitle = 0, kSongHomeDay = 1, kSongHomeNight = 2 };
 
+constexpr int kRaceFadeOut = 42;   // ticks from the request of a race to the stop of the menu music
+
 // Menu sounds (program numbers of bank 0), as the game's FUN_0020CFD0 numbers them.
 enum Cue : int { kCueCount = 1, kCueGo = 2, kCueBack = 4, kCueOk = 5, kCueCancel = 6, kCueMove = 7, kCueBlocked = 8 };
 

@@ -48,6 +48,8 @@ private:
     // kGarage: GARAGE placeholder (black, home.md 10.7): entered from HOME at OK label + 53, after the OK-fade.
     enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage };
 
+    void jump(int frame);        // the timeline of the boot screens and films goes on at this frame
+    void leave(Phase to, uint64_t t);   // another screen takes the input at tick t
     void flow_tick(uint64_t t);  // t = global tick index
 
     BootScene boot_;
@@ -56,6 +58,9 @@ private:
     const IFileSource* game_;
     uint64_t ticks_ = 0;     // logic ticks run so far (tick index of the current one = ticks_ - 1)
     Phase phase_ = Phase::kMovie;
+    // The screen that was left is drawn kDisplayLag ticks longer: its last fade steps.
+    Phase left_ = Phase::kMovie;
+    uint64_t left_tick_ = 0;
     bool skip_seen_ = false;  // the game's skip flag: once set, further presses do nothing
     uint64_t skip_tick_ = 0;  // P, the skip tick
     bool skip_title_ = false; // the skip was pressed on the title (01_TITLE), not on 00_OP

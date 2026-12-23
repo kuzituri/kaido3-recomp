@@ -7,6 +7,7 @@
 
 #include "audio/sound_system.h"
 #include "platform/log.h"
+#include "scenes/load_waits.h"
 
 namespace {
 
@@ -17,15 +18,17 @@ constexpr int kPictureH = 448;
 constexpr int kFirstFrame = 960;         // 00_OP picture 0; frames before it belong to the boot scene
 static_assert(kFirstFrame == MovieScene::kStartFrame, "MovieScene::kStartFrame must match kFirstFrame");
 // Times of PCSX2_ref (opening_movie.md section 12).
-constexpr int kCyclePeriod = 8403;       // 00_OP start to the next 00_OP start
 constexpr int kOpeningLast = 6449;       // last 00_OP local frame (+-3): picture 3224 even rows, black odd
-constexpr int kTitleOffset = 6501;       // 01_TITLE picture 0 relative to the cycle start
 constexpr int kTitleLast = 1869;         // last 01_TITLE local frame: picture 934 odd rows, black even
+int title_offset() { return static_cast<int>(load_waits::frames(6501, kOpeningLast + 1)); }  // 01_TITLE picture 0 relative to the cycle start
+// 00_OP start to the next 00_OP start
+int cycle_period() { return static_cast<int>(load_waits::frames(8403, title_offset() + kTitleLast + 1)); }
 constexpr int kClipLead = 4;             // a clip is opened this many ticks before its first frame
 constexpr size_t kAudioHeaderBytes = 0x28;  // SShd (0x00) and SSbd (0x20) container header
 constexpr size_t kAudioBlockBytes = 1024;   // 512 bytes per channel, L then R
 constexpr size_t kAudioBlockFrames = 256;   // stereo frames per block
 constexpr size_t kAudioFramesPerTick = AudioOut::kRate / 60;  // 800
+constexpr int kSoundOverlap = 50;                             // ticks
 constexpr size_t kAudioPrimeFrames = 1600;                    // queued ahead of the first tick
 
 uint32_t le32(const uint8_t* p) {
@@ -78,18 +81,18 @@ MovieScene::Slot MovieScene::slot_at(int f) {
     Slot s;
     const int d = f - kFirstFrame;
     if (d < 0) return s;
-    const int c = d / kCyclePeriod;
-    const int o = d % kCyclePeriod;
+    const int c = d / cycle_period();
+    const int o = d % cycle_period();
     if (o <= kOpeningLast) {
         s.visible = true;
         s.kind = Kind::kOpening;
-        s.start = kFirstFrame + c * kCyclePeriod;
+        s.start = kFirstFrame + c * cycle_period();
         s.local = o;
-    } else if (o >= kTitleOffset && o <= kTitleOffset + kTitleLast) {
+    } else if (o >= title_offset() && o <= title_offset() + kTitleLast) {
         s.visible = true;
         s.kind = Kind::kTitle;
-        s.start = kFirstFrame + c * kCyclePeriod + kTitleOffset;
-        s.local = o - kTitleOffset;
+        s.start = kFirstFrame + c * cycle_period() + title_offset();
+        s.local = o - title_offset();
     }
     return s;
 }
@@ -99,12 +102,12 @@ bool MovieScene::is_title_frame(int f) {
     if (s.visible) return s.kind == Kind::kTitle;
     const int d = f - kFirstFrame;
     if (d < 0) return false;
-    return d % kCyclePeriod > kTitleOffset;  // black after the title: the title is the last clip
+    return d % cycle_period() > title_offset();  // black after the title: the title is the last clip
 }
 
 int MovieScene::clip_start(size_t n) {
-    const int base = kFirstFrame + static_cast<int>(n / 2) * kCyclePeriod;
-    return (n % 2 == 0) ? base : base + kTitleOffset;
+    const int base = kFirstFrame + static_cast<int>(n / 2) * cycle_period();
+    return (n % 2 == 0) ? base : base + title_offset();
 }
 
 uint64_t MovieScene::audio_device_start(int start) {
@@ -122,7 +125,7 @@ bool MovieScene::load(Renderer& r, std::string& err) {
     renderer_ = &r;
     const std::vector<uint8_t> black(static_cast<size_t>(kPictureW) * kPictureH * 4, 0);
     if (!r.create_texture(kPictureW, kPictureH, black.data(), black_, err)) return false;
-    log_info("movie: attract cycle %s, %s (frame %d + n * %d)", kOpeningPath, kTitlePath, kFirstFrame, kCyclePeriod);
+    log_info("movie: attract cycle %s, %s (frame %d + n * %d)", kOpeningPath, kTitlePath, kFirstFrame, cycle_period());
     return true;
 }
 
@@ -160,8 +163,9 @@ bool MovieScene::open_clip(size_t n, std::string& err) {
     const char* path = (c->kind == Kind::kOpening) ? kOpeningPath : kTitlePath;
     c->last_local = (c->kind == Kind::kOpening) ? kOpeningLast : kTitleLast;
     c->audio_start = audio_device_start(c->start);
-    // Both sounds are a little longer than the time to the next film, which cuts them.
-    c->audio_end = audio_device_start(clip_start(n + 1));
+    // Both sounds are a little longer than the time to the next film, which cuts them. Without the loading times the end of the
+    // old one goes on under the new one.
+    c->audio_end = audio_device_start(clip_start(n + 1)) + static_cast<uint64_t>(load_waits::frames(0, kSoundOverlap)) * kAudioFramesPerTick;
     if (!c->demux.open(*game_, path, err)) return false;
     if (!c->decoder.open(err)) return false;
     log_info("movie: clip %s opened at frame %d (audio device frame %llu)", path, c->start,
@@ -259,28 +263,25 @@ bool MovieScene::fill_pcm(Clip& c, size_t frames, std::string& err) {
 
 bool MovieScene::push_audio(int frame, std::string& err) {
     // Device timeline: frames pushed up to this tick plus the prime, so the device never runs dry. Each device
-    // frame belongs to the clip whose audio covers it (clips do not overlap); otherwise it is silence.
+    // frame is the sum of the clips whose audio covers it.
     const uint64_t target = static_cast<uint64_t>(frame - kFirstFrame + 1) * kAudioFramesPerTick + kAudioPrimeFrames;
     std::vector<int16_t> buf;
     while (true) {
         const uint64_t pos = audio_pushed_;
         if (pos >= target) break;
-        Clip* cover = nullptr;
         uint64_t stop = target;
         for (const auto& c : clips_) {
-            if (c->audio_start <= pos && pos < c->audio_end) cover = c.get();
             if (c->audio_start > pos) stop = std::min(stop, c->audio_start);
+            else if (pos < c->audio_end) stop = std::min(stop, c->audio_end);
         }
-        if (cover) stop = std::min(stop, cover->audio_end);
         const size_t n = static_cast<size_t>(stop - pos);
         buf.assign(n * AudioOut::kChannels, 0);
-        if (cover) {
-            if (!fill_pcm(*cover, n, err)) return false;
-            const size_t avail = std::min(n, cover->pcm.size() / AudioOut::kChannels);
-            std::copy(cover->pcm.begin(), cover->pcm.begin() + static_cast<std::ptrdiff_t>(avail * AudioOut::kChannels),
-                      buf.begin());
-            cover->pcm.erase(cover->pcm.begin(),
-                             cover->pcm.begin() + static_cast<std::ptrdiff_t>(avail * AudioOut::kChannels));
+        for (const auto& c : clips_) {
+            if (pos < c->audio_start || pos >= c->audio_end) continue;
+            if (!fill_pcm(*c, n, err)) return false;
+            const size_t samples = std::min(n * AudioOut::kChannels, c->pcm.size());
+            for (size_t i = 0; i < samples; ++i) buf[i] = static_cast<int16_t>(std::clamp(buf[i] + c->pcm[i], -32768, 32767));
+            c->pcm.erase(c->pcm.begin(), c->pcm.begin() + static_cast<std::ptrdiff_t>(samples));
         }
         audio::sound().movie(buf.data(), n);
         audio_pushed_ += n;

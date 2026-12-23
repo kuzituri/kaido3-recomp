@@ -131,7 +131,7 @@ void CarSelectArt::ui(const home::HomeArt& kit, int64_t L, const CarSelectView& 
 
 void CarSelectArt::loading(const home::HomeArt& kit, int64_t L, int64_t from, int64_t ready, const GpuTexture& fb,
                            std::vector<GsDraw>& out) const {
-    const int64_t c = L - from - kLoadDelay;
+    const int64_t c = ready >= 0 ? std::max<int64_t>(L - from - kLoadDelay, L < from ? -1 : 0) : L - from - kLoadDelay;   // a car that is ready at once has its cover at once
     if (c < 0 || (ready >= 0 && L >= ready + kLoadingOutLen)) return;
     home::HomeArt::Ctx cx;
     cx.L = L;

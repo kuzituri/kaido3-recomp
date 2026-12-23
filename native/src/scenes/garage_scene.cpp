@@ -66,6 +66,11 @@ void GarageScene::tick() {
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;  // press label Lp = V + 1
     const PadFrame in = pad();
     vibration_ = 0;
+    if (race_load_at_ >= 0 && L >= race_load_at_) {
+        race_load_at_ = -1;
+        start_race(L, L + 1);
+        return;
+    }
     if (race_ready_ && race_first_ >= 0 && L >= race_first_) {
         const int64_t n = L - race_first_;
         // Release of the car (N -> 1st) at rule counter 210 (= GO). The needle of the PCSX2 recording starts to fall on the
@@ -315,7 +320,7 @@ void GarageScene::show_car(int index, int64_t from) {
         swap_from_ = from;
     }
     swap_ready_ = -1;
-    swap_earliest_ = from + kSwapMinLen;
+    swap_earliest_ = from + swap_min_len();
     swap_index_ = index;
     if (car_load_.valid()) return;     // update_car() sees that another car is wanted
     saveio::SaveData sv = save_;
@@ -406,9 +411,9 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
         const int screen_before = test_.view(L).screen;
         const TestRunTimeline::Outcome o = test_.press(L, b.cmd);
         if (o != TestRunTimeline::Outcome::kNone) audio::sound().cue(b.cmd == TestRunTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == TestRunTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
-        // The course lists are silent (PCSX2_ref): off 41 frames after OK, heard again 66 after CANCEL.
+        // The course lists are silent (PCSX2_ref): off 41 frames after OK, heard again 16 after the first picture of the tiles.
         if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenTiles && test_.opens_list()) audio::sound().music_off(41);
-        if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenList && b.cmd == TestRunTimeline::Cmd::kCancel) audio::sound().music_again(66);
+        if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenList && b.cmd == TestRunTimeline::Cmd::kCancel) audio::sound().music_again(static_cast<int>(kTestFadeLen + test_black()) + 16);
         if (o == TestRunTimeline::Outcome::kBackToTune) {
             // CANCEL on state 0: TUNE UP is rebuilt at the fade-in label with its cursor on TEST RUN (row 4).
             tune_.reset(test_.back_first(), kTuneItems - 1);
@@ -416,84 +421,12 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
             if (log_) log_info("test_run: CANCEL tick=%llu (label %lld): back to TUNE UP at %lld", static_cast<unsigned long long>(clock_),
                                static_cast<long long>(L), static_cast<long long>(tune_build_));
         } else if (o == TestRunTimeline::Outcome::kRaceRequested) {
-            const TestRaceRequest r = test_.race();
-            game::CourseSelect sel;
-            sel.dir = r.dir;
-            if (r.tile != 0) sel.course = game::course_of_list(r.list);
-            sel.weather = game::course_weather(sel.course, r.weather);
-            sel.night = r.night;
-            game::dev_course(sel);
-            if (r_ && !course_.loaded()) {
-                std::string e;
-                const saveio::SaveData& save = art_.kit().save();
-                const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
-                const uint8_t cam_opt = save.usable() ? save.u8(0x21D69) : 2u;
-                race_ready_ = course_.load(*r_, *game_, sel, e, car_id, cam_opt);
-                if (!race_ready_) log_info("race: course not loaded: %s", e.c_str());
+            if (load_waits::reference) {
+                start_race(L, L + kRaceShowAfterPress);
             } else {
-                race_ready_ = course_.loaded();
+                audio::sound().music(audio::kSongNone, audio::kRaceFadeOut);
+                race_load_at_ = L + kTestFadeLen + modesel::kDisplayLag + 1;
             }
-            race_hud_state_ = race::HudState{};
-            race_hud_state_.mt = !r.shift_assist;
-            race_hud_state_.night = sel.night;
-            // Lamps switched on for the whole race: the headlights at night, the tail and licence-plate lamps also in rain and snow.
-            lamps_ = {};
-            lamps_.night = sel.night;
-            lamps_.head = sel.night ? 1.0f : 0.0f;
-            lamps_.tail = sel.night || sel.weather != 0 ? 1.0f : 0.0f;
-            race_first_ = L + kRaceShowAfterPress;
-            phys_go_logged_ = false;
-            if (race_ready_) {
-                std::string ep;
-                const saveio::SaveData& save = art_.kit().save();
-                const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
-                const game::CarTune tune = save.usable()
-                    ? game::CarTune{save.car_s8(0x58), save.car_s8(0x59), save.car_s8(0x5A), save.car_s8(0x5B), save.car_s8(0x68), save.car_s8(0x69),
-                                    save.car_s8(0x1B), save.car_record()}
-                    : game::CarTune{};
-                phys_ready_ = car_phys_.load_spec(*game_, car_id, tune, sel.course, sel.weather, ep);
-                audio::RaceSetup rs;
-                rs.car.car_id = car_id;
-                if (save.usable()) for (int i = 0; i < 3; ++i) rs.car.part_levels[i] = save.car_s8(static_cast<size_t>(0xB + 2 * i));
-                smoke_.set_course(sel.course, sel.weather);
-                rs.car.weather = sel.weather;
-                rs.course = sel.course;
-                rs.night = sel.night;
-                rs.pick = static_cast<unsigned>(clock_ % 3);
-                audio::sound().race_begin(rs);
-                if (phys_ready_) {
-                    std::string ec;
-                    if (!game::load_drive_curves(*game_, ec)) log_info("race: %s", ec.c_str());
-                    game::CourseInfo ci;
-                    if (game::load_course_info(*game_, sel, ci, ec) && course_col_.load(*game_, ci.road, ec)) {
-                        car_phys_.set_collision(&course_col_);
-                    } else if (log_) {
-                        log_info("race: course_collision not loaded: %s", ec.c_str());
-                    }
-                    if (!arrows_.load(*game_, ci, ec)) log_info("race: %s", ec.c_str());
-                    const race::RaceCamera& sc = course_.start_camera();
-                    course_.set_hub_drop(car_phys_.spec().hub_drop());
-                    car_phys_.reset(sc.slot, sc.slot_ahead, sc.slot_behind, sc.slot_right, sc.slot_left);
-                    race_hud_state_.tire_frac = 0.0;
-                    race_vibration_.reset();
-                    // FUN_00313B20(0) + 0x21D64, a 32-bit value.
-                    vibration_on_ = !save.usable() || (save.u8(0x21D64) | save.u8(0x21D65) | save.u8(0x21D66) | save.u8(0x21D67)) != 0;
-                    for (float& t : brake_disc_t_) t = 20.0f;
-                    brake_heat_ = 0.0f;
-                    race_hud_state_.brake_frac = 0.0;
-                } else {
-                    log_info("race: car_physics not loaded: %s", ep.c_str());
-                }
-            }
-            race_hud_state_.has_boost = car_phys_.spec().turbo;
-            race_hud_state_.drive_icon = car_phys_.spec().drive_icon;
-            if (r_ && !hud_ready_) {
-                std::string eh;
-                hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), car_phys_.spec().tach_type, eh);
-                if (!hud_ready_) log_info("race: HUD not loaded: %s", eh.c_str());
-            }
-            if (log_) log_info("test_run: race start requested (label %lld): course=%d direction=%d weather=%d night=%d shift_assist=%d",
-                               static_cast<long long>(L), sel.course, sel.dir, sel.weather, sel.night, r.shift_assist ? 1 : 0);
         } else if (log_ && o != TestRunTimeline::Outcome::kNone) {
             log_info("test_run: %s tick=%llu (label %lld): %s", b.name, static_cast<unsigned long long>(clock_),
                      static_cast<long long>(L), o == TestRunTimeline::Outcome::kMoved ? "moved" : "screen");
@@ -501,9 +434,90 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
     }
 }
 
+void GarageScene::start_race(int64_t L, int64_t first) {
+    const TestRaceRequest r = test_.race();
+    game::CourseSelect sel;
+    sel.dir = r.dir;
+    if (r.tile != 0) sel.course = game::course_of_list(r.list);
+    sel.weather = game::course_weather(sel.course, r.weather);
+    sel.night = r.night;
+    game::dev_course(sel);
+    if (r_ && !course_.loaded()) {
+        std::string e;
+        const saveio::SaveData& save = art_.kit().save();
+        const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
+        const uint8_t cam_opt = save.usable() ? save.u8(0x21D69) : 2u;
+        race_ready_ = course_.load(*r_, *game_, sel, e, car_id, cam_opt);
+        if (!race_ready_) log_info("race: course not loaded: %s", e.c_str());
+    } else {
+        race_ready_ = course_.loaded();
+    }
+    race_hud_state_ = race::HudState{};
+    race_hud_state_.mt = !r.shift_assist;
+    race_hud_state_.night = sel.night;
+    // Lamps switched on for the whole race: the headlights at night, the tail and licence-plate lamps also in rain and snow.
+    lamps_ = {};
+    lamps_.night = sel.night;
+    lamps_.head = sel.night ? 1.0f : 0.0f;
+    lamps_.tail = sel.night || sel.weather != 0 ? 1.0f : 0.0f;
+    race_first_ = first;
+    phys_go_logged_ = false;
+    if (race_ready_) {
+        std::string ep;
+        const saveio::SaveData& save = art_.kit().save();
+        const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
+        const game::CarTune tune = save.usable()
+            ? game::CarTune{save.car_s8(0x58), save.car_s8(0x59), save.car_s8(0x5A), save.car_s8(0x5B), save.car_s8(0x68), save.car_s8(0x69),
+                            save.car_s8(0x1B), save.car_record()}
+            : game::CarTune{};
+        phys_ready_ = car_phys_.load_spec(*game_, car_id, tune, sel.course, sel.weather, ep);
+        audio::RaceSetup rs;
+        rs.car.car_id = car_id;
+        if (save.usable()) for (int i = 0; i < 3; ++i) rs.car.part_levels[i] = save.car_s8(static_cast<size_t>(0xB + 2 * i));
+        smoke_.set_course(sel.course, sel.weather);
+        rs.car.weather = sel.weather;
+        rs.course = sel.course;
+        rs.night = sel.night;
+        rs.pick = static_cast<unsigned>(clock_ % 3);
+        audio::sound().race_begin(rs);
+        if (phys_ready_) {
+            std::string ec;
+            if (!game::load_drive_curves(*game_, ec)) log_info("race: %s", ec.c_str());
+            game::CourseInfo ci;
+            if (game::load_course_info(*game_, sel, ci, ec) && course_col_.load(*game_, ci.road, ec)) {
+                car_phys_.set_collision(&course_col_);
+            } else if (log_) {
+                log_info("race: course_collision not loaded: %s", ec.c_str());
+            }
+            if (!arrows_.load(*game_, ci, ec)) log_info("race: %s", ec.c_str());
+            const race::RaceCamera& sc = course_.start_camera();
+            course_.set_hub_drop(car_phys_.spec().hub_drop());
+            car_phys_.reset(sc.slot, sc.slot_ahead, sc.slot_behind, sc.slot_right, sc.slot_left);
+            race_hud_state_.tire_frac = 0.0;
+            race_vibration_.reset();
+            // FUN_00313B20(0) + 0x21D64, a 32-bit value.
+            vibration_on_ = !save.usable() || (save.u8(0x21D64) | save.u8(0x21D65) | save.u8(0x21D66) | save.u8(0x21D67)) != 0;
+            for (float& t : brake_disc_t_) t = 20.0f;
+            brake_heat_ = 0.0f;
+            race_hud_state_.brake_frac = 0.0;
+        } else {
+            log_info("race: car_physics not loaded: %s", ep.c_str());
+        }
+    }
+    race_hud_state_.has_boost = car_phys_.spec().turbo;
+    race_hud_state_.drive_icon = car_phys_.spec().drive_icon;
+    if (r_ && !hud_ready_) {
+        std::string eh;
+        hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), car_phys_.spec().tach_type, eh);
+        if (!hud_ready_) log_info("race: HUD not loaded: %s", eh.c_str());
+    }
+    if (log_) log_info("test_run: race start requested (label %lld): course=%d direction=%d weather=%d night=%d shift_assist=%d",
+                       static_cast<long long>(L), sel.course, sel.dir, sel.weather, sel.night, r.shift_assist ? 1 : 0);
+}
+
 double GarageScene::turntable_yaw(int64_t L) const {
     if (pin_.on) return modelxf::turntable_yaw_deg(pin_.turntable_n);
-    return modelxf::turntable_yaw_deg(static_cast<int>(L - (turntable_from_ >= 0 ? turntable_from_ : enter_ + kTurntableResetAfterEnter)));
+    return modelxf::turntable_yaw_deg(static_cast<int>(L - (turntable_from_ >= 0 ? turntable_from_ : entry_3d() + kTurntableResetAfterEnter)));
 }
 
 void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
@@ -550,7 +564,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 race_hud_.draw_countdown(art_.kit(), n, fb_, cd_draws);
                 for (const GsDraw& d : cd_draws) emit_draw(d, gs);
             }
-            const int64_t c = Lr - (race_first_ - kRaceShowAfterPress + kRaceFadeAfterPress);   // label since the fade start
+            const int64_t c = n;   // label since the fade start
             const int a128 = c < 0 ? 128 : (c >= kRaceFadeLen ? 0 : static_cast<int>(128 * (kRaceFadeLen - c) / kRaceFadeLen));
             if (a128 > 0) {
                 std::vector<GsDraw> ov;
@@ -573,7 +587,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             if (r_) preview_.update(*r_, *game_, tv, L);
             const bool tdraw = test_on_ && tv.mode != TestMode::kTune;  // TEST RUN screen or black
             const bool tblack = tdraw && tv.mode == TestMode::kBlack;
-            const bool draw3d = g3d_ok_ && !tblack && !tdraw && (pin_.on || L >= enter_ + kFirst3dAfterEnter) &&
+            const bool draw3d = g3d_ok_ && !tblack && !tdraw && (pin_.on || L >= entry_3d() + kFirst3dAfterEnter) &&
                                 car_ok_ && !(swap_from_ >= 0 && L >= swap_from_ && swap_ready_ < 0);  // no car: only the backdrop (TEST RUN, car change)
             if (draw3d) {
                 // 3D target T3: clear, backdrop, environment maps, mirrored car, floor, shadow, car (garage_render.md 8),
@@ -613,7 +627,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             // u = (L - start) / 20, vertex alpha floor(a w + 0.5); w = 1 until the start, gone after 20 vsyncs.
             // TODO(garage_render 11): the bars + logo of the veil (separate 10-vsync dip) are the UI intro items.
             if (!pin_.on) {
-                const double u = static_cast<double>(L - enter_ - kVeilStartAfterEnter) / kVeilLen;
+                const double u = static_cast<double>(L - entry_3d() - kVeilStartAfterEnter) / kVeilLen;
                 if (u < 1.0) {
                     const double uc = u < 0.0 ? 0.0 : u;
                     const double w = 1.0 - uc * uc * (3.0 - 2.0 * uc);
