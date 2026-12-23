@@ -21,6 +21,8 @@ constexpr int64_t kRaceAmbienceTick = 30;     // the same for the ambience
 constexpr int kRaceFadeOut = 42;
 constexpr int kFullMusicVolume = 0x3998;
 constexpr uint16_t kMasterVolume = 0x3FFF;
+constexpr size_t kMovieLead = 1600 * AudioOut::kChannels;   // kAudioPrimeFrames of the movie scene
+constexpr size_t kMovieSlack = 3840 * AudioOut::kChannels;  // 80 ms: less is not worth a cut in the sound
 
 }  // namespace
 
@@ -210,6 +212,19 @@ void SoundSystem::mix(int16_t* out, size_t frames) {
         out[i] = static_cast<int16_t>(std::clamp(v + (i < n ? movie_[movie_read_ + i] : 0), -32768, 32767));
     }
     movie_read_ += n;
+    if (fixed_step_) return;
+    // After a stall (a slow disk) the device has played silence and the ticks are caught up: the movie's sound would stay behind its
+    // picture from then on. What the queue never needed during a second is dropped, but for the lead the movie scene keeps.
+    movie_low_ = std::min(movie_low_, movie_.size() - movie_read_);
+    movie_mixed_ += acc_.size();
+    if (movie_mixed_ < static_cast<size_t>(AudioOut::kRate) * AudioOut::kChannels) return;
+    if (movie_low_ > kMovieLead + kMovieSlack) {
+        const size_t drop = (movie_low_ - kMovieLead) / AudioOut::kChannels * AudioOut::kChannels;
+        movie_read_ += drop;
+        if (log_) log_info("sound: movie %.0f ms behind, caught up", static_cast<double>(drop) / AudioOut::kChannels * 1000.0 / AudioOut::kRate);
+    }
+    movie_low_ = SIZE_MAX;
+    movie_mixed_ = 0;
 }
 
 }  // namespace audio

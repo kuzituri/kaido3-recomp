@@ -1,17 +1,18 @@
 #pragma once
 // Attract sequence after the boot screens (native/docs/scenes/opening_movie.md and title.md): the opening movie
-// (MOV\MV0\00_OP.PSS) and the title (MOV\MV0\01_TITLE.PSS), no input. One cycle of 8592 frames from frame 960:
-//   o = (f - 960) mod 8592
-//   o in [0, 6397]     00_OP, movie frame o (6397 = half-field transition: picture 3198 even rows, black odd rows)
-//   o in [6398, 6613]  black
-//   o in [6614, 8368]  01_TITLE, local t = o - 6614 (t = 1754, frame 9328, = half-field transition: picture 876
-//                      on the odd rows, black on the even rows)
-//   o in [8369, 8591]  black
+// (MOV\MV0\00_OP.PSS) and the title (MOV\MV0\01_TITLE.PSS), no input. One cycle of 8403 frames from frame 960
+// (times of PCSX2_ref; the oracle shows longer black gaps and cuts both films):
+//   o = (f - 960) mod 8403
+//   o in [0, 6449]     00_OP, movie frame o (6449 = half-field transition: picture 3224 even rows, black odd rows)
+//   o in [6450, 6500]  black
+//   o in [6501, 8370]  01_TITLE, local t = o - 6501 (t = 1869 = half-field transition: the last picture on the odd
+//                      rows, black on the even rows)
+//   o in [8371, 8402]  black
 // Frame numbers are the global logic-tick numbers (oracle vsync numbers). The field copy (movie_ps.hlsl) is applied
 // to every frame: output row parity selects picture A (even rows) or B (odd rows). Each clip (one PSS stream played
 // from its start) is opened 4 ticks before its first frame, so its audio is ready before the device needs it.
 // Audio is one device timeline (800 stereo frames per tick, 1600-frame prime): the 00_OP clip's sample 0 is at
-// device frame 0 (frame 960), the title's at (7574 - 960) * 800. The title audio is cut at its picture cut (9328).
+// device frame 0 (frame 960), the title's at 6501 * 800. Each sound is cut by the next clip.
 #include <chrono>
 #include <cstdint>
 #include <deque>

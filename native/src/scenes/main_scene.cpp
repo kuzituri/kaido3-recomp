@@ -11,11 +11,11 @@ namespace {
 // Buttons that start the skip (doc section 2, native PadFrame bit layout): Start, Cross, Circle.
 constexpr uint16_t kSkipButtons = pad::kStart | pad::kCross | pad::kCircle;
 
-// Music timing in ticks, from PCSX2_ref: the title music is heard 93 frames after the request of the select screen; at CONTINUE it
-// stops after 42 frames and the music of HOME is heard after 84.
-constexpr int kTitleMusicDelay = 93;
+// Music timing in ticks, from PCSX2_ref: a menu song is heard 16 frames after the first visible picture of its
+// screen. Title music: ticks from the request of the select screen; HOME: from CONTINUE (the old song stops after 42).
+constexpr int kTitleMusicDelay = 47;
 constexpr int kHomeMusicStop = 42;
-constexpr int kHomeMusicStart = 84;
+constexpr int kHomeMusicStart = 78;
 
 }  // namespace
 
@@ -72,6 +72,7 @@ void MainScene::flow_tick(uint64_t t) {
         if (skip_seen_ || t < static_cast<uint64_t>(MovieScene::kStartFrame) || (p.pressed & kSkipButtons) == 0) break;
         skip_seen_ = true;
         skip_tick_ = t;
+        audio::sound().prepare_music(audio::kSongTitle);
         skip_title_ = MovieScene::is_title_frame(static_cast<int>(t));
         phase_ = Phase::kSkipFade;
         if (flow_.log_events) {

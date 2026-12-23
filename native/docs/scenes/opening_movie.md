@@ -207,6 +207,22 @@ Open:
 - Vulkan: all 10100 frames byte-identical to D3D12. Audio: the first 10 s of the 00_OP track match
   `compose_movie.py` (exact), see `title.md` section 8.
 
+## 12. Times of PCSX2_ref (2026-12-23), used by the native build
+
+One save state per cold boot, no input, pad-poll count c. Pictures compared with native frames; the sound found in the SPU2 input buffer.
+
+| Event | c | cycle offset |
+|---|---|---|
+| 00_OP picture 0 | 942 (native frame 960) | 0 |
+| 00_OP goes black | between 7388 and 7394 | 6449 +-3 |
+| 01_TITLE picture 0 | 7443 | 6501 (oracle: 6614) |
+| 00_OP picture 0 again | 9345 | 8403 (oracle: 8592) |
+
+- The oracle's black gap before the title was 1.9 s too long, and so the title music came 1.9 s late.
+- Sections 1 to 9 of this file, title.md and `compare_native.py` keep the oracle's times: they describe the oracle's dumps.
+- In PCSX2_ref the sound of both films starts 26 .. 28 frames after picture 0. Native starts them together, as the time stamps of the
+  files say. **[open]** whether the console has that lag too.
+
 ## Full-frame check and the oracle's black last column (2026-12-03)
 
 - **[fact]** The oracle's column x=639 is exactly 0 in all 6397 movie frames (960-7356). Native draws the picture there (column 639 follows column 638). This is an edge artefact of the emulated GS's sprite coverage, the same family as the x=639 fade quirk of the copyright screens. The native port does not copy it.

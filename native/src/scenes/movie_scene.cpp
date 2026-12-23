@@ -16,10 +16,11 @@ constexpr int kPictureW = 640;
 constexpr int kPictureH = 448;
 constexpr int kFirstFrame = 960;         // 00_OP picture 0; frames before it belong to the boot scene
 static_assert(kFirstFrame == MovieScene::kStartFrame, "MovieScene::kStartFrame must match kFirstFrame");
-constexpr int kCyclePeriod = 8592;       // 00_OP start to the next 00_OP start
-constexpr int kOpeningLast = 6397;       // last 00_OP local frame: frame 7357, picture 3198 even rows, black odd
-constexpr int kTitleOffset = 6614;       // 01_TITLE picture 0 (frame 7574) relative to the cycle start
-constexpr int kTitleLast = 1754;         // 01_TITLE local frame 1754 (frame 9328): picture 876 odd rows, black even
+// Times of PCSX2_ref (opening_movie.md section 12).
+constexpr int kCyclePeriod = 8403;       // 00_OP start to the next 00_OP start
+constexpr int kOpeningLast = 6449;       // last 00_OP local frame (+-3): picture 3224 even rows, black odd
+constexpr int kTitleOffset = 6501;       // 01_TITLE picture 0 relative to the cycle start
+constexpr int kTitleLast = 1869;         // last 01_TITLE local frame: picture 934 odd rows, black even
 constexpr int kClipLead = 4;             // a clip is opened this many ticks before its first frame
 constexpr size_t kAudioHeaderBytes = 0x28;  // SShd (0x00) and SSbd (0x20) container header
 constexpr size_t kAudioBlockBytes = 1024;   // 512 bytes per channel, L then R
@@ -49,7 +50,7 @@ struct FramePictures {
 FramePictures pictures_of(int kind_is_title, int local) {
     FramePictures p;
     if (kind_is_title == 0) {
-        if (local == kOpeningLast) {  // transition: picture 3198 on the even rows, black on the odd rows
+        if (local == kOpeningLast) {  // transition: the last picture on the even rows, black on the odd rows
             p.a = local / 2;
             p.b_black = true;
             return p;
@@ -59,7 +60,7 @@ FramePictures pictures_of(int kind_is_title, int local) {
         p.b = (local % 2 == 1) ? k + 1 : k;  // odd frames: even rows k, odd rows k + 1 (compose_title.py)
         return p;
     }
-    if (local == kTitleLast) {  // transition: black on the even rows, picture 876 on the odd rows
+    if (local == kTitleLast) {  // transition: black on the even rows, the last picture on the odd rows
         p.a_black = true;
         p.b = (local - 1) / 2;
         return p;
@@ -159,9 +160,8 @@ bool MovieScene::open_clip(size_t n, std::string& err) {
     const char* path = (c->kind == Kind::kOpening) ? kOpeningPath : kTitlePath;
     c->last_local = (c->kind == Kind::kOpening) ? kOpeningLast : kTitleLast;
     c->audio_start = audio_device_start(c->start);
-    // The title's audio is cut with its picture (the stream is cut at frame 9328); the opening runs to its end.
-    c->audio_end = (c->kind == Kind::kTitle) ? c->audio_start + static_cast<uint64_t>(c->last_local) * kAudioFramesPerTick
-                                             : std::numeric_limits<uint64_t>::max();
+    // Both sounds are a little longer than the time to the next film, which cuts them.
+    c->audio_end = audio_device_start(clip_start(n + 1));
     if (!c->demux.open(*game_, path, err)) return false;
     if (!c->decoder.open(err)) return false;
     log_info("movie: clip %s opened at frame %d (audio device frame %llu)", path, c->start,

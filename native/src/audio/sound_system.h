@@ -56,6 +56,9 @@ public:
     // ticks and the new one starts after `start_in` ticks (kSongNone: only the stop).
     void music(int song, int stop_in = 0, int start_in = 0);
 
+    // Reads the start of a song that will be asked for soon.
+    void prepare_music(int song) { if (open_) bgm_.prepare(song, true); }
+
     // The menu music pauses on the course lists of the TEST RUN; it starts again from its beginning.
     void music_off(int stop_in) { music(kSongNone, stop_in); }
     void music_again(int start_in) { music(last_song_, 0, start_in); }
@@ -100,6 +103,8 @@ private:
     Synth synth_;
     std::vector<int16_t> movie_;
     size_t movie_read_ = 0;    // samples of movie_ already mixed
+    size_t movie_low_ = SIZE_MAX;  // least number of samples left in movie_ since the last check
+    size_t movie_mixed_ = 0;       // samples mixed since then
     std::vector<int32_t> acc_;
 };
 

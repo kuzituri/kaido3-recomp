@@ -20,8 +20,8 @@ A failure to open the sound is logged and the game runs without it.
 ## 2. Music
 | When | Song | Timing (60 Hz frames) |
 |---|---|---|
-| title / mode select | 0 | heard 93 after the select screen is requested |
-| HOME, GARAGE, TUNE UP, TEST RUN menus | 1 by day, 2 by night (save +0xD14) | old song stops 42 after OK, new one heard at 84 |
+| title / mode select | 0 | heard 47 after the select screen is requested = 16 after its first visible picture |
+| HOME, GARAGE, TUNE UP, TEST RUN menus | 1 by day, 2 by night (save +0xD14) | old song stops 42 after OK, new one heard at 78 = 15 after the first visible picture |
 | race | table in the ELF (`FUN_001E0D50`): by weather and night, else one of three | menu music stops 42 after OK; asked for on the first race frame, heard 16 .. 21 later (190 before GO) |
 | course lists of LONG / SHORT COURSE and their option pages | none | off 41 after OK, song 1 / 2 from its beginning 66 after CANCEL |
 | race ambience (second stream) | table in the ELF (`FUN_001E0C40`): course, night, weather; none on the test course | heard 30 after the first race frame |
@@ -62,6 +62,10 @@ velocity, in the voice velocity and in the channel volume; pan and doppler follo
 - Start of the race music and ambience: traced in PCSX2_ref on TEST COURSE, LONG COURSE (night) and SHORT COURSE. The first version started it 106
   frames too late (the first race frame had been estimated wrongly).
 - A song is read ahead when it is asked for (`BgmStream::prepare`): a first read from an idle USB hard disk takes about 0.1 s.
+
+- Menu songs are placed by the picture, not by the press: PCSX2_ref needs longer to load a screen than native does, so times from the press
+  made them late (title music by 46 frames). Measured with one save state per boot, because holding the game changes its loading times.
+- Live runs: when the queue of the movie sound stays longer than its lead for a second (after a stall), the surplus is dropped.
 
 ## 6. Open points
 - There is no way out of a race yet. Who adds one must also stop the race music, the ambience and the car (`SoundSystem` has no
