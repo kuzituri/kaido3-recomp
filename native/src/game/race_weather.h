@@ -73,7 +73,7 @@ public:
             mist_box_[0] = mist_box_[2] = f(p, 0x00);
             mist_box_[1] = f(p, 0x04);
             for (WeatherPuff& s : mist_) {
-                s.size = f(p, 0x08) + f(p, 0x0C) * rnd();
+                s.size = f(p, 0x08);   // FUN_0037B940 also makes a random size, but its draw type does not use it
                 s.alpha = f(p, 0x10) + f(p, 0x14) * rnd();
             }
             drift_ = f(p, 0x18);

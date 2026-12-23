@@ -6,7 +6,7 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
 
 ## 1. Course table
 - 0x3B0A90, 16 bytes per entry: package group, course resources, checkpoint lists, scene record. The index is made by FUN_0022A3D0 from course id,
-  night and weather; id 7 = TEST COURSE, 8 = GYMKHANA (not implemented, by the user's wish).
+  night and weather; id 7 = TEST COURSE, 8 = GYMKHANA (section 9).
 - List entry -> course id FUN_0022A0C0 (0..10 LONG, 11..18 SHORT). Course id -> kind FUN_00229FE0.
 - Race descriptor: race+4 course, +5 direction (0 downhill / clockwise), +6 weather, +7 night.
 - Weather icon -> weather FUN_0022A200: fine 0, cloudy 3, rain 1, storm 4; courses 5 and 6 have snow 2 and blizzard 5 instead of rain and storm.
@@ -23,7 +23,7 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
 ## 3. Scene record (address from the course table)
 | offset | meaning |
 |---|---|
-| +0x18, +0x20 | sky shown, hills shown (off in heavy rain and blizzard) |
+| +0x18, +0x1C, +0x20 | sky (part 2), hills (part 3), sun glow on the ground shown (FUN_0018D370) |
 | +0x24, +0x28, +0x34, +0x38 | sun angles, stretch of the ground glow (race_start.md 27) |
 | +0x40, +0x48 | darkening and glare of the reflection map |
 | +0x50, +0x54, +0x58 | car light: ambient, sun, from above (RGB bytes, 128 = 1) |
@@ -96,6 +96,17 @@ Code: `src/game/race_air.h`, `RaceCourse::draw_air`; the snow moves in `race_wea
   colours. The clouds (places moved to the start for the test) cover the same area; about ten layers are up to 5 levels brighter because the GS rounds
   every layer down.
 
+### 4.3 Mist of bad weather (object 5)
+FUN_003843B0. The puffs do not go into the frame directly:
+1. FUN_00384200 clears a picture of 64 x 56 (view 9) and copies the depth of the frame into its small depth buffer (view 10).
+2. FUN_003820E0 draws the puffs into it: VU1 program 0x38BC10 at 0x1888, type 4 = upright GS sprites with the side from the parameters, picture 11 of
+   TOC 19740, ALPHA 0x48 (added), no fog. The vertical scale of view 9 is 6/7 of the one of the main view, so the mist does not follow the picture exactly.
+3. FUN_00384080 adds the small picture, enlarged with bilinear filtering, to the frame.
+Every puff loses the fraction of its colour (whole steps of the GS); with some twenty layers this is visible.
+- Native: one 64 x 56 tile per distance range instead of the small depth buffer; each tile is added at its own distance with the depth test of the frame.
+  So the edge of the mist at the car and the walls is sharp, in the original it is as coarse as the small picture.
+- Checked against PCSX2_ref with the puffs of its memory (GYMKHANA, cloudy): same pattern, brightness within about 1 level of 255.
+
 ## 5. Grip
 (0.8 + 0.04 * grade) * factor * weather. Grade 0x3966F0 (by weather and tyre compound), 0x3967B0 for the loose kinds 1 and 8; factor per road kind
 0x3967D0; weather 0x3966D0. The race fits the tyres for the weather (FUN_00327370).
@@ -120,6 +131,19 @@ Code: `src/game/race_air.h`, `RaceCourse::draw_air`; the snow moves in `race_wea
 - All 115 combinations of course, direction, weather and night load and draw.
 - Full throttle in rain, storm, snow, blizzard, cloudy and dirt against PCSX2_ref: distance along the road within about 1 cm for the first 4 s
   (dirt 3 cm later); the sideways drift is larger, some decimetres.
-- Pictures side by side: sky, hills, mist, rain, snow and spray look the same. The mist of heavy rain is slightly denser over the road.
+- Pictures side by side: sky, hills, mist, rain, snow and spray look the same. The mist was drawn anew on 2026-12-23, see 4.3.
 - Night on courses 1 and 0 (Hakone, Haruna) side by side: head, tail, plate and street lamps look the same.
 - D3D12 against Vulkan: at most 1 level on a few pixels.
+
+## 9. GYMKHANA
+Code: `src/scenes/race_cones.cpp`, `src/game/course_collision.cpp`, `src/scenes/race_hud.cpp`, `src/scenes/test_run_state.cpp`, `src/scenes/test_run_art.cpp`.
+- Option page: package 19606 (tune_up.md 9). Course index = base + weather, night does not count, the direction is always 1. The weather icons
+  mean fine, cloudy, rain, snow, storm, snowstorm. The NIGHTTIME icon is always pale; native does not let it be chosen (GUESS: the original neither).
+- Part 5 of the texture package = {25 points of a 5 x 5 grid, number pictures, cone model, arrow model}. FUN_0018C600 draws nine cones on the inner points and
+  their numbers, which face the camera. The arrow belongs to the timed event, TEST RUN does not show it.
+- Cones do not move. In the road mesh they are edges of the types 17 to 26: upright cylinders whose diameter is the edge (FUN_001945C0). The response is the one
+  of the walls, but it also uses the height of the contact point.
+- Plan at the top left: the nine numbers and the car. The car turns with its heading.
+- Checked against PCSX2_ref: start and steering without a difference; a hit on cone 4 in the same frame, position equal within 1 mm after it and within
+  about 4 cm 145 frames later. Start in fine weather and cloudy side by side. Rain, snow, storm and snowstorm: only seen in native.
+- Open: in bad weather the roof of the car is a little brighter than in PCSX2_ref.

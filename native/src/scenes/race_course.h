@@ -25,6 +25,7 @@
 #include "game/race_weather.h"
 #include "render/gs_batch.h"
 #include "scenes/garage3d.h"
+#include "scenes/race_cones.h"
 #include "render/model_gpu.h"
 #include "render/model_pass.h"
 #include "render/renderer.h"
@@ -59,6 +60,7 @@ class RaceCourse {
 public:
     bool load(Renderer& r, const IFileSource& game, const game::CourseSelect& sel, std::string& err, uint32_t car_id = 247, uint8_t cam_opt = 2);
     void unload(Renderer& r);
+    const RaceCones& cones() const { return cones_; }
     bool loaded() const { return loaded_; }
 
     // The start camera (14190 polyline start slot + follow constants, race_start.md 12.2 / 13.1).
@@ -128,9 +130,13 @@ private:
         size_t pic;
     };
     std::vector<StreetLamp> street_lamps_;
+    RaceCones cones_;   // GYMKHANA
     game::RaceWeather weather_;
     int64_t weather_tick_ = -1;
-    GpuTexture weather_tex_;                    // white, alpha falls from the centre to the edge
+    GpuTexture weather_tex_;                    // white (rain)
+    GpuTexture mist_tex_;                       // mist of bad weather, raw alpha
+    GpuTexture mist_target_, mist_sum_;         // the small pictures of the mist, one per distance, and a brighter copy
+    std::vector<GsVertex> mist_verts_;
     GpuBufferObj* weather_vb_ = nullptr;
     GpuBufferObj* weather_ib_ = nullptr;
     void step_weather(const float eye[3], const float dir[3], int64_t tick);

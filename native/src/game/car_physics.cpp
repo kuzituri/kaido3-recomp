@@ -1018,7 +1018,7 @@ Obb CarPhysics::box_pose() const {
     return b;
 }
 
-// World step: wall contacts of the box swept from the previous frame's pose (FUN_00157340) and their response (FUN_001574B0).
+// World step: wall and cone contacts of the box swept from the previous frame's pose (FUN_00157340) and their response (FUN_001574B0).
 void CarPhysics::wall_step(F inv_mass) {
     Obb cur = box_pose();
     if (!st_.box_valid) st_.box_prev = cur;
@@ -1043,10 +1043,11 @@ void CarPhysics::wall_step(F inv_mass) {
     const M3 inv_i = ee::world_inv_inertia(ee::load9(st_.rot), ee::load3(spec_.body_inv_inertia));
     V3 vel = ee::load3(st_.vel), mom = ee::load3(st_.lin_mom), omega = ee::load3(st_.omega), L = ee::load3(st_.ang_mom);
     const F spin_part = ee::pow(0.850000024f, ee::length(vel));   // the faster the car, the less a hit turns it
-    const F restitution = F(0.5f) * F(0.100000001f), mu = F(0.75f) + F(0.5f);
+    const F restitution = F(0.5f) * F(0.100000001f), grip = 0.75f;
     for (const WallContact& c : contacts) {
         const V3& n = c.normal;
-        const V3 r = ee::sub({c.point.x, pos.y, c.point.z}, pos);
+        const V3 r = ee::sub({c.point.x, c.cone ? c.point.y : pos.y, c.point.z}, pos);
+        const F mu = c.cone ? grip : grip + F(0.5f);
         const auto point_vel = [&] { return ee::add(vel, ee::cross(omega, r)); };
         const auto eff_mass = [&](const V3& dir) {   // FUN_0016E540
             const V3 t = ee::cross(ee::mul(inv_i, ee::cross(r, dir)), r);
@@ -1068,7 +1069,7 @@ void CarPhysics::wall_step(F inv_mass) {
         if (j <= zero) continue;
         const F jn = j * (one + restitution);
         V3 force = ee::scale(n, jn);
-        const V3 torque = ee::cross(r, ee::scale(force, spin_part));
+        const V3 torque = ee::cross(r, ee::scale(force, c.cone ? zero : spin_part));
         if (ee::dot(v, v) != zero) {   // friction (FUN_0016E0F0): no torque
             V3 t = ee::cross(n, ee::cross(n, v));
             if (ee::dot(t, t) > F(0.00999999978f)) {
@@ -1079,7 +1080,8 @@ void CarPhysics::wall_step(F inv_mass) {
                     k = eff_mass(t);
                     jt = vt * k;
                 }
-                force = ee::add(force, ee::scale(t, ee::fmin(jn * mu, jt)));
+                const V3 slide = ee::scale(t, ee::fmin(jn * mu, jt));
+                force = c.cone ? ee::sub(force, slide) : ee::add(force, slide);   // a cone lets the car slide on faster, as in the game
             }
         }
         apply(force, torque);

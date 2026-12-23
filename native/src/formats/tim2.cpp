@@ -60,7 +60,8 @@ bool tim2_parse(const std::vector<uint8_t>& data, std::vector<Tim2Picture>& out,
         return false;
     }
     const uint16_t count = le16(data.data() + 6);
-    size_t pos = kFileHeader;
+    const bool wide = data[5] == 1;   // format 1: headers and pictures on 0x80-byte borders
+    size_t pos = wide ? 0x80 : kFileHeader;
     for (uint16_t n = 0; n < count; ++n) {
         Tim2Picture p;
         if (!tim2_read_picture_header(data, pos, p)) {
@@ -73,6 +74,7 @@ bool tim2_parse(const std::vector<uint8_t>& data, std::vector<Tim2Picture>& out,
             return false;
         }
         pos += p.total;
+        if (wide) pos = (pos + 0x7F) & ~static_cast<size_t>(0x7F);
     }
     return true;
 }

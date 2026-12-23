@@ -1,7 +1,7 @@
 #pragma once
 // TEST RUN (screen 0x2A) timeline: state 0 = course tiles, state 1 = START POSITION / WEATHER of the TEST COURSE, states 2 / 3 = the
-// LONG / SHORT COURSE list, states 4 / 5 = START POSITION / WEATHER / TIME of the listed course, states 7 / 8 = shift assist popup,
-// the 40-frame black fades and the race request. Spec: native/docs/scenes/tune_up.md sections 9 and 10.
+// LONG / SHORT COURSE list, states 4 / 5 = START POSITION / WEATHER / TIME of the listed course, state 6 = WEATHER / TIME of the
+// GYMKHANA, states 7 / 8 / 9 = shift assist popup, the 40-frame black fades and the race request. Spec: native/docs/scenes/tune_up.md sections 9 and 10.
 // Labels: a press label Lp (the same clock as TuneUpTimeline / GarageTimeline), and the draw label L of the frame.
 // Fade rule as GARAGE CANCEL (garage_state.h): fade-out k = L - Lp, A = floor(128 k / 40), black from k = 40.
 #include "scenes/load_waits.h"
@@ -13,7 +13,9 @@ namespace garage {
 
 enum class TestMode { kTune, kTest, kBlack };  // what the frame shows: TUNE UP path, TEST RUN screen, black
 
-constexpr int kTestTiles = 4;               // tiles 0..3 (tile 3, GYMKHANA, leads nowhere for now)
+constexpr int kTileGymkhana = 3;
+constexpr int kGymkhanaWeathers = 6;
+constexpr int kTestTiles = 4;               // tiles 0..3: TEST COURSE, LONG COURSE, SHORT COURSE, GYMKHANA
 constexpr int64_t kTestFadeLen = 40;        // black fade length (oracle F3110..F3150 for a press at F3107)
 inline int64_t test_black() { return load_waits::frames(10, 1); }   // FIT: black hold after the fade (oracle F3150..F3159), then the fade-in
 constexpr int64_t kTestFadeInLen = 20;      // fade-in overlay, as GARAGE: A = 128 (20 - c) / 20, c = L - first + 1
@@ -43,9 +45,11 @@ constexpr int kScreenTiles = 0;
 constexpr int kScreenCourse = 1;
 constexpr int kScreenList = 2;      // states 2 / 3
 constexpr int kScreenOption = 4;    // states 4 / 5
-constexpr int kScreenPopup = 7;     // states 7 / 8
+constexpr int kScreenGymkhana = 6;  // state 6
+constexpr int kScreenPopup = 7;     // states 7 / 8 / 9
 constexpr int kScreenTune = -1;   // back on TUNE UP (screen 0x2C)
 constexpr int kScreenRace = -2;   // black, race (screen 0x34) requested
+inline bool is_option_page(int screen) { return screen == kScreenCourse || screen == kScreenOption || screen == kScreenGymkhana; }
 
 struct TestRunView {
     TestMode mode = TestMode::kTune;
@@ -55,14 +59,14 @@ struct TestRunView {
     int a128 = 0;                  // black overlay alpha over the drawing (0 = none, 128 = black)
     int tile = 0;                  // state 0 cursor
     int dir = 0;                   // START POSITION: state 1 0 CLOCK WISE, 1 ANTI CLOCK WISE; state 4 0 DOWNHILL, 1 HILLCLIMB
-    int sel = 0;                   // state 1 / 4 row: 0 START POSITION, 1 WEATHER, 2 TIME
+    int sel = 0;                   // state 1 / 4 row: 0 START POSITION, 1 WEATHER, 2 TIME; state 6: 0 WEATHER, 1 TIME
     int list = 0;                  // course of the list, 0..18
     int list_prev = 0;             // the course before the last move
     int list_step = 0;             // direction of the last move, 0 = none on this visit
     int64_t list_move = -1;        // its label
     int64_t list_first = 0;        // first draw label of the list visit: the backdrop (19603) animations run from here
-    int weather = 0;               // state 4 weather icon: 0 fine, 1 cloudy, 2 rain or snow, 3 storm
-    int night = 0;                 // state 4 time icon
+    int weather = 0;               // state 4 weather icon: 0 fine, 1 cloudy, 2 rain or snow, 3 storm; state 6: fine, cloudy, rain, snow, storm, snowstorm
+    int night = 0;                 // state 4 / 6 time icon
     int base = kScreenCourse;      // popup: the screen under it
     int popup = 1;                 // popup cursor: 0 YES, 1 NO (default NO with shift assist off, tune_up.md 9.3)
     int64_t course_first = 0;      // popup: first draw label of the state 1 screen under it
@@ -78,7 +82,7 @@ struct TestRunView {
 
 // The race request (state 7 OK): the inputs the race screen (0x34) starts with.
 struct TestRaceRequest {
-    int tile = 0;       // 0 = TEST COURSE (oval)
+    int tile = 0;       // 0 = TEST COURSE (oval), 3 = GYMKHANA
     int dir = 0;        // 0 CLOCK WISE, 1 ANTI CLOCK WISE
     int weather = 0;    // weather icon (0 FINE)
     int night = 0;      // 1 NIGHTTIME
@@ -109,6 +113,7 @@ public:
 
 private:
     enum Field { kFieldTile, kFieldDir, kFieldSel, kFieldPopup, kFieldLong, kFieldShort, kFieldWeather, kFieldNight };
+    static bool is_long(int tile) { return tile == 1; }
     static bool is_short(int tile) { return tile == 2; }
     Outcome open(int64_t Lp, int to, int64_t first, bool fade, int64_t exit_at);
     int base_screen(size_t before) const;   // the screen under the popup

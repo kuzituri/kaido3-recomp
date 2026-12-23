@@ -14,6 +14,7 @@ constexpr uint32_t kTocTiles = 19602;    // state 0: the course tiles (instance 
 constexpr uint32_t kTocCourse = 19605;   // state 1 / 7: START POSITION and WEATHER (instance 0x17E)
 constexpr uint32_t kTocListBack = 19603; // states 2..5: backdrop (instance 0x17C)
 constexpr uint32_t kTocOption = 19604;   // states 4 / 5: START POSITION, WEATHER, TIME (instance 0x17D)
+constexpr uint32_t kTocGymkhana = 19606; // state 6: WEATHER, TIME (instance 0x17F)
 constexpr uint32_t kTocNames = 19386;    // states 2 / 3: course names, length and height, badges, arrows (instance 0xA8)
 constexpr uint32_t kTocMap = 19388;      // states 2 / 3: map of Japan with the place of each course (instance 0xAA)
 constexpr uint32_t kTocPopup = 19307;    // shift assist popup (instance 0x7)
@@ -36,6 +37,7 @@ constexpr int kSeqCourseIn = 0x272;      // 19605 slot 0 (35 f): state 1 entry
 constexpr int kSeqListBackIn = 0x26E, kSeqListBackLoop = 0x26F;   // 19603
 constexpr uint32_t kListBackPlate0 = 7, kListBackBase = 15;        // 19603: plates (draw layer 10), base (layer 15)
 constexpr int kSeqOptionIn = 0x270;                               // 19604
+constexpr int kSeqGymkhanaIn = 0x274, kSeqGymkhanaOut = 0x275;    // 19606
 constexpr int kSeqOptionOut = 0x271, kSeqCourseOut = 0x273, kSeqPopupClose = 0xb;
 constexpr int kSeqNamesIn = 0x90, kSeqNamesRight = 0x92, kSeqNamesLeft = 0x93;   // 19386
 constexpr int kSeqMapIn = 0x96, kSeqMapMark = 0x98;                                // 19388
@@ -43,6 +45,7 @@ constexpr uint32_t kMsgListHelp = 0xE7E;
 constexpr uint32_t kMsgOptionHelp[3] = {0x3C1, 0x3C3, 0x3C4};
 constexpr uint32_t kMsgDownhill = 0x333, kMsgDaytime = 0x33F, kMsgTime = 0x3A5;
 constexpr uint32_t kMsgWeatherIcon[4] = {0x339, 0x33B, 0x33A, 0x33C};   // FINE, CLOUDY, RAIN, STORM
+constexpr uint32_t kMsgGymkhanaWeather[kGymkhanaWeathers] = {0x339, 0x33B, 0x33A, 0x33D, 0x33C, 0x33E};   // FINE, CLOUDY, RAIN, SNOW, STORM, SNOWSTORM
 constexpr uint32_t kMsgSnow = 0x33D, kMsgSnowstorm = 0x33E;
 constexpr int kListZao = 8, kListAso = 9;   // the snow courses (FUN_0022A200)
 constexpr double kDisabledAlpha = 0.3;      // FIT: icons that cannot be chosen
@@ -184,7 +187,7 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
         kit.help_panel(cx);
         kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
         int pen = kHelpX;
-        for (uint32_t code : kit.msg(v.help_next ? kHelpCourse0 : kHelpTiles0 + tile)) {
+        for (uint32_t code : kit.msg(v.help_next ? (v.tile == kTileGymkhana ? kMsgOptionHelp[1] : kHelpCourse0) : kHelpTiles0 + tile)) {
             kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, kHelpY, 128);
             pen += code < 130 ? 11 : 22;
         }
@@ -270,6 +273,36 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
             text_at(kit, cx, kTocOption, boxes, 5, kMsgDaytime + static_cast<uint32_t>(v.night), kLabelFont);
         }
         frame(kMsgOptionHelp[sel]);
+    } else if (v.screen == kScreenGymkhana || (v.screen == kScreenPopup && v.base == kScreenGymkhana)) {
+        const int64_t oc = std::max<int64_t>(L - (v.screen == kScreenPopup ? v.course_first : f), 0);
+        const uint32_t sel = static_cast<uint32_t>(v.sel), weather = static_cast<uint32_t>(v.weather), night = static_cast<uint32_t>(v.night);
+        const bool leaving = v.screen == kScreenGymkhana && v.exit_c >= 0;
+        kit.play_seq(cx, kTocGymkhana, kSeqGymkhanaIn, oc, false);
+        if (leaving) kit.play_seq(cx, kTocGymkhana, kSeqGymkhanaOut, v.exit_c, false);
+        const auto alpha = [&](uint32_t part, double a) { cx.ov[{kTocGymkhana, part}][kPropAlpha] = a; };
+        const bool open = !leaving && oc >= kTestInputAfterOption;
+        // 48 / 49: the plate of the cursor row pulses. 16..21, 22 / 23: cursor.
+        for (uint32_t i = 0; i < 2; ++i) alpha(48 + i, 0.0);
+        if (open) alpha(48 + sel, kit.seqs_.at(kSeqPulse).value(77, kPropAlpha, std::max<int64_t>(v.pulse, 0) % (kPulseLen + 1), 1.0));
+        for (uint32_t i = 0; i < 8; ++i) alpha(16 + i, 0.0);
+        if (open && v.screen == kScreenGymkhana)
+            alpha(sel == 0 ? 16 + weather : 22 + night, kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, L >= v.blink_origin ? (L - v.blink_origin) % kBlinkPeriod : 0, 1.0));
+        // Marks of the chosen icons. The page has only four for the weather (26..29) and the game goes on into the ones of the time
+        // (30 / 31), which it sets afterwards: STORM and SNOWSTORM have no mark.
+        for (uint32_t i = 0; i < 6; ++i) alpha(26 + i, 0.0);
+        if (open && weather < 4) alpha(26 + weather, 1.0);
+        if (open) alpha(30 + night, 1.0);
+        cx.ov[{kTocGymkhana, 13}][kPropAlpha] = kDisabledAlpha;   // no NIGHTTIME on this course
+        kit.walk(cx, kTocGymkhana, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (open) {
+            Boxes boxes;
+            collect_boxes(kit, kTocGymkhana, -1, 0.0, 0.0, boxes);
+            text_at(kit, cx, kTocGymkhana, boxes, 0, kMsgWeather, kLabelFont, kCourseTextRgb);
+            text_at(kit, cx, kTocGymkhana, boxes, 1, kMsgGymkhanaWeather[weather], kLabelFont);
+            text_at(kit, cx, kTocGymkhana, boxes, 2, kMsgTime, kLabelFont, kCourseTextRgb);
+            text_at(kit, cx, kTocGymkhana, boxes, 3, kMsgDaytime + night, kLabelFont);
+        }
+        frame(kMsgOptionHelp[1 + sel]);
     } else if (v.screen == kScreenCourse || v.screen == kScreenPopup) {
         const int64_t cf = v.screen == kScreenPopup ? v.course_first : f;   // state 1's own entry counter
         const int64_t c = L - cf;

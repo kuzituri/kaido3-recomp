@@ -160,7 +160,7 @@ bool CourseCollision::add_section(const std::vector<uint8_t>& d, size_t S, std::
             e.v0 = v0;
             e.v1 = v1;
             e.type = type;
-            if (type == 0 && v0 < road_verts_.size() && v1 < road_verts_.size()) {
+            if ((type == 0 || is_cone(type)) && v0 < road_verts_.size() && v1 < road_verts_.size()) {
                 const Vec3& a = road_verts_[v0];
                 const Vec3& b = road_verts_[v1];
                 e.a[0] = a.x; e.a[1] = a.y; e.a[2] = a.z;
@@ -234,7 +234,7 @@ void CourseCollision::build_grids() {
     wall_grid_.assign(kGridN * kGridN, {});
     for (uint32_t wi = 0; wi < wall_edges_.size(); ++wi) {
         const WallEdge& e = wall_edges_[wi];
-        if (e.type != 0) continue;
+        if (e.type != 0 && !is_cone(e.type)) continue;
         const float wmin_x = std::min(e.a[0], e.b[0]) - 3.0f, wmax_x = std::max(e.a[0], e.b[0]) + 3.0f;
         const float wmin_z = std::min(e.a[2], e.b[2]) - 3.0f, wmax_z = std::max(e.a[2], e.b[2]) + 3.0f;
         const int ix0 = std::clamp(static_cast<int>(std::floor((wmin_x - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
@@ -428,6 +428,73 @@ bool swept_box_hits_quad(const Obb& b, const V3& disp, const V3 q[4], F& t_hit) 
     return true;
 }
 
+F push_out_depth(F f, F cs) {
+    return ee::fmax(F(0.00999999978f) + F(0.00400000019f) * (F(1.0f) - cs), F(0.949999988f) * (f * cs) + F(0.0500000119f) * f);
+}
+
+// FUN_001945C0: box against an upright cylinder with the diameter a-b, in the XZ plane at the end of the frame. The edge of the box
+// nearest to the centre gives the contact.
+bool box_hits_cone(const Obb& box, const V3& disp_avg, const V3& a, const V3& b, WallContact& out) {
+    static constexpr uint8_t kEdges[12][2] = {{0, 1}, {1, 3}, {3, 2}, {2, 0}, {0, 4}, {1, 5}, {3, 7}, {2, 6}, {4, 5}, {5, 7}, {7, 6}, {6, 4}};
+    V3 corner[8];   // bits 0 / 1 / 2: low side of the axis 0 / 1 / 2
+    for (int i = 0; i < 8; ++i) {
+        corner[i] = box.c;
+        for (int k = 0; k < 3; ++k) corner[i] = ee::add(corner[i], ee::scale(box.ax[k], (i >> k) & 1 ? -box.h[k] : box.h[k]));
+    }
+    const F zero = 0.0f, one = 1.0f;
+    V3 centre = ee::scale(ee::add(a, b), 0.5f);
+    const F radius = ee::length(ee::sub(a, b)) * F(0.5f);
+    F best = radius;
+    bool found = false, inside = false;
+    V3 point;
+    for (const auto& ed : kEdges) {
+        const V3 &p = corner[ed[0]], &q = corner[ed[1]];
+        const F dx = q.x - p.x, dz = q.z - p.z;
+        const F len = ee::sqrt_fpu(dx * dx + dz * dz);
+        if (len == zero) continue;   // an upright edge
+        const F ux = dx / len, uz = dz / len;
+        const auto along = [&](const V3& v) { return ux * (v.x - centre.x) + uz * (v.z - centre.z); };
+        const F a0 = along(p), a1 = along(q);
+        const F perp = ee::fabs(-uz * (p.x - centre.x) + ux * (p.z - centre.z));
+        if (!(perp < best)) continue;
+        const F perp2 = perp * perp, s = ee::sqrt_fpu(radius * radius - perp2);
+        const F hi = ee::fmax(a0, a1), lo = ee::fmin(a0, a1);
+        if (!((lo < s && s < hi) || (lo < -s && -s < hi))) continue;
+        const bool mid = zero <= hi && lo <= zero;   // the nearest point is not an end of the edge
+        F dist = perp, t;
+        if (mid) {
+            t = ((p.x - centre.x) * (p.x - centre.x) + (p.z - centre.z) * (p.z - centre.z)) - perp2;
+            t = ee::sqrt_fpu(t < zero ? one : t);
+        } else {
+            const F end = zero <= hi ? lo : hi;
+            dist = ee::sqrt_fpu(end * end + perp2);
+            t = zero <= hi ? a0 - lo : hi - a0;
+        }
+        if (!(dist < best)) continue;
+        best = dist;
+        found = true;
+        inside = mid;
+        point = ee::add(ee::scale(ee::normalize(ee::sub(q, p)), t), p);
+    }
+    if (!found) return false;
+
+    const V3 motion = ee::normalize(disp_avg);
+    F depth = radius - best;
+    if (inside) {   // the contact slides on by 1/60 m along the surface
+        centre.y = point.y;
+        const V3 n = ee::normalize(ee::sub(point, centre));
+        const V3 along = ee::normalize(ee::sub(disp_avg, ee::scale(n, ee::dot(disp_avg, n))));
+        point = ee::add(point, ee::scale(along, 0.0166666675f));
+        depth = ee::sqrt_fpu(depth * depth + F(0.000277777814f));
+    }
+    centre.y = point.y;
+    out.normal = ee::normalize(ee::sub(point, centre));
+    out.point = {point.x, one, point.z};
+    out.depth = push_out_depth(depth, ee::fabs(ee::dot(motion, out.normal)));
+    out.cone = true;
+    return true;
+}
+
 }  // namespace
 
 void CourseCollision::query_walls(const Obb& box, const Obb& prev, std::vector<WallContact>& out) const {
@@ -443,7 +510,7 @@ void CourseCollision::query_walls(const Obb& box, const Obb& prev, std::vector<W
     const auto test_edge = [&](uint32_t wi) {   // FUN_00195120, FUN_00194D00
         if (out.size() >= 50 || wi >= wall_edges_.size()) return;
         const WallEdge& e = wall_edges_[wi];
-        if (e.type != 0) return;
+        if (e.type != 0 && !is_cone(e.type)) return;
         const uint64_t key = (static_cast<uint64_t>(e.v0) << 32) | e.v1;
         for (uint32_t vi = 0; vi < visited; ++vi)
             if (visited_keys[vi] == key) return;
@@ -452,6 +519,13 @@ void CourseCollision::query_walls(const Obb& box, const Obb& prev, std::vector<W
         V3 a = ee::load3(e.a), b = ee::load3(e.b);
         a.y = b.y = F(-1.0f) + ee::fmin(a.y, b.y);
         if (ee::fabs(a.y - box.c.y) > F(100.0f)) return;
+        if (is_cone(e.type)) {
+            WallContact c;
+            if (!box_hits_cone(box, disp_avg, a, b, c)) return;
+            c.id = visited;
+            out.push_back(c);
+            return;
+        }
         const V3 q[4] = {a, {a.x, a.y + F(100.0f), a.z}, {b.x, b.y + F(100.0f), b.z}, b};
         F t_hit = 0.0f;
         if (!swept_box_hits_quad(box, disp, q, t_hit)) return;
@@ -471,7 +545,7 @@ void CourseCollision::query_walls(const Obb& box, const Obb& prev, std::vector<W
         const F cs = ee::fabs(ee::dot(ee::normalize(disp_avg), c.normal));
         const F u = F(0.850000024f) - t_hit;
         const F f = u * (disp_len * u);
-        c.depth = ee::fmax(F(0.00999999978f) + F(0.00400000019f) * (F(1.0f) - cs), F(0.949999988f) * (f * cs) + F(0.0500000119f) * f);
+        c.depth = push_out_depth(f, cs);
         c.id = visited;
         out.push_back(c);
     };

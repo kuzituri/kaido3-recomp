@@ -21,6 +21,7 @@ constexpr uint32_t kTocHudMotion = 19077;
 constexpr uint32_t kTocWrongWay = 19192, kTocPause = 19243;
 constexpr uint32_t kTocTachFace = 19111, kTocTachFaceLow = 19123;   // type 4..15; type 1..3
 constexpr uint32_t kTocBoostFace = 19101;
+constexpr uint32_t kTocPlan = 19247, kTocPlanPictures = 19078;
 constexpr int kSeqCountdown = 27;
 constexpr int kSeqWrongWay = 0x1C, kSeqPauseIn = 0x1F, kSeqPauseOut = 0x20, kSeqSquareMusic = 0x21, kSeqSquareEffects = 0x24, kSeqMark = 0x29;
 
@@ -35,21 +36,21 @@ constexpr int kLabelFont = 3;              // narrow font 19067
 constexpr int kLabelBank = 3;
 constexpr int kPitchSmall = 10;
 
-bool load_tim2_tex(Renderer& r, const BuildToc& toc, const IFileSource& game, uint32_t id, GpuTexture& out, std::string& err) {
+bool load_tim2_tex(Renderer& r, const BuildToc& toc, const IFileSource& game, uint32_t id, GpuTexture& out, std::string& err, size_t k = 0) {
     std::vector<uint8_t> data;
     if (!toc.read_entry(game, id, data, err)) return false;
     std::vector<Tim2Picture> pics;
-    if (!tim2_parse(data, pics, err) || pics.empty()) {
+    if (!tim2_parse(data, pics, err) || pics.size() <= k) {
         if (err.empty()) err = "no TIM2 picture in TOC " + std::to_string(id);
         return false;
     }
     std::vector<uint8_t> rgba, alpha_raw;
-    if (!tim2_decode_rgba(data, pics[0], rgba, err, &alpha_raw)) return false;
+    if (!tim2_decode_rgba(data, pics[k], rgba, err, &alpha_raw)) return false;
     // GsBatch blends with GS alpha (128 = 1.0x); replace 0..255 alpha with raw GS alpha.
     if (alpha_raw.size() * 4 == rgba.size()) {
         for (size_t i = 0; i < alpha_raw.size(); ++i) rgba[4 * i + 3] = alpha_raw[i];
     }
-    return r.create_texture(pics[0].width, pics[0].height, rgba.data(), out, err);
+    return r.create_texture(pics[k].width, pics[k].height, rgba.data(), out, err);
 }
 
 uint32_t gear_frame(int gear, bool mt) {
@@ -74,11 +75,12 @@ double tach_max_rpm(int tach_type) {
     return kMax[tach_type >= 4 && tach_type <= 15 ? (tach_type - 1) / 3 : 0];
 }
 
-bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, std::string& err) {
+bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, bool plan, std::string& err) {
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocArrow, kTocWrongWay, kTocPause}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
+        if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
             if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
@@ -100,11 +102,18 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
             r.release_texture(tach_tex_[i]);
             r.release_texture(boost_tex_[i]);
         }
+        for (GpuTexture& t : plan_tex_) r.release_texture(t);
     };
     const uint32_t tach_face = tach_type >= 4 && tach_type <= 15 ? kTocTachFace + static_cast<uint32_t>(tach_type - 4)
                                                                  : kTocTachFaceLow + static_cast<uint32_t>(tach_type == 2 || tach_type == 3 ? tach_type - 1 : 0);
     for (uint32_t i = 0; i < 2; ++i) {
         if (!load_tim2_tex(r, toc, game, tach_face + 15 * i, tach_tex_[i], err) || !load_tim2_tex(r, toc, game, kTocBoostFace + i, boost_tex_[i], err)) {
+            drop();
+            return false;
+        }
+    }
+    for (size_t i = 0; plan && i < plan_tex_.size(); ++i) {
+        if (!load_tim2_tex(r, toc, game, kTocPlanPictures, plan_tex_[i], err, i)) {
             drop();
             return false;
         }
@@ -124,6 +133,7 @@ void RaceHud::unload(Renderer& r) {
         r.release_texture(tach_tex_[i]);
         r.release_texture(boost_tex_[i]);
     }
+    for (GpuTexture& t : plan_tex_) r.release_texture(t);
     loaded_ = false;
 }
 
@@ -193,8 +203,63 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     draw_label(0, kit.msg(0x16u + car_model_));
     draw_label(2, kit.msg(0x142u + car_model_));
 
+    if (st.plan && plan_tex_[0].tex) draw_plan(kit, st, fb, out);
     draw_arrows(kit, st.arrows, fb, out);
     if (st.wrong_way >= 0) draw_wrong_way(kit, st.wrong_way, fb, out);
+}
+
+// FUN_001F4DD0: the panel, the numbers of the cones and the car, which is cut off at the edge of the panel.
+void RaceHud::draw_plan(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    constexpr double kX = 24.0, kY = 72.0, kSide = 128.0, kPanelH = 160.0, kDegToRad = 3.14159265358979323846 / 180.0;
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    kit.walk(cx, kTocPlan, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    const int white[4] = {128, 128, 128, 128};
+    const double uv[4] = {0.0, 0.0, kSide, kSide};
+    for (size_t i = 0; i < 9; ++i) kit.emit_quad(cx, true, &plan_tex_[i], kX, kY, kX + kSide, kY + kSide, uv, white);
+
+    struct P {
+        double x, y, u, v;
+    };
+    const GpuTexture& car = plan_tex_[9];
+    const double c = std::cos(st.plan_deg * kDegToRad), s = std::sin(st.plan_deg * kDegToRad), half = 0.5 * car.w;
+    std::vector<P> poly;
+    for (const auto& [u, v] : {std::pair{0.0, 0.0}, std::pair{1.0, 0.0}, std::pair{1.0, 1.0}, std::pair{0.0, 1.0}}) {
+        const double dx = (2.0 * u - 1.0) * half, dy = (2.0 * v - 1.0) * half;
+        poly.push_back({kX + st.plan_at[0] * kSide + dx * c - dy * s, kY + st.plan_at[1] * kSide + dx * s + dy * c, u * car.w, v * car.h});
+    }
+    for (int side = 0; side < 4; ++side) {
+        const auto inside = [&](const P& p) { return side == 0 ? p.x - kX : side == 1 ? kX + kSide - p.x : side == 2 ? p.y - kY : kY + kPanelH - p.y; };
+        std::vector<P> cut;
+        for (size_t i = 0; i < poly.size(); ++i) {
+            const P &a = poly[i], &b = poly[(i + 1) % poly.size()];
+            const double da = inside(a), db = inside(b);
+            if (da >= 0.0) cut.push_back(a);
+            if ((da >= 0.0) != (db >= 0.0)) {
+                const double t = da / (da - db);
+                cut.push_back({a.x + t * (b.x - a.x), a.y + t * (b.y - a.y), a.u + t * (b.u - a.u), a.v + t * (b.v - a.v)});
+            }
+        }
+        poly.swap(cut);
+    }
+    // One triangle of a unit quad at the origin gives the draw state and the place of the pixel (0, 0).
+    std::vector<GsDraw> unit;
+    cx.out = &unit;
+    kit.emit_quad(cx, true, &car, 0.0, 0.0, 1.0, 1.0, uv, white);
+    const int32_t x0 = unit[0].verts[0].x, y0 = unit[0].verts[0].y;
+    for (size_t i = 2; i < poly.size(); ++i) {
+        GsDraw d = unit[0];
+        const P* p[3] = {&poly[0], &poly[i - 1], &poly[i]};
+        for (size_t k = 0; k < 3; ++k) {
+            GsVtx& g = d.verts[k];
+            g.x = x0 + gs_q16(p[k]->x);
+            g.y = y0 + gs_q16(p[k]->y);
+            g.u = gs_q16(p[k]->u);
+            g.v = gs_q16(p[k]->v);
+        }
+        out.push_back(d);
+    }
 }
 
 // FUN_001F6B6C (one player). Part 0 is the place of the arrow, part 1 gives the slide distances and the smallest scale. The second

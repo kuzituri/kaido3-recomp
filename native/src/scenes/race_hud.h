@@ -8,6 +8,7 @@
 // - 19122: tachometer dial face (112x112 TIM2)
 // - 19101: boost dial face (64x64 TIM2)
 // - 19193: arrows of the corners ahead (race_courses.md)
+// - 19247, 19078: plan of the GYMKHANA course
 // - 19192: the sign for the wrong way, 19243: the menu of the START button (race_pause.md)
 #include <array>
 #include <cstdint>
@@ -38,6 +39,8 @@ struct HudState {
     double tire_frac = 0.0;    // 0..1 consumption overlay fraction (0 = no wear, hidden)
     double brake_frac = 0.0;   // 0..1 consumption overlay fraction (0 = no fade, hidden)
     std::array<game::CornerArrow, 2> arrows;   // corners ahead
+    bool plan = false;         // GYMKHANA: the plan with the cones, the car at plan_at (0..1 of its sides), turned plan_deg clockwise from up
+    double plan_at[2] = {0.0, 0.0}, plan_deg = 0.0;
     int wrong_way = -1;        // ticks since the sign for the wrong way appeared, -1 = none
 };
 
@@ -49,8 +52,8 @@ double tach_max_rpm(int tach_type);
 
 class RaceHud {
 public:
-    // tach_type = CarSpec::tach_type.
-    bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, std::string& err);
+    // tach_type = CarSpec::tach_type; plan: with the pictures of the GYMKHANA plan.
+    bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, bool plan, std::string& err);
     void unload(Renderer& r);
 
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
@@ -61,12 +64,14 @@ public:
     void draw_pause(const home::HomeArt& kit, const game::PauseView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
 private:
+    void draw_plan(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_wrong_way(const home::HomeArt& kit, int age, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_arrows(const home::HomeArt& kit, const std::array<game::CornerArrow, 2>& arrows, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     bool loaded_ = false;
     uint32_t car_model_ = 0;
     uint8_t maker_id_ = 0;
     GpuTexture tach_tex_[2], boost_tex_[2];   // day, night
+    std::array<GpuTexture, 10> plan_tex_;     // numbers of the cones, the car
     std::map<int, modesel::MotionSeq> hud_seqs_;
 };
 

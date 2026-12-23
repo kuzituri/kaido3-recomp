@@ -53,13 +53,18 @@ constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_st
 // near / far +8 / +0xC, hill colour +0x18 and window +0x1C / +0x20, sky colour +0x7C and window +0x80 / +0x84, background +0. The constants
 // are the fallback when the ELF cannot be read.
 // Scene record of a course (CourseInfo::scene_record): sun angles +0x24 / +0x28 (degrees), ground glow stretch +0x34 / +0x38 (FUN_0018B5F0), map darkening +0x40, glare +0x48
-// +0x18 sky and +0x20 hills shown (off in heavy rain and blizzard: only the background colour and the mist are seen),
+// +0x18 sky, +0x1C hills and +0x20 ground glow of the sun shown (FUN_0018D370); without the sky only the background colour and the mist are seen,
 // +0x5C draw distance of the course objects [GUESS]; the stage (fog) record is at +0x60. The ground glow is 2 pictures after the sun.
 constexpr uint32_t kStageOffset = 0x60;
 struct FogWin {
     float nearv, farv;
 };
 constexpr float kNear = 0.5f;
+constexpr float kGuardX = 2000.0f, kGuardY = 1400.0f;   // clip matrix of the particle VU program: 1.921 / 6.25 and 2.504 / 6.25 in view units
+constexpr int kMistW = 64, kMistH = 56, kMistCols = 6, kMistRows = 4, kMistTiles = kMistCols * kMistRows;   // size of view 9; our tiles by distance
+constexpr float kMistScale = 10.0f;                       // main view / view 9
+constexpr int kMistGain = 4;                              // ours: brightness of the copy that is added to the frame
+constexpr float kMistNear = 2.0f, kMistStep = 1.2f;       // ours: first distance and ratio of the tiles
 constexpr float kEnvNear = 0.2f;   // the reflection map camera is 0.5 m above the ground
 constexpr float kSmokeSide = 2.0f;   // smoke quad side / particle size (VU1 program: +-size)
 constexpr float kBackground[3] = {150.0f / 255.0f, 175.0f / 255.0f, 210.0f / 255.0f};
@@ -437,13 +442,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         air_tick_ = -1;
         if (!air_.load(game, sel.course, sel.weather, sel.night != 0, es)) log_info("race course: moths, leaves, mist not read (%s)", es.c_str());
         if (weather_.any()) {
-            constexpr int kSide = 64;
-            std::vector<uint8_t> px(kSide * kSide * 4, 255);
-            for (int i = 0; i < kSide * kSide; ++i) {
-                const float x = (i % kSide + 0.5f) / (0.5f * kSide) - 1.0f, y = (i / kSide + 0.5f) / (0.5f * kSide) - 1.0f;
-                px[4 * i + 3] = static_cast<uint8_t>(255.0f * std::clamp(1.0f - std::sqrt(x * x + y * y), 0.0f, 1.0f) + 0.5f);
-            }
-            if (!r.create_texture(kSide, kSide, px.data(), weather_tex_, es)) log_info("race course: weather texture: %s", es.c_str());
+            const std::vector<uint8_t> px(8 * 8 * 4, 255);
+            if (!r.create_texture(8, 8, px.data(), weather_tex_, es)) log_info("race course: weather texture: %s", es.c_str());
         }
     }
     {   // FX particle textures from TOC 19740 (SLPM_660.22 particle descriptor table 0x003CC700):
@@ -476,6 +476,11 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             decode_fx(0x0980, 0x0D80, 0, flame_tex_[1], "flame 1");
             decode_fx(0x1200, 0x1600, 1, skid_tex_, "skid");
             if (!weather_.snow().empty()) decode_fx(0x9000, 0x9400, 1, air_tex_[4], "snow");   // picture 14
+            if (!weather_.mist().empty()) {
+                decode_fx(0x7680, 0x7A80, 0, mist_tex_, "weather mist");   // picture 11 (FUN_0037BCA0)
+                if (!r.create_render_target(kMistCols * kMistW, kMistRows * kMistH, mist_target_, es) ||
+                    !r.create_render_target(kMistCols * kMistW, kMistRows * kMistH, mist_sum_, es)) log_info("race course: mist target: %s", es.c_str());
+            }
             if (petals_.any()) decode_fx(0x5D00, 0x6100, 1, petal_tex_, "petal");   // picture 8 (FUN_00378990)
             if (!air_.moths().empty()) decode_fx(0x1A80, 0x1E80, 1, air_tex_[0], "moth");   // picture 3 (FUN_0037AAA0)
             if (!air_.leaves().empty()) {   // pictures 9 and 10 (FUN_00378A10)
@@ -669,7 +674,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             if (sel.course != game::kCourseOval) colour(0x00, background, 1.0f / 255.0f);
             if (cardb::elf_read(game, ci.scene_record + 0x18, show, sizeof show, e)) {
                 show_sky = le32(show) != 0;
-                show_hills = le32(show + 8) != 0;
+                show_hills = le32(show + 4) != 0;
             }
             // Groups {draw distance, -, colour, near, far} from scene record +0x5C on, 0x14 bytes each: 0 course, 1 hills, 6 sky.
             // FUN_0018EADC: far = max(1.1 * draw distance, far).
@@ -733,7 +738,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         }
     // START and GOAL gates: 0IVX models in course coordinates, pictures of the course (race_courses.md).
     int model_rule = kModelRules;
-    const auto add_model = [&](const std::vector<uint8_t>& d) {
+    const auto add_model = [&](const std::vector<uint8_t>& d, const float* place = nullptr) {
         if (d.size() < 0x90 || std::memcmp(d.data(), "0IVX", 4) != 0) return;
         const uint32_t meshes = le32(d.data() + 0x24);
         size_t p = 0x30 + static_cast<size_t>(le32(d.data() + 0x2C)) + 0x30 * static_cast<size_t>(le32(d.data() + 0x20));
@@ -752,7 +757,10 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 bld.split = true;
                 const Key key = add_rule(model_rule, d.data() + q, 0) ? rule_key(1, model_rule) : Key{};
                 rules[model_rule++].road = false;   // the gate and its line on the road come after the sun glow
-                for (const VBatch& b : decode_chain(d, chain, end)) bld.add(b, key);
+                for (VBatch& b : decode_chain(d, chain, end)) {
+                    for (size_t i = 0; place && i < b.pos.size(); ++i) b.pos[i] += place[i % 3];
+                    bld.add(b, key);
+                }
                 q = end;
             }
             p = q + 0x30;
@@ -763,6 +771,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         if (!toc.read_entry(game, g, d, err)) return false;
         add_model(d);
     }
+    if (!cones_.load(r, part(d1, 5), err)) return false;
+    for (int i = 0; i < RaceCones::kCones && cones_.any(); ++i) add_model(cones_.model(), cones_.place(i));
     // Part 7 of the texture package holds one line model per corner; TEST RUN does not show them.
     bld.split = true;
     {   // hills: drawn with the course matrix and a fog of their own
@@ -828,7 +838,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             sun_.glare = lef(rec + 0x48);
             sun_.scale[1] = lef(rec + 0x38);
             if (glow_pic < texs.size()) sun_.side = texs[glow_pic].w;
-            sun_.ok = glow_pic < static_cast<size_t>(n_a) && texs[glow_pic].w == texs[glow_pic].h && sun_.scale[0] > 0 && sun_.scale[1] > 0;
+            sun_.ok = glow_pic < static_cast<size_t>(n_a) && texs[glow_pic].w == texs[glow_pic].h && le32(rec + 0x20) != 0 && sun_.scale[0] > 0 && sun_.scale[1] > 0;
         }
         if (!sun_.ok) log_info("race course: no sun glow (%s)", e.c_str());
     }
@@ -1334,6 +1344,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
 
     car_pass_.draws.clear();
     draw_street_lamps(v);
+    cones_.draw_numbers(*r_, v, car_pass_);
     if (skids && !skids->empty()) build_skid_marks(v, *skids, display_tick);
     g.race_draws(v, car_pass_.draws);
     std::vector<game::SmokeParticle> parts;
@@ -1533,8 +1544,8 @@ void RaceCourse::step_weather(const float eye[3], const float dir[3], int64_t ti
     for (; weather_tick_ < tick; ++weather_tick_) weather_.step(eye, dir);
 }
 
-// Rain streaks are GS lines (one pixel of the 640 x 224 field), the mist puffs are discs without a picture that
-// fade out to the edge.
+// Rain streaks are GS lines (one pixel of the 640 x 224 field), the mist puffs are GS sprites with a picture (VU1 program 0x38BC10 at 0x1888,
+// draw type 4): upright squares, in the order of the game, left out when a corner lies outside of the guard band.
 void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick) {
     if (!r_ || !weather_.any() || !weather_tex_.tex) return;
     float eye[3];
@@ -1545,30 +1556,68 @@ void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick)
     const auto depth = [&](const float p[3]) { return (p[0] - eye[0]) * dir[0] + (p[1] - eye[1]) * dir[1] + (p[2] - eye[2]) * dir[2]; };
     std::vector<ModelVertex> verts;
     std::vector<uint32_t> idx;
-    const auto quad = [&](const float p[4][3], const uint8_t* col, float alpha, bool disc) {
+    const auto quad = [&](const float p[4][3], const uint8_t* col, float alpha) {
         const uint32_t base = static_cast<uint32_t>(verts.size());
         for (int k = 0; k < 4; ++k) {
             ModelVertex mv{};
-            for (int i = 0; i < 3; ++i) mv.pos[i] = p[k][i], mv.col[i] = disc ? col[i] : static_cast<uint8_t>(col[i] * 128 / 255);   // lines and points: no picture
-            mv.uv[0] = disc ? static_cast<float>(k & 1) : 0.5f;
-            mv.uv[1] = disc ? static_cast<float>(k >> 1) : 0.5f;
+            for (int i = 0; i < 3; ++i) mv.pos[i] = p[k][i], mv.col[i] = static_cast<uint8_t>(col[i] * 128 / 255);   // no picture
+            mv.uv[0] = static_cast<float>(k & 1);
+            mv.uv[1] = static_cast<float>(k >> 1);
             mv.col[3] = static_cast<uint8_t>(std::clamp(alpha, 0.0f, 255.0f));
             mv.spare = 1.0f;
             verts.push_back(mv);
         }
         for (uint32_t t : {0u, 1u, 2u, 1u, 3u, 2u}) idx.push_back(base + t);
     };
-    static constexpr uint8_t kWhite[3] = {128, 128, 128};   // immediate in FUN_0037B940
-    std::vector<std::pair<float, const game::WeatherPuff*>> order;
-    for (const game::WeatherPuff& s : weather_.mist()) order.push_back({depth(s.pos), &s});
-    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (const auto& [d, s] : order) {
-        if (d < kNear) continue;
-        float p[4][3];
-        for (int k = 0; k < 4; ++k)
-            for (int i = 0; i < 3; ++i) p[k][i] = s->pos[i] + 0.5f * s->size * (((k & 1) ? right[i] : -right[i]) + ((k & 2) ? down[i] : -down[i]));
-        quad(p, kWhite, s->alpha, true);
+    // Mist (FUN_003843B0): the original draws it into a 64 x 56 picture (views 9 and 10) with whole steps of the GS, and adds
+    // that picture, enlarged, to the frame. Its depth buffer is a small copy of the frame's one; here the puffs are sorted
+    // into tiles by distance instead, and each tile is added at its own depth.
+    mist_verts_.clear();
+    float mist_z[kMistTiles] = {};
+    if (mist_tex_.tex && mist_target_.tex && mist_sum_.tex) {
+        const float fx = v.fx / kMistScale, fy = v.fy / kMistScale * (6.0f / 7.0f);   // 0.9125 of the main view, 0.782 of view 9
+        for (const game::WeatherPuff& s : weather_.mist()) {
+            const float d = depth(s.pos);
+            if (d < kNear) continue;
+            float x = 0.0f, y = 0.0f;
+            for (int i = 0; i < 3; ++i) x += (s.pos[i] - eye[i]) * right[i], y += (s.pos[i] - eye[i]) * down[i];
+            const float h = 0.5f * s.size;
+            if ((std::fabs(x) + h) * fx > kGuardX * d || (std::fabs(y) + h) * fy > kGuardY * d) continue;
+            // Target pixels; the GS samples at whole coordinates, the target at + 0.5.
+            const float x0 = (x - h) * fx / d + 0.5f * kMistW + 0.5f, x1 = (x + h) * fx / d + 0.5f * kMistW + 0.5f;
+            const float y0 = (y - h) * fy / d + 0.5f * kMistH + 0.5f, y1 = (y + h) * fy / d + 0.5f * kMistH + 0.5f;
+            const float cx0 = std::max(x0, 0.0f), cx1 = std::min(x1, static_cast<float>(kMistW));
+            const float cy0 = std::max(y0, 0.0f), cy1 = std::min(y1, static_cast<float>(kMistH));
+            if (cx0 >= cx1 || cy0 >= cy1) continue;
+            const int tile = std::clamp(static_cast<int>(std::log(d / kMistNear) / std::log(kMistStep)), 0, kMistTiles - 1);
+            mist_z[tile] = kMistNear * std::pow(kMistStep, static_cast<float>(tile) + 0.5f);
+            const float ox = static_cast<float>((tile % kMistCols) * kMistW), oy = static_cast<float>((tile / kMistCols) * kMistH);
+            GsVertex q[4];
+            for (int k = 0; k < 4; ++k) {
+                const float px = (k & 1) ? cx1 : cx0, py = (k & 2) ? cy1 : cy0;
+                q[k] = {ox + px, oy + py, (px - x0) / (x1 - x0), (py - y0) / (y1 - y0), 128, 128, 128, std::trunc(s.alpha), 1};
+            }
+            for (int k : {0, 1, 2, 1, 3, 2}) mist_verts_.push_back(q[k]);
+        }
+        // The enlarged tiles: 10 x 8 pixels per texel, clamped at the edge of the tile.
+        for (int t = 0; t < kMistTiles; ++t) {
+            if (mist_z[t] <= 0.0f) continue;
+            const uint32_t base = static_cast<uint32_t>(verts.size());
+            for (int k = 0; k < 4; ++k) {
+                const float px = (k & 1) ? static_cast<float>(Renderer::kTargetW) : 0.0f, py = (k & 2) ? static_cast<float>(Renderer::kTargetH) : 0.0f;
+                const float x = (px - 0.5f * Renderer::kTargetW) * mist_z[t] / v.fx, y = (py - 0.5f * Renderer::kTargetH) * mist_z[t] / v.fy;
+                ModelVertex mv{};
+                for (int i = 0; i < 3; ++i) mv.pos[i] = eye[i] + mist_z[t] * dir[i] + x * right[i] + y * down[i], mv.col[i] = 128;
+                mv.col[3] = 256 / kMistGain;   // the shader takes 255 as 1.0
+                mv.uv[0] = (static_cast<float>((t % kMistCols) * kMistW) + ((k & 1) ? kMistW - 0.5f : 0.5f)) / (kMistCols * kMistW);
+                mv.uv[1] = (static_cast<float>((t / kMistCols) * kMistH) + ((k & 2) ? kMistH - 0.5f : 0.5f)) / (kMistRows * kMistH);
+                mv.spare = 1.0f;
+                verts.push_back(mv);
+            }
+            for (uint32_t k : {0u, 1u, 2u, 1u, 3u, 2u}) idx.push_back(base + k);
+        }
     }
+    const uint32_t mist_count = static_cast<uint32_t>(idx.size());
     for (const game::WeatherStreak& s : weather_.streaks()) {
         const float da = depth(s.a), db = depth(s.b);
         if (da < kNear || db < kNear) continue;
@@ -1579,7 +1628,7 @@ void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick)
             p[2][i] = s.b[i] - 0.5f * db / v.fx * right[i];
             p[3][i] = s.b[i] + 0.5f * db / v.fx * right[i];
         }
-        quad(p, weather_.rain_col(), s.alpha, false);
+        quad(p, weather_.rain_col(), s.alpha);
     }
     r_->release_buffer(weather_vb_);
     r_->release_buffer(weather_ib_);
@@ -1604,7 +1653,6 @@ void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick)
     ModelDraw d;
     d.vb = weather_vb_;
     d.ib = weather_ib_;
-    d.index_count = static_cast<uint32_t>(idx.size());
     d.tex = weather_tex_.tex;
     d.blend = ModelBlend::kNormal;
     d.depth = ModelDepth::kTestOnly;
@@ -1613,7 +1661,16 @@ void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick)
     const float mat[4] = {1, 1, 1, 1};
     fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
     d.ps.flags[0] = 1.0f;
-    car_pass_.draws.push_back(d);
+    if (mist_count > 0) {
+        ModelDraw m = d;
+        m.index_count = mist_count;
+        m.tex = mist_sum_.tex;
+        m.blend = ModelBlend::kAdd;   // ALPHA 0x48 with colour 128, no fog
+        car_pass_.draws.push_back(m);
+    }
+    d.first_index = mist_count;
+    d.index_count = static_cast<uint32_t>(idx.size()) - mist_count;
+    if (d.index_count > 0) car_pass_.draws.push_back(d);
 }
 
 // Petals: turned diamonds in the picture plane, opaque where the picture has alpha 0x40 or more (TEST 0x5040B), with fog.
@@ -1691,7 +1748,6 @@ void RaceCourse::draw_petals(const garage::Garage3D::RaceView& v, int64_t tick) 
 // blending without depth writes, in the order of the game. All of them have the course fog.
 void RaceCourse::draw_air(const garage::Garage3D::RaceView& v, int64_t tick) {
     if (!r_ || (!air_.any() && weather_.snow().empty())) return;
-    constexpr float kGuardX = 2000.0f, kGuardY = 1400.0f;   // clip matrix of the VU program: 1.921 / 6.25 and 2.504 / 6.25 in view units
     float eye[3];
     for (int i = 0; i < 3; ++i) eye[i] = -(v.view.m[3][0] * v.view.m[i][0] + v.view.m[3][1] * v.view.m[i][1] + v.view.m[3][2] * v.view.m[i][2]);
     const float right[3] = {v.view.m[0][0], v.view.m[1][0], v.view.m[2][0]}, down[3] = {v.view.m[0][1], v.view.m[1][1], v.view.m[2][1]};
@@ -1978,10 +2034,28 @@ void RaceCourse::emit(GsBatch& gs) {
         }
     }
     gs.add_model(pass_);
+    if (!mist_verts_.empty()) {
+        gs.clear_target(mist_target_, 0.0f, 0.0f, 0.0f, 1.0f);
+        for (size_t i = 0; i + 2 < mist_verts_.size(); i += 3) {
+            const GsVertex t[3] = {mist_verts_[i], mist_verts_[i + 1], mist_verts_[i + 2]};
+            gs.add_triangle(mist_target_, &mist_tex_, GsBlend::kAdd, t);
+        }
+        const float w = static_cast<float>(kMistCols * kMistW), h = static_cast<float>(kMistRows * kMistH), c = 128.0f * kMistGain;
+        // Each puff left its own alpha behind: back to 1.0 without a change of the colours.
+        const GsVertex o[4] = {{0, 0, 0, 0, 0, 0, 0, 128, 0}, {w, 0, 0, 0, 0, 0, 0, 128, 0}, {0, h, 0, 0, 0, 0, 0, 128, 0}, {w, h, 0, 0, 0, 0, 0, 128, 0}};
+        gs.add_triangle(mist_target_, nullptr, GsBlend::kAdd, {o[0], o[1], o[2]});
+        gs.add_triangle(mist_target_, nullptr, GsBlend::kAdd, {o[1], o[3], o[2]});
+        // Four times as bright: every tile added to the frame is rounded, and a quarter of a level is not lost then.
+        gs.clear_target(mist_sum_, 0.0f, 0.0f, 0.0f, 1.0f);
+        const GsVertex q[4] = {{0, 0, 0, 0, c, c, c, 128, 1}, {w, 0, 1, 0, c, c, c, 128, 1}, {0, h, 0, 1, c, c, c, 128, 1}, {w, h, 1, 1, c, c, c, 128, 1}};
+        gs.add_triangle(mist_sum_, &mist_target_, GsBlend::kNormal, {q[0], q[1], q[2]});
+        gs.add_triangle(mist_sum_, &mist_target_, GsBlend::kNormal, {q[1], q[3], q[2]});
+    }
     if (!car_pass_.draws.empty()) gs.add_model(car_pass_);
 }
 
 void RaceCourse::unload(Renderer& r) {
+    cones_.unload(r);
     r.release_buffer(vb_);
     r.release_buffer(ib_);
     for (GpuTexture& t : pics_) r.release_texture(t);
@@ -2020,6 +2094,10 @@ void RaceCourse::unload(Renderer& r) {
     r.release_buffer(air_vb_);
     r.release_buffer(air_ib_);
     r.release_texture(weather_tex_);
+    r.release_texture(mist_tex_);
+    r.release_texture(mist_target_);
+    r.release_texture(mist_sum_);
+    mist_verts_.clear();
     r.release_buffer(weather_vb_);
     r.release_buffer(weather_ib_);
     r.release_buffer(street_vb_);

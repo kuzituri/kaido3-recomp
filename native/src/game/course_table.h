@@ -60,6 +60,12 @@ inline int course_weather(int course, int icon) {
     return icon == 1 ? 3 : icon == 2 ? (snow ? 2 : 1) : icon == 3 ? (snow ? 5 : 4) : 0;
 }
 
+// FUN_0034ED00: the same for the icons of the GYMKHANA (fine, fog, rain, snow, storm, blizzard).
+inline int gymkhana_weather(int icon) {
+    static constexpr int kWeather[6] = {0, 3, 1, 2, 4, 5};
+    return kWeather[std::clamp(icon, 0, 5)];
+}
+
 // FUN_0022A3D0.
 inline int course_index(const CourseSelect& s) {
     if (s.course == kCourseOval || s.course == kCourseGymkhana) return s.course * 8 + s.weather;

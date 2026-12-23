@@ -26,8 +26,8 @@ int TestRunTimeline::current_screen() const { return ev_.empty() ? kScreenTune :
 
 int64_t TestRunTimeline::accept_from() const {
     const Ev& e = ev_.back();
-    if (e.back && (e.to == kScreenOption || e.to == kScreenCourse)) return e.first;
-    if (e.to == kScreenOption) return e.first + kTestInputAfterOption;
+    if (e.back && is_option_page(e.to)) return e.first;
+    if (e.to == kScreenOption || e.to == kScreenGymkhana) return e.first + kTestInputAfterOption;
     if (e.to != kScreenList) return e.first + kTestInputAfter;
     int64_t at = e.first + (e.back ? kTestInputAfterListBack : kTestInputAfterList);
     for (const Move& m : mv_)
@@ -37,7 +37,7 @@ int64_t TestRunTimeline::accept_from() const {
 
 int TestRunTimeline::base_screen(size_t before) const {
     for (size_t i = before; i-- > 0;)
-        if (ev_[i].to == kScreenCourse || ev_[i].to == kScreenOption) return ev_[i].to;
+        if (is_option_page(ev_[i].to)) return ev_[i].to;
     return kScreenCourse;
 }
 
@@ -61,7 +61,7 @@ TestRunTimeline::Outcome TestRunTimeline::back(int64_t Lp, int to, int64_t exit_
 
 int64_t TestRunTimeline::entry_first(size_t i) const {
     const int to = ev_[i].to;
-    if (to == kScreenOption || to == kScreenCourse)
+    if (is_option_page(to))
         while (i > 0 && (ev_[i].to != to || ev_[i].back)) --i;
     return ev_[i].first;
 }
@@ -90,14 +90,13 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             return Outcome::kMoved;
         }
         if (cmd == Cmd::kOk) {
-            // Tile 0 (TEST COURSE) opens state 1, tiles 1 / 2 the course list; tile 3 does nothing yet.
+            // Tile 0 (TEST COURSE) opens state 1, tiles 1 / 2 the course list, tile 3 (GYMKHANA) state 6.
             const int tile = field(kFieldTile, L);
-            if (tile == 3) return Outcome::kNone;
             for (Field f : {kFieldDir, kFieldSel, kFieldWeather, kFieldNight}) mv_.push_back(Move{Lp, f, 0});
-            if (tile != 0) return open(Lp, kScreenList, Lp + kTestFadeLen + test_black(), true, 0);
+            if (is_long(tile) || is_short(tile)) return open(Lp, kScreenList, Lp + kTestFadeLen + test_black(), true, 0);
             Ev e;
             e.Lp = Lp;
-            e.to = kScreenCourse;
+            e.to = tile == kTileGymkhana ? kScreenGymkhana : kScreenCourse;
             e.first = Lp + kTestEnter1;
             e.exit_at = Lp + kTestExit0;
             ev_.push_back(e);
@@ -178,6 +177,25 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             return open(Lp, kScreenPopup, Lp + kTestPopupDelay, false, 0);
         }
         if (cmd == Cmd::kCancel) return back(Lp, kScreenList, kTestPageExit);
+        return Outcome::kNone;
+    }
+    case kScreenGymkhana: {
+        const int s = field(kFieldSel, L);
+        if (cmd == Cmd::kUp || cmd == Cmd::kDown) {
+            mv_.push_back(Move{Lp, kFieldSel, 1 - s});
+            return Outcome::kMoved;
+        }
+        if (cmd == Cmd::kLeft || cmd == Cmd::kRight) {
+            if (s != 0) return Outcome::kNone;   // DAYTIME only
+            const int n = kGymkhanaWeathers;
+            mv_.push_back(Move{Lp, kFieldWeather, (field(kFieldWeather, L) + (cmd == Cmd::kRight ? 1 : n - 1)) % n});
+            return Outcome::kMoved;
+        }
+        if (cmd == Cmd::kOk) {
+            mv_.push_back(Move{Lp, kFieldPopup, 1});
+            return open(Lp, kScreenPopup, Lp + kTestPopupDelay, false, 0);
+        }
+        if (cmd == Cmd::kCancel) return back(Lp, kScreenTiles, kTestPageExit);
         return Outcome::kNone;
     }
     case kScreenPopup:
@@ -265,7 +283,7 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     v.course_first = shown_first;
     if (shown == kScreenPopup) {
         for (int i = at; i >= 0; --i) {
-            if (ev_[i].to == kScreenCourse || ev_[i].to == kScreenOption) { v.course_first = entry_first(static_cast<size_t>(i)); v.base = ev_[i].to; break; }
+            if (is_option_page(ev_[i].to)) { v.course_first = entry_first(static_cast<size_t>(i)); v.base = ev_[i].to; break; }
         }
     }
     if (shown == kScreenTune) {
@@ -298,8 +316,8 @@ TestRunView TestRunTimeline::view(int64_t L) const {
         if (ev_[i].to == kScreenTiles && ev_[i].fade && ev_[i].first <= L) { v.back_first = ev_[i].first; break; }
     v.leaving = e.fade && at == idx - 1;
     // The row pulse starts again when the cursor changes rows and stands still while the popup is up.
-    if (v.course_first >= 0 && (shown == kScreenOption || shown == kScreenCourse || shown == kScreenPopup)) {
-        const int64_t start = v.course_first + ((shown == kScreenPopup ? v.base : shown) == kScreenOption ? kTestPulseOption : kTestPulse1);
+    if (v.course_first >= 0 && (is_option_page(shown) || shown == kScreenPopup)) {
+        const int64_t start = v.course_first + ((shown == kScreenPopup ? v.base : shown) == kScreenCourse ? kTestPulse1 : kTestPulseOption);
         int64_t from = start;
         for (const Move& m : mv_)
             if (m.f == kFieldSel && m.Lp <= L && m.Lp >= v.course_first + 1) from = std::max(from, m.Lp);
@@ -313,8 +331,8 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     }
     // Blink phase: last cursor move on this screen, else the screen's input opening.
     v.back = at >= 0 && ev_[at].back;
-    v.blink_origin = v.back && (shown == kScreenOption || shown == kScreenCourse) ? ev_[at].first : shown_first + (shown == kScreenTiles ? kTestInputAfter : shown == kScreenPopup ? kTestInputAfterPopup :
-                                    shown == kScreenList ? (v.back ? kTestInputAfterListBack : kTestInputAfterList) : shown == kScreenOption ? kTestInputAfterOption : kTestInputAfter1);
+    v.blink_origin = v.back && is_option_page(shown) ? ev_[at].first : shown_first + (shown == kScreenTiles ? kTestInputAfter : shown == kScreenPopup ? kTestInputAfterPopup :
+                                    shown == kScreenList ? (v.back ? kTestInputAfterListBack : kTestInputAfterList) : shown == kScreenOption || shown == kScreenGymkhana ? kTestInputAfterOption : kTestInputAfter1);
     for (const Move& m : mv_) {
         if (m.Lp <= L && m.Lp > v.blink_origin) v.blink_origin = m.Lp;
     }

@@ -261,6 +261,11 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         race_hud_state_.speed_kmh = static_cast<int>(st.speed_ms * 3.6f);
         race_hud_state_.gear = st.gear;
         race_hud_state_.throttle = st.throttle;
+        if (course_.cones().any()) {
+            race_hud_state_.plan = true;
+            course_.cones().plan(org.x.v, org.z.v, race_hud_state_.plan_at);
+            race_hud_state_.plan_deg = std::atan2(st.rot[0], -st.rot[2]) * 180.0 / 3.14159265358979323846;   // the plan has -z up
+        }
         if (has_wrong_way_) wrong_way_.step(st.speed_ms * 3.6f, st.vel, arrows_.direction());
         if (wrong_way_.beep()) audio::sound().cue(audio::kCueWrongWay);
         race_hud_state_.wrong_way = wrong_way_.age();
@@ -513,8 +518,14 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     const TestRaceRequest r = test_.race();
     game::CourseSelect sel;
     sel.dir = r.dir;
-    if (r.tile != 0) sel.course = game::course_of_list(r.list);
-    sel.weather = game::course_weather(sel.course, r.weather);
+    if (r.tile == kTileGymkhana) {
+        sel.course = game::kCourseGymkhana;
+        sel.dir = 1;   // FUN_0034D250
+        sel.weather = game::gymkhana_weather(r.weather);
+    } else {
+        if (r.tile != 0) sel.course = game::course_of_list(r.list);
+        sel.weather = game::course_weather(sel.course, r.weather);
+    }
     sel.night = r.night;
     game::dev_course(sel);
     if (r_ && !course_.loaded()) {
@@ -588,7 +599,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     race_hud_state_.drive_icon = car_phys_.spec().drive_icon;
     if (r_ && !hud_ready_) {
         std::string eh;
-        hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), car_phys_.spec().tach_type, eh);
+        hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), car_phys_.spec().tach_type, course_.cones().any(), eh);
         if (!hud_ready_) log_info("race: HUD not loaded: %s", eh.c_str());
     }
     if (log_) log_info("test_run: race start requested (label %lld): course=%d direction=%d weather=%d night=%d shift_assist=%d",

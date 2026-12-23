@@ -27,12 +27,13 @@ struct Obb {
     ee::V3 corner0;
 };
 
-// Contact between the car box and a wall edge quad (FUN_00194D00).
+// Contact between the car box and a wall edge quad (FUN_00194D00) or a GYMKHANA cone (FUN_001945C0).
 struct WallContact {
-    ee::V3 point;      // mean of the part of the quad inside the box; the response uses its x and z only
+    ee::V3 point;      // mean of the part of the quad inside the box; the response uses its x and z only (of a cone also y)
     ee::V3 normal;     // quad normal
     ee::F depth;       // push-out distance, estimated from the motion since the previous frame
     uint32_t id = 0;   // counter of the visited edges
+    bool cone = false;
 };
 
 class CourseCollision {
@@ -45,7 +46,8 @@ public:
     // with surface_y <= y + 0.5f.
     bool query_ground(float x, float y, float z, GroundHit& out) const;
 
-    // Wall edges of TOC 14189 (section +0x50 table, type 0): vertical quads (edge v0 -> v1, y from lowest-1 to +100).
+    // Wall edges of the road mesh (section +0x50 table, type 0): vertical quads (edge v0 -> v1, y from lowest-1 to +100).
+    // Types 17 to 26 are the GYMKHANA cones: upright cylinders whose diameter is the edge.
     // box / prev = car box of this frame and of the previous one: the test is swept along the motion between them.
     void query_walls(const Obb& box, const Obb& prev, std::vector<WallContact>& out) const;
 
@@ -73,6 +75,7 @@ private:
         uint32_t wall_count = 0;
     };
 
+    static bool is_cone(uint16_t type) { return type >= 17 && type <= 26; }
     void road_shade(const Tri& t, float x, float z, float out[3]) const;
 
     bool loaded_ = false;
