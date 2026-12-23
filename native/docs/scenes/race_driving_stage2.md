@@ -240,7 +240,7 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
   input follow: the car settles on its suspension and the engine starts from 0 rpm. The first step takes the body origin as given; later steps derive it from the centre of mass (`FUN_0016DF60`).
 * **Frame**: world step (section 6) on the pose of the previous frame, then ground, suspension, gearbox, steering, tyres and differential, integration, tyre wear.
 * **Tyre wear** (`FUN_00169110`): from the slip speed and the ground, the same value on the four wheels (their mean); the grip falls with its 4th power.
-* **Standstill** (phys+0xB80): a braked car without throttle is held in place.
+* **Standstill** (phys+0xB80): a braked car without throttle is held in place. Before GO every car is held (C+0x958).
 * Checked: with full throttle and full left lock from before the start, every value (position, velocity, spin, wheels, engine, suspension, steering) is equal to PCSX2, bit for bit, on all
   frames of the settling phase, the countdown and the first 43 s of driving, including the frames with wall contact.
 
@@ -282,10 +282,12 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 - Not ported: the sound of the flame (FUN_001CDAC4).
 
 ## 14. Every car of the save: drive layouts, tyres, assists, brakes (2026-12-23)
-* **Checked** against PCSX2_ref with five cars and the same buttons (full throttle, right, left, brake, throttle, handbrake, steering
-  under throttle; 500 frames): Altezza (FR), NSX-R (MR) and a 4WD car of layout 2 are equal in position and wheel speeds to all printed
-  digits on every stop, the car of the save (layout 4) up to 440 frames, the RS6 (layout 3) to the end of the braking (300 frames), then
-  1 mm to 10 cm and 0.1 degrees of heading (cause not found). No front-wheel drive car (layout 0) was compared.
+* **Checked** against PCSX2_ref with six cars and the same buttons (full throttle, right, left, brake, throttle, handbrake, steering
+  under throttle; 500 frames): Integra (FF, layout 0), Altezza (FR), NSX-R (MR), and 4WD cars of the layouts 2, 3 (RS6) and 4 are equal in
+  position, wheel speeds and wheel loads to all printed digits on all 15 stops. Three details were needed for this:
+  the order of the brake force, `brake * ((preload * strength) * fade)` (FUN_00165C90); the car is held (C+0x958) from the placement to GO,
+  whatever its speed is (FUN_0016ACB0; an FF car slid 0.7 mm while it settled); and the centre of mass is set again from the body origin
+  in the step in which the last wheel leaves the ground or the first one lands (C+0xC44, FUN_0016A810), which changes its last bit.
   The clutch still closes after GO (+0.05 per frame), so two runs only agree when the throttle comes at the same frame after GO.
 * **Layout** (DB+0x474): 0 front, 1 rear (FR and MR), 4WD: 2 = the share moves to the front with the speed difference of the axles
   (gain from the table 0x396AA0[DB+0x168], +8; front at most 0.5), 3 = fixed share, 4 and 5 = wr / (wf + wr), at most 0.5 (FUN_0016B5D0).

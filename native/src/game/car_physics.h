@@ -214,6 +214,7 @@ struct CarPhysicsState {
     float disc_temp[4] = {20.0f, 20.0f, 20.0f, 20.0f};   // wheel+0x288 (C)
     float brake_heat = 0.0f;    // phys+0xCA0 (0..100): the BRAKE bar; hot brakes are weaker
     bool held = false;          // phys+0xB80: frozen at a standstill
+    bool airborne = false;      // C+0xC44: no wheel had contact in the last step
     float rev_cut_timer = 0.0f; // phys+0x8D4 (s)
     bool rev_cut = false;       // phys+0x8D8
     float thr_eng = 0.0f, thr_eng_prev = 0.0f;   // phys+0x9C4 / 0x9C8: throttle at the engine (rev limiter and shifts included)

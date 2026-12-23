@@ -618,6 +618,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     if (!(st_.speed_ms < 1.0f) || st_.throttle != 0.0f || st_.rev_throttle != 0.0f) st_.held = false;
     if (((st_.throttle == 0.0f && st_.rev_throttle == 0.0f) || st_.gear == 0) && (contact[0] || contact[1] || contact[2] || contact[3]) && ee::fabs(st_.speed_ms) < F(0.08f))
         st_.held = true;
+    if (!control_active) st_.held = true;   // C+0x958: set at the placement, cleared at GO
     if (st_.held) {
         st_.old_gear = st_.gear;
         st_.gear = 0;
@@ -659,7 +660,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             const F hand = F(st_.handbrake) * (pre_r * F(spec_.handbrake_str));
             const F fade = F(1.0f) - (F(st_.brake_heat) * F(0.8f)) / F(100.0f);   // hot brakes lose up to 80 %
             for (int w = 0; w < 4; ++w) {
-                const F disc = wheel_brake_eff[w] * (w < 2 ? bf_f : bf_r) * fade;
+                const F disc = wheel_brake_eff[w] * ((w < 2 ? bf_f : bf_r) * fade);
                 brake_force[w] = (w < 2) ? disc : disc + hand;
                 if (w >= 2) disc_part[w] = brake_force[w] == F(0.0f) ? F(0.0f) : disc / brake_force[w];
             }
@@ -857,9 +858,15 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             F_body = ee::add(F_body, ee::scale(ind, F(spec_.downforce_f) + F(spec_.downforce_r)));
             for (int w = 0; w < 4; ++w) Fw[w] = ee::add(Fw[w], w < 2 ? df : dr);
         }
+        // FUN_0016A810: when the last wheel leaves the ground and when the first one lands, the centre of mass is set again from the body
+        // origin (the game has one for each case, spec+0x60 and +0x70, with the same value: only the last bit changes).
+        V3 com = pos;
+        const bool airborne = !(contact[0] || contact[1] || contact[2] || contact[3]);
+        if (airborne != st_.airborne) com = ee::add(org, ee::mul(rot, {spec_.com_x, spec_.com_y, 0.0f}));
+        st_.airborne = airborne;
         V3 F_tot{};
         for (int w = 0; w < 4; ++w) {   // FUN_0016E900
-            T_tot = ee::add(T_tot, ee::cross(ee::sub(contact_pos[w], pos), Fw[w]));
+            T_tot = ee::add(T_tot, ee::cross(ee::sub(contact_pos[w], com), Fw[w]));
             F_tot = ee::add(F_tot, Fw[w]);
         }
         F_tot = ee::add(F_tot, F_body);
@@ -901,7 +908,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         }
         ee::store3(st_.lin_mom, p);
         ee::store3(st_.vel, v_new);
-        const V3 pn = ee::add(pos, ee::scale(v_new, dt));
+        const V3 pn = ee::add(com, ee::scale(v_new, dt));
         st_.pos[0] = pn.x.v; st_.pos[1] = pn.y.v; st_.pos[2] = pn.z.v;
     }
 
