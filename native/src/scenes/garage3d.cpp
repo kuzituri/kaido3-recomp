@@ -792,25 +792,28 @@ void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const model
     float ahead = 0.0f;   // cosine between the car and the view
     for (int i = 0; i < 3; ++i) ahead += v.car.m[0][i] * v.view.m[i][2];
     for (const LampPoint& p : lamp_points_) {
-        const float level = p.kind == 'h' ? v.lamps.head : p.kind == 't' ? v.lamps.tail * (v.lamps.night ? 0.6f : 0.5f)
-                                                                         : v.lamps.brake * (v.lamps.night ? 0.6f : v.lamps.tail > 0.0f ? 0.5f : 0.25f);   // FIT: 0.25, TEST COURSE
+        // Car object +0x474: 0.5 by day, 0.6 at night, for the tail (+0x484) and the brake lamps (+0x488).
+        const float level = p.kind == 'h' ? v.lamps.head : (p.kind == 't' ? v.lamps.tail : v.lamps.brake) * (v.lamps.night ? 0.6f : 0.5f);
         const float face = p.kind == 'h' ? -ahead * ahead * ahead : ahead;
         if (!lamp_pics_[kPicGlow].tex || level <= 0.0f || face <= 0.0f) continue;
-        float at[3], to[3], len = 0.0f, depth = v.view.m[3][2];
+        float at[3], to[3], len = 0.0f, depth = v.view.m[3][2], down = v.view.m[3][1];
         for (int i = 0; i < 3; ++i) {
             at[i] = p.pos[0] * v.car.m[0][i] + p.pos[1] * v.car.m[1][i] + p.pos[2] * v.car.m[2][i] + v.car.m[3][i];
             to[i] = eye[i] - at[i];
             len += to[i] * to[i];
             depth += at[i] * v.view.m[i][2];
+            down += at[i] * v.view.m[i][1];
         }
         len = std::sqrt(len);
         if (len < 1.0f || depth < v.near) continue;
         const float size = face * std::max(1.0f, 1.0f + 10.0f * depth / v.draw);
+        // FUN_001412A0 with the x axis of the view: the rays lean by the angle at which the lamp lies below the eye.
+        const float ray = std::sqrt(down * down + depth * depth), s = down / ray, c = depth / ray;
         modelxf::Mat4 obj = modelxf::identity();
         for (int i = 0; i < 3; ++i) {
             obj.m[0][i] = -v.view.m[i][2] * face;
-            obj.m[1][i] = -v.view.m[i][1] * size;
-            obj.m[2][i] = v.view.m[i][0] * size;
+            obj.m[1][i] = (v.view.m[i][0] * s - v.view.m[i][1] * c) * size;
+            obj.m[2][i] = (v.view.m[i][0] * c + v.view.m[i][1] * s) * size;
             obj.m[3][i] = at[i] + 0.5f * to[i] / len;
         }
         // Mesh 6 = tail and brake lamps; meshes 0..3 = kinds of headlights (GUESS: 0).

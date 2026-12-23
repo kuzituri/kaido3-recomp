@@ -846,7 +846,8 @@ Seen only where the sun is low: course 0 by day (scene record +0x24 = -20 degree
   33.0 / 34.5 dB (trees, fences and wires, as without the sun). Not checked: flares over the mirror with the sun just outside of it.
 
 ## 30. Tail glow and car light (2026-12-23, replaces the fits of 14.3, 20.2 and 23.3)
-- The tail-lamp glow is the real picture of TOC 18 (FUN_00182BE0), no longer the gaussian stand-in with a fitted colour. FIT: strength 0.25 for the brake lamps
-  by day (whole TEST COURSE start picture 38.45 dB against PCSX2_ref, 38.34 before).
+- The tail-lamp glow is the real picture of TOC 18 (FUN_00182BE0), no longer the gaussian stand-in with a fitted colour. Its strength is that of the
+  car object (+0x474): one value by day and one at night. FUN_001412A0 builds its axes from the x axis of the view, so the rays lean by the angle at which
+  the lamp lies below the eye. No fit is left.
 - The far end of the hill fog is the larger of 1.1 * draw distance and far (race_courses.md 3), which gives the traced 2640.
 - The car light comes from the scene record (+0x50, +0x54, +0x58), no longer from a fitted factor. Weather, night and lamps: race_courses.md.

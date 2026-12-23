@@ -171,7 +171,8 @@ thunder follows 10 to 59 frames after the end: program 0x10 of bank 0 (0x11 in t
   road FUN_001833C4. Pictures: TOC 18. GUESS: headlight kind 0 and full beam size.
 - Headlights on the course (FUN_0013A7C0, FUN_001ADCA0): picture TOC 2867 projected from 2 m ahead of the body origin, on a line 0.05 rad above the axis of
   the car and pointing 0.05 rad down. Side / (0.6 k) and distance / k give the place in the picture (k = reach of the lamp), strength = min(1000 / distance^2, 128),
-  colour = course colour * (1 + A / 128). Only the course sections are lit, not gates, start line, cones or banners.
+  colour = course colour * (1 + A / 128). Only types with header flag 0x01000000
+  are lit, and not gates, start line or cones. No road of the short courses 13, 14 and 18 has the flag, so the beam does not show there.
 - The glows of the car lamps grow by 1 + 10 * depth / draw distance.
 - Shadow strength from the brightness of the road FUN_00182FB0, with other limits when the lamps are on or the road is wet.
 - Street lamps: part 2 of the class packages, type 0x200, places of 0x30 bytes {position, size, colour}. GUESS: drawn 1 m in front of the lamp.

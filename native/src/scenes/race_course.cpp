@@ -128,6 +128,7 @@ struct Rule {
     int tw = 1, th = 1;              // atlas size from the TIM2 TEX0
     int ws = 0, wt = 0, minu = 0, maxu = 0, minv = 0, maxv = 0;
     bool road = false;               // header flag 0x01000000 and key below 50: its texture alpha is the strength of the sun glow
+    bool lamp = false;               // header flag 0x01000000: the headlights light it (short courses 13, 14 and 18: no road has it)
     bool ate = false;
     bool flat = false;               // PRIM without TME: vertex colours only
     bool full = false;               // header flag 0x40 clear: the VU program does not halve the vertex colours
@@ -608,6 +609,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         ru.blend = (le32(h + 0x48) & 0x40) != 0 ? h[0x50] : 0;
         ru.cull = (le32(h) & 0x10u) != 0;
         ru.cut = le32(h) & 0x60000u;
+        ru.lamp = (le32(h) & 0x01000000u) != 0;
         rules[id] = ru;
         return true;
     };
@@ -1098,7 +1100,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 }
                 b.section = run.section;
                 b.model = run.section < 0 && run.key.kind == 1 && run.key.id >= kModelRules;
-                b.lit = run.section >= 0 || sections_.empty();
+                b.lit = (run.section >= 0 || sections_.empty()) && run.key.kind == 1 && rules.at(run.key.id).lamp;
                 if (run.key.kind == 1) b.cut = rules.at(run.key.id).cut;
                 if (run.key.kind == 0) b.cut = (run.key.id & kFlatCut ? 0x40000u : 0u) | (run.key.id & kFlatDrop ? 0x20000u : 0u);
                 b.main = (run.key.views & 1) != 0;
