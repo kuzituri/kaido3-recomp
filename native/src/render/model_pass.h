@@ -55,6 +55,7 @@ struct CourseVsUniform {
     float mvp[16];          // row-major, [x y z 1] * mvp = clip (x, y, 0, w)
     float scr[4];           // x, y = target size, z = oy, w = near plane (depth = near / w)
     float fog[4];           // VU1 fog (race_start.md 16.1): x = far (c), y = k = float32(255 / (far - near)), z = 1 enables
+    float light[16];        // object -> beam of the headlights, row-major; [3] = 1 enables (race_courses.md 7)
 };
 struct CoursePsUniform {
     float flags[4];         // x = textured, y = alpha test (filtered alpha > 128 / 255), z = fog, w = road filter
@@ -86,6 +87,7 @@ struct ModelDraw {
     // program 1 = race course: no blend; kWrite = depth GREATER + write, kAlwaysWrite = no depth test and no write
     // (the sky). blend is ignored. The uniforms are cvs / cps instead of vs / ps.
     uint8_t program = 0;
+    GpuTextureObj* light = nullptr;  // picture of the headlight beam (program 1)
     CourseVsUniform cvs{};
     CoursePsUniform cps{};
 };

@@ -13,6 +13,7 @@
 //   bit 6  GARAGE composite: vertical 3-tap filter of the 640 x 448 3D target, texel fetch at the pixel (GARAGE 3D layer)
 //   bit 7  with bit 6: odd-field phase (fbp 140 recipe, rows y, y+1, y+2 with 15/32, 1/2, 1/32); clear = even recipe.
 //          Set by --field-phase-odd (dev only); off by default.
+//   bit 8  with bit 5: the picture has 5 bits per colour (the mirror of the race)
 //
 // Bindings: see sprite_vs.hlsl.
 
@@ -33,7 +34,8 @@ float4 main(PSIn i) : SV_Target0
 
     if ((f & 32u) != 0u)
     {
-        return float4(gsTex.Sample(gsSamp, i.uv).rgb, 1.0);
+        const float3 t = gsTex.Sample(gsSamp, i.uv).rgb;
+        return float4((f & 256u) != 0u ? floor(round(t * 255.0) / 8.0) * 8.0 / 255.0 : t, 1.0);
     }
 
     if ((f & 64u) != 0u)

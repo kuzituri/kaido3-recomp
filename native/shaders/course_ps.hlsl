@@ -22,6 +22,7 @@ cbuffer CoursePsParams : register(b1)
 
 Texture2D<float4> courseTex : register(t0);
 SamplerState courseSamp : register(s0);
+Texture2D<float4> lampTex : register(t1);   // beam of the headlights, 64 x 64, raw alpha
 
 struct PSIn
 {
@@ -29,6 +30,8 @@ struct PSIn
     float2 uv  : TEXCOORD0;
     float4 col : COLOR0;
     noperspective float fogf : TEXCOORD1;
+    float2 luv : TEXCOORD2;
+    noperspective float lamp : TEXCOORD3;
 };
 
 int wrap_coord(int x, int mode, int size, int mn, int mx)
@@ -63,6 +66,17 @@ float3 sun_glow(float2 px)
     const int x = (int)fl.x, y = (int)fl.y;
     const float3 c = lerp(lerp(glow_tap(x, y), glow_tap(x + 1, y), a.x), lerp(glow_tap(x, y + 1), glow_tap(x + 1, y + 1), a.x), a.y);
     return max(c - 3.5 / 255.0, 0.0);   // the 16-bit map drops the low 3 bits: 3.5 on average
+}
+
+float lamp_tap(int x, int y) { return lampTex.Load(int3(clamp(x, 0, 63), clamp(y, 0, 63), 0)).a; }
+
+// The game writes the beam into the alpha of the frame and draws the object over it with Cs + Cs * Ad / 128. Returns Ad / 128.
+float headlights(float2 uv, float level)
+{
+    const float2 p = clamp(uv, -1.0, 2.0) * 64.0 - 0.5, fl = floor(p), a = p - fl;
+    const int x = (int)fl.x, y = (int)fl.y;
+    const float t = lerp(lerp(lamp_tap(x, y), lamp_tap(x + 1, y), a.x), lerp(lamp_tap(x, y + 1), lamp_tap(x + 1, y + 1), a.x), a.y);
+    return floor(t * 255.0 * level) / 128.0;
 }
 
 float4 bilerp_uv(float2 uv_px)
@@ -114,6 +128,7 @@ float4 main(PSIn i) : SV_Target0
         const float f = i.fogf;
         c = (c * 255.0 * f + fogc.rgb * (255.0 - f)) / (256.0 * 255.0);
     }
+    if (i.lamp > 0.0) c = saturate(c + c * headlights(i.luv, i.lamp));
     if (glowu.w > 0.5) c = saturate(c + sun_glow(i.pos.xy) * (ta * 255.0 / 128.0));   // road pictures keep the raw GS alpha (128 = 1.0)
     c = floor(c * 255.0 + 1e-3) / 255.0;
     if (blend.x > 0.5)

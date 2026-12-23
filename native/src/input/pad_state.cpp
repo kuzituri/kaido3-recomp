@@ -7,7 +7,7 @@ struct Name {
 };
 // Bit order follows the PS2 pad status word: low byte first, then high byte.
 constexpr Name kNames[] = {
-    {pad::kSelect, "select"}, {pad::kStart, "start"},     {pad::kUp, "up"},         {pad::kRight, "right"},
+    {pad::kSelect, "select"}, {pad::kL3, "l3"},           {pad::kR3, "r3"},           {pad::kStart, "start"},     {pad::kUp, "up"},         {pad::kRight, "right"},
     {pad::kDown, "down"},     {pad::kLeft, "left"},       {pad::kL2, "l2"},         {pad::kR2, "r2"},
     {pad::kL1, "l1"},         {pad::kR1, "r1"},           {pad::kTriangle, "triangle"}, {pad::kCircle, "circle"},
     {pad::kCross, "cross"},   {pad::kSquare, "square"},

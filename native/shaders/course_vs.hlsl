@@ -12,6 +12,7 @@ cbuffer CourseVsParams : register(b0)
     row_major float4x4 mvp;    // [x y z 1] * mvp = clip (columns: x, y, 0, w)
     float4 scr;                // x, y = target size, z = oy, w = near
     float4 fog;                // x = far (c), y = k = float32(255 / (far - near)), z = 1: fog on, w = 1: full vertex colours (objects without a picture of the sky)
+    row_major float4x4 light;  // object -> beam of the headlights (x across, y up, z ahead); light[0][3] = 1: on
 };
 
 struct VSIn
@@ -28,6 +29,8 @@ struct VSOut
     float2 uv  : TEXCOORD0;
     float4 col : COLOR0;       // GS colour = vertex byte / 2 (0..127.5), or the byte itself
     noperspective float fogf : TEXCOORD1;   // GS fog F byte (VU1 program 0x748: per vertex, linear in screen space)
+    float2 luv : TEXCOORD2;                 // picture of the headlight beam
+    noperspective float lamp : TEXCOORD3;   // its strength, 0..1
 };
 
 VSOut main(VSIn i)
@@ -48,5 +51,16 @@ VSOut main(VSIn i)
     const float fv = clamp(fog.y * (fog.x - p.w), 0.0, 255.0);
     const int fi = ((int)(fv * 16.0)) & 0xFFFF;
     o.fogf = fog.z > 0.5 ? (float)((fi >> 4) & 0xFF) : 255.0;
+    // Headlights (VU1 program of the course objects, 0x1E10): the picture lies over the ground ahead of the car, weaker far above or below it.
+    o.luv = float2(0.0, 0.0);
+    o.lamp = 0.0;
+    if (light[0][3] > 0.5)
+    {
+        const float3 b = i.pos.x * light[0].xyz + i.pos.y * light[1].xyz + i.pos.z * light[2].xyz + light[3].xyz;
+        o.luv = float2(0.05 * b.x + 0.5, 0.05 * b.z);
+        o.lamp = floor(min(1000.0 / max(b.y * b.y, 1e-6), 128.0)) / 128.0;
+    }
+    // A triangle with a corner past the end of the fog is left out: a position without a value drops it here.
+    if (fog.z > 0.5 && p.w > fog.x) o.pos = asfloat(0x7FC00000u).xxxx;
     return o;
 }

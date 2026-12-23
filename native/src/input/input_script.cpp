@@ -18,6 +18,7 @@ bool parse_button(const std::string& name, uint16_t& mask) {
         {"down", pad::kDown},         {"left", pad::kLeft},       {"right", pad::kRight},
         {"select", pad::kSelect},     {"l1", pad::kL1},           {"r1", pad::kR1},
         {"l2", pad::kL2},             {"r2", pad::kR2},
+        {"l3", pad::kL3},             {"r3", pad::kR3},
     };
     for (const auto& entry : kTable) {
         if (name == entry.name) {

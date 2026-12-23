@@ -27,6 +27,8 @@ constexpr float kRadToRpm = 9.549296f;                         // 60/(2*pi)
 constexpr float kPi = 3.14159265f;
 constexpr float kTwoPi = 6.28318530f;
 
+}  // namespace
+
 // Quaternion (x, y, z, w) of the car matrix given as rows F, U, Right (local -> world columns), as the game's FUN_0016F1A0.
 void quat_from_rot(const float r[9], float q[4]) {
     auto Rw = [&](int row, int col) { return static_cast<double>(r[col * 3 + row]); };
@@ -48,6 +50,8 @@ void quat_from_rot(const float r[9], float q[4]) {
     const double n = std::sqrt(x * x + y * y + z * z + w * w);
     q[0] = static_cast<float>(x / n); q[1] = static_cast<float>(y / n); q[2] = static_cast<float>(z / n); q[3] = static_cast<float>(w / n);
 }
+
+namespace {
 
 float dot3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
@@ -301,6 +305,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
     spec_.flywheel_inertia = lef(rec + 0x3B8);
 
     spec_.turbo = le32(rec + 0x3BC) != 0;
+    spec_.speed_dial = rec[0x3D8];
     spec_.tach_type = rec[0x3D9];
     spec_.drive_icon = drive_icon(car_id, rec);
     spec_.turbo_alt = le32(rec + 0x3D0) != 0;
@@ -1321,6 +1326,8 @@ void CarPhysics::pad_filter(const CarInput& in, bool force_brake) {
     else st_.idle_frames = std::min(st_.idle_frames + 1, 60);
     if (st_.idle_frames >= 60) st_.brake = 1.0f;
 }
+
+void CarPhysics::reset_camera_filter() { quat_from_rot(st_.rot, st_.cam_q); }
 
 void CarPhysics::update_camera_filter() {
     // Camera orientation filter (FUN_001378A0 with weight 0.07): q = norm(0.07 * q_car + 0.93 * q_prev), sign aligned.

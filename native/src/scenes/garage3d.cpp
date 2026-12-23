@@ -347,7 +347,6 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         if (!read_package(toc, game, kTocLampFx, fx, nullptr, e) || !lamp_fx_.build(r, fx, 0.0f, carmat::PaintTable{}, carmat::Runtime{}, e))
             log_info("garage3d: no lamp effects: %s", e.c_str());
         raw_picture(r, fx, 0, lamp_pics_[kPicGlow]);
-        raw_picture(r, fx, 4, lamp_pics_[kPicRoad]);
     }
 
     // Environment layer A: the room picture (TOC 0xB28 + env, env 1 day / 2 night), 256 x 256 PSMT8 + CLUT.
@@ -785,27 +784,6 @@ bool Garage3D::exhaust_local(int pipe, float out[3]) const {
     return true;
 }
 
-// Light of the headlights on the road (FUN_001833C4): a flat picture in front of the car, projected straight down onto the plane under the
-// wheels like the shadow. It is drawn with a nearer near plane, so that bumps of the road do not hide it.
-void Garage3D::append_headlight_road(ModelPass& pass, const RaceView& v, const float ground[4][3], const modelxf::Mat4& proj) const {
-    if (!lamp_pics_[kPicRoad].tex) return;
-    float eye[3], d2 = 0.0f;
-    view_eye(v.view, eye);
-    for (int i = 0; i < 3; ++i) d2 += (eye[i] - v.car.m[3][i]) * (eye[i] - v.car.m[3][i]);
-    const float far = (std::clamp(std::sqrt(d2), 8.0f, 100.0f) - 8.0f) / 92.0f;
-    modelxf::Mat4 near_proj = proj;
-    near_proj.m[3][2] *= 1.5f * (1.0f - far) + 1.00543475f * far;
-    // Length and width of the low beam. The game scales both by 0.7..1.0 for the kind of headlight; GUESS: 1.0.
-    modelxf::Mat4 local = modelxf::identity();
-    local.m[0][0] = 200.0f;
-    local.m[2][2] = 200.0f * 0.6f;
-    local.m[3][0] = 1.9975f;
-    const float down[3] = {0.0f, -1.0f, 0.0f};
-    const modelxf::Mat4 obj = modelxf::mul(local, shadow_matrix(v.car, ground, down));
-    const float mat[4] = {0.3f, 0.3f, 0.3f, 0.4f * v.lamps.head};
-    append_lamp_fx(pass, lamp_fx_, banks_, 5, lamp_pics_[kPicRoad], obj, v.view, near_proj, mat);
-}
-
 // Glows of the lamps (FUN_00182BE0, FUN_00180420): pictures that face the camera, half a metre in front of the lamp. They shrink as the lamp
 // turns away and grow with the distance.
 void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const modelxf::Mat4& proj) const {
@@ -858,7 +836,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
     drop.m[3][1] = -setup_.body_y;
     const modelxf::Mat4 ground = modelxf::mul(modelxf::mul(drop, modelxf::rz(static_cast<float>(-setup_.body_pitch_deg * kPi / 180.0))), v.car);
     ModelPass pass;
-    {
+    [&] {
         ModelDrawSpec sh;
         sh.rot = v.car;
         sh.cull = ModelCull::kBack;
@@ -872,7 +850,6 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
                 const float flat = i == 1 ? 0.05f : v.car.m[3][i] + lx * v.car.m[0][i] + lz * v.car.m[2][i];
                 g[w][i] = v.have_ground ? v.ground[w][i] : flat;
             }
-        if (v.lamps.head > 0.0f) append_headlight_road(pass, v, g, proj);
         const float down[3] = {0.0f, -1.0f, 0.0f};
         const float sun[3] = {-race_light_.dir[0][0], -race_light_.dir[0][1], -race_light_.dir[0][2]};
         // The game draws the shadow with its near plane 1.1 times further out: the depth is as if the shadow were 10 % closer to the
@@ -932,7 +909,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj,
                       v.wheel_spin, v.steer_angle, v.wheel_susp, v.wheel_omega);
         append_lamp_glows(pass, v, proj);
-    }
+    }();
     for (ModelDraw& d : pass.draws) {
         if (d.fogged && v.fog_far > v.fog_near) {
             d.vs.fog[0] = v.fog_far;

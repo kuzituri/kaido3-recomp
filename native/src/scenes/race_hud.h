@@ -35,6 +35,10 @@ struct HudState {
     bool night = false;        // race+7: lit dial faces
     float throttle = 0.0f;     // 0..1; MT tag CLUT bank 1 when == 1.0f exactly
     double tach_deg = -96.45;  // prop 14 deg (0 up, +clockwise): idle -96.45 at start
+    bool seat = false;         // view from the seat: the dials stand in the middle, with a speedometer
+    bool mirror = false;       // the frame of the mirror
+    bool handbrake = false;
+    double speed_deg = -181.0;
     double boost_deg = -126.0; // prop 14 deg (0 up, +clockwise): idle -126 at start
     double tire_frac = 0.0;    // 0..1 consumption overlay fraction (0 = no wear, hidden)
     double brake_frac = 0.0;   // 0..1 consumption overlay fraction (0 = no fade, hidden)
@@ -49,11 +53,13 @@ double step_meter(double prev_deg, double in, double lo, double hi, double min_d
 
 // FUN_001FE510: the rev counter has 15 dials, three red lines for each of five ranges.
 double tach_max_rpm(int tach_type);
+// The speedometer has four dials.
+double speed_dial_max(int speed_dial);
 
 class RaceHud {
 public:
     // tach_type = CarSpec::tach_type; plan: with the pictures of the GYMKHANA plan.
-    bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, bool plan, std::string& err);
+    bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, int speed_dial, bool plan, std::string& err);
     void unload(Renderer& r);
 
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
@@ -70,7 +76,7 @@ private:
     bool loaded_ = false;
     uint32_t car_model_ = 0;
     uint8_t maker_id_ = 0;
-    GpuTexture tach_tex_[2], boost_tex_[2];   // day, night
+    GpuTexture tach_tex_[2], boost_tex_[2], speed_tex_[2];   // day, night
     std::array<GpuTexture, 10> plan_tex_;     // numbers of the cones, the car
     std::map<int, modesel::MotionSeq> hud_seqs_;
 };

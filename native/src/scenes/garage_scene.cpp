@@ -250,6 +250,10 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         shift_edges_prev_ = in.triggered;
         const bool hold = car_phys_.state().idle_frames >= 60;   // brake hold of the previous step
         car_phys_.step(cin, go);
+        driver_view_.step(in, car_phys_);
+        race_hud_state_.seat = driver_view_.view().seat();
+        race_hud_state_.handbrake = car_phys_.state().handbrake > 0.0f;
+        race_hud_state_.mirror = course_.mirror_on() && driver_view_.view().driver && !driver_view_.view().back;
         step_smoke();
         if (go && vibration_on_) vibration_ = race_vibration_.step(car_phys_.state(), car_phys_.body_origin());
 
@@ -272,6 +276,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         arrows_.step(org.x.v, org.z.v, st.speed_ms * 3.6f, wrong_way_.on(), wrong_way_.age() >= 0);
         race_hud_state_.arrows = arrows_.shown();
         race_hud_state_.tach_deg = race::step_meter(race_hud_state_.tach_deg, st.rpm, 0.0, race::tach_max_rpm(car_phys_.spec().tach_type), -114.0, 127.0, 10.0);
+        race_hud_state_.speed_deg = race::step_meter(race_hud_state_.speed_deg, st.speed_ms * 3.6, 0.0, race::speed_dial_max(car_phys_.spec().speed_dial), -181.0, 40.0, 5.0);
         race_hud_state_.boost_deg =
             race::step_meter(race_hud_state_.boost_deg, st.boost_bar - 1.0f, -1.0, 2.0, -180.0, 90.0, 10.0);
         // Tail-lamp brake intensity (FUN_0013AE20): +0.2/frame while the brake input byte is nonzero, -0.2 when zero.
@@ -351,6 +356,7 @@ void GarageScene::push_history(int64_t n) {
     sn.st = car_phys_.state();
     sn.hud = race_hud_state_;
     sn.lamps = lamps_;
+    sn.view = driver_view_.view();
     sn.smoke = smoke_.particles();
     sn.flame = flame_.particles();
     hist_.push_back(sn);
@@ -542,15 +548,21 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     race_hud_state_ = race::HudState{};
     race_hud_state_.mt = !r.shift_assist;
     race_hud_state_.night = sel.night;
+    {   // FUN_00313B20(0) + 0x21D44, a 32-bit value: the mirror of the view from the seat
+        const saveio::SaveData& save = art_.kit().save();
+        course_.set_mirror(!save.usable() || (save.u8(0x21D44) | save.u8(0x21D45) | save.u8(0x21D46) | save.u8(0x21D47)) != 0);
+    }
     // Lamps switched on for the whole race: the headlights at night, the tail and licence-plate lamps also in rain and snow.
     lamps_ = {};
     lamps_.night = sel.night;
     lamps_.head = sel.night ? 1.0f : 0.0f;
+    if (const saveio::SaveData& save = art_.kit().save(); save.usable()) lamps_.reach = 0.7f + 0.1f * std::min<int>(save.car_record()[0x3D], 3);
     lamps_.tail = sel.night || sel.weather != 0 ? 1.0f : 0.0f;
     race_first_ = first;
     phys_go_logged_ = false;
     hist_.clear();
     pause_.reset();
+    driver_view_.reset();
     wrong_way_.reset();
     has_wrong_way_ = sel.course != 7 && sel.course != 8;
     held_ticks_ = 0;
@@ -600,7 +612,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     race_hud_state_.drive_icon = car_phys_.spec().drive_icon;
     if (r_ && !hud_ready_) {
         std::string eh;
-        hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), car_phys_.spec().tach_type, course_.cones().any(), eh);
+        hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), car_phys_.spec().tach_type, car_phys_.spec().speed_dial, course_.cones().any(), eh);
         if (!hud_ready_) log_info("race: HUD not loaded: %s", eh.c_str());
     }
     if (log_) log_info("test_run: race start requested (label %lld): course=%d direction=%d weather=%d night=%d shift_assist=%d",
@@ -630,11 +642,12 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     course_.update_car_pose(g3d_, body_pos.data(), st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamps : lamps_,
                                             &st.ground_point[0][0], st.ground_shade, sn ? &sn->smoke : &smoke_.particles(),
                                             st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega,
-                                            sn ? &sn->flame : &flame_.particles());
+                                            sn ? &sn->flame : &flame_.particles(), sn ? sn->view : driver_view_.view());
                 }
             }
             course_.emit(gs);
             race::composite_course(gs, course_.target(), fb_, field_phase_odd());
+            course_.emit_mirror(gs, fb_);
             if (hud_ready_) {
                 std::vector<GsDraw> hud_draws;
                 // Needles, 3D car, speed digits and gear all show the same tick (F - 6), as PCSX2 does. The oracle shows the

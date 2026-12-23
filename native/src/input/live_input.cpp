@@ -116,6 +116,7 @@ PadInput LiveInput::sample() const {
         on(k[SDL_SCANCODE_W], pad::kR1);
         on(k[SDL_SCANCODE_1], pad::kL2);
         on(k[SDL_SCANCODE_2], pad::kR2);
+        on(k[SDL_SCANCODE_C], pad::kR3);
     }
     out.dpad = m & kDpad;
     if (m & pad::kL2) out.l2 = 0xFF;
@@ -137,6 +138,8 @@ PadInput LiveInput::sample() const {
         on(btn(SDL_GAMEPAD_BUTTON_NORTH), pad::kTriangle);
         on(btn(SDL_GAMEPAD_BUTTON_START), pad::kStart);
         on(btn(SDL_GAMEPAD_BUTTON_BACK), pad::kSelect);
+        on(btn(SDL_GAMEPAD_BUTTON_LEFT_STICK), pad::kL3);
+        on(btn(SDL_GAMEPAD_BUTTON_RIGHT_STICK), pad::kR3);
         on(btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER), pad::kL1);
         on(btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER), pad::kR1);
         on(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > kTriggerThreshold, pad::kL2);

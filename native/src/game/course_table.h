@@ -45,6 +45,7 @@ struct CourseInfo {
     std::vector<CourseClass> classes;
     int start_section = 0, start_point = 0;   // start slot on the course line
     std::vector<uint32_t> gates;              // models of the START and the GOAL gate (none on the test course)
+    uint32_t hides = 0;                       // walls and hills that hide sections behind them
     uint32_t banner_places = 0, banner_models = 0, banner_pictures = 0;   // banners over the road (0 = none)
 };
 
@@ -89,8 +90,8 @@ inline bool load_course_info(const IFileSource& game, const CourseSelect& sel, C
     };
     out.index = course_index(sel);
     const uint32_t entry = 0x3B0A90u + 16u * static_cast<uint32_t>(out.index);
-    uint32_t res = 0, lists = 0, n = 0;
-    if (!word(entry + 4, res) || !word(entry + 8, lists) || !word(entry + 12, out.scene_record)) return false;
+    uint32_t base = 0, res = 0, lists = 0, n = 0;
+    if (!word(entry, base) || !word(base + 4, out.hides) || !word(entry + 4, res) || !word(entry + 8, lists) || !word(entry + 12, out.scene_record)) return false;
     if (!word(res, out.road) || !word(res + 4, out.line) || !word(res + 0x0C, out.sun_picture) || !word(res + 0x10, out.textures) ||
         !word(res + 0x2C, n))
         return false;

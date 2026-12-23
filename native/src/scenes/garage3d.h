@@ -58,12 +58,14 @@ public:
         float brake = 1.0f, reverse = 0.0f;
         float tail = 0.0f;    // tail lamps and the licence-plate lamp: at night and in rain or snow
         float head = 0.0f;    // headlights: at night
+        float reach = 0.7f;   // size of their beam: 0.7 .. 1.0 by the grade of the lamps
         bool night = false;
     };
     struct RaceView {
         modelxf::Mat4 car;
         modelxf::Mat4 view;
         float fx = 614.714f, fy = 560.93f, near = 0.5f;
+        float width = 640.0f, height = 448.0f;   // of the target
         const GpuTexture* env = nullptr;   // the reflection map of the car (race: the rear-view picture), null = the GARAGE map
         float wheel_spin[4] = {0.0f, 0.0f, 0.0f, 0.0f};   // per-wheel spin angle (rad, FR/FL/RR/RL)
         float wheel_omega[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // per-wheel angular velocity (rad/s, FR/FL/RR/RL) for rim spin blur
@@ -123,7 +125,7 @@ private:
     bool car_ready_ = false;
     ModelGpu lod0_, lod1_, lod1r_, shared_;
     ModelGpu race_textures_;   // LOD2 pictures only: the race draws the LOD1 body with them
-    enum { kPicLens, kPicGlow, kPicRoad, kLampPics };
+    enum { kPicLens, kPicGlow, kLampPics };
     GpuTexture lamp_pics_[kLampPics];   // with the alpha of the disc (128 = 1.0)
     ModelGpu lamp_fx_;   // TOC 18: lamp glows and the headlight picture on the road
     TextureBanks banks_;
@@ -142,7 +144,6 @@ private:
     float exhaust_local_[4][3] = {};
     std::vector<LampPoint> lamp_points_;
     void append_lamp_glows(ModelPass& pass, const RaceView& v, const modelxf::Mat4& proj) const;
-    void append_headlight_road(ModelPass& pass, const RaceView& v, const float ground[4][3], const modelxf::Mat4& proj) const;
 
     ModelPass pass_a_, pass_b_;
     double built_yaw_ = -1e9;

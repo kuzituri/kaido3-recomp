@@ -13,6 +13,7 @@
 #include "formats/save_data.h"
 #include "formats/toc.h"
 #include "game/car_physics.h"
+#include "game/driver_view.h"
 #include "game/course_collision.h"
 #include "game/race_pause.h"
 #include "game/race_skid.h"
@@ -155,8 +156,10 @@ private:
         race::HudState hud;
         garage::Garage3D::CarLamps lamps;
         game::RaceFlame::Particles flame;
+        game::ViewState view;
         std::vector<game::SmokeParticle> smoke;   // tyre smoke / dirt dust particles of this tick (fx3)
     };
+    game::DriverView driver_view_;
     game::RaceSmoke smoke_;
     game::RaceFlame flame_;
     game::RaceSkidMarks skids_;

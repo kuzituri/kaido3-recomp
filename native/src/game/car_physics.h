@@ -108,6 +108,7 @@ struct CarSpec {
     float abs_f = 0.7f;              // spec+0x8C (DB+0x110); slip threshold = 1 - abs_f
     float abs_r = 0.7f;              // spec+0x90 (DB+0x120); slip threshold = 1 - abs_r
     int drive_icon = 0;              // car_tuning.h
+    int speed_dial = 1;              // DB+0x3D8: dial of the speedometer (race_hud.h)
     int tach_type = 15;              // DB+0x3D9: dial of the rev counter (race_hud.h)
     float disc_max = 800.0f;         // spec+0xA4 (DB+0x128): highest brake disc temperature, C
     float disc_fade = 650.0f;        // spec+0xA8 (DB+0x12C): the BRAKE bar fills above it
@@ -246,6 +247,9 @@ struct CarPhysicsState {
     float handbrake = 0.0f;     // phys+0x138 (quantised u8/255)
 };
 
+// Quaternion (x, y, z, w) of a car matrix given as rows forward, up, right.
+void quat_from_rot(const float r[9], float q[4]);
+
 class CarPhysics {
 public:
     // course: race+4, weather: race+6 (tyres and grip of the road).
@@ -263,6 +267,7 @@ public:
     const CarSpec& spec() const { return spec_; }
     const CarPhysicsState& state() const { return st_; }
     ee::V3 body_origin() const;
+    void reset_camera_filter();   // the camera behind the car starts anew from the pose of the car
 
 private:
     CarSpec spec_;

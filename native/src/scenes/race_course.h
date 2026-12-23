@@ -18,6 +18,7 @@
 
 #include "formats/toc.h"
 #include "game/course_table.h"
+#include "game/driver_view.h"
 #include "game/race_air.h"
 #include "game/race_skid.h"
 #include "game/race_smoke.h"
@@ -49,6 +50,7 @@ struct RaceCamera {
     double follow_up = 1.6960847;
     double hub_drop = 0.3118759;     // body origin above the mean wheel hub, the point the camera hangs from
     double target_up = 0.9881236;
+    game::SeatPoint seat;            // view from the driver's seat
     float slot[3] = {0, 0, 0};        // start slot on the course line
     float slot_ahead[3] = {0, 0, 0};   // its neighbours in the driving direction
     float slot_behind[3] = {0, 0, 0};
@@ -87,7 +89,10 @@ public:
                          float steer_vis = 0.0f, const float* wheel_susp = nullptr,
                          const game::RaceSkidMarks* skids = nullptr, int64_t display_tick = -1,
                          const float* wheel_omega = nullptr,
-                         const game::RaceFlame::Particles* flames = nullptr);
+                         const game::RaceFlame::Particles* flames = nullptr, const game::ViewState& view = {});
+    void set_mirror(bool on) { mirror_wanted_ = on; }   // the mirror of the view from the seat (OPTION)
+    bool mirror_on() const { return mirror_wanted_; }
+    void emit_mirror(GsBatch& gs, const GpuTexture& fb) const;
     // ground, shade (optional): points {x, y, z} of the road under the four wheels and the mean road colour, for the ground shadow.
 
     // Adds the course pass to `gs`.
@@ -123,7 +128,8 @@ private:
     GpuBufferObj* skid_vb_ = nullptr;
     GpuBufferObj* skid_ib_ = nullptr;
     void build_skid_marks(const garage::Garage3D::RaceView& v, const game::RaceSkidMarks& skids, int64_t display_tick);
-    void build_smoke(const garage::Garage3D::RaceView& v, const std::vector<game::SmokeParticle>& smoke);
+    struct FxTarget;
+    void build_smoke(const garage::Garage3D::RaceView& v, const std::vector<game::SmokeParticle>& smoke, const FxTarget& to);
     // Street lamps: glow pictures that face the camera, part 2 of the class packages (race_courses.md).
     struct StreetLamp {
         float pos[3];
@@ -161,7 +167,23 @@ private:
     void draw_air(const garage::Garage3D::RaceView& v, int64_t tick);
     GpuBufferObj* street_vb_ = nullptr;
     GpuBufferObj* street_ib_ = nullptr;
-    void draw_street_lamps(const garage::Garage3D::RaceView& v);
+    // A pass with buffers of its own for the pictures that face its camera.
+    struct FxTarget {
+        ModelPass* pass = nullptr;
+        GpuBufferObj **lamp_vb = nullptr, **lamp_ib = nullptr, **smoke_vb = nullptr, **smoke_ib = nullptr;
+    };
+    void draw_street_lamps(const garage::Garage3D::RaceView& v, const FxTarget& to);
+    // Mirror of the view from the seat (view 6 of the game): 256 x 64 at (192, 72), with a draw distance and a fog of its own, no sky.
+    bool mirror_wanted_ = true;
+    GpuTexture mirror_color_, mirror_depth_;
+    ModelPass mirror_pass_;
+    std::vector<ModelDraw> mirror_all_draws_;   // like boxes_
+    float mirror_far_ = 0.0f;                   // draw distance
+    float env_draw_ = 0.0f;                     // that of the reflection map
+    float mirror_fog_[5] = {};                  // like env_fog_
+    float mirror_back_[3] = {};
+    GpuBufferObj *mirror_lamp_vb_ = nullptr, *mirror_lamp_ib_ = nullptr, *mirror_smoke_vb_ = nullptr, *mirror_smoke_ib_ = nullptr;
+    void update_mirror(const RaceCamera& cam, const double up[3], const garage::Garage3D::RaceView& main, const std::vector<game::SmokeParticle>& parts);
     std::vector<ModelDraw> rv_sky_;   // sky of the rear-view picture (chain 5, picture 14191:52)
     // Course draws outside the view or beyond the end of the fog are left out of the passes.
     struct Box {
@@ -169,8 +191,32 @@ private:
         float far = 0;            // greatest view depth, 0 = none
         float env_far = 0;        // the same for the reflection map
         float reach = 0;          // draw distance on the ground, 0 = none
+        bool main = true;         // drawn into the picture of the player
         bool env = true;          // drawn into the reflection map as well
+        bool mirror = true;       // and into the mirror
+        int section = -1;         // section it belongs to
     };
+    // Sections are drawn as a whole or not at all (FUN_0018E100): by distance, by view, and not when a wall or a hill stands between
+    // the eye and their middle (FUN_00367EB0).
+    struct Section {
+        uint32_t file = 0;        // entry of the archive
+        float centre[2] = {}, corner[4][2] = {};
+        Box box;
+        bool on = true;           // near enough and not hidden, for the eye of this frame
+        bool in_view = true;      // of the pass that is being built
+    };
+    struct HideWall { float a[2], b[2]; };
+    struct HideGroup {
+        float lo[2] = {}, hi[2] = {};
+        std::vector<HideWall> walls;
+    };
+    std::vector<Section> sections_;
+    std::vector<HideGroup> hides_;
+    void load_sections(const std::vector<uint8_t>& table, const std::vector<uint8_t>& hides, const game::CourseInfo& ci, float draw);
+    bool hidden(const float eye[2], const float at[2]) const;
+    void sections_of_eye(const double eye[3]);
+    void sections_of_view(const float mvp[16], float half_w, float half_h, float far);   // far 0 = that of the section
+    bool box_shown(const Box& b, const double eye[3], const float mvp[16], float half_w, float half_h) const;
     static bool in_reach(const Box& b, const double eye[3]);
     static bool visible(const Box& b, const float mvp[16], float half_w, float half_h);
     std::vector<ModelDraw> all_draws_, env_all_draws_;   // sky draws first, then the course draws; the passes hold the visible ones
@@ -202,8 +248,11 @@ private:
     float sun_level_ = 0.0f;                    // light of the sun on the car, this frame
     void set_car_light(garage::Garage3D& g, const float* shade);
     void update_env(const RaceCamera& cam);
-    void set_env_fog(ModelDraw& d) const;
     void set_glow(const RaceCamera& cam);
+    GpuTexture headlight_tex_;                  // beam of the headlights, raw alpha
+    float headlight_[16] = {};                  // course -> beam, [3] = 1: on
+    void set_headlights(const double car[16], const garage::Garage3D::CarLamps& lamps);
+    void light_draw(ModelDraw& d, const float* world) const;
     // Banners over the road (race_courses.md): one geometry for all places, moved by the wind on the CPU (FUN_0018A7B0).
     struct BannerPlace {
         float world[16];                    // row vectors
@@ -218,7 +267,13 @@ private:
     GpuBufferObj* banner_ib_ = nullptr;
     int64_t banner_tick_ = 0;
     void move_banners(int64_t tick);
-    void add_banners(ModelPass& pass, const float course[16], float half_w, float half_h, bool env);
+    // A picture other than that of the player: seen mirrored, with its own fog and near plane.
+    struct SubView {
+        float w, h, near;
+        const float* fog;
+    };
+    void add_banners(ModelPass& pass, const float course[16], float half_w, float half_h, const SubView* sub);
+    static void set_sub_view(ModelDraw& d, const SubView& sub);
     std::vector<GpuTexture> road_pics_;     // road pictures with their raw alpha, the glow picture below
     std::vector<size_t> road_draws_;        // draws of all_draws_ that receive the glow
 };

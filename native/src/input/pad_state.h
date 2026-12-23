@@ -6,6 +6,8 @@
 
 namespace pad {
 constexpr uint16_t kSelect = 0x0001u;
+constexpr uint16_t kL3 = 0x0002u;
+constexpr uint16_t kR3 = 0x0004u;
 constexpr uint16_t kStart = 0x0008u;
 constexpr uint16_t kUp = 0x0010u;
 constexpr uint16_t kRight = 0x0020u;
