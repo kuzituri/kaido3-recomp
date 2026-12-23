@@ -3,6 +3,7 @@
 Opened by OK on item 0 of GARAGE. Code: `car_select_state.*` (timeline), `car_select_art.*` (2D), `garage_scene.cpp`
 (input, car change), `game/car_tuning.*` (parts and settings), `formats/car_parts.*` (looks).
 Labels as in garage_state.h: `Lp` = press label, all numbers are 60 Hz labels.
+Cursor moves, car changes and CANCEL on the cars show at Lp; every other part opens or closes from Lp+1 (PCSX2_ref).
 Reference: PCSX2_ref recordings of the whole flow, even and odd fields measured apart.
 
 ## 1. The list
@@ -17,9 +18,9 @@ Reference: PCSX2_ref recordings of the whole flow, even and odd fields measured 
 
 | State | Input | Goes to |
 | --- | --- | --- |
-| Cars | LEFT / RIGHT: other car. OK: menu. CANCEL: GARAGE | menu at Lp+26, GARAGE entry at Lp+27 |
+| Cars | LEFT / RIGHT: other car. OK: menu. CANCEL: GARAGE | menu at Lp+27, GARAGE entry at Lp+28 |
 | Menu (CHANGE CAR, STATE CAR) | LEFT / RIGHT, OK, CANCEL | popup from Lp, cars at Lp+19 |
-| Popup (YES, NO) | UP / DOWN, OK, CANCEL (= NO) | cars (YES) or menu (NO) at Lp+26 |
+| Popup (YES, NO) | UP / DOWN, OK, CANCEL (= NO) | cars (YES) or menu (NO) at Lp+27; YES is fully lit at Lp |
 
 - On the current car CHANGE CAR is off (alpha 0.3) and the cursor starts on STATE CAR.
 - GARAGE -> this screen: OK label + 20. The label of the GARAGE item disappears with the press.
@@ -43,8 +44,8 @@ The ring turns about its position (property 14, degrees).
 ## 4. Car change
 
 From the press on there is no car and no floor, only the backdrop. The ring starts one label later. When the car is read
-(PCSX2_ref: 36 labels for the RS6, 54 for the NSX-R; native: at least 36) the cover fades for 20 labels over the new car, and the
-turntable starts again. The native build reads the car on a thread; fixed-step runs wait for it at label 36.
+(PCSX2_ref: 37 labels for the RS6, 54 for the NSX-R; native: at least 37) the cover fades for 20 labels over the new car, and the
+turntable starts again. The native build reads the car on a thread; fixed-step runs wait for it at label 37.
 
 ## 5. Parts and settings (`tune_car`)
 

@@ -9,7 +9,7 @@ namespace garage {
 constexpr int64_t kCarSelBuild = 20;       // GARAGE OK label -> first label of this screen
 constexpr int64_t kCarSelMoveIn = 25;      // the dots appear one by one, then the input opens
 constexpr int64_t kCarSelMenuFrom = 26;    // OK on the cars -> first label of the menu
-constexpr int64_t kCarSelMoveOut = 27;     // CANCEL on the cars -> first label of GARAGE
+constexpr int64_t kCarSelMoveOut = 28;     // CANCEL on the cars -> first label of GARAGE
 constexpr int64_t kCarSelMenuIn = 21, kCarSelMenuOut = 19;
 constexpr int64_t kCarSelPopupIn = 28, kCarSelPopupOut = 26;
 

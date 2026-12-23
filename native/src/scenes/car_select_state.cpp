@@ -47,6 +47,7 @@ CarSelectTimeline::Outcome CarSelectTimeline::press(int64_t Lp, Cmd cmd) {
     if (steps_.size() > 32) steps_.erase(steps_.begin(), steps_.end() - 16);
     CarSelectView v = steps_.back().v;
     const bool left = cmd == Cmd::kLeft, right = cmd == Cmd::kRight;
+    const int64_t La = Lp + 1;   // the parts open and close one label after the press; cursor and car changes show at once
     if (v.popup >= 0) {
         if (cmd == Cmd::kUp || cmd == Cmd::kDown) {
             v.popup_cursor ^= 1;
@@ -56,17 +57,19 @@ CarSelectTimeline::Outcome CarSelectTimeline::press(int64_t Lp, Cmd cmd) {
         }
         const bool ok = cmd == Cmd::kOk;
         if (!ok && cmd != Cmd::kCancel) return Outcome::kNone;
-        v.popup_out = Lp;
         if (ok && v.popup_cursor == 0) {
-            v.menu_out = Lp;
+            v.blink = Lp;   // YES is fully lit for the one label of the press
             put(Lp, v);
+            v.popup_out = v.menu_out = La;
+            put(La, v);
             current_ = v.index;
             lowest_ = 0;
-            show_cars(Lp + kCarSelPopupOut, v);
+            show_cars(La + kCarSelPopupOut, v);
             return Outcome::kChange;
         }
-        put(Lp, v);
-        show_menu(Lp + kCarSelPopupOut, v);
+        v.popup_out = La;
+        put(La, v);
+        show_menu(La + kCarSelPopupOut, v);
         return ok ? Outcome::kOk : Outcome::kCancel;
     }
     if (v.menu >= 0) {
@@ -79,17 +82,17 @@ CarSelectTimeline::Outcome CarSelectTimeline::press(int64_t Lp, Cmd cmd) {
             return Outcome::kMove;
         }
         if (cmd == Cmd::kCancel) {
-            v.menu_out = Lp;
-            put(Lp, v);
-            show_cars(Lp + kCarSelMenuOut, v);
+            v.menu_out = La;
+            put(La, v);
+            show_cars(La + kCarSelMenuOut, v);
             return Outcome::kCancel;
         }
         if (cmd != Cmd::kOk || v.menu_cursor != 0) return Outcome::kNone;   // the pages of STATE CAR are not ported yet
-        v.popup = Lp;
+        v.popup = La;
         v.popup_cursor = 0;
-        v.blink = v.input = Lp + kCarSelPopupIn;
+        v.blink = v.input = La + kCarSelPopupIn;
         v.help = kHelpNone;
-        put(Lp, v);
+        put(La, v);
         return Outcome::kOk;
     }
     if (left || right) {
@@ -102,13 +105,15 @@ CarSelectTimeline::Outcome CarSelectTimeline::press(int64_t Lp, Cmd cmd) {
         return Outcome::kCar;
     }
     if (cmd != Cmd::kOk && cmd != Cmd::kCancel) return Outcome::kNone;
-    v.cars_out = Lp;
-    put(Lp, v);
     if (cmd == Cmd::kCancel) {
+        v.cars_out = Lp;
+        put(Lp, v);
         end_ = Lp + kCarSelMoveOut;
         return Outcome::kLeave;
     }
-    v.menu = Lp + kCarSelMenuFrom;
+    v.cars_out = La;
+    put(La, v);
+    v.menu = La + kCarSelMenuFrom;
     v.menu_out = -1;
     v.can_change = !v.is_current;
     v.menu_cursor = v.can_change ? 0 : 1;

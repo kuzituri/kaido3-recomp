@@ -103,7 +103,7 @@ private:
     bool cars_on_ = false;     // it takes the input
     bool from_home_ = true;    // GARAGE was entered from HOME (fade-in), not from PLAYER'S CAR
     // Car change on the turntable: labels from swap_from_ to swap_ready_ have no car (swap_ready_ = -1: still loading).
-    static constexpr int64_t kSwapMinLen = 36;
+    static constexpr int64_t kSwapMinLen = 37;
     static constexpr int64_t kSwapTurntable = -2;   // turntable reset after swap_ready_
     BuildToc toc_;
     std::future<std::shared_ptr<CarFiles>> car_load_;
