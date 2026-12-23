@@ -224,7 +224,7 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
   Rear plume (both rear wheels on dirt): rate from +0x18 and the mean intensity, type 8. Types 5/8 belong to effect object +0x1A1 = 7 or 11 (7 on the TEST COURSE, from a RAM dump), the others use 6/7.
 * Particle descriptors: table 0x3CC700 (descriptor, picture number of TOC 19740). Curves (+0xBC alpha, +0xC0 size) are {time, value} pairs ended by a negative time. Spawn FUN_00377960, square box FUN_00376DE0, alpha fade 1 - u^3 (FUN_00377210).
 * The curves are read before the age is counted up (FUN_003778C0): a drawn particle has the alpha and size of the age before. Checked against the particles in the memory of PCSX2_ref: number, place,
-  speed and size agree; drawing the particles of the game gives 35 to 36 dB around the car (Altezza). What stays different is the place of each particle (random numbers), 31 to 35 dB in frames with much dust.
+  speed and size agree; drawing the particles of the game gives 35 to 36 dB around the car (Altezza). What stays different is mostly the place of each particle (random numbers): six seeds give 32 to 37 dB against PCSX2_ref and 33 to 43 dB among themselves. In 3 of 6 frames the ground of the game is 2 to 3 steps darker than with any of the seeds; not explained.
 * Tyre marks FUN_00371CE0, descriptor 0x3CB550: life, width, alpha, fade frames, draw distance (FUN_0037AC00). A wheel slipping on asphalt above +0x98 stores one node per frame
   from slipping frame +0x9C to +0xA0; ring of +0x94 nodes, no new node while full (FUN_0037B1D0). Picture 2 of TOC 19740 (FUN_0037B550).
   GUESS: one picture per segment, u along the mark (the vertex data has no texture coordinates; the VU1 program was not read); no GUESS any more: the smoke quad side is 2 x particle size, confirmed in the VU1 program 0x38BC10. Emitters by weather and the wet road: race_courses.md 6; grip by weather: race_courses.md 5.
@@ -285,7 +285,7 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 * **Checked** against PCSX2_ref with five cars and the same buttons (full throttle, right, left, brake, throttle, handbrake, steering
   under throttle; 500 frames): Altezza (FR), NSX-R (MR) and a 4WD car of layout 2 are equal in position and wheel speeds to all printed
   digits on every stop, the car of the save (layout 4) up to 440 frames, the RS6 (layout 3) to the end of the braking (300 frames), then
-  1 mm to 10 cm because of the last bit of the height of its collision box or of another value not found.
+  1 mm to 10 cm and 0.1 degrees of heading (cause not found). No front-wheel drive car (layout 0) was compared.
   The clutch still closes after GO (+0.05 per frame), so two runs only agree when the throttle comes at the same frame after GO.
 * **Layout** (DB+0x474): 0 front, 1 rear (FR and MR), 4WD: 2 = the share moves to the front with the speed difference of the axles
   (gain from the table 0x396AA0[DB+0x168], +8; front at most 0.5), 3 = fixed share, 4 and 5 = wr / (wf + wr), at most 0.5 (FUN_0016B5D0).
