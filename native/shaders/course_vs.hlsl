@@ -13,7 +13,8 @@ cbuffer CourseVsParams : register(b0)
     float4 scr;                // x, y = target size, z = oy, w = near
     float4 fog;                // x = far (c), y = k = float32(255 / (far - near)), z = 1: fog on, w = 1: full vertex colours (objects without a picture of the sky)
     row_major float4x4 light;  // object -> beam of the headlights (x across, y up, z ahead); light[0][3] = 1: on;
-                               // light[1][3] = far plane (view depth, 0 = none, negative = triangles that reach beyond it are left out)
+                               // light[1][3] = far plane (view depth, 0 = none, negative = triangles that reach beyond it are left out,
+                               // or beyond the near plane or light[2][3], light[3][3] px from the middle when these are not 0)
 };
 
 struct VSIn
@@ -63,8 +64,10 @@ VSOut main(VSIn i)
         o.lamp = floor(min(1000.0 / max(b.y * b.y, 1e-6), 128.0)) / 128.0;
     }
     // One VU1 program cuts the triangles at the draw distance (the pixel shader drops what lies beyond), the other leaves out every triangle
-    // with a corner beyond it: a position without a value does that here.
+    // with a corner beyond it or outside the drawing area: a position without a value does that here.
     o.ahead = light[1][3] > 0.0 ? light[1][3] - p.w : 1.0;
-    if (light[1][3] < 0.0 && p.w > -light[1][3]) o.pos = asfloat(0x7FC00000u).xxxx;
+    const float2 guard = float2(light[2][3], light[3][3]);
+    const bool outside = guard.x > 0.0 && (p.w < scr.w || any(abs(p.xy - 2048.0 * p.w) > guard * p.w));
+    if (light[1][3] < 0.0 && (p.w > -light[1][3] || outside)) o.pos = asfloat(0x7FC00000u).xxxx;
     return o;
 }

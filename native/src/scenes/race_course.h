@@ -236,7 +236,8 @@ private:
     bool walled(const Box& b, const double eye[3]) const;
     bool box_shown(const Box& b, const double eye[3], const float mvp[16], float half_w, float half_h) const;
     static bool in_reach(const Box& b, const double eye[3]);
-    static float far_plane(const Box& b, const float mvp[16], float far);   // CourseVsUniform::light[7]
+    static float far_plane(const Box& b, const float mvp[16], float far, const float* guard);   // CourseVsUniform::light[7]
+    static void set_limits(ModelDraw& d, const Box& b, const float mvp[16]);
     static bool visible(const Box& b, const float mvp[16], float half_w, float half_h);
     std::vector<ModelDraw> all_draws_, env_all_draws_;   // sky draws first, then the course draws; the passes hold the visible ones
     std::vector<Box> boxes_;                             // one per course draw

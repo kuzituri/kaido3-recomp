@@ -40,6 +40,9 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
   draw distance (FUN_001AC820).
 - Draw distance (FUN_0019A4B0): an object that crosses the near plane or the edge of the GS coordinates is cut at all planes. Of the others every triangle
   with a corner beyond the draw distance is left out. Object flag 0x40000 = always cut, 0x20000 = never cut.
+  Both programs draw in an area of 2000 x 1400 px to each side of the middle (camera +0xA0, +0xA4, FUN_001AD190), so the second one also leaves out triangles
+  with a corner outside this area or before the near plane: seen on a tree of course 13 whose branches come close to the camera. Not in the mirror and the reflection
+  map, whose areas are not known.
 - Sections: part 4 of the texture package, one list per class, 0x80 bytes each {number, stretch, -, -, centre, 4 corners, box}. The model files follow in the
   same order. A section with a stretch (word 1 not 0) owns two files and the game loads the first; drawing both puts one on top of the other.
 - Walls ("EDIH" groups, FUN_00367EB0): a section is left out when the line from the eye to its centre crosses a wall from the front, unless the eye is within
@@ -196,7 +199,11 @@ thunder follows 10 to 59 frames after the end: program 0x10 of bank 0 (0x11 in t
 - D3D12 against Vulkan: at most 1 level on a few pixels.
 - Pictures against PCSX2_ref (2026-12-24): start and four places on the way of the 19 courses other than TEST COURSE and GYMKHANA, direction 0, fine, day; GYMKHANA in
   rain, snow, storm and snowstorm with the particles of the reference. The places are set with `KAIDO_DEV_START="section,point"` (next to `KAIDO_DEV_COURSE`), in the reference with a changed
-  start entry. Direction 1, the night and the bad weather of the other courses are not compared this way.
+  start entry.
+- The same 19 courses in direction 1 (fine, day) and, in direction 0, at night and in bad weather, five pictures a course for each of the two groups; not every weather at
+  every place. The particles of the reference are used here too.
+- What is left in direction 1 on courses 6, 10 and 15: leaves and snow on fine textures differ by less than a pixel, because the waiting car turns slowly on the banked road and
+  the camera trembles with the engine. The contents are the same.
 
 ## 9. GYMKHANA
 Code: `src/scenes/race_cones.cpp`, `src/game/course_collision.cpp`, `src/scenes/race_hud.cpp`, `src/scenes/test_run_state.cpp`, `src/scenes/test_run_art.cpp`.
