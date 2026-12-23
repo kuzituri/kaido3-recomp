@@ -41,7 +41,13 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
 - Reflection map (view tables 0x3B1680, 0x3B1700, 0x3B1760): the course uses group 4, with its own draw distance, window and colour (often black, so only what is
   near shows on the car). Its sky is under the same switch +0x18 as the sky of the main view and has no fog. The hills are not in the map.
 - Sun glare of the map: the VU program (0x11A0) squares the cosine while 2 + 4 + 8 + .. is below the exponent, so 20 gives the 8th power, 7 the 4th, 35 the 16th, 6 the 2nd.
-- Open: on course 1 in cloudy weather nothing is seen through the rear window in PCSX2_ref, native shows the road behind it (same tint and alpha in the record; cause not known).
+- Windows of the car (FUN_00181C00, case 0x16): with d = depth of the car in the view and the scene record's two distances near = +0x12C, far = +0x130,
+  t = 0 up to near, 1 from far on, between them (1/near - 1/d) / (1/near - 1/far). Alpha of the glass = 1 - (1 - t) / 3 (paint mask 0x40) or
+  1 - (1 - t) * 0.1372549 (mask 0x80). Both distances 0 = always opaque. The far distance is much shorter in bad weather, so there nothing
+  is seen through the glass at the distance of the chase camera. +0x134 = colour (blue, green, red), +0x138 = reflection strength (not the alpha);
+  +0x13C / +0x140 = the same for the black trim. Checked with the live materials in PCSX2_ref in fine, cloudy, rain and heavy rain.
+- Course pictures: opaque texels normally have alpha 0x80, those of the cherry trees 0xFF. The alpha test (greater than 0x40) works on the filtered raw
+  alpha, so the raw values must reach the shader: with 2 x alpha cut at 255 the dark rim of the blossoms was lost.
 - Fog on added draws uses FOGCOL 0, so it only dims them.
 
 ### 3.1 Blended course objects

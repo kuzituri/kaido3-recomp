@@ -1,5 +1,6 @@
 #include "render/model_gpu.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -194,8 +195,11 @@ void ModelGpu::release(Renderer& r) {
 void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw& s, const TextureBanks& banks) const {
     const carmat::SubMat& m = s.mat;
     float qw54[4] = {m.qw54[0], m.qw54[1], m.qw54[2], m.qw54[3]};
-    if (spec.window_tint && (m.mask & 0xC0)) {
-        for (int k = 0; k < ((m.mask & 0x40) ? 4 : 3); ++k) qw54[k] = spec.window_tint[k];
+    float refl = m.qw53w;
+    if (spec.window && (m.mask & 0xC0)) {
+        if (!(m.mask & 0x400)) std::copy(spec.window->rgb, spec.window->rgb + 3, qw54);
+        if (!(m.mask & 0x800) && spec.window->refl > 0.0f) refl = spec.window->refl;
+        if (!(m.mask & 0x1000)) qw54[3] = 1.0f - (1.0f - spec.window->fade) * ((m.mask & 0x40) ? 0.3333333f : 0.1372549f);
     }
     ModelDraw d;
     d.vb = vb_;
@@ -234,7 +238,7 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
         const float boost = 1.35f;
         for (int k = 0; k < 3; ++k) qw54[k] = qw54[k] * boost > 1.0f ? 1.0f : qw54[k] * boost;
     }
-    fill_model_uniforms(d.vs, spec, m.qw56, qw54, s.family, s.scale, false, m.qw53w);
+    fill_model_uniforms(d.vs, spec, m.qw56, qw54, s.family, s.scale, false, refl);
     d.ps.flags[0] = d.tex ? 1.0f : 0.0f;
     d.ps.flags[1] = aref;
     d.fogged = (m.prim & 0x20) != 0;
@@ -264,12 +268,12 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
     // trunc(128 qw53.w). See car_material.cpp.
     const bool env_a = m.env_dst_alpha;
     if (spec.env && spec.env_tex && s.family == modelxf::kFamLitNormal && !spec.force_shadow &&
-        (env_a || m.textured || m.qw53w != 0.0f)) {
+        (env_a || m.textured || refl != 0.0f)) {
         ModelDraw e = d;
         e.tex = spec.env_tex->tex;
         e.blend = env_a ? ModelBlend::kEnvDstAlpha : ModelBlend::kAdd;
         e.sampler = 1;  // bilinear, clamp (TEX1 0x60, CLAMP 0x5)
-        fill_model_uniforms(e.vs, spec, m.qw56, qw54, s.family, s.scale, true, m.qw53w);
+        fill_model_uniforms(e.vs, spec, m.qw56, qw54, s.family, s.scale, true, refl);
         e.ps.flags[0] = 1.0f;
         e.ps.flags[1] = 0.0f;
         e.fogged = true;   // prim 0x27C

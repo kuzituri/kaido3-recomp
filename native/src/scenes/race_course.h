@@ -104,7 +104,7 @@ private:
     ModelPass car_pass_;
     ModelPass env_pass_;      // the rear-view picture (128 x 128): the car's reflection map (race_start.md 14)
     GpuTexture env_color_, env_depth_;
-    float window_tint_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float window_rgb_[3] = {0.0f, 0.0f, 0.0f}, window_refl_ = 0.0f, window_near_ = 0.0f, window_far_ = 0.0f;
     float car_fog_[5] = {};                     // near, far, colour of the course fog
     float env_back_[3] = {};                    // colour behind everything in the reflection map
     float env_fog_[5] = {};                     // far, 255 / (far - near), colour of the fog of the reflection map

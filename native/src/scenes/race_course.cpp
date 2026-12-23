@@ -810,6 +810,18 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         return false;
     banner_rest_ = std::move(banner_bld.verts);
     pics_.resize(texs.size());
+    // Pictures without a blended user keep their raw alpha: the opaque parts of some trees (cherry blossom) hold 255 instead of 128, so
+    // the filtered edge passes the alpha test further out.
+    constexpr float kAlphaRef = 64.99f;   // alpha test "greater than 0x40" on the raw alpha, which the GS filters to whole numbers
+    std::vector<uint8_t> raw_alpha(texs.size(), 1);
+    for (const auto& [id, ru] : rules)
+        if (!ru.flat && ru.blend) raw_alpha[ru.pic] = 0;
+    for (size_t i = 0; i < texs.size(); ++i) {
+        Pic& p = texs[i];
+        if (p.alpha.empty()) raw_alpha[i] = 0;
+        if (raw_alpha[i])
+            for (size_t k = 0; k < p.alpha.size(); ++k) p.rgba[4 * k + 3] = p.alpha[k];
+    }
     for (const StreetLamp& l : street_lamps_) {   // the glow picture keeps its raw alpha
         Pic& p = texs[l.pic];
         for (size_t i = 0; i < p.alpha.size(); ++i) p.rgba[4 * i + 3] = p.alpha[i];
@@ -842,8 +854,10 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             car_light_.col[0] = level(0x54);   // full strength, update_car_pose scales it with the road
             car_light_.col[2] = level(0x58);
             car_light_.amb = level(0x50);
-            for (int c = 0; c < 3; ++c) window_tint_[c] = rec[0x134 + 2 - c] / 255.0f;   // stored blue, green, red
-            window_tint_[3] = rec[0x138] / 255.0f;
+            for (int c = 0; c < 3; ++c) window_rgb_[c] = rec[0x134 + 2 - c] / 255.0f;   // stored blue, green, red
+            window_refl_ = rec[0x138] / 255.0f;
+            window_near_ = lef(rec + 0x12C);
+            window_far_ = lef(rec + 0x130);
             wet_ = sel.weather != 0;
             sun_.scale[0] = lef(rec + 0x34);
             sun_.map_keep = std::min(le32(rec + 0x40), 128u) / 128.0;
@@ -947,7 +961,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 const Rule& ru = rules.at(run.key.id);
                 gi = ru.pic;
                 ps.flags[0] = 1.0f;
-                ps.flags[1] = ru.ate ? 128.0f : 0.0f;
+                ps.flags[1] = ru.ate ? (raw_alpha[ru.pic] ? kAlphaRef : 128.0f) : 0.0f;
                 ps.pic[0] = static_cast<float>(ru.tw);
                 ps.pic[1] = static_cast<float>(ru.th);
                 ps.wrap[0] = static_cast<float>(ru.ws);
@@ -1373,7 +1387,10 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     }
     v.steer_angle = steer_vis;
     v.lamps = lamps;
-    std::copy(window_tint_, window_tint_ + 4, v.window_tint);
+    std::copy(window_rgb_, window_rgb_ + 3, v.window_rgb);
+    v.window_refl = window_refl_;
+    v.window_near = window_near_;
+    v.window_far = window_far_;
     v.fog_near = car_fog_[0];
     v.fog_far = car_fog_[1];
     std::copy(car_fog_ + 2, car_fog_ + 5, v.fog_col);

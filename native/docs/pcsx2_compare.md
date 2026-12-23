@@ -21,6 +21,8 @@ Snow courses need the environment variable `HOOKBASE=0x000E0000`: the game uses 
   Menu blink and other clocks that start before the loading ends can have another offset than the 3D scene.
 
 ## Rules and limits
+- The standing car turns very slowly before the start (seen on course 1: about 0.0001 rad per second), which moves the scenery by parts of a pixel. Compare with the native frame
+  that has the same heading: course 1 in fine weather scores 26 dB about 290 frames off and 36 dB at the right one (`--log-phys`: hdg; car matrix in the memory dump).
 - One offset per scene and per clock: drawn count - native frame. The clocks of a menu blink and of the idle animations can have another offset than the
   3D scene; mask the blinking icon or match it on its own.
 - Even display rows are compared with the normal native capture, odd rows with a `--field-phase-odd` capture (rows 2r of both, `compare_pcsx2.py`).

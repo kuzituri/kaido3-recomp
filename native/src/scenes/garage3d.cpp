@@ -899,7 +899,12 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         u.cull = ModelCull::kBack;
         u.race_light = &race_light_;
         u.env_tex = v.env ? v.env : &e_real_;
-        u.window_tint = v.window_tint;
+        // FUN_00181C00: the fade is linear in 1 / distance, the distance is the depth of the car.
+        ModelDrawSpec::Window win{{v.window_rgb[0], v.window_rgb[1], v.window_rgb[2]}, v.window_refl, 1.0f};
+        const float depth = u.mv.m[3][2];
+        if (depth <= v.window_near) win.fade = 0.0f;
+        else if (depth < v.window_far) win.fade = (1.0f / v.window_near - 1.0f / depth) / (1.0f / v.window_near - 1.0f / v.window_far);
+        u.window = &win;
         // Tail-lamp lens decals (race_start.md 23): TOC 2479 mesh 90 (traced runs 1278 / 1279, vi09 0x851, additive 0x48), drawn by the game
         // between the tinted glass (mesh 11) and the black rear glass (mesh 13). Its sub header names bank 0 block 1, a TEX0-only reference;
         // the picture the oracle samples (PSMT8 128 x 128, TBP 12256) is block 3 of the LOD0 package.
