@@ -51,8 +51,7 @@ public:
         const int key = v.list * 2 + (under == kScreenOption && v.list < kListLong ? v.night : 0);
         if (key != key_) {
             const bool first = key_ < 0;
-            close(r);
-            key_ = key;
+            key_ = key;   // the old picture stays until the first one of the new film is there
             // FIT: disc and decoder start-up of PCSX2_ref (it varies by a few labels). Picture 0 stands still until then.
             start_ = first ? v.list_first + kFirstRun : L + kChangeRun;
             next_ = 0;
@@ -65,9 +64,13 @@ public:
             have = true;
             ++next_;
         }
-        if (next_ <= want) start_ = L - 2 * next_;   // not decoded yet: it is due from now on
+        if (next_ <= want) start_ = std::max(start_, L - 2 * next_);   // not decoded yet: it is due from now on
         std::string err;
         if (have && !upload(r, p, err)) log_error("course preview: %s", err.c_str());
+        if (!have && failed() && tex_.w) {   // no picture of another course
+            r.release_texture(tex_);
+            tex_ = {};
+        }
     }
 
     // The picture for TestRunArt::backdrop. False = none.
@@ -119,6 +122,11 @@ private:
         }
         if (game && !thread_.joinable()) thread_ = std::thread(&CoursePreview::worker, this);
         cv_.notify_all();
+    }
+
+    bool failed() {
+        std::lock_guard<std::mutex> lock(m_);
+        return failed_ && queue_.empty();
     }
 
     bool take(Picture& p) {
