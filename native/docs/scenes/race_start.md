@@ -798,7 +798,8 @@ FACT = read from the ELF / VU1 microcode, checked in PCSX2_ref display lists.
 Order in the main view (FACT, display list in EE memory): sky and hills with the frame alpha masked (FBMSK 0xFF000000); full-screen strips that set the frame alpha to 0
 (FUN_00162490); road objects of types 0..3, opaque, which leave **As = texture alpha x vertex alpha / 128 in the frame alpha**; then one full-screen sprite with
 ALPHA 0x58 = **Cd + Cs x Ad / 128**, TEST 0x33001 (colour only) (FUN_001621A0); then all other course objects, shadows and cars. The headers of these types carry the flag 0x01000000.
-- Source of the sprite: view 3, a 128 x 128 16-bit target (FBP 0x124), stretched to the screen with bilinear filtering. It is cleared to black and gets one textured quad,
+- Source of the sprite: view 3, a 128 x 128 16-bit target (FBP 0x124), stretched to the screen with bilinear filtering. It is cleared to a colour of the scene record (+0xC4: black in fine
+  weather, grey in the wet), that colour is dimmed by +0x44 / 128 (FUN_00162350), and then it gets one textured quad,
   added (0x48), drawn by the sun function FUN_0018B5F0. View 3 has the chase camera with the focal length / 5 and the pixel aspect x 4/3.
 - Quad: point = eye + 10000 x sun direction with **y negated** (mirror image of the sun), projected, whole pixels; nothing if it is behind the camera. Sun direction = (1, 0, 0) turned
   by -(+0x24) about z and (+0x28) - 90 about y (degrees, scene record 0x3ADF40). Size = picture x scale (+0x34, +0x38) x view aspect; rotation = atan2(dx, dy) from the map centre. Picture = sun
@@ -808,8 +809,9 @@ ALPHA 0x58 = **Cd + Cs x Ad / 128**, TEST 0x33001 (colour only) (FUN_001621A0); 
   (it goes above 0x80) and the glow picture below them, so there is no extra pass. Difference: no 16-bit steps in the map, the mean loss of 3.5 / 255 is subtracted instead.
 - Check: same inputs in PCSX2_ref and native, right turn across a kerb: kerb, grass and asphalt agree by eye; start view and GARAGE unchanged; nvrhi = sdlgpu, D3D12 / Vulkan within 1 / 255.
 - FUN_0018B5F0 also draws the sun disc and the lens flares (section 29).
-- **Which types** (FUN_0018CDF0, tables 0x3B17C0 / 0x3B1820): the types whose record (u32 before the headers) has a **key 0..49** are drawn before the glow sprite; the others come after it and get no glow,
-  whatever their flag 0x01000000 says (1067 such headers; they made the verges white in course 1).
+- **Which types** (FUN_0018CDF0, tables 0x3B17C0 / 0x3B1820): the types whose record (u32 before the headers) has a **key 0..49** are drawn before the glow sprite; the others come after it and get no glow.
+  The flag 0x01000000 plays no part: the roads of courses 14 and 18 do not have it and glow too.
+- In wet weather there is no sun picture, but the grey of the map still brightens the road; snowy roads have a high alpha, so there it is seen best.
 - **Vertex alpha** = colour byte 3 >> 1; only bit 0 is the strip flag. Roads have about 90..112, some objects 39, most 127. It scales the texture alpha for the glow, the alpha test and the blend.
 
 ## 28. Reflection map while driving

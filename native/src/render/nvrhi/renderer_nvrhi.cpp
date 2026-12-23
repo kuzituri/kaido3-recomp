@@ -510,8 +510,7 @@ bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mode
         program == 1 ? (depth == ModelDepth::kWrite) : (depth != ModelDepth::kTestOnly);
     desc.renderState.depthStencilState.depthFunc =
         depth == ModelDepth::kAlwaysWrite ? nvrhi::ComparisonFunc::Always
-                                          : (program == 1 && blend == ModelBlend::kOpaque ? nvrhi::ComparisonFunc::Greater
-                                                          : nvrhi::ComparisonFunc::GreaterOrEqual);
+                                          : nvrhi::ComparisonFunc::GreaterOrEqual;
     desc.renderState.depthStencilState.stencilEnable = false;
     desc.bindingLayouts.push_back(bl_model_);
 

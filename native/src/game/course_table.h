@@ -112,6 +112,14 @@ inline bool load_course_info(const IFileSource& game, const CourseSelect& sel, C
     if (!word(lists + (sel.dir ? 0u : 16u) + 4u, list) || !word(list + 16u * which, sec) || !word(list + 16u * which + 4u, pt)) return false;
     out.start_section = static_cast<int>(sec);
     out.start_point = static_cast<int>(pt) + (sel.dir ? -3 : 3);
+    // Development: KAIDO_DEV_START="section,point" puts the car elsewhere on the line (like a changed checkpoint entry in the game).
+    if (const char* e = std::getenv("KAIDO_DEV_START")) {
+        int s = 0, p = 0;
+        if (std::sscanf(e, "%d,%d", &s, &p) == 2) {
+            out.start_section = s;
+            out.start_point = p + (sel.dir ? -3 : 3);
+        }
+    }
     // Entry = {section, point, number, model}. The START gate is the one of the start entry, the GOAL gate comes from the next list, at
     // its other end.
     const uint32_t last = course_has_variants(sel.course) ? 9u : 1u;

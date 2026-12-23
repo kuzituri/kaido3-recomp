@@ -58,7 +58,7 @@ struct CourseVsUniform {
     float light[16];        // object -> beam of the headlights, row-major; [3] = 1 enables (race_courses.md 7); [7] = far plane, 0 = none (race_courses.md)
 };
 struct CoursePsUniform {
-    float flags[4];         // x = textured, y = alpha test (filtered alpha > 128 / 255), z = fog, w = road filter
+    float flags[4];         // x = textured, y = alpha test (filtered GS alpha above this, 0 = none), z = fog, w = road filter
     float pic[4];           // atlas tw, th, picture pw, ph
     float wrap[4];          // CLAMP_1 ws, wt (0 repeat, 1 clamp, 2 region clamp, 3 region repeat), atlas offset u, v
     float clmp[4];          // MINU, MAXU, MINV, MAXV

@@ -76,8 +76,7 @@ constexpr float kBackground[3] = {150.0f / 255.0f, 175.0f / 255.0f, 210.0f / 255
 struct Pic {
     int w = 0, h = 0;
     uint64_t tex0 = 0;
-    std::vector<uint8_t> rgba;   // alpha = min(255, 2 * raw): the prototype's 0x80 = 1.0 scaling, threshold > 128
-    std::vector<uint8_t> alpha;  // raw alpha (0x80 = 1.0)
+    std::vector<uint8_t> rgba;   // GS alpha (0x80 = 1.0)
 };
 
 // TIM2 of the course packages: format 1 (byte 5) = pictures at +0x80, each aligned to 0x80; format 0 = +0x10.
@@ -108,10 +107,8 @@ bool decode_tim2_blob(const std::vector<uint8_t>& blob, std::vector<Pic>& out, s
         pic.w = p.width;
         pic.h = p.height;
         pic.tex0 = p.tex0;
-        if (raw.size() == static_cast<size_t>(pic.w) * pic.h) {
-            for (size_t i = 0; i < raw.size(); ++i) pic.rgba[4 * i + 3] = static_cast<uint8_t>(std::min(255, raw[i] * 2));
-            pic.alpha = std::move(raw);
-        }
+        const bool has = raw.size() == static_cast<size_t>(pic.w) * pic.h;
+        for (size_t i = 0; 4 * i < pic.rgba.size(); ++i) pic.rgba[4 * i + 3] = has ? raw[i] : 128;
         out.push_back(std::move(pic));
         pos += p.total;
         if (blob[5] == 1) pos = (pos + 0x7F) & ~static_cast<size_t>(0x7F);
@@ -136,6 +133,7 @@ struct Rule {
     bool full = false;               // header flag 0x40 clear: the VU program does not halve the vertex colours
     bool env = true;                 // drawn into the reflection map as well
     bool cull = false;               // header flag 0x10: the VU program drops back faces
+    float tint[3] = {1, 1, 1};       // header +0x20
     uint32_t cut = 0;                // header flags 0x60000: what happens at the draw distance (RaceCourse::far_plane)
     uint8_t blend = 0;               // PRIM ABE: low byte of ALPHA (0x44 mix, 0x48 add, 0x42 subtract), 0 = opaque
 };
@@ -216,6 +214,10 @@ std::vector<VBatch> decode_chain(const std::vector<uint8_t>& d, size_t s, size_t
                     b.uv.resize(2ull * num);
                     for (uint32_t i = 0; i < num; ++i)
                         for (int k = 0; k < 2; ++k) b.uv[2 * i + k] = static_cast<int16_t>(le16(d.data() + cur + 4 * i + 2 * k));
+                } else if ((cmd & 15) == 2 && addr % 4 == 1 && cur + static_cast<size_t>(num) <= d.size()) {
+                    // V1-8: only the strip flags; the object has the colour of its header (posts, cables).
+                    b.col.assign(4ull * num, 255);
+                    for (uint32_t i = 0; i < num; ++i) b.col[4 * i + 3] = d[cur + i];
                 } else if ((cmd & 15) == 14 && addr % 4 == 1 && cur + 4ull * num <= d.size()) {
                     b.col.assign(d.begin() + cur, d.begin() + cur + 4ull * num);
                 }
@@ -229,9 +231,10 @@ std::vector<VBatch> decode_chain(const std::vector<uint8_t>& d, size_t s, size_t
 }
 
 // One draw state of a run of triangles.
+enum FlatKey { kFlatFull = 1, kFlatCull = 2, kFlatCut = 4, kFlatDrop = 8 };   // whole vertex colour (else half of it as under a picture), back faces dropped, header flags 0x40000 and 0x20000
 struct Key {
     int kind = 0;        // 0 vertex colours without a picture, 1 texture rule of a type, 2 texture rule of the sky or the hills
-    int id = 0;          // rule; kind 0: 1 = the whole vertex colour, 0 = half of it as under a picture
+    int id = 0;          // rule; kind 0: bits of FlatKey and 0x100 * blend
     uint32_t views = ~0u;   // bit 0 = the picture of the player, 1 = the mirror, 3 = the reflection map
     bool operator==(const Key& o) const { return kind == o.kind && id == o.id && views == o.views; }
 };
@@ -251,7 +254,8 @@ struct Builder {
     bool split = false;   // the next batch starts a new run
 
     // Triangle assembly of course_render.triangles: strip of the batch, restart on ADC (col[i][3] & 1).
-    void add(const VBatch& b, const Key& key, bool drop_textured = false) {
+    // tint: colour of the sub-part header, multiplies the vertex colours.
+    void add(const VBatch& b, const Key& key, bool drop_textured = false, const float* tint = nullptr) {
         const size_t n = b.pos.size() / 3;
         if (n < 3 || b.col.size() < 4 * n) return;
         const bool notex = b.uv.size() != 2 * n;
@@ -269,6 +273,7 @@ struct Builder {
             v.col[0] = b.col[4 * i];
             v.col[1] = b.col[4 * i + 1];
             v.col[2] = b.col[4 * i + 2];
+            for (int k = 0; tint && k < 3; ++k) v.col[k] = static_cast<uint8_t>(std::clamp(static_cast<float>(v.col[k]) * tint[k], 0.0f, 255.0f));
             v.col[3] = b.col[4 * i + 3] & 0xFE;   // twice the alpha of the GS
             v.spare = 1.0f;
             verts.push_back(v);
@@ -540,6 +545,29 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
     const int n_a = static_cast<int>(texs.size());
     if (!add_tim2(part(d1, 1))) return false;
     const int n_ab = static_cast<int>(texs.size());
+    // Signs whose picture changes (FUN_0018A1E0): records of 0x58 bytes {file (-1 = course), mirror in direction 0, count, ticks per
+    // picture, now, number, pictures[16]}, ended by a record without pictures.
+    pic_anims_.clear();
+    const std::vector<uint8_t> anims = part(d1, 6);
+    for (size_t at = 0; at + 0x58 <= anims.size() && le32(anims.data() + at + 0x14) != 0; at += 0x58) {
+        const uint8_t* a = anims.data() + at;
+        if (le32(a) != 0xFFFFFFFFu || le32(a + 0x0C) == 0) continue;
+        PicAnim an;
+        an.period = static_cast<int>(le32(a + 0x0C));
+        for (uint32_t k = 0; k < std::min(le32(a + 0x14), 16u); ++k) an.frames.push_back(static_cast<size_t>(n_a) + le32(a + 0x18 + 4 * k));
+        const auto [lo, hi] = std::minmax_element(an.frames.begin(), an.frames.end());
+        if (*hi >= static_cast<size_t>(n_ab)) continue;
+        if (sel.dir == 0 && le32(a + 4) != 0)   // FUN_0018A300
+            for (size_t t = *lo; t <= *hi; ++t) {
+                Pic& p = texs[t];
+                for (int y = 0; y < p.h; ++y)
+                    for (int x = 0; x < p.w / 2; ++x) {
+                        const size_t i = static_cast<size_t>(y) * p.w + x, j = static_cast<size_t>(y) * p.w + p.w - 1 - x;
+                        std::swap_ranges(p.rgba.begin() + static_cast<std::ptrdiff_t>(4 * i), p.rgba.begin() + static_cast<std::ptrdiff_t>(4 * i + 4), p.rgba.begin() + static_cast<std::ptrdiff_t>(4 * j));
+                    }
+            }
+        pic_anims_.push_back(std::move(an));
+    }
 
     // Texture rule per descriptor type from the 14192 sub-part header table (race_start.md 12.1 / 13.1).
     // A class package is {4, ..., TIM2, ..., {count, records, headers}}. Rule key = class * kClassStride + type.
@@ -551,6 +579,10 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             Rule ru;
             ru.flat = true;
             ru.full = (le32(h) & 0x40u) == 0;
+            ru.cull = (le32(h) & 0x10u) != 0;
+            ru.cut = le32(h) & 0x60000u;
+            ru.blend = (le32(h + 0x48) & 0x40) != 0 ? h[0x50] : 0;
+            for (int i = 0; i < 3; ++i) ru.tint[i] = lef(h + 0x20 + 4 * i);
             rules[id] = ru;
             return true;
         }
@@ -562,6 +594,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         if (gi < 0) return false;
         const uint64_t cl = le64(h + 0x58), test = le64(h + 0x60), t0 = texs[gi].tex0;
         Rule ru;
+        for (int i = 0; i < 3; ++i) ru.tint[i] = lef(h + 0x20 + 4 * i);
         ru.pic = gi;
         ru.tw = 1 << ((t0 >> 26) & 15);
         ru.th = 1 << ((t0 >> 30) & 15);
@@ -573,13 +606,13 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         ru.maxv = static_cast<int>((cl >> 34) & 0x3FF);
         ru.ate = (test & 1) != 0 && (test & 0x0E) != 0;   // ATST NEVER with AFAIL FB_ONLY only keeps the depth
         ru.blend = (le32(h + 0x48) & 0x40) != 0 ? h[0x50] : 0;
-        ru.road = (le32(h) & 0x01000000u) != 0 && !ru.blend;
         ru.cull = (le32(h) & 0x10u) != 0;
         ru.cut = le32(h) & 0x60000u;
         rules[id] = ru;
         return true;
     };
-    const auto rule_key = [&](int kind, int id) { const Rule& ru = rules.at(id); return ru.flat ? Key{0, ru.full ? 1 : 0} : Key{kind, id}; };
+    const auto rule_key = [&](int kind, int id) { const Rule& ru = rules.at(id); return ru.flat ? Key{0, (ru.full ? kFlatFull : 0) | (ru.cull ? kFlatCull : 0) | (ru.cut & 0x40000u ? kFlatCut : 0) | (ru.cut & 0x20000u ? kFlatDrop : 0) | ru.blend << 8} : Key{kind, id}; };
+    const auto key_blend = [&](const Key& k) { return k.kind == 0 ? static_cast<uint8_t>(k.id >> 8) : k.kind == 1 ? rules.at(k.id).blend : uint8_t{0}; };
     // Groups of pictures that face the camera: {count, offsets}; group {count, -, -, -, records}; record = sub-part header of 0x60 bytes
     // (+4 bank and picture, +0x30 number of places) and 0x30 bytes per place {position, size, colour, ...}. Type 0x200 = lamp glows; the
     // others are spectators, not shown in TEST RUN.
@@ -624,9 +657,9 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             const size_t ho = 0x10 * (1 + static_cast<size_t>(types)) + 0xA0 * static_cast<size_t>(ty);
             if (ho + 0xA0 > tb.size()) break;
             const uint8_t* h = tb.data() + ho;
-            // The game adds the sun glow after the types with a key below 50 and draws the others over it.
+            // The game adds the glow map after the types with a key below 50 and draws the others over it.
             const int id = static_cast<int>(ic) * kClassStride + static_cast<int>(ty);
-            if (add_rule(id, h, n_c) && le32(tb.data() + 0x10 * (1 + static_cast<size_t>(ty))) >= 50) rules[id].road = false;
+            if (add_rule(id, h, n_c) && le32(tb.data() + 0x10 * (1 + static_cast<size_t>(ty))) < 50) rules[id].road = !rules[id].flat && !rules[id].blend;
         }
     }
 
@@ -791,7 +824,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 Key key = rules.count(id) ? rule_key(1, id) : Key{};
                 if (16 * (k + 1) + 8 <= d.size()) key.views = le32(d.data() + 16 * (k + 1) + 4);   // {type, views, order, 0}
                 bld.split = true;   // every object has a box of its own
-                for (const VBatch& b : decode_chain(d, chains[k].first, chains[k].second)) bld.add(b, key);
+                for (const VBatch& b : decode_chain(d, chains[k].first, chains[k].second)) bld.add(b, key, false, rules.count(id) ? rules.at(id).tint : nullptr);
             }
             ++sections;
         }
@@ -858,22 +891,9 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         return false;
     banner_rest_ = std::move(banner_bld.verts);
     pics_.resize(texs.size());
-    // Pictures without a blended user keep their raw alpha: the opaque parts of some trees (cherry blossom) hold 255 instead of 128, so
-    // the filtered edge passes the alpha test further out.
-    constexpr float kAlphaRef = 64.99f;   // alpha test "greater than 0x40" on the raw alpha, which the GS filters to whole numbers
-    std::vector<uint8_t> raw_alpha(texs.size(), 1);
-    for (const auto& [id, ru] : rules)
-        if (!ru.flat && ru.blend) raw_alpha[ru.pic] = 0;
-    for (size_t i = 0; i < texs.size(); ++i) {
-        Pic& p = texs[i];
-        if (p.alpha.empty()) raw_alpha[i] = 0;
-        if (raw_alpha[i])
-            for (size_t k = 0; k < p.alpha.size(); ++k) p.rgba[4 * k + 3] = p.alpha[k];
-    }
-    for (const StreetLamp& l : street_lamps_) {   // the glow picture keeps its raw alpha
-        Pic& p = texs[l.pic];
-        for (size_t i = 0; i < p.alpha.size(); ++i) p.rgba[4 * i + 3] = p.alpha[i];
-    }
+    // The pictures hold the alpha of the GS (128 = 1.0, up to 255: road paint is added twice, the filtered edge of the cherry blossom passes
+    // the alpha test further out).
+    constexpr float kAlphaRef = 64.99f;   // alpha test "greater than 0x40", which the GS makes with whole numbers
     for (size_t i = 0; i < texs.size(); ++i)
         if (!r.create_texture(texs[i].w, texs[i].h, texs[i].rgba.data(), pics_[i], err)) return false;
     // Sun glow on the road: the picture and the direction come from the scene record of the ELF; the road pictures are kept once more
@@ -886,7 +906,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         uint8_t rec[0x13C];
         std::string e;
         if (cardb::elf_read(game, ci.scene_record, rec, sizeof rec, e)) {
-            glow_pic = static_cast<size_t>(ci.sun_picture) + 2;
+            glow_pic = ci.sun_picture < 0x10000 ? static_cast<size_t>(ci.sun_picture) + 2 : texs.size();   // -1 = no sun
             const double el = -lef(rec + 0x24) * kDegToRad, az = (lef(rec + 0x28) - 90.0) * kDegToRad;
             sun_.dir[0] = std::cos(el) * std::cos(az);
             sun_.dir[1] = -std::sin(el);
@@ -909,6 +929,10 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             wet_ = sel.weather != 0;
             sun_.scale[0] = lef(rec + 0x34);
             sun_.map_keep = std::min(le32(rec + 0x40), 128u) / 128.0;
+            // Glow map of the road: cleared to a colour of the record (grey in the wet) and dimmed (FUN_00162350) before the sun is added; 5 bits per colour.
+            const float keep = std::min(le32(rec + 0x44), 128u) / 128.0f;
+            sun_.road_grey = 0.0f;
+            for (int c = 2; c >= 0; --c) sun_.road_grey = sun_.road_grey * 256.0f + static_cast<float>(static_cast<int>(static_cast<float>(rec[0xC4 + c] & 0xF8) * keep) & 0xF8);
             sun_.glare = lef(rec + 0x48);
             // Exponent of the material: the program squares while 2 + 4 + 8 + .. stays below it.
             sun_.glare_squares = 0;
@@ -962,17 +986,19 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         }
         if (glare_.empty()) log_info("race course: no sun glare (%s)", e.c_str());
     }
+    Pic no_glow;
+    no_glow.w = no_glow.h = 1;
+    no_glow.rgba.assign(4, 0);
     for (const auto& [ty, ru] : rules) {
         const Pic& p = texs[ru.pic];
-        if (!sun_.ok || !ru.road || road_pics_[ru.pic].tex || p.alpha.empty()) continue;
-        const Pic& gp = texs[glow_pic];
+        if (!(sun_.ok || sun_.road_grey > 0.0f) || !ru.road || road_pics_[ru.pic].tex) continue;
+        const Pic& gp = sun_.ok ? texs[glow_pic] : no_glow;
         const int w = std::max(p.w, gp.w), h = p.h + gp.h;
         std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
         for (int y = 0; y < p.h; ++y)
             for (int x = 0; x < p.w; ++x) {
                 const size_t s = static_cast<size_t>(y) * p.w + x, d = static_cast<size_t>(y) * w + x;
-                std::memcpy(&px[4 * d], &p.rgba[4 * s], 3);
-                px[4 * d + 3] = p.alpha[s];
+                std::memcpy(&px[4 * d], &p.rgba[4 * s], 4);
             }
         for (int y = 0; y < gp.h; ++y) std::memcpy(&px[static_cast<size_t>(p.h + y) * w * 4], &gp.rgba[static_cast<size_t>(y) * gp.w * 4], static_cast<size_t>(gp.w) * 4);
         if (!r.create_texture(w, h, px.data(), road_pics_[ru.pic], err)) return false;
@@ -996,7 +1022,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             d.first_index = run.first;
             d.index_count = run.count;
             d.program = 1;
-            d.cull = run.key.kind != 0 && rules.at(run.key.id).cull ? ModelCull::kBack : ModelCull::kNone;
+            d.cull = (run.key.kind != 0 ? rules.at(run.key.id).cull : (run.key.id & kFlatCull) != 0) ? ModelCull::kBack : ModelCull::kNone;
             d.depth = sky ? ModelDepth::kAlwaysWrite : ModelDepth::kWrite;
             d.sampler = 0;
             d.cvs.scr[0] = static_cast<float>(Renderer::kTargetW);
@@ -1004,7 +1030,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             d.cvs.scr[2] = field_phase_odd() ? -0.5f : 0.0f;
             d.cvs.scr[3] = kNear;
             CoursePsUniform& ps = d.cps;
-            const uint8_t blend = run.key.kind == 1 ? rules.at(run.key.id).blend : uint8_t{0};
+            const uint8_t blend = key_blend(run.key);
             if (blend) {
                 d.blend = blend == 0x42 ? ModelBlend::kSubtract : ModelBlend::kPremul;
                 d.depth = ModelDepth::kTestOnly;
@@ -1016,7 +1042,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             d.cvs.fog[0] = fw.farv;
             d.cvs.fog[1] = static_cast<float>(255.0 / (static_cast<double>(fw.farv) - fw.nearv));   // k = float32(255 / (far - near))
             d.cvs.fog[2] = 1.0f;
-            d.cvs.fog[3] = run.key.kind == 0 && run.key.id == 1 ? 1.0f : 0.0f;
+            d.cvs.fog[3] = run.key.kind == 0 && (run.key.id & kFlatFull) ? 1.0f : 0.0f;
             for (int i = 0; i < 3; ++i) ps.fogc[i] = (sky ? sky_col : run.key.kind == 2 ? hill_col : fog_col)[i];
             if (blend && blend != 0x44) std::fill(ps.fogc, ps.fogc + 3, 0.0f);   // the fog only dims what is added or taken away
             int gi = -1;
@@ -1024,7 +1050,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 const Rule& ru = rules.at(run.key.id);
                 gi = ru.pic;
                 ps.flags[0] = 1.0f;
-                ps.flags[1] = ru.ate ? (raw_alpha[ru.pic] ? kAlphaRef : 128.0f) : 0.0f;
+                ps.flags[1] = ru.ate ? kAlphaRef : 0.0f;
                 ps.pic[0] = static_cast<float>(ru.tw);
                 ps.pic[1] = static_cast<float>(ru.th);
                 ps.wrap[0] = static_cast<float>(ru.ws);
@@ -1042,13 +1068,18 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 ps.tsize[0] = ps.pic[2];
                 ps.tsize[1] = ps.pic[3];
                 d.tex = pics_[gi].tex;
+                if (!sky && run.key.kind == 1 && run.key.id < kBannerRules)
+                    for (PicAnim& an : pic_anims_)
+                        if (an.frames[0] == static_cast<size_t>(gi)) an.draws.push_back(all_draws_.size());
                 if (run.key.kind == 1 && rules.at(run.key.id).road && road_pics_[gi].tex) {
+                    const Pic& glow = sun_.ok ? texs[glow_pic] : no_glow;
                     d.tex = road_pics_[gi].tex;
-                    if (rules.at(run.key.id).ate) ps.flags[1] = 64.0f;   // raw alpha
-                    ps.tsize[0] = static_cast<float>(std::max(texs[gi].w, texs[glow_pic].w));
-                    ps.tsize[1] = static_cast<float>(texs[gi].h + texs[glow_pic].h);
+                    ps.tsize[0] = static_cast<float>(std::max(texs[gi].w, glow.w));
+                    ps.tsize[1] = static_cast<float>(texs[gi].h + glow.h);
                     ps.tsize[2] = ps.pic[3];
-                    ps.tsize[3] = static_cast<float>(texs[glow_pic].w);
+                    ps.tsize[3] = static_cast<float>(glow.w);
+                    ps.glowu[3] = 1.0f;
+                    ps.glowv[3] = sun_.road_grey;
                     road_draws_.push_back(all_draws_.size());
                 }
             }
@@ -1066,8 +1097,10 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                     b.far = b.env_far = run.key.kind == 2 ? 0.0f : fog_course.farv;
                 }
                 b.section = run.section;
+                b.model = run.section < 0 && run.key.kind == 1 && run.key.id >= kModelRules;
                 b.lit = run.section >= 0 || sections_.empty();
                 if (run.key.kind == 1) b.cut = rules.at(run.key.id).cut;
+                if (run.key.kind == 0) b.cut = (run.key.id & kFlatCut ? 0x40000u : 0u) | (run.key.id & kFlatDrop ? 0x20000u : 0u);
                 b.main = (run.key.views & 1) != 0;
                 b.mirror = run.key.kind != 2 && (run.key.views & 2) != 0;
                 b.env = (run.key.views & 8) != 0 && (run.key.kind == 0 || (run.key.kind == 1 && rules.at(run.key.id).env));   // no hills in the map (FUN_0018D370)
@@ -1076,7 +1109,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         }
     };
     // Blended objects (joints between road surfaces, stains, glows) come after the opaque ones.
-    std::stable_partition(course_runs.begin(), course_runs.end(), [&](const Run& run) { return run.key.kind != 1 || !rules.at(run.key.id).blend; });
+    std::stable_partition(course_runs.begin(), course_runs.end(), [&](const Run& run) { return !key_blend(run.key); });
     all_draws_.clear();
     boxes_.clear();
     add_runs(sky_runs, true);
@@ -1095,7 +1128,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         all_draws_.resize(n0);
         boxes_.resize(b0);
         for (ModelDraw& d : banner_draws_) d.ib = banner_ib_;
-        for (BannerPlace& b : banners_) b.box.far = fog_course.farv;
+        for (BannerPlace& b : banners_) b.box.far = fog_course.draw > 0.0f ? fog_course.draw : fog_course.farv;
         move_banners(0);
     }
     set_camera(start_cam_);
@@ -1236,8 +1269,14 @@ void RaceCourse::sections_of_view(const float mvp[16], float half_w, float half_
     }
 }
 
+// Gates, banners and cones: left out when a wall hides the centre of the box (FUN_003689B0, FUN_00368E10).
+bool RaceCourse::walled(const Box& b, const double eye[3]) const {
+    const float from[2] = {static_cast<float>(eye[0]), static_cast<float>(eye[2])}, at[2] = {0.5f * (b.lo[0] + b.hi[0]), 0.5f * (b.lo[2] + b.hi[2])};
+    return hidden(from, at);
+}
+
 bool RaceCourse::box_shown(const Box& b, const double eye[3], const float mvp[16], float half_w, float half_h) const {
-    if (b.section < 0) return in_reach(b, eye) && visible(b, mvp, half_w, half_h);
+    if (b.section < 0) return in_reach(b, eye) && visible(b, mvp, half_w, half_h) && !(b.model && walled(b, eye));
     return sections_[static_cast<size_t>(b.section)].in_view && visible(b, mvp, half_w, half_h);
 }
 
@@ -1261,10 +1300,22 @@ void RaceCourse::set_camera(const RaceCamera& cam) {
         if (!is_sky) pass_.draws.back().cvs.light[7] = far_plane(boxes_[i - sky_draws_], course, boxes_[i - sky_draws_].far);
         if (!is_sky && boxes_[i - sky_draws_].lit) light_draw(pass_.draws.back(), nullptr);
     }
-    add_banners(pass_, course, half_w, half_h, nullptr);
+    add_banners(pass_, cam.eye, course, half_w, half_h, nullptr);
 }
 
 // FUN_0018A7B0: a wave runs over the cloth, the whole banner rises and falls slowly; the two ends stay in place.
+void RaceCourse::change_pictures(int64_t tick) {
+    for (const PicAnim& an : pic_anims_) {
+        GpuTextureObj* const tex = pics_[an.frames[static_cast<size_t>((tick + 1) / an.period) % an.frames.size()]].tex;
+        for (const size_t i : an.draws) {
+            const size_t k = i - sky_draws_;
+            all_draws_[i].tex = tex;
+            if (k < mirror_all_draws_.size()) mirror_all_draws_[k].tex = tex;
+            if (rv_sky_.size() + k < env_all_draws_.size()) env_all_draws_[rv_sky_.size() + k].tex = tex;
+        }
+    }
+}
+
 void RaceCourse::move_banners(int64_t tick) {
     if (banners_.empty() || (banner_vb_ && tick == banner_tick_)) return;
     banner_tick_ = tick;
@@ -1293,11 +1344,11 @@ void RaceCourse::move_banners(int64_t tick) {
     }
 }
 
-void RaceCourse::add_banners(ModelPass& pass, const float course[16], float half_w, float half_h, const SubView* sub) {
+void RaceCourse::add_banners(ModelPass& pass, const double eye[3], const float course[16], float half_w, float half_h, const SubView* sub) {
     for (const BannerPlace& b : banners_) {
         Box box = b.box;
         if (sub && sub->fog[0] > 0.0f) box.far = sub->fog[0];
-        if (!visible(box, course, half_w, half_h)) continue;
+        if (!visible(box, course, half_w, half_h) || walled(box, eye)) continue;
         ModelDraw d = banner_draws_[static_cast<size_t>(b.look)];
         d.vb = banner_vb_;
         if (sub) set_sub_view(d, *sub);
@@ -1307,6 +1358,7 @@ void RaceCourse::add_banners(ModelPass& pass, const float course[16], float half
                 for (int k = 0; k < 4; ++k) s += static_cast<double>(b.world[4 * i + k]) * course[4 * k + j];
                 d.cvs.mvp[4 * i + j] = static_cast<float>(s);
             }
+        d.cvs.light[7] = far_plane(box, course, box.far);
         if (&pass != &mirror_pass_) light_draw(d, b.world);
         pass.draws.push_back(d);
     }
@@ -1417,7 +1469,7 @@ void RaceCourse::set_glow(const RaceCamera& cam) {
         for (int k = 0; k < 3; ++k) p[c] += (cam.eye[k] + 1.0e4 * sun_.dir[k]) * cam.mvp[k * 4 + c];
     }
     const bool on = p[3] > 0.0;
-    float gu[4] = {}, gv[4] = {};
+    float gu[4] = {0, 0, -1, 1}, gv[4] = {0, 0, -1, sun_.road_grey};   // outside of the picture
     if (on) {
         constexpr double kMap = 128.0, kMapAspect = 4.0 / 3.0;   // the map is a square picture of a 4 : 3 view
         const double ux = kMap / Renderer::kTargetW, uy = kMap / Renderer::kTargetH;   // map pixels per target pixel
@@ -1428,7 +1480,6 @@ void RaceCourse::set_glow(const RaceCamera& cam) {
         gu[0] = static_cast<float>(cs * ux / sx);
         gu[1] = static_cast<float>(sn * uy / sx);
         gu[2] = static_cast<float>(half - (cs * cx + sn * cy) / sx);
-        gu[3] = 1.0f;
         gv[0] = static_cast<float>(-sn * ux / sy);
         gv[1] = static_cast<float>(cs * uy / sy);
         gv[2] = static_cast<float>(half - (-sn * cx + cs * cy) / sy);
@@ -1498,7 +1549,7 @@ void RaceCourse::update_mirror(const RaceCamera& cam, const double up0[3]) {
         std::memcpy(mirror_pass_.draws.back().cvs.mvp, course, sizeof course);
         mirror_pass_.draws.back().cvs.light[7] = far_plane(b, course, b.far);
     }
-    add_banners(mirror_pass_, course, hw, hh, &sub);
+    add_banners(mirror_pass_, cam.eye, course, hw, hh, &sub);
     // No smoke, spray or lamp glows: PCSX2_ref shows none of them in the mirror.
 }
 
@@ -1600,7 +1651,7 @@ void RaceCourse::update_env(const RaceCamera& cam) {
         if (!is_sky && boxes_[i - rv_sky_.size()].lit) light_draw(env_pass_.draws.back(), nullptr);
     }
     const SubView sub{static_cast<float>(kEnvSize), static_cast<float>(kEnvSize), kEnvNear, env_fog_};
-    add_banners(env_pass_, course, kEnvSize * 0.5f + 1.0f, kEnvSize * 0.5f + 1.0f, &sub);
+    add_banners(env_pass_, cam.eye, course, kEnvSize * 0.5f + 1.0f, kEnvSize * 0.5f + 1.0f, &sub);
 
     // Sun glare (VU1 program 0x11A0): colour = light x (R . V)^(2^glare_squares) per vertex, R = L - 2 (L . N) N, V = forward of the main camera; the half sphere faces
     // the camera, so its axes are -right, -up and back.
@@ -1745,7 +1796,10 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         cam.eye[i] = eye[i];
         cam.target[i] = tgt[i];
     }
-    if (display_tick >= 0) move_banners(display_tick);
+    if (display_tick >= 0) {
+        move_banners(display_tick);
+        change_pictures(display_tick);
+    }
     set_headlights(cam.car, lamps);
     set_camera(cam);
     set_car_light(g, shade);
@@ -1821,8 +1875,9 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     draw_petals(v, display_tick);
     if (!parts.empty() && smoke_tex_.tex) build_smoke(v, parts, to);
     draw_air(v, display_tick);
+    draw_screen(weather_.shade(), 0.0f);   // the game makes its objects in the order snow, shade, mist, rain and draws them so
     draw_weather(v, display_tick);
-    draw_screen();
+    draw_screen(0.0f, weather_.flash());
 }
 
 // Tyre skid marks (SLPM_660.22 FUN_00371cf0 / 0037b1d0, desc 0x003CB550): dark ribbon quads on the asphalt surface,
@@ -2355,12 +2410,13 @@ void RaceCourse::draw_air(const garage::Garage3D::RaceView& v, int64_t tick) {
     }
 }
 
-// What the weather does to the whole picture, after all other objects: the shade of the storms and the lightning.
+// What the weather does to the whole picture: the shade of the storms, before the mist and the rain, and the lightning after all other objects.
 //   shade     (Cd - colour) * factor
 //   lightning three sprites, FUN_00381BB0: (Cd - 16) * f everywhere (ALPHA 0xA1), then 255 * f more in the sky and
 //             beyond the far plane (the second one puts f into the alpha of these pixels, the third one adds white with ALPHA 0x58).
-void RaceCourse::draw_screen() {
-    const float shade = weather_.shade() / 128.0f, flash = weather_.flash() / 128.0f;
+void RaceCourse::draw_screen(float shade, float flash) {
+    shade /= 128.0f;
+    flash /= 128.0f;
     if (!r_ || (shade <= 0.0f && flash <= 0.0f)) return;
     if (!screen_ib_) {
         ModelVertex q[8]{};

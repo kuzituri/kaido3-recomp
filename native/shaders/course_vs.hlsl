@@ -28,7 +28,7 @@ struct VSOut
 {
     float4 pos : SV_Position;
     float2 uv  : TEXCOORD0;
-    float4 col : COLOR0;       // GS colour = vertex byte / 2 (0..127.5), or the byte itself; alpha 1.0 = 0x80
+    noperspective float4 col : COLOR0;       // GS colour = vertex byte / 2 (0..127.5), or the byte itself; alpha 1.0 = 0x80
     noperspective float fogf : TEXCOORD1;   // GS fog F byte (VU1 program 0x748: per vertex, linear in screen space)
     float2 luv : TEXCOORD2;                 // picture of the headlight beam
     noperspective float lamp : TEXCOORD3;   // its strength, 0..1

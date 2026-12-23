@@ -53,7 +53,18 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
   is seen through the glass at the distance of the chase camera. +0x134 = colour (blue, green, red), +0x138 = reflection strength (not the alpha);
   +0x13C / +0x140 = the same for the black trim. Checked with the live materials in PCSX2_ref in fine, cloudy, rain and heavy rain.
 - Course pictures: opaque texels normally have alpha 0x80, those of the cherry trees 0xFF. The alpha test (greater than 0x40) works on the filtered raw
-  alpha, so the raw values must reach the shader: with 2 x alpha cut at 255 the dark rim of the blossoms was lost.
+  alpha, so the raw values must reach the shader: with 2 x alpha cut at 255 the dark rim of the blossoms was lost. The same holds for blended
+  pictures: road paint that is added (0x48) goes up to twice its colour.
+- The bilinear filter has 4 bits below the texel (steps of 1/16). With finer weights the alpha test moves the edges of trees and fences by a pixel.
+- Vertex colours change linearly on the screen, not in perspective (the GS interpolates RGBA without Q): `noperspective` in the shaders.
+- Z test GEQUAL also for equal depths: some verges exist twice, sunlit and in the shade, and the later copy must win (start of course 18).
+- Colour of a sub-part header (+0x20): multiplies the vertex colours. Batches whose third stream is V1-8 instead of V4-8 only hold the strip flags; they have
+  the colour of the header alone (electric cables, snow posts).
+- Types without a picture (PRIM bit 0x10 clear) follow the same header flags as the others: 0x10 back faces dropped, 0x60000 draw distance, PRIM bit 0x40 blend.
+- Gates, banners and cones: left out when a wall hides the centre of their box (FUN_003689B0, FUN_00368E10, same test FUN_00367EB0 as the sections).
+- Signs whose picture changes (part 6 of the texture package, FUN_0018A1E0): records of 0x58 bytes {file or -1 = course, mirrored in direction 0, counter,
+  ticks per picture, now, number, pictures[16]}. Picture = ((tick + 1) / ticks) % number. FUN_0018A300 turns the pictures round for direction 0
+  (arrows of course 16); checked for direction 0 only.
 - Fog on added draws uses FOGCOL 0, so it only dims them.
 
 ### 3.1 Blended course objects
@@ -127,6 +138,9 @@ Every puff loses the fraction of its colour (whole steps of the GS); with some t
 - Native: every puff has a cell of its own in the small resolution; the enlarged cell is added at the distance of the puff with the depth test of
   the frame. So the edge of the mist at the car and the walls is sharp, in the original it is as coarse as the small picture.
 - Checked against PCSX2_ref with the puffs of its memory (GYMKHANA, cloudy): same pattern, brightness within about 1 level of 255.
+- The game makes the objects in the order snow, shade, mist, rain and draws them in this order: the shade of the storms darkens the snow, but neither the mist
+  nor the rain. The small picture of the mist is still in the GS memory after the frame (page 0x118) and agrees with a sum worked out from the puffs.
+  A memory dump is one step ahead of the picture; with the wind of the storms that shifts the puffs visibly.
 
 ### 4.4 Lightning (object 9, weather 4)
 FUN_0032DD60, not while paused. The next flash comes after 8 to 999 frames and lasts six; n = 6..1 frames before the counter ends, f = int(15.68 * n) / 128. The
@@ -174,6 +188,9 @@ thunder follows 10 to 59 frames after the end: program 0x10 of bank 0 (0x11 in t
 - Pictures side by side: sky, hills, mist, rain, snow and spray look the same. The mist was drawn anew on 2026-12-23, see 4.3.
 - Night on courses 1 and 0 (Hakone, Haruna) side by side: head, tail, plate and street lamps look the same.
 - D3D12 against Vulkan: at most 1 level on a few pixels.
+- Pictures against PCSX2_ref (2026-12-24): start and four places on the way of the 19 courses other than TEST COURSE and GYMKHANA, direction 0, fine, day; GYMKHANA in
+  rain, snow, storm and snowstorm with the particles of the reference. The places are set with `KAIDO_DEV_START="section,point"` (next to `KAIDO_DEV_COURSE`), in the reference with a changed
+  start entry. Direction 1, the night and the bad weather of the other courses are not compared this way.
 
 ## 9. GYMKHANA
 Code: `src/scenes/race_cones.cpp`, `src/game/course_collision.cpp`, `src/scenes/race_hud.cpp`, `src/scenes/test_run_state.cpp`, `src/scenes/test_run_art.cpp`.

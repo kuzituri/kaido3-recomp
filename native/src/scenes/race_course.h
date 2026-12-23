@@ -154,7 +154,7 @@ private:
     GpuBufferObj* weather_ib_ = nullptr;
     GpuBufferObj* screen_vb_ = nullptr;
     GpuBufferObj* screen_ib_ = nullptr;
-    void draw_screen();
+    void draw_screen(float shade, float flash);
     float draw_distance_ = 0;
     void step_weather(const float eye[3], const float dir[3], int64_t tick);
     void draw_weather(const garage::Garage3D::RaceView& v, int64_t tick);
@@ -205,6 +205,7 @@ private:
         bool env = true;          // drawn into the reflection map as well
         bool mirror = true;       // and into the mirror
         int section = -1;         // section it belongs to
+        bool model = false;       // gate or cone
         uint32_t cut = 0;         // header flags 0x20000 (never cut) and 0x40000 (cut at the far plane)
         bool lit = true;          // the headlights reach it: not the gates and cones
     };
@@ -228,6 +229,7 @@ private:
     bool hidden(const float eye[2], const float at[2]) const;
     void sections_of_eye(const double eye[3]);
     void sections_of_view(const float mvp[16], float half_w, float half_h, float far);   // far 0 = that of the section
+    bool walled(const Box& b, const double eye[3]) const;
     bool box_shown(const Box& b, const double eye[3], const float mvp[16], float half_w, float half_h) const;
     static bool in_reach(const Box& b, const double eye[3]);
     static float far_plane(const Box& b, const float mvp[16], float far);   // CourseVsUniform::light[7]
@@ -247,6 +249,7 @@ private:
         double scale[2] = {0, 0};           // stretch of the glow picture
         double side = 0;                    // its side (texels)
         double map_keep = 0;                // darkening of the reflection map (factor)
+        float road_grey = 0;                // colour of the glow map of the road without a sun (r + 256 g + 65536 b)
         double glare = 0;                   // strength of the sun glare in the reflection map
         int glare_squares = 3;              // its exponent as a number of squarings
         double disc[2] = {0, 0};            // size of the sun
@@ -284,12 +287,18 @@ private:
     GpuBufferObj* banner_ib_ = nullptr;
     int64_t banner_tick_ = 0;
     void move_banners(int64_t tick);
+    struct PicAnim {
+        int period = 1;                      // ticks per picture
+        std::vector<size_t> frames, draws;   // indices into pics_ and all_draws_
+    };
+    std::vector<PicAnim> pic_anims_;
+    void change_pictures(int64_t tick);
     // A picture other than that of the player: seen mirrored, with its own fog and near plane.
     struct SubView {
         float w, h, near;
         const float* fog;
     };
-    void add_banners(ModelPass& pass, const float course[16], float half_w, float half_h, const SubView* sub);
+    void add_banners(ModelPass& pass, const double eye[3], const float course[16], float half_w, float half_h, const SubView* sub);
     static void set_sub_view(ModelDraw& d, const SubView& sub);
     std::vector<GpuTexture> road_pics_;     // road pictures with their raw alpha, the glow picture below
     std::vector<size_t> road_draws_;        // draws of all_draws_ that receive the glow

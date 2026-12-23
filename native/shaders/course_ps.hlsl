@@ -3,8 +3,7 @@
 //   wrapped by CLAMP_1 (0 repeat, 1 clamp, 2 region clamp [min, max], 3 region repeat (x & min) | max), then the atlas texel
 //   is moved to the picture by the atlas offset (offu, offv) and clamped to the picture. The picture is a plain RGBA8 texture.
 //   colour: texel * col / 128 (col = vertex byte / 2), fog Cv = (F Cs + (255 - F) FOGCOL) / 256 with the per-vertex F byte of the VU1 program.
-//   alpha test (TEST ATE, raw AREF 0x40): drop when the filtered alpha <= 128 / 255 (the texel alpha is min(255, raw * 2)), or
-//   <= 64 / 255 for road pictures, which keep the raw alpha.
+//   alpha test (TEST ATE, AREF 0x40): drop when the filtered alpha, a whole number, is not above 64 (the texels hold the alpha of the GS).
 //   The result is floored to a byte (the prototype truncates to uint8).
 
 cbuffer CoursePsParams : register(b1)
@@ -16,8 +15,8 @@ cbuffer CoursePsParams : register(b1)
     float4 blend;   // x: 0 opaque, 1 Cs As + Cd (1 - As), 2 only Cs As (the blend state adds or subtracts it)
     float4 fogc;    // FOGCOL rgb (0..255)
     float4 tsize;   // texture w, h, first row of the glow picture, side of the glow picture
-    float4 glowu;   // sun glow: u = dot(glowu.xyz, (px, py, 1)), w = 1 enables
-    float4 glowv;   // v = dot(glowv.xyz, (px, py, 1))
+    float4 glowu;   // glow map: u = dot(glowu.xyz, (px, py, 1)), w = 1 enables
+    float4 glowv;   // v = dot(glowv.xyz, (px, py, 1)), w = its colour without a sun (r + 256 g + 65536 b)
 };
 
 Texture2D<float4> courseTex : register(t0);
@@ -28,7 +27,7 @@ struct PSIn
 {
     float4 pos : SV_Position;
     float2 uv  : TEXCOORD0;
-    float4 col : COLOR0;
+    noperspective float4 col : COLOR0;
     noperspective float fogf : TEXCOORD1;
     float2 luv : TEXCOORD2;
     noperspective float lamp : TEXCOORD3;
@@ -62,11 +61,12 @@ float3 glow_tap(int x, int y)
 float3 sun_glow(float2 px)
 {
     const float2 uv = float2(dot(glowu.xyz, float3(px, 1.0)), dot(glowv.xyz, float3(px, 1.0)));
-    if (any(uv < 0.0) || any(uv > tsize.ww)) return float3(0.0, 0.0, 0.0);
+    const float3 grey = floor(fmod(glowv.w / float3(1.0, 256.0, 65536.0), 256.0)) / 255.0;
+    if (any(uv < 0.0) || any(uv > tsize.ww)) return grey;
     const float2 f = uv - 0.5, fl = floor(f), a = f - fl;
     const int x = (int)fl.x, y = (int)fl.y;
     const float3 c = lerp(lerp(glow_tap(x, y), glow_tap(x + 1, y), a.x), lerp(glow_tap(x, y + 1), glow_tap(x + 1, y + 1), a.x), a.y);
-    return max(c - 3.5 / 255.0, 0.0);   // the 16-bit map drops the low 3 bits: 3.5 on average
+    return grey + max(c - 3.5 / 255.0, 0.0);   // the 16-bit map drops the low 3 bits: 3.5 on average
 }
 
 float lamp_tap(int x, int y) { return lampTex.Load(int3(clamp(x, 0, 63), clamp(y, 0, 63), 0)).a; }
@@ -82,6 +82,7 @@ float headlights(float2 uv, float level)
 
 float4 bilerp_uv(float2 uv_px)
 {
+    uv_px = floor(uv_px * 16.0) / 16.0;   // the GS filters with 4 bits below the texel
     const float fu = uv_px.x - 0.5;
     const float fv = uv_px.y - 0.5;
     const float flu = floor(fu), flv = floor(fv);
@@ -124,6 +125,7 @@ float4 main(PSIn i) : SV_Target0
     else
     {
         c = saturate(i.col.rgb / 255.0);
+        ta = i.col.a * 128.0 / 255.0;
     }
     if (flags.z > 0.5)
     {
@@ -136,8 +138,8 @@ float4 main(PSIn i) : SV_Target0
     c = floor(c * 255.0 + 1e-3) / 255.0;
     if (blend.x > 0.5)
     {
-        const float as = min(1.0, ta);   // the pictures hold min(255, 2 * GS alpha)
-        return float4(c * as, blend.x > 1.5 ? 0.0 : as);
+        const float as = floor(ta * 255.0 + 1e-3) / 128.0;   // up to 2 when it adds or takes away
+        return blend.x > 1.5 ? float4(c * as, 0.0) : float4(c, 1.0) * min(1.0, as);
     }
     return float4(c, 1.0);
 }

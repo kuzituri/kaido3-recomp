@@ -41,7 +41,7 @@ struct VSOut
 {
     float4 pos : SV_Position;
     float2 uv  : TEXCOORD0;
-    float4 col : COLOR0;     // GS colour bytes (integer valued), see the pixel shader
+    noperspective float4 col : COLOR0;     // GS colour bytes (integer valued), see the pixel shader
     noperspective float fogf : TEXCOORD1;   // GS fog byte F
 };
 

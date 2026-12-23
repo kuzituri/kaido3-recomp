@@ -21,7 +21,7 @@ struct PSIn
 {
     float4 pos : SV_Position;
     float2 uv  : TEXCOORD0;
-    float4 col : COLOR0;
+    noperspective float4 col : COLOR0;
     noperspective float fogf : TEXCOORD1;
 };
 
