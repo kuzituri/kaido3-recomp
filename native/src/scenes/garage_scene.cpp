@@ -452,6 +452,7 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
         if (b.cmd == TuneUpTimeline::Cmd::kOk && changed) {
             // OK on TEST RUN (row 4): 40-frame fade out of TUNE UP, then TEST RUN state 0 (tune_up.md 9.2).
             test_on_ = true;
+            if (save_.usable()) test_.set_courses(save_.u32(0x49C4));
             test_.enter(L);
             if (log_) log_info("tune_up: OK on TEST RUN tick=%llu (label %lld): fade out",
                                static_cast<unsigned long long>(clock_), static_cast<long long>(L));

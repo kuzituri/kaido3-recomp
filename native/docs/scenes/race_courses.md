@@ -11,7 +11,9 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
 - Race descriptor: race+4 course, +5 direction (0 downhill / clockwise), +6 weather, +7 night.
 - Weather icon -> weather FUN_0022A200: fine 0, cloudy 3, rain 1, storm 4; courses 5 and 6 have snow 2 and blizzard 5 instead of rain and storm.
 - Start: checkpoint list by direction, three points before the line (FUN_0034D250, FUN_001B5300).
-- The original also checks the save for unlocked courses. Native shows all of them (open item).
+- Open courses: save +0x49C4 (+0xD4E8 when the screen comes from 0x1F), bits 0..10 LONG, 11..18 SHORT (FUN_00327240). The cursor steps over closed ones
+  (FUN_00212B40) and starts on the first open one. Without a SHORT COURSE its tile has alpha 0.3 and is stepped over; with one only, that list has no arrows
+  (the LONG list keeps them). Checked with patched masks 0xD and 0x1001 in PCSX2_ref.
 
 ## 2. Objects of a course
 - START and GOAL gates: models named by the checkpoint entries, in course coordinates. The red lines (part 7) do not appear in the TEST RUN.

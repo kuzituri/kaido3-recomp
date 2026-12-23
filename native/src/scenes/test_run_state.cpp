@@ -59,6 +59,16 @@ TestRunTimeline::Outcome TestRunTimeline::back(int64_t Lp, int to, int64_t exit_
     return Outcome::kScreen;
 }
 
+int TestRunTimeline::step_course(bool sh, int at, int step) const {
+    const uint32_t open = sh ? courses_ >> kListLong & 0xFFu : courses_ & 0x7FFu;
+    const int n = sh ? kListCourses - kListLong : kListLong;
+    if (open == 0 || (step == 0 && (open >> at & 1u))) return at;
+    const int d = step < 0 ? n - 1 : 1;
+    do at = (at + d) % n;
+    while (!(open >> at & 1u));
+    return at;
+}
+
 int64_t TestRunTimeline::entry_first(size_t i) const {
     const int to = ev_[i].to;
     if (is_option_page(to))
@@ -68,7 +78,7 @@ int64_t TestRunTimeline::entry_first(size_t i) const {
 
 int TestRunTimeline::field(Field f, int64_t L) const {
     // Defaults: tile 0, CLOCK WISE, START POSITION row, popup NO (default with shift assist off).
-    int v = f == kFieldPopup ? 1 : 0;
+    int v = f == kFieldPopup ? 1 : f == kFieldLong || f == kFieldShort ? step_course(f == kFieldShort, 0, 0) : 0;
     for (const Move& m : mv_) {
         if (m.Lp <= L && m.f == f) v = m.v;
     }
@@ -85,7 +95,9 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
     case kScreenTiles:
         if (cmd == Cmd::kLeft || cmd == Cmd::kRight) {
             const int t = field(kFieldTile, L);
-            const int next = cmd == Cmd::kRight ? (t + 1) % kTestTiles : (t + kTestTiles - 1) % kTestTiles;
+            int next = t;
+            do next = (next + (cmd == Cmd::kRight ? 1 : kTestTiles - 1)) % kTestTiles;
+            while (!tile_open(next));
             mv_.push_back(Move{Lp, kFieldTile, next});
             return Outcome::kMoved;
         }
@@ -142,9 +154,10 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
     case kScreenList: {
         const bool sh = is_short(field(kFieldTile, L));
         const Field f = sh ? kFieldShort : kFieldLong;
-        const int n = sh ? kListCourses - kListLong : kListLong;
         if (cmd == Cmd::kLeft || cmd == Cmd::kRight) {
-            mv_.push_back(Move{Lp, f, (field(f, L) + (cmd == Cmd::kRight ? 1 : n - 1)) % n});
+            const int step = cmd == Cmd::kRight ? 1 : -1, at = field(f, L), next = step_course(sh, at, step);
+            if (next == at) return Outcome::kNone;
+            mv_.push_back(Move{Lp, f, next, step});
             return Outcome::kMoved;
         }
         if (cmd == Cmd::kOk) {
@@ -302,11 +315,13 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     const Field lf = is_short(v.tile) ? kFieldShort : kFieldLong;
     const int off = is_short(v.tile) ? kListLong : 0;
     v.list = v.list_prev = off + field(lf, L);
+    const uint32_t open = courses_ & 0x7F800u;
+    v.list_single = is_short(v.tile) && (open & (open - 1u)) == 0;
+    v.short_open = tile_open(2);
     for (const Move& m : mv_) {
         if (m.f != lf || m.Lp > L || m.Lp < shown_first) continue;
-        const int n = is_short(v.tile) ? kListCourses - kListLong : kListLong;
         v.list_prev = off + field(lf, m.Lp - 1);
-        v.list_step = (off + m.v - v.list_prev + n) % n == 1 ? 1 : -1;
+        v.list_step = m.step;
         v.list_move = m.Lp;
     }
     for (int i = idx; i >= 0; --i)

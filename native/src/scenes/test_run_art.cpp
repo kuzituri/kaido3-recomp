@@ -49,6 +49,7 @@ constexpr uint32_t kMsgGymkhanaWeather[kGymkhanaWeathers] = {0x339, 0x33B, 0x33A
 constexpr uint32_t kMsgSnow = 0x33D, kMsgSnowstorm = 0x33E;
 constexpr int kListZao = 8, kListAso = 9;   // the snow courses (FUN_0022A200)
 constexpr double kDisabledAlpha = 0.3;      // FIT: icons that cannot be chosen
+constexpr uint32_t kIconPart0 = 2;       // 19602 group 1 (4 icons)
 constexpr uint32_t kHlPart0 = 6;         // 19602 group 2 (4 highlight frames): parts 6..9, tile n = 6 + n
 constexpr uint32_t kCaptionPart = 14;    // 19602 root text box (caption, tune_up.md 9.3)
 constexpr uint32_t kMsgCaption0 = 0xBBB; // caption = 0xBBB + tile
@@ -166,6 +167,8 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
             kit.play_seq(cx, kTocTiles, kSeqTilesIn, c, false);  // 0x26C on 19602 (29 f); 0x26D (17 f) is the exit (alpha -> 0)
         }
         if (v.exit_c >= 0) kit.play_seq(cx, kTocTiles, kSeqTilesExit, v.exit_c, false);  // leaving state 0 (tile 0 OK)
+        const auto dim = [](auto& o) { o[kPropAlpha] = kDisabledAlpha * (o.count(kPropAlpha) ? o[kPropAlpha] : 1.0); };
+        if (!v.short_open) dim(cx.ov[{kTocTiles, kIconPart0 + 2}]);   // no SHORT COURSE is open (FUN_002217C0)
         // Highlight: the tile cursor blinks, the other tiles' highlight frames are hidden.
         for (uint32_t i = 0; i < 4; ++i) cx.ov[{kTocTiles, kHlPart0 + i}][kPropAlpha] = 0.0;
         if (started && L >= v.blink_origin && v.exit_c < 0) {
@@ -221,7 +224,7 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
         }
         if (v.list >= kListLong) cx.ov[{kTocNames, 11}][kPropAlpha] = 0.0;   // the SHORT COURSE has no badges
         const bool open = L >= f + input && !v.leaving;
-        cx.ov[{kTocNames, 8}][kPropAlpha] = open ? kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, (L - v.blink_origin) % kBlinkPeriod, 1.0) : 0.0;
+        cx.ov[{kTocNames, 8}][kPropAlpha] = open && !v.list_single ? kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, (L - v.blink_origin) % kBlinkPeriod, 1.0) : 0.0;
         // The mark of the place starts when the screen takes input and again after a move.
         const int64_t mark = std::max(f + input, v.list_step != 0 ? v.list_move + kTestListMove : 0);
         kit.play_seq(cx, kTocMap, kSeqMapMark, std::max<int64_t>(L - mark, 0), true);

@@ -63,6 +63,8 @@ struct TestRunView {
     int list = 0;                  // course of the list, 0..18
     int list_prev = 0;             // the course before the last move
     int list_step = 0;             // direction of the last move, 0 = none on this visit
+    bool list_single = false;      // at most one SHORT COURSE is open: no arrows (the LONG list keeps them, FUN_00350220)
+    bool short_open = true;        // the SHORT COURSE tile can be chosen
     int64_t list_move = -1;        // its label
     int64_t list_first = 0;        // first draw label of the list visit: the backdrop (19603) animations run from here
     int weather = 0;               // state 4 weather icon: 0 fine, 1 cloudy, 2 rain or snow, 3 storm; state 6: fine, cloudy, rain, snow, storm, snowstorm
@@ -97,6 +99,8 @@ public:
 
     // OK on TUNE UP row 4 (TEST RUN) at press label Lp: 40-frame fade out of TUNE UP, then state 0.
     void enter(int64_t Lp);
+    // Courses the player has opened (save +0x49C4): bits 0..10 LONG COURSE, 11..18 SHORT COURSE.
+    void set_courses(uint32_t mask) { courses_ = mask; }
     // Back from a race at label Lp, when the screen is already black: state 0 as on a first visit, drawn from label `first` on.
     void after_race(int64_t Lp, int64_t first);
     // Applies a press with label Lp. Presses inside a transition or before the input opens are refused.
@@ -112,6 +116,9 @@ public:
     int64_t back_first() const;
 
 private:
+    uint32_t courses_ = 0x7FFFF;
+    int step_course(bool sh, int at, int step) const;   // the next open course of the list in this direction (FUN_00212B40)
+    bool tile_open(int tile) const { return !is_short(tile) || (courses_ & 0x7F800u) != 0; }
     enum Field { kFieldTile, kFieldDir, kFieldSel, kFieldPopup, kFieldLong, kFieldShort, kFieldWeather, kFieldNight };
     static bool is_long(int tile) { return tile == 1; }
     static bool is_short(int tile) { return tile == 2; }
@@ -133,6 +140,7 @@ private:
         int64_t Lp;
         Field f;
         int v;
+        int step = 0;   // course lists: direction
     };
     int current_screen() const;
     int64_t accept_from() const;  // earliest press label accepted on the current screen
