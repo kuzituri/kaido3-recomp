@@ -116,6 +116,9 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     s.bank = h[0x45];
     s.block = static_cast<uint16_t>(h[0x46] | (h[0x47] << 8));
     s.textured = (s.prim & 0x10) != 0;
+    // FUN_00178C60 gives every reflecting sub of the body slots its class by the paint mask alone (header +8: 4 = A, 2 = B). An untextured
+    // sub without a mask reflects at full strength (the canards of the Mazda FC3S). Other packages: the rule read from their draws.
+    s.env_dst_alpha = rt.body ? (s.mask & 0x3C0) == 0 : s.textured && s.qw53w == 0.0f;
     if ((s.flags & 0x80) && (s.mask & paint.carbon)) {
         s.carbon = true;
         s.carbon_bank = h[0x75];

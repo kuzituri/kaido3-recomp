@@ -29,6 +29,7 @@ struct SubMat {
     bool carbon = false;           // second layer (header +0x70): the carbon weave over the black bonnet or boot lid
     uint8_t carbon_bank = 0;
     uint16_t carbon_block = 0;
+    bool env_dst_alpha = false;   // reflection with the strength of the destination alpha (class A), else qw53.w (class B)
 };
 
 // Paint slots of the car: slot mask -> paint record (FUN_0017C970 looks up the first matching entry). Order and rule of

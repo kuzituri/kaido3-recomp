@@ -259,11 +259,11 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
 
     // Reflection packet (prim 0x27C, ctx 2): the lit draw's triangles again, sampling the environment map. Only the lit-by-normal
     // programs 3152 (textured) and 3088 (untextured) have it (oracle_3d_audit 13).
-    // Class A (ALPHA 0x58, strength = destination alpha = the paint texture's CLUT alpha) iff the sub is textured and its
-    // qw53.w is 0; every other sub is class B (0x48, strength = As = trunc(128 qw53.w)).
-    const bool env_a = m.textured && m.qw53w == 0.0f;
+    // Class A: ALPHA 0x58, strength = destination alpha (the paint texture's CLUT alpha). Class B: 0x48, strength = As =
+    // trunc(128 qw53.w). See car_material.cpp.
+    const bool env_a = m.env_dst_alpha;
     if (spec.env && spec.env_tex && s.family == modelxf::kFamLitNormal && !spec.force_shadow &&
-        (m.textured || m.qw53w != 0.0f)) {
+        (env_a || m.textured || m.qw53w != 0.0f)) {
         ModelDraw e = d;
         e.tex = spec.env_tex->tex;
         e.blend = env_a ? ModelBlend::kEnvDstAlpha : ModelBlend::kAdd;

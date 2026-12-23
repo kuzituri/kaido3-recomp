@@ -65,3 +65,5 @@ holds the rake (do not add `body_pitch_deg` again), and the dials (FUN_001FE510:
 the number plate are in `car_setup.*` and `plate.*`. `--dev-car N` starts with owned car N.
 The body paints go only to the slots that FUN_00178500 lists (meshes 0, 4..6, 0x33, 0x34, 0x37, 0x38 and the assembled wing); the
 other meshes keep their own colour even when a sub-part carries a paint mask, for example the tail lamps of the RS6.
+The kind of reflection of a body sub follows its paint mask alone (FUN_00178C60): mask & 0x3C0 = 0 reflects with the destination alpha, also
+without a texture (the canards of the FC3S); the other masks reflect with the strength of the paint record.
