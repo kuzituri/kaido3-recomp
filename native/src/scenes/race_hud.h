@@ -40,9 +40,13 @@ struct HudState {
 // FUN_001DAFB0 meter formula: linear map [lo, hi] -> [min_deg, max_deg], slew-limited to +-step_deg, clamped.
 double step_meter(double prev_deg, double in, double lo, double hi, double min_deg, double max_deg, double step_deg);
 
+// FUN_001FE510: the rev counter has 15 dials, three red lines for each of five ranges.
+double tach_max_rpm(int tach_type);
+
 class RaceHud {
 public:
-    bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, std::string& err);
+    // tach_type = CarSpec::tach_type.
+    bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, std::string& err);
     void unload(Renderer& r);
 
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;

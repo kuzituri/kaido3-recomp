@@ -101,6 +101,7 @@ struct CarSpec {
     float brake_str_r = 2.52f;       // spec+0x88 (DB+0x11C)
     float abs_f = 0.7f;              // spec+0x8C (DB+0x110); slip threshold = 1 - abs_f
     float abs_r = 0.7f;              // spec+0x90 (DB+0x120); slip threshold = 1 - abs_r
+    int tach_type = 15;              // DB+0x3D9: dial of the rev counter (race_hud.h)
     float disc_max = 800.0f;         // spec+0xA4 (DB+0x128): highest brake disc temperature, C
     float disc_fade = 650.0f;        // spec+0xA8 (DB+0x12C): the BRAKE bar fills above it
     float handbrake_str = 0.0f;      // spec+0x94 (DB+0x138); rear wheels, 0 = no handbrake
@@ -111,6 +112,7 @@ struct CarSpec {
     float body_inv_inertia[3] = {};  // 1 / body_inertia
     float box_min[3] = {};           // spec+0x6E0: collision box in the car frame (forward, up, side)
     float box_max[3] = {};           // spec+0x6F0
+    double hub_drop() const { return -0.5 * (static_cast<double>(hub_f[1]) + hub_r[1]); }   // body origin above the mean wheel hub
     float com_y = 0.0f;              // spec+0x64 = rb+0xC4: centre of mass above the body origin
 };
 

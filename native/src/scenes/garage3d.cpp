@@ -766,8 +766,11 @@ bool Garage3D::wheel_contact_local(int w, float radius, float out[3]) const {
     const bool want_right = ((w & 1) == 0);
     for (const carsetup::Wheel& wh : setup_.wheel) {
         if ((wh.hub[0] > 0.0f) != want_front || wh.right != want_right) continue;
-        out[0] = wh.hub[0];
-        out[1] = wh.hub[1] - setup_.body_y - radius;
+        // From the level ground to the body frame, see race_draws.
+        const float x = wh.hub[0], y = wh.hub[1] - setup_.body_y - radius;
+        const modelxf::Mat4 rake = modelxf::rz(static_cast<float>(-setup_.body_pitch_deg * kPi / 180.0));
+        out[0] = x * rake.m[0][0] + y * rake.m[1][0];
+        out[1] = x * rake.m[0][1] + y * rake.m[1][1];
         out[2] = wh.hub[2];
         return true;
     }
@@ -847,11 +850,11 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
     proj.m[2][3] = 1.0f;
     proj.m[3][2] = v.near * 1048576.0f;   // 2^20: depth = trunc(16 * Zo / w) / 2^24 = near / w
     const modelxf::Mat4 view = v.view;
-    // The race car matrix is the BODY matrix (garage: Ry + (0, body_y, 0)); the wheels and the shadow are placed relative
-    // to the ground, body_y below it (GUESS, fitted on the oracle frame F4580: the body at C, wheel hubs at C.y + hub.y - body_y).
+    // The race car matrix is the BODY matrix, with the rake of the car in it (the physics stands on the contact points of the axles).
+    // The wheels and the shadow are placed on the level ground of the GARAGE, where the body is Rz(pitch) + (0, body_y, 0): undo both.
     modelxf::Mat4 drop = modelxf::identity();
     drop.m[3][1] = -setup_.body_y;
-    const modelxf::Mat4 ground = modelxf::mul(drop, v.car);
+    const modelxf::Mat4 ground = modelxf::mul(modelxf::mul(drop, modelxf::rz(static_cast<float>(-setup_.body_pitch_deg * kPi / 180.0))), v.car);
     ModelPass pass;
     {
         ModelDrawSpec sh;
@@ -888,9 +891,8 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         }
 
         ModelDrawSpec u;
-        const modelxf::Mat4 bodyw = modelxf::mul(modelxf::rz(static_cast<float>(setup_.body_pitch_deg * kPi / 180.0)), v.car);
-        u.screen = modelxf::mul(modelxf::mul(bodyw, view), proj);
-        u.mv = modelxf::mul(bodyw, view);
+        u.screen = modelxf::mul(modelxf::mul(v.car, view), proj);
+        u.mv = modelxf::mul(v.car, view);
         u.rot = v.car;
         u.cull = ModelCull::kBack;
         u.race_light = &race_light_;

@@ -31,7 +31,8 @@ float lef(const uint8_t* p) {
 
 // Follow-camera formula (native/docs/scenes/race_camera_wheels.md item 1); lens in code.
 constexpr double kCarY = 0.365;
-// Body origin P is 0.3118759 above W (mean of the 4 wheel hubs) along U (FACT measured from the dump).
+// Body origin P above W (mean of the 4 wheel hubs) along U, car 247 (FACT measured from the dump). follow_up counts from it; the
+// driven car has its own value in RaceCamera::hub_drop.
 constexpr double kBodyAboveMeanHub = 0.3118759;
 constexpr double kCameraTargetAboveHubs = 1.3;
 constexpr double kCameraAngleDeg[5] = {6.0, 9.0, 12.0, 17.0, 22.0};
@@ -1234,7 +1235,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     }
 
     // Chase camera (FUN_00138E70 / FUN_001378A0, verified against the oracle to 3e-5 m, race_camera_model.md):
-    //   W      = P - 0.3118759 * U                       (mean wheel hub)
+    //   W      = P - hub_drop * U                        (mean wheel hub)
     //   target = W + R_car * (0, 1.3, 0)
     //   eye    = W + R_car * pivot + R_filt * (eye_local - pivot),  pivot = (0.75, 1.8, 0), eye_local = (-back, up + 0.3118759, 0)
     // R_car from the body rows, R_filt from the filtered quaternion cam_q (0.07 * q_car + 0.93 * q_prev).
@@ -1250,7 +1251,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     const double dl[3] = {el[0] - kPivot[0], el[1] - kPivot[1], el[2] - kPivot[2]};
     double eye[3], tgt[3];
     for (int i = 0; i < 3; ++i) {
-        const double W = pos[i] - kBodyAboveMeanHub * uc[i];
+        const double W = pos[i] - cam.hub_drop * uc[i];
         tgt[i] = W + kCameraTargetAboveHubs * uc[i];
         eye[i] = W + kPivot[0] * f[i] + kPivot[1] * uc[i] + kPivot[2] * rc[i] + Rf[i][0] * dl[0] + Rf[i][1] * dl[1] + Rf[i][2] * dl[2];
     }

@@ -267,6 +267,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
     spec_.flywheel_inertia = lef(rec + 0x3B8);
 
     spec_.turbo = le32(rec + 0x3BC) != 0;
+    spec_.tach_type = rec[0x3D9];
     spec_.turbo_alt = le32(rec + 0x3D0) != 0;
     const float boost_t = lef(rec + 0x3C0);
     spec_.boost_time_inv = boost_t > 0.0f ? 1.0f / boost_t : 5.0f;

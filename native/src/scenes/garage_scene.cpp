@@ -91,15 +91,14 @@ void GarageScene::tick() {
             const game::CarPhysicsState& st = car_phys_.state();
             const auto org = car_phys_.body_origin();
             const float org3[3] = {org.x.v, org.y.v, org.z.v};
-            audio::sound().race_tick(n, st, car_phys_.spec(), audio::chase_listener(org3, st.rot, st.cam_q, course_.start_camera().follow_back, course_.start_camera().follow_up));
+            audio::sound().race_tick(n, st, car_phys_.spec(), audio::chase_listener(org3, st.rot, st.cam_q, course_.start_camera().follow_back, course_.start_camera().follow_up, course_.start_camera().hub_drop));
             // phys+0x40 (length of the displacement velocity), truncated to km/h.
             race_hud_state_.speed_kmh = static_cast<int>(st.speed_ms * 3.6f);
             race_hud_state_.gear = st.gear;
-            race_hud_state_.has_boost = car_phys_.spec().turbo;
             race_hud_state_.throttle = st.throttle;
             arrows_.step(org.x.v, org.z.v, st.speed_ms * 3.6f);
             race_hud_state_.arrows = arrows_.shown();
-            race_hud_state_.tach_deg = race::step_meter(race_hud_state_.tach_deg, st.rpm, 0.0, 11000.0, -114.0, 127.0, 10.0);
+            race_hud_state_.tach_deg = race::step_meter(race_hud_state_.tach_deg, st.rpm, 0.0, race::tach_max_rpm(car_phys_.spec().tach_type), -114.0, 127.0, 10.0);
             race_hud_state_.boost_deg =
                 race::step_meter(race_hud_state_.boost_deg, st.boost_bar - 1.0f, -1.0, 2.0, -180.0, 90.0, 10.0);
             // Tail-lamp brake intensity (FUN_0013AE20): +0.2/frame while the brake input byte is nonzero, -0.2 when zero.
@@ -433,11 +432,6 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
             } else {
                 race_ready_ = course_.loaded();
             }
-            if (r_ && !hud_ready_) {
-                std::string eh;
-                hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), eh);
-                if (!hud_ready_) log_info("race: HUD not loaded: %s", eh.c_str());
-            }
             race_hud_state_ = race::HudState{};
             race_hud_state_.mt = !r.shift_assist;
             race_hud_state_.night = sel.night;
@@ -477,6 +471,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                     }
                     if (!arrows_.load(*game_, ci, ec)) log_info("race: %s", ec.c_str());
                     const race::RaceCamera& sc = course_.start_camera();
+                    course_.set_hub_drop(car_phys_.spec().hub_drop());
                     car_phys_.reset(sc.slot, sc.slot_ahead, sc.slot_behind, sc.slot_right, sc.slot_left);
                     race_hud_state_.tire_frac = 0.0;
                     race_vibration_.reset();
@@ -488,6 +483,12 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                 } else {
                     log_info("race: car_physics not loaded: %s", ep.c_str());
                 }
+            }
+            race_hud_state_.has_boost = car_phys_.spec().turbo;
+            if (r_ && !hud_ready_) {
+                std::string eh;
+                hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), car_phys_.spec().tach_type, eh);
+                if (!hud_ready_) log_info("race: HUD not loaded: %s", eh.c_str());
             }
             if (log_) log_info("test_run: race start requested (label %lld): course=%d direction=%d weather=%d night=%d shift_assist=%d",
                                static_cast<long long>(L), sel.course, sel.dir, sel.weather, sel.night, r.shift_assist ? 1 : 0);

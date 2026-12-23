@@ -26,8 +26,8 @@ constexpr size_t kMovieSlack = 3840 * AudioOut::kChannels;  // 80 ms: less is no
 
 }  // namespace
 
-Listener chase_listener(const float origin[3], const float rot[9], const float cam_q[4], double follow_back, double follow_up) {
-    constexpr double kBodyAboveMeanHub = 0.3118759;
+Listener chase_listener(const float origin[3], const float rot[9], const float cam_q[4], double follow_back, double follow_up, double hub_drop) {
+    constexpr double kBodyAboveMeanHub = 0.3118759;   // follow_up counts from here (race_course.cpp)
     constexpr double kPivot[3] = {0.75, 1.8, 0.0};
     const double x = cam_q[0], y = cam_q[1], z = cam_q[2], w = cam_q[3];
     const double rf[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
@@ -36,7 +36,7 @@ Listener chase_listener(const float origin[3], const float rot[9], const float c
     const double d[3] = {-follow_back - kPivot[0], follow_up + kBodyAboveMeanHub - kPivot[1], 0.0};
     Listener out;
     for (int i = 0; i < 3; ++i) {
-        const double hub = origin[i] - kBodyAboveMeanHub * rot[3 + i];
+        const double hub = origin[i] - hub_drop * rot[3 + i];
         out.target[i] = static_cast<float>(hub + 1.3 * rot[3 + i]);
         out.eye[i] = static_cast<float>(hub + kPivot[0] * rot[i] + kPivot[1] * rot[3 + i] + rf[i][0] * d[0] + rf[i][1] * d[1]);
     }

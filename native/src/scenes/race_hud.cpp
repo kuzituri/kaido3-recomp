@@ -17,7 +17,7 @@ constexpr uint32_t kTocCountdown = 19191;
 constexpr uint32_t kTocLabel = 19272;
 constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
-constexpr uint32_t kTocTachFace = 19122;
+constexpr uint32_t kTocTachFace = 19111, kTocTachFaceLow = 19123;   // type 4..15; type 1..3
 constexpr uint32_t kTocBoostFace = 19101;
 constexpr int kSeqCountdown = 27;
 
@@ -66,7 +66,12 @@ double step_meter(double prev_deg, double in, double lo, double hi, double min_d
     return std::clamp(a, min_deg, max_deg);
 }
 
-bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, std::string& err) {
+double tach_max_rpm(int tach_type) {
+    static constexpr double kMax[5] = {7500.0, 8000.0, 9000.0, 10000.0, 11000.0};
+    return kMax[tach_type >= 4 && tach_type <= 15 ? (tach_type - 1) / 3 : 0];
+}
+
+bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, std::string& err) {
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
@@ -93,8 +98,10 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, std
             r.release_texture(boost_tex_[i]);
         }
     };
+    const uint32_t tach_face = tach_type >= 4 && tach_type <= 15 ? kTocTachFace + static_cast<uint32_t>(tach_type - 4)
+                                                                 : kTocTachFaceLow + static_cast<uint32_t>(tach_type == 2 || tach_type == 3 ? tach_type - 1 : 0);
     for (uint32_t i = 0; i < 2; ++i) {
-        if (!load_tim2_tex(r, toc, game, kTocTachFace + 15 * i, tach_tex_[i], err) || !load_tim2_tex(r, toc, game, kTocBoostFace + i, boost_tex_[i], err)) {
+        if (!load_tim2_tex(r, toc, game, tach_face + 15 * i, tach_tex_[i], err) || !load_tim2_tex(r, toc, game, kTocBoostFace + i, boost_tex_[i], err)) {
             drop();
             return false;
         }
@@ -123,10 +130,13 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     cx.fb = &fb;
     cx.out = &out;
 
+    // A car without a turbo has no boost meter.
+    if (!st.has_boost) for (uint32_t p : {19u, 24u, 29u}) cx.ov[{kTocHud, p}][kPropAlpha] = 0.0;
+
     // 1. Shadows (group 6 of 19190: tach shadow at centre (552, 336), boost shadow at (456, 248)).
     kit.walk(cx, kTocHud, 6, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 
-    // 2. Dial face textures (19122 tach 112x112 centred at (552, 336); 19101 boost 64x64 at (456, 248)).
+    // 2. Dial face textures (tach 112x112 centred at (552, 336); 19101 boost 64x64 at (456, 248)).
     // Drawn as prim=6 GS sprites (tach before boost, oracle order), field stage.
     const int rgba_white[4] = {128, 128, 128, 128};
     const GpuTexture &tach = tach_tex_[st.night], &boost = boost_tex_[st.night];
@@ -134,13 +144,12 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     const double uv_boost[4] = {0.0, 0.0, static_cast<double>(boost.w), static_cast<double>(boost.h)};
     kit.emit_quad(cx, true, &tach, 552.0 - 56.0, 336.0 - 56.0, 552.0 + 56.0, 336.0 + 56.0,
                   uv_tach, rgba_white);
-    kit.emit_quad(cx, true, &boost, 456.0, 248.0, 456.0 + boost.w, 248.0 + boost.h,
+    if (st.has_boost) kit.emit_quad(cx, true, &boost, 456.0, 248.0, 456.0 + boost.w, 248.0 + boost.h,
                   uv_boost, rgba_white);
 
     // 3. Needles (19190 group 4: part 24 boost, part 25 tach, after group 6 shadows and before group 2 hub/digits).
     // FIT from oracle frames: best-fit pivot is (-1, -1) px from node origin (488, 280) / (552, 336),
     // which matches HomeArt::emit_shape's (x - 0.5, y + dy) convention.
-    if (!st.has_boost) cx.ov[{kTocHud, 24}][kPropAlpha] = 0.0;
     cx.ov[{kTocHud, 24}][kPropRot] = st.boost_deg;
     cx.ov[{kTocHud, 25}][kPropRot] = st.tach_deg;
     kit.walk(cx, kTocHud, 4, 0.0, 0.0, 1.0, 1.0, 1.0, true);

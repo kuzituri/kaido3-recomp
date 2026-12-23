@@ -44,6 +44,7 @@ struct RaceCamera {
     double car[16] = {};   // car model -> world (row-major, row vectors: rows f, u, r, translation P; race_start.md 12.3)
     double follow_back = 6.4239845;
     double follow_up = 1.6960847;
+    double hub_drop = 0.3118759;     // body origin above the mean wheel hub, the point the camera hangs from
     double target_up = 0.9881236;
     float slot[3] = {0, 0, 0};        // start slot on the course line
     float slot_ahead[3] = {0, 0, 0};   // its neighbours in the driving direction
@@ -60,6 +61,7 @@ public:
 
     // The start camera (14190 polyline start slot + follow constants, race_start.md 12.2 / 13.1).
     const RaceCamera& start_camera() const { return start_cam_; }
+    void set_hub_drop(double v) { start_cam_.hub_drop = v; }   // CarSpec::hub_drop of the driven car
     // Replaces the view of the pass (all draws).
     void set_camera(const RaceCamera& cam);
 

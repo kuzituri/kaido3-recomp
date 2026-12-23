@@ -729,7 +729,7 @@ Draw order: parts in reverse, so the layout is shadows (group 6) < right gauge g
 | "RIV322" | text box 2 (64, 24), right aligned to x 264 (text x 206..260) | | short id (GUESS) |
 | speedometer shadow disc | 19190 group 6 part 28 = frame 32 112 x 112 (has the small "Km/h" print) | centre (552, 336) | |
 | small (boost) dial shadow | group 6 part 29 = frame 33 64 x 64 | (456, 248) top-left | face texture 19101 (0..2.0), needle at 0 (oracle: pointing left-down, idle) |
-| big dial face | texture 19122 (tach 0..11, 112 x 112) | centre (552, 336) | needle near 0.5 (idle rpm, GUESS from the picture); 19106 (speed face 0..250 Km/h) is the other meter mode, not seen |
+| big dial face | texture 19122 (tach 0..11, 112 x 112; the face follows the car, DB+0x3D9: 19111 + type - 4 for types 4..15, 19123..19125 for 1..3; range 7500 / 8000 / 9000 / 10000 / 11000 rpm for each three types) | centre (552, 336) | needle near 0.5 (idle rpm, GUESS from the picture); 19106 (speed face 0..250 Km/h) is the other meter mode, not seen |
 | hub | group 2 part 20 = frame 34 (black disc 48 x 48) | centre (552, 336) | |
 | gear | group 2 part 17 (frame 8 template '1'); letters: 8..15 = '1'..'8' orange, 16 = D, **17 = N grey**, 18 = R red | centre (552, 336) | **N** (neutral) |
 | transmission tag | group 2 part 13, frame 20 = **MT** (19 = AT), 32 x 16 | centre (536, 320) | **MT** (shift assist NO in the popup, GUESS link) |

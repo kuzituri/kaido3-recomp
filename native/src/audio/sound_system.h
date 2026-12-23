@@ -37,7 +37,7 @@ struct RaceSetup {
 };
 
 // The chase camera as the course draws it (race_camera_model.md): origin and rows F, U, R of the car body, filtered camera quaternion.
-Listener chase_listener(const float origin[3], const float rot[9], const float cam_q[4], double follow_back, double follow_up);
+Listener chase_listener(const float origin[3], const float rot[9], const float cam_q[4], double follow_back, double follow_up, double hub_drop);
 
 class SoundSystem {
 public:
