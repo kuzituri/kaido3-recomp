@@ -70,6 +70,7 @@ add_executable(kaido_native
     src/formats/tim2.cpp
     src/formats/model_pkg.cpp
     src/formats/car_db.cpp
+    src/formats/car_parts.cpp
     src/formats/car_setup.cpp
     src/formats/plate.cpp
     src/formats/car_material.cpp

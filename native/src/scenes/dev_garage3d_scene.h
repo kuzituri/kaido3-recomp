@@ -14,6 +14,7 @@ public:
     DevGarage3DScene(const IFileSource& game, std::string memcard, std::string game_dir);
 
     void set_pin(const garage::GarageScene::DevPin& p) { pin_ = p; }
+    void set_car(int index) { car_ = index; }   // -2 = the car of the save
     void set_dump_xform(std::string path) { dump_path_ = std::move(path); }
 
     bool load(Renderer& r, std::string& err) override;
@@ -30,4 +31,5 @@ private:
     garage::GarageScene::DevPin pin_;
     std::unique_ptr<garage::GarageScene> scene_;
     uint64_t ticks_ = 0;
+    int car_ = -2;
 };

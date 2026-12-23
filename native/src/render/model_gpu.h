@@ -63,14 +63,15 @@ public:
         uint32_t sub = 0;            // index into Mesh::subs
         uint32_t first_index = 0;
         uint32_t index_count = 0;
+        uint32_t carbon_index = 0;   // the same triangles with the uv of the carbon weave (mat.carbon)
         carmat::SubMat mat;
         int family = modelxf::kFamLitNormal;
         float scale = 255.0f;
     };
 
-    // Builds the vertex and index buffers and the textures of `pkg` (TOC entry `toc`). `y_offset` is added to every
+    // Builds the vertex and index buffers and the textures of `pkg`. `y_offset` is added to every
     // vertex y at upload (the body packages carry -0.17556345 in their vertex data, audit 11.1; 0 for the others).
-    bool build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, float y_offset, const carmat::PaintTable& paint,
+    bool build(Renderer& r, const modelpkg::Package& pkg, float y_offset, const carmat::PaintTable& paint,
                const carmat::Runtime& rt, std::string& err);
     void release(Renderer& r);
 

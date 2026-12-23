@@ -2,40 +2,32 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
+#include "formats/car_db.h"
 #include "formats/tim2.h"
 #include "platform/log.h"
 
 namespace plate {
 namespace {
 
-// Base plate picture: TOC 32 + plate type. Only type 3 (TOC 35) is verified; 32 + type is a GUESS for the other types.
-constexpr uint32_t kTocBasePlate = 32;
-// Font sheet: TOC 21, 240 x 160 PSMT4, 12 x 5 cells of 20 x 32 px, CLUT 256 B = four palettes of 16 colours.
-constexpr uint32_t kTocFont = 21;
-constexpr int kSheetW = 240, kSheetH = 160;
+// Font sheets: 240 px wide PSMT4, cells of 20 x 32 px, palettes of 16 colours (TOC 21: 240 x 160, four palettes).
 constexpr int kBaseW = 128, kBaseH = 64;
 constexpr uint8_t kPsmT4 = 0x14;
-// System save inputs: plate type and six glyph ids ("KAIDO" + blank for type 3). The notes give file offsets 0x394C / 0x394D;
-// SaveData::u8 indexes the payload, which starts after the 16-byte file header, so the payload offsets are 0x393C / 0x393D.
-constexpr size_t kSaveType = 0x393C, kSaveGlyphs = 0x393D;
+// Car record inputs: plate type and six glyph ids ("KAIDO" + blank for type 3).
+constexpr size_t kSaveType = 0xBC, kSaveGlyphs = 0xBD;
 constexpr int kChars = 6;
+constexpr uint32_t kPlateTable = 0x397220, kPlateTypes = 10;   // rows of PlateRow in the game's ELF, indexed by the plate type
 
-// One row of the plate table at EE 0x397228 (0x20 B per row, indexed by plate type). Only row 3 is known; other types use it
-// with a warning.
 struct PlateRow {
+    int32_t base_toc, font_toc;   // -1 = no plate of its own (type 0)
     uint32_t palette;   // font palette (0..3) whose entries min_idx..15 become the plate CLUT entries min_idx..15
     uint32_t min_idx;   // glyph pixels with index >= min_idx are copied to the plate
-    int x0, y0;         // top-left of the first character cell on the plate
-    int cell_w, cell_h; // character cell size
+    int32_t x0, y0;         // top-left of the first character cell on the plate
+    int32_t cell_w, cell_h; // character cell size
 };
-constexpr PlateRow kRow3 = {1, 15, 4, 16, 20, 32};
-
-const PlateRow& row_for(uint8_t type) {
-    if (type != 3) log_info("plate: WARNING plate type %u: table row 3 used (only row 3 is known)", type);
-    return kRow3;
-}
+static_assert(sizeof(PlateRow) == 0x20);
 
 uint32_t le32(const std::vector<uint8_t>& d, size_t o) {
     return static_cast<uint32_t>(d[o]) | (static_cast<uint32_t>(d[o + 1]) << 8) | (static_cast<uint32_t>(d[o + 2]) << 16) |
@@ -44,18 +36,20 @@ uint32_t le32(const std::vector<uint8_t>& d, size_t o) {
 
 // A PSMT4 TIM2 picture: indices (low nibble first, row-major) and its CLUT as CT32 words.
 struct Indexed {
+    int w = 0, h = 0;
     std::vector<uint8_t> idx;
     std::vector<uint32_t> clut;
 };
 
-bool read_psmt4(const std::vector<uint8_t>& data, int w, int h, Indexed& out, std::string& err) {
+bool read_psmt4(const std::vector<uint8_t>& data, Indexed& out, std::string& err) {
     std::vector<Tim2Picture> pics;
     if (!tim2_parse(data, pics, err) || pics.empty()) return false;
     const Tim2Picture& p = pics[0];
-    if (p.psm != kPsmT4 || p.width != w || p.height != h) {
+    if (p.psm != kPsmT4) {
         err = "unexpected picture format";
         return false;
     }
+    const int w = out.w = p.width, h = out.h = p.height;
     const size_t npix = static_cast<size_t>(w) * h;
     const size_t img = p.offset + p.hdr_size;
     const size_t clut_off = p.offset + p.total - p.clut_size;
@@ -77,21 +71,27 @@ bool read_psmt4(const std::vector<uint8_t>& data, int w, int h, Indexed& out, st
 
 bool compose(const BuildToc& toc, const IFileSource& game, const saveio::SaveData& save, modelpkg::TexBlock& block,
              std::string& err) {
-    const uint8_t type = save.u8(kSaveType);
+    uint8_t type = save.car_u8(kSaveType);
+    if (type == 5) type = 3;   // FUN_003617C0 replaces types 5 and 6
+    if (type == 6) type = 4;
     uint8_t glyph[kChars];
-    for (int k = 0; k < kChars; ++k) glyph[k] = save.u8(kSaveGlyphs + static_cast<size_t>(k));
-    const PlateRow& row = row_for(type);
+    for (int k = 0; k < kChars; ++k) glyph[k] = save.car_u8(kSaveGlyphs + static_cast<size_t>(k));
+    PlateRow row;
+    uint8_t raw[sizeof row];
+    if (!cardb::elf_read(game, kPlateTable + 0x20u * (type < kPlateTypes ? type : 0u), raw, sizeof raw, err)) return false;
+    std::memcpy(&row, raw, sizeof row);
+    if (row.base_toc < 0) return true;   // no plate: the car shows the picture of its own package
 
     std::vector<uint8_t> base_data, font_data;
-    if (!toc.read_entry(game, kTocBasePlate + type, base_data, err)) return false;
+    if (!toc.read_entry(game, static_cast<uint32_t>(row.base_toc), base_data, err)) return false;
     Indexed base;
-    if (!read_psmt4(base_data, kBaseW, kBaseH, base, err) || base.clut.size() < 16) {
+    if (!read_psmt4(base_data, base, err) || base.w != kBaseW || base.h != kBaseH || base.clut.size() < 16) {
         err = "plate base: " + err;
         return false;
     }
-    if (!toc.read_entry(game, kTocFont, font_data, err)) return false;
+    if (!toc.read_entry(game, static_cast<uint32_t>(row.font_toc), font_data, err)) return false;
     Indexed font;
-    if (!read_psmt4(font_data, kSheetW, kSheetH, font, err) || font.clut.size() < 64) {
+    if (!read_psmt4(font_data, font, err) || font.clut.size() < 16 * (row.palette + 1)) {
         err = "plate font: " + err;
         return false;
     }
@@ -103,13 +103,13 @@ bool compose(const BuildToc& toc, const IFileSource& game, const saveio::SaveDat
     // FUN_0017C190: glyph c sits at sheet pixel x = (c * 20) % 240, y = 32 * ((c * 20) / 240); cells are 20 px wide.
     for (int k = 0; k < kChars; ++k) {
         const int c = glyph[k];
-        const int sx0 = (c * row.cell_w) % kSheetW;
-        const int sy0 = row.cell_h * ((c * row.cell_w) / kSheetW);
+        const int sx0 = (c * row.cell_w) % font.w;
+        const int sy0 = row.cell_h * ((c * row.cell_w) / font.w);
         for (int yy = 0; yy < row.cell_h; ++yy) {
             for (int xx = 0; xx < row.cell_w; ++xx) {
                 const int sx = sx0 + xx, sy = sy0 + yy;
-                if (sx >= kSheetW || sy >= kSheetH) continue;
-                const uint8_t src = font.idx[static_cast<size_t>(sy) * kSheetW + sx];
+                if (sx >= font.w || sy >= font.h) continue;
+                const uint8_t src = font.idx[static_cast<size_t>(sy) * font.w + sx];
                 if (src < row.min_idx) continue;
                 const int dx = row.x0 + row.cell_w * k + xx, dy = row.y0 + yy;
                 if (dx >= kBaseW || dy >= kBaseH) continue;

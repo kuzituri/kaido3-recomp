@@ -25,6 +25,7 @@ struct FlowOptions {
     std::string game_dir;     // folder of the game data (empty for an ISO): default save locations
     int input_vsync_offset = 16;  // tick + offset = oracle vsync equivalent
     std::string log_phys;         // --log-phys FILE
+    int dev_car = -2;             // --dev-car N: index of the current car (-2 = the car of the save)
 };
 
 class MainScene : public Scene {

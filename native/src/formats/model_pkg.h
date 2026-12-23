@@ -42,6 +42,7 @@ struct Slot {
 struct Vertex {
     float pos[3] = {0, 0, 0};
     float uv[2] = {0, 0};      // s16 / 4096
+    float uv2[2] = {0, 0};     // second pair of a V4-16 slot: the carbon weave
     float nrm[3] = {0, 0, 0};  // s8 / 127
     int16_t nrm16[3] = {0, 0, 0};  // V3-16 raw (room batches)
     uint8_t flag[4] = {0, 0, 0, 0}; // S-8 byte replicated to 4 lanes; V4-8 RGBA colour bytes

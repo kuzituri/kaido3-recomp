@@ -24,6 +24,8 @@ public:
 
     // Returns the fully unpacked bytes of entry `index` (decompresses NRV2E chunks).
     bool read_entry(const IFileSource& game, size_t index, std::vector<uint8_t>& out, std::string& err) const;
+    // Reads `len` bytes at `offset` of an entry that is stored without compression.
+    bool read_stored(const IFileSource& game, size_t index, uint64_t offset, uint64_t len, std::vector<uint8_t>& out, std::string& err) const;
 
 private:
     std::vector<TocRecord> records_;

@@ -11,9 +11,11 @@
 #include <string>
 #include <vector>
 
+#include "formats/car_parts.h"
 #include "formats/car_setup.h"
 #include "formats/model_pkg.h"
 #include "formats/save_data.h"
+#include "formats/toc.h"
 #include "render/gs_batch.h"
 #include "render/model_xform.h"
 #include "render/model_gpu.h"
@@ -31,17 +33,22 @@ enum Garage3DStage : unsigned {
     kStageAll = 7,
 };
 
+struct CarFiles;   // one car read from the disc (garage3d.cpp)
+
 class Garage3D {
 public:
     bool load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err);
     void unload(Renderer& r);
+    // Changes the car: read_car() reads and builds everything on the CPU (thread-safe), use_car() replaces the car that is shown.
+    static std::shared_ptr<CarFiles> read_car(const BuildToc& toc, const IFileSource& game, const saveio::SaveData& save, std::string& err);
+    bool use_car(Renderer& r, const CarFiles& car, std::string& err);
     bool loaded() const { return loaded_; }
 
     const GpuTexture& target() const { return t3_; }
 
     // Adds the ops of one frame to `gs`: clear T3, `backdrop()` (the scene's 2D backdrop into T3), then the model passes
     // with the environment-map builds in between. `yaw_deg` = turntable yaw of the car (modelxf::turntable_yaw_deg).
-    void emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop);
+    void emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop, bool show_car = true);
 
     // Race placement of the car (TEST COURSE start view, race_start.md 14): `car` = model -> world (row vectors: rows = the
     // car's axes, row 3 = position), `view` = world -> camera (x right, y down, z = depth, the garage convention), the
@@ -81,16 +88,23 @@ public:
     bool wheel_contact_local(int w, float radius, float out[3]) const;
     bool exhaust_local(int pipe, float out[3]) const;   // 0..3; false = the car does not have this pipe
 
+    // Lamp points of the shared package: headlights (nodes 77, 78), tail lamps (85..88), brake lamps (91..94).
+    struct LampPoint {
+        char kind = 0;   // 'h', 't', 'b'
+        float pos[3] = {0, 0, 0};
+    };
+
     // Dump of the transformed vertices of the passes at `yaw_deg` (native/tools/check_xform_vs_oracle.py).
     bool dump_xform(const std::string& path, double yaw_deg, std::string& err) const;
 
 private:
     struct WheelSet {   // the GPU copies of the wheel packages of one axle
-        ModelGpu tyre_a, tyre_b, rim, parts, parts_r;   // parts_r: chunk 1 of 2576 (the z > 0 wheels' versions)     // 2578, 2579, 2582 after the EE rewrite with this axle's parameters; 2576 wheel parts
-        modelpkg::Package tyre_a_pkg, tyre_b_pkg, rim_pkg, parts_pkg, parts_r_pkg;
+        ModelGpu tyre, rim, parts, parts_r;   // parts: brakes (TOC 2576); parts_r: its chunk 1, for the z > 0 wheels
     };
 
-    void build_passes(double yaw_deg);
+    void release_car(Renderer& r);
+    static void raw_picture(Renderer& r, const modelpkg::Package& p, size_t block, GpuTexture& out);
+    void build_passes(double yaw_deg, bool car);
     void append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) const;
     void append_body_race(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
     void append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
@@ -104,16 +118,14 @@ private:
 
     bool loaded_ = false;
     carsetup::CarSetup setup_;
-    carmat::PaintTable paint_;
-    modelpkg::Package lod0_pkg_, lod1_pkg_, shared_pkg_;
-    uint32_t toc_lod0_ = 0, toc_lod1_ = 0, toc_shared_ = 0;
+    carparts::Look look_;
+    bool car_ready_ = false;
     ModelGpu lod0_, lod1_, lod1r_, shared_;
     enum { kPicLens, kPicGlow, kPicRoad, kLampPics };
     GpuTexture lamp_pics_[kLampPics];   // with the alpha of the disc (128 = 1.0)
     ModelGpu lamp_fx_;   // TOC 18: lamp glows and the headlight picture on the road
     TextureBanks banks_;
-    std::unique_ptr<WheelSet> wheels_[2];   // axle 0 / axle 1 parameter sets (identical parameters share set 0)
-    int wheel_set_of_axle_[2] = {0, 0};
+    std::unique_ptr<WheelSet> wheels_[2];   // axle 0 / axle 1
 
     GpuTexture t3_, depth_, e_mirror_, e_real_;
     GpuTexture env_a_;        // room 2858 picture (environment layer A)
@@ -125,19 +137,13 @@ private:
     ModelDrawSpec::RaceLight race_light_{};
     bool exhaust_[4] = {};
     float exhaust_local_[4][3] = {};
-    // Lamp points of the shared package: headlights (nodes 77, 78), tail lamps (85..88), brake lamps (91..94).
-    struct LampPoint {
-        char kind = 0;   // 'h', 't', 'b'
-        float pos[3] = {0, 0, 0};
-    };
     std::vector<LampPoint> lamp_points_;
     void append_lamp_glows(ModelPass& pass, const RaceView& v, const modelxf::Mat4& proj) const;
     void append_headlight_road(ModelPass& pass, const RaceView& v, const float ground[4][3], const modelxf::Mat4& proj) const;
 
     ModelPass pass_a_, pass_b_;
     double built_yaw_ = -1e9;
-    unsigned built_stages_ = 0;
-    double yaw_last_ = 0;
+    bool built_car_ = false;
 };
 
 }  // namespace garage

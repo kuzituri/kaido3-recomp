@@ -56,6 +56,11 @@ size_t SaveData::car_record_offset() const {
     return 0xE48 + 0xD8 * static_cast<size_t>(s16(0xD76 + 4 * static_cast<size_t>(node)));
 }
 
+void SaveData::select_car(int index) {
+    if (sys.size() < 0x3880) return;
+    for (int i = 0; i < 4; ++i) sys[0x387C + i] = static_cast<uint8_t>(static_cast<uint32_t>(index) >> (8 * i));
+}
+
 int16_t SaveData::car_model() const { return s16(car_record_offset() + 8); }
 
 int8_t SaveData::car_s8(size_t off) const { return static_cast<int8_t>(u8(car_record_offset() + off)); }

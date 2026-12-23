@@ -452,6 +452,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         pin.stages = static_cast<unsigned>(app->opt.dev_garage3d_stages);
         pin.ui = app->opt.dev_garage3d_ui;
         dev->set_pin(pin);
+        dev->set_car(app->opt.dev_car);
         dev->set_dump_xform(app->opt.dump_xform);
         app->scene = std::move(dev);
     } else {
@@ -466,6 +467,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         flow.game_dir = std::filesystem::is_directory(game_path) ? game_path : std::string();
         flow.input_vsync_offset = app->opt.input_vsync_offset;
         flow.log_phys = app->opt.log_phys;
+        flow.dev_car = app->opt.dev_car;
         app->scene = std::make_unique<MainScene>(*app->game, flow);
     }
     if (app->game) {

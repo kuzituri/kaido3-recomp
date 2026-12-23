@@ -9,7 +9,6 @@
 #include "formats/car_db.h"
 #include "formats/car_material.h"
 #include "formats/plate.h"
-#include "formats/toc.h"
 #include "formats/tyre_rewrite.h"
 #include "game/ps2_ee.h"
 #include "platform/log.h"
@@ -22,21 +21,12 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// Wheel / tyre / rim packages of the GARAGE car (garage.md section 3, audit 11.2: 2576 parts, tyre 2578 and 2579).
-// TODO(oracle_3d_audit 13): selection from the car record (tyre / rim names at desc+0x4ac / +0x508).
-constexpr uint32_t kTocParts = 2576;   // wheel parts: mesh 56 (brake disc quads) and 13 (rear) / 14 (front) on the z < 0 wheels
-constexpr uint32_t kTocTyreA = 2578, kTocTyreB = 2579;
-// Rim package by the game's rule: FUN_00176A60 requests TOC = rim id + 0xA16 (rim ids 0..0x111, TOC 2582..2855); the rim
-// loader FUN_00176F60 / FUN_00176BB0 builds it. The rim id of each axle is set by FUN_00361BC0: (desc+0x2B == 0) ? car id
-// : desc+0x58C + 0xDB (front), (desc+0x2F == 0) ? car id : desc+0x5B8 + 0xDB (rear). Stock wheels: rim id = car id.
-constexpr uint32_t kTocRimBase = 0xA16, kRimIdMax = 0x111;
+// Wheel packages of a car (garage.md section 3, audit 11.2).
+constexpr uint32_t kTocParts = 2576;   // wheel parts: brake discs and calipers
+constexpr uint32_t kTocTyreBase = 0xA12, kTyreIdMax = 3;   // FUN_00177110: TOC 2578..2581
+constexpr uint32_t kTocRimBase = 0xA16, kRimIdMax = 0x111;   // FUN_00176A60: TOC 2582..2855
 constexpr uint32_t kTocFloor = 19614;     // floor sheet (garage_render.md 10.2): image @448, CLUT @65984
 constexpr size_t kFloorImage = 448, kFloorClut = 65984;
-
-// Meshes of the car packages that are never drawn: 1, 2, 3 (vi09 0x851: no oracle run).
-// Mesh 7 is the rear licence plate (bank 0 block 2, plate::compose): its strip flags (Y LSB) give 2 triangles that the GPU
-// back-face cull removes in the front views and keeps in the rear view, as the VU does.
-bool mesh_skipped(uint32_t mesh) { return mesh == 1 || mesh == 2 || mesh == 3; }
 
 // Sub-part flags of the shell parts that the mirror pass takes from LOD0 (audit 11.2).
 constexpr uint32_t kSubFlagLodZero = 0x100013;
@@ -82,61 +72,64 @@ const ModelGpu::SubDraw* find_sub(const ModelGpu& g, uint32_t mesh, uint32_t sub
 
 // Body mesh order = the game's slot rule. FUN_00181C00 walks the 28-entry slot table at ELF VA 0x3D42D0 (only slots >= 8 are
 // body-package meshes); FUN_00179350 maps slot s to a mesh id (the Mesh::index, +0x04, which is SubDraw::mesh); FUN_001A2A30
-// finds the mesh by id and an absent id is skipped. The gate bits are P+0x190 bits tested by FUN_00181C00 for slots 0xC, 0xD,
-// 0xE, 0x18, 0x1A.
-//
-// Stock-car inputs (GUESS): the writers of the appearance bytes S and of the option bits were not found, so the stock car
-// reads them as zero / clear. S[6], S[8], S[9], S[10], S[0xB] are the appearance bytes used by FUN_00179350 and the gate
-// bits are kGateBits. Change these constants when a non-stock car (or an option) is wired in.
-constexpr uint8_t kS6 = 0, kS8 = 0, kS9 = 0, kS10 = 0, kS11 = 0;   // S[6], S[8], S[9], S[10], S[0xB]
-constexpr uint32_t kGateBits = 0;                                    // P+0x190 option bits (all clear for the stock car)
-constexpr uint32_t kGate4 = 0x4, kGate40 = 0x40, kGate100 = 0x100, kGate200 = 0x200, kGate400 = 0x400;
-
-// Mesh order of the body package (FUN_00181C00 walk, slots >= 8). mesh < 0: no mesh for this input. need: gate bits that must
-// all be set (0: ungated).
-struct BodySlot {
-    uint32_t slot;
-    uint32_t need;
-    int mesh;
-};
-constexpr int kNoMesh = -1;
-const BodySlot kBodySlots[] = {
-    {0x08, 0, 0},
-    {0x09, 0, kS6 != 0 ? 0x34 : kNoMesh},
-    {0x0A, 0, 8},
-    {0x0B, 0, 14},
-    {0x13, 0, 7},
-    {0x0C, kGate4, 1},
-    {0x0D, kGate100, 2},
-    {0x0E, kGate200, 3},
-    {0x0F, 0, 0x37},
-    {0x10, 0, 0x38},
-    {0x11, 0, kS10 != 0 ? 0x33 : kNoMesh},
-    {0x12, 0, kS9 != 0 ? kS9 + 3 : kNoMesh},
-    {0x14, 0, kS11 != 0 ? 10 : kNoMesh},
-    {0x15, 0, 12},
-    {0x16, 0, 11},
-    {0x17, 0, 13},
-    {0x18, kGate400, 9},
-    // FUN_001797C0: id 0xF for S[8] == 0, else ((S[8] - 1) / 0x18) * 5 + 0x1E.
-    {0x19, 0, kS8 == 0 ? 0xF : static_cast<int>(((kS8 - 1) / 0x18) * 5 + 0x1E)},
-    {0x1A, kGate40, kS8 == 0 ? 0x11 : kNoMesh},
-    {0x1B, 0, 0x39},
-};
-
-// Mesh numbers of a package in the game's slot order (see kBodySlots). Only meshes present in the package are returned.
-std::vector<uint32_t> mesh_order(const ModelGpu& g) {
+// finds the mesh by id and an absent id is skipped. Slots 0xC, 0xD and 0xE (meshes 1..3) are lamps, drawn by the race view.
+// Mesh numbers of a package in this order; only meshes present in the package are returned.
+std::vector<uint32_t> mesh_order(const ModelGpu& g, const carparts::Look& k) {
+    constexpr int kNone = -1;
+    const int slots[] = {0,
+                         k.s6 != 0 ? 0x34 : kNone,
+                         8,
+                         14,
+                         7,
+                         0x37,
+                         0x38,
+                         k.s10 != 0 ? 0x33 : kNone,
+                         k.s9 != 0 ? k.s9 + 3 : kNone,
+                         k.mud_flap != 0 ? 10 : kNone,
+                         12,
+                         11,
+                         13,
+                         k.has_stickers() ? 9 : kNone,
+                         static_cast<int>(carparts::kWingMesh),
+                         k.wing == 0 ? 0x11 : kNone,
+                         0x39};
     std::vector<uint32_t> out;
-    for (const BodySlot& s : kBodySlots) {
-        if (s.mesh == kNoMesh) continue;
-        if (s.need != 0 && (kGateBits & s.need) != s.need) continue;
-        const uint32_t mesh = static_cast<uint32_t>(s.mesh);
-        bool present = false;
-        for (const ModelGpu::SubDraw& d : g.subs())
-            if (d.mesh == mesh) { present = true; break; }
-        if (present) out.push_back(mesh);
+    for (const int m : slots) {
+        if (m == kNone) continue;
+        const uint32_t mesh = static_cast<uint32_t>(m);
+        if (std::any_of(g.subs().begin(), g.subs().end(), [&](const ModelGpu::SubDraw& d) { return d.mesh == mesh; })) out.push_back(mesh);
     }
     return out;
+}
+
+// The package `raw` with its texture chunk `chunk` as the bank. These banks are TIM2 files of format 1 (128-byte alignment: the first
+// picture is at +0x80) and the bank parser reads the format 0 layout (picture at +0x10), so the header is closed up.
+// `palette`: the brake picture carries 5 palettes of 256 colours, one per colour of the caliper.
+bool texture_chunk(const std::vector<uint8_t>& raw, uint32_t chunk, uint32_t palette, modelpkg::TextureBank& out, std::string& err) {
+    if (raw.size() < 8 + 4 * (chunk + 1) || le32(raw, 0) <= chunk) {
+        err = "no texture chunk";
+        return false;
+    }
+    std::vector<uint8_t> d = raw;
+    const uint32_t off = le32(raw, 4 + 4 * chunk);
+    d[0] = 2; d[1] = d[2] = d[3] = 0;                                              // two chunks: model + texture bank
+    for (int k = 0; k < 4; ++k) d[8 + k] = static_cast<uint8_t>(off >> (8 * k));   // offs[1]
+    if (d.size() > off + 0x80 && std::memcmp(d.data() + off, "TIM2", 4) == 0 && d[off + 5] == 1) {
+        d[off + 5] = 0;
+        d.erase(d.begin() + off + 0x10, d.begin() + off + 0x80);
+        // The decoder takes one palette of 256 colours, the last one of the picture.
+        const size_t ph = off + 0x10;
+        if (le32(d, ph + 4) == 5120 && d[ph + 14] == 0 && d[ph + 15] == 5) {
+            d[ph + 4] = 0x00; d[ph + 5] = 0x04; d[ph + 6] = d[ph + 7] = 0;   // clut_size 1024
+            d[ph + 14] = 0x00; d[ph + 15] = 0x01;                              // 256 colours
+            const size_t end = ph + le32(d, ph);
+            if (palette < 4 && end <= d.size()) std::memcpy(&d[end - 1024], &d[end - 1024 * (5 - palette)], 1024);
+        }
+    }
+    modelpkg::Package p;
+    if (!modelpkg::parse_package(d, p, err)) return false;
+    out = std::move(p.textures);
+    return true;
 }
 
 GsVertex gv(float x, float y, float u, float v, float r, float g, float b, float a, float flags) {
@@ -155,216 +148,199 @@ void env_quad(GsBatch& gs, const GpuTexture& target, const GpuTexture& tex, bool
 
 }  // namespace
 
-bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err) {
-    const uint32_t car_id = static_cast<uint32_t>(static_cast<uint16_t>(save.car_model()));
-    uint16_t model_id = 0;
-    if (!cardb::model_id_of_car(game, car_id, 0, model_id, err)) return false;
-    const cardb::CarTocIds ids = cardb::toc_ids_of_model(model_id);
-    log_info("garage3d: car %u, model %u, LOD0 TOC %u, LOD1 TOC %u, shared TOC %u", car_id, ids.model_id, ids.lod[0],
-             ids.lod[1], ids.shared);
-    if (!carsetup::load_car_setup(game, car_id, save, setup_, err)) return false;
-    paint_ = carmat::PaintTable::from_setup(setup_);
-    log_info("garage3d: toe (game sin/cos) axle 0 %.6f deg, axle 1 %.6f deg", std::atan2(setup_.wheel[0].toe_sin, setup_.wheel[0].toe_cos) * 180.0 / kPi,
-             std::atan2(setup_.wheel[2].toe_sin, setup_.wheel[2].toe_cos) * 180.0 / kPi);
-    if (std::fabs(setup_.body_pitch_deg) > 1e-4f) {
-        log_info("garage3d: ride height not level (pitch %.4f deg): body pitch not applied (TODO(placement))",
-                 setup_.body_pitch_deg);
-    }
+// Everything of one car that is read from the disc and worked out on the CPU (read_car may run on another thread).
+struct CarFiles {
+    carsetup::CarSetup setup;
+    carparts::Look look;
+    cardb::CarTocIds ids;
+    modelpkg::Package lod[2], shared;
+    float y_offset = 0.0f;
+    bool exhaust[4] = {};
+    float exhaust_local[4][3] = {};
+    std::vector<Garage3D::LampPoint> lamp_points;
+    struct Wheel {
+        modelpkg::Package tyre, rim, parts, parts_r;
+    };
+    Wheel wheel[2];
+};
 
-    BuildToc toc;
-    if (!toc.load(game, err)) return false;
-    std::vector<uint8_t> shared_raw;
-    if (!read_package(toc, game, ids.lod[0], lod0_pkg_, nullptr, err) || !read_package(toc, game, ids.lod[1], lod1_pkg_, nullptr, err) ||
-        !read_package(toc, game, ids.shared, shared_pkg_, &shared_raw, err)) {
-        return false;
+std::shared_ptr<CarFiles> Garage3D::read_car(const BuildToc& toc, const IFileSource& game, const saveio::SaveData& save, std::string& err) {
+    auto out = std::make_shared<CarFiles>();
+    CarFiles& c = *out;
+    const uint32_t car_id = static_cast<uint32_t>(static_cast<uint16_t>(save.car_model()));
+    c.look = carparts::look_of(save);
+    uint16_t model_id = 0;
+    if (!cardb::model_id_of_car(game, car_id, c.look.wide_body ? 1 : 0, model_id, err)) return nullptr;
+    c.ids = cardb::toc_ids_of_model(model_id);
+    log_info("garage3d: car %u, model %u, LOD0 TOC %u, LOD1 TOC %u, shared TOC %u", car_id, c.ids.model_id, c.ids.lod[0], c.ids.lod[1], c.ids.shared);
+    if (!carsetup::load_car_setup(game, car_id, save, c.setup, err)) return nullptr;
+
+    std::vector<uint8_t> lod_raw[2], shared_raw;
+    for (int i = 0; i < 2; ++i) {
+        if (!read_package(toc, game, c.ids.lod[i], c.lod[i], &lod_raw[i], err)) return nullptr;
+        carparts::add_wing(c.lod[i], lod_raw[i], c.look);
+        if (!carparts::set_mud_flaps(game, c.lod[i], c.look, err)) return nullptr;
     }
-    toc_lod0_ = ids.lod[0];
-    toc_lod1_ = ids.lod[1];
-    toc_shared_ = ids.shared;
-    // Rear licence plate (FUN_0017A720): the game rewrites car bank 0 block 2 every frame from the disc and the system save;
-    // those inputs do not change in the GARAGE, so the picture is composed once here.
-    if (shared_pkg_.textures.blocks.size() > 2) {
-        if (!plate::compose(toc, game, save, shared_pkg_.textures.blocks[2], err)) return false;
+    if (!read_package(toc, game, c.ids.shared, c.shared, &shared_raw, err)) return nullptr;
+    carparts::add_exhaust(c.shared, c.look);
+    if (!carparts::fill_pictures(toc, game, c.lod[0], c.look, err)) return nullptr;
+    // Rear licence plate (FUN_0017A720): the game rewrites car bank 0 block 2 every frame from the disc and the car record;
+    // those inputs do not change, so the picture is composed once here.
+    if (c.shared.textures.blocks.size() > 2) {
+        if (!plate::compose(toc, game, save, c.shared.textures.blocks[2], err)) return nullptr;
     } else {
         log_info("garage3d: WARNING car bank 0 has no block 2: no licence plate");
     }
 
     // Body Y offset (FUN_0017AD80): minus the mean of the y translations (mesh +0x24) of the four hub-node meshes 2..5 of
     // the shared package; added to every vertex of the body packages.
-    float y_offset = 0.0f;
     {
         float sum = 0.0f;
         int n = 0;
-        for (size_t k = 2; k <= 5 && k < shared_pkg_.model.meshes.size(); ++k) {
-            const size_t o = shared_pkg_.model.meshes[k].offset + 0x24;
-            if (o + 4 <= shared_raw.size()) {
+        for (const modelpkg::Mesh& m : c.shared.model.meshes) {
+            const size_t o = m.offset + 0x24;
+            if (m.index >= 2 && m.index <= 5 && o + 4 <= shared_raw.size()) {
                 sum += f32(shared_raw, o);
                 ++n;
             }
         }
-        if (n == 4) y_offset = -sum / 4.0f;
-        log_info("garage3d: body y offset %.8f (4 hub nodes: %d)", y_offset, n);
-        // Exhaust pipes (FUN_0017A308): nodes 7..10 of the shared package. TODO: an aftermarket exhaust has its own nodes.
-        for (const auto& m : shared_pkg_.model.meshes) {
-            if (m.index < 7 || m.index > 10 || m.offset + 0x2C > shared_raw.size()) continue;
-            const int k = static_cast<int>(m.index) - 7;
-            exhaust_[k] = true;
-            for (int i = 0; i < 3; ++i) exhaust_local_[k][i] = f32(shared_raw, m.offset + 0x20 + 4 * i);
-            exhaust_local_[k][1] += y_offset;
+        if (n == 4) c.y_offset = -sum / 4.0f;
+        // Exhaust pipes (FUN_0017A308): four nodes of the shared package.
+        const uint32_t pipe0 = c.look.exhaust_node();
+        for (const auto& m : c.shared.model.meshes) {
+            if (m.index < pipe0 || m.index > pipe0 + 3 || m.offset + 0x2C > shared_raw.size()) continue;
+            const uint32_t k = m.index - pipe0;
+            c.exhaust[k] = true;
+            for (int i = 0; i < 3; ++i) c.exhaust_local[k][i] = f32(shared_raw, m.offset + 0x20 + 4 * i);
+            c.exhaust_local[k][1] += c.y_offset;
         }
-        lamp_points_.clear();
-        for (const auto& m : shared_pkg_.model.meshes) {
+        for (const auto& m : c.shared.model.meshes) {
             const uint32_t k = m.index;
             const char kind = k == 77 || k == 78 ? 'h' : k >= 85 && k <= 88 ? 't' : k >= 91 && k <= 94 ? 'b' : '\0';
             if (!kind || m.has_geometry || m.offset + 0x2C > shared_raw.size()) continue;
             LampPoint p;
             p.kind = kind;
             for (int i = 0; i < 3; ++i) p.pos[i] = f32(shared_raw, m.offset + 0x20 + 4 * i);
-            p.pos[1] += y_offset;
-            lamp_points_.push_back(p);
+            p.pos[1] += c.y_offset;
+            c.lamp_points.push_back(p);
         }
     }
 
-    carmat::Runtime rt;
+    // Wheels: the rim and tyre meshes are rewritten for the size of the tyre.
+    std::vector<uint8_t> parts_raw;
+    modelpkg::Package parts, parts_r;
+    if (!read_package(toc, game, kTocParts, parts, &parts_raw, err)) return nullptr;
+    std::string e;
+    // Chunk 1 of 2576 is a second model chunk (audit 12.3): the package again with chunk 1 as its only (model) chunk.
+    if (parts.chunks.size() > 1) {
+        std::vector<uint8_t> d = parts_raw;
+        const uint32_t off1 = le32(d, 8);
+        for (int k = 0; k < 4; ++k) d[4 + k] = static_cast<uint8_t>(off1 >> (8 * k));   // offs[0] = offs[1]
+        d[0] = 1; d[1] = d[2] = d[3] = 0;                                              // one chunk
+        if (!modelpkg::parse_package(d, parts_r, e)) log_info("garage3d: 2576 chunk 1: %s", e.c_str());
+    }
+    for (int ax = 0; ax < 2; ++ax) {
+        const carsetup::CarSetup::WheelKind& kind = c.setup.kind[ax];
+        const carsetup::TyreParams& P = ax == 0 ? c.setup.front : c.setup.rear;
+        CarFiles::Wheel& w = c.wheel[ax];
+        if (kind.rim_id > kRimIdMax || kind.tyre_id > kTyreIdMax) {
+            err = "rim or tyre id outside the range";
+            return nullptr;
+        }
+        std::vector<uint8_t> tyre_raw, rim_raw;
+        if (!read_package(toc, game, kTocTyreBase + kind.tyre_id, w.tyre, &tyre_raw, err) || !read_package(toc, game, kTocRimBase + kind.rim_id, w.rim, &rim_raw, err)) return nullptr;
+        if (!texture_chunk(tyre_raw, kind.pattern + 1u, 0, w.tyre.textures, e)) log_info("garage3d: tyre picture: %s", e.c_str());
+        if (!texture_chunk(rim_raw, 1, 0, w.rim.textures, e)) log_info("garage3d: rim picture: %s", e.c_str());
+        // The chunk of the sidewall holds one picture: the game sets the block number of all sub-parts to 0 (FUN_00177280).
+        for (modelpkg::Mesh& m : w.tyre.model.meshes)
+            for (modelpkg::SubPart& sp : m.subs)
+                if (sp.header.size() > 0x47) sp.header[0x46] = sp.header[0x47] = 0;
+        tyre::rewrite_tyre_mesh(w.tyre, kind.pattern * 2u, P, 0);
+        tyre::rewrite_tyre_mesh(w.tyre, kind.pattern * 2u + 1u, P, 1);
+        tyre::rewrite_tyre_mesh(w.tyre, 8, P, 0);
+        tyre::rewrite_rim(w.rim, P);
+        w.parts = parts;
+        w.parts_r = parts_r;
+        if (!texture_chunk(parts_raw, 2, c.setup.part[ax].pb[1], w.parts.textures, e)) log_info("garage3d: brake picture: %s", e.c_str());
+        w.parts_r.textures = w.parts.textures;
+    }
+    return out;
+}
+
+bool Garage3D::use_car(Renderer& r, const CarFiles& c, std::string& err) {
+    release_car(r);
+    setup_ = c.setup;
+    look_ = c.look;
+    for (int k = 0; k < 4; ++k) {
+        exhaust_[k] = c.exhaust[k];
+        for (int i = 0; i < 3; ++i) exhaust_local_[k][i] = c.exhaust_local[k][i];
+    }
+    lamp_points_ = c.lamp_points;
+    const carmat::PaintTable paint = carmat::PaintTable::from_setup(setup_);
+    const carmat::Runtime rt;
     carmat::Runtime rt_mirror_lod = rt;
     rt_mirror_lod.mirror_lod_alpha = true;
-    if (!lod0_.build(r, lod0_pkg_, toc_lod0_, y_offset, paint_, rt, err) ||
-        !lod1_.build(r, lod1_pkg_, toc_lod1_, y_offset, paint_, rt_mirror_lod, err) ||
-        !lod1r_.build(r, lod1_pkg_, toc_lod1_, y_offset, paint_, rt, err) ||
-        !shared_.build(r, shared_pkg_, toc_shared_, y_offset, paint_, rt, err)) {
+    carmat::Runtime rt_shared = rt;
+    rt_shared.shared = true;
+    if (!lod0_.build(r, c.lod[0], c.y_offset, paint, rt, err) || !lod1_.build(r, c.lod[1], c.y_offset, paint, rt_mirror_lod, err) ||
+        !lod1r_.build(r, c.lod[1], c.y_offset, paint, rt, err) || !shared_.build(r, c.shared, c.y_offset, paint, rt_shared, err)) {
         return false;
     }
     banks_.bank[0] = &shared_;
     banks_.bank[1] = &lod0_;
     banks_.bank[2] = &lod1_;
+    raw_picture(r, c.lod[0], 3, lamp_pics_[kPicLens]);
+
+    for (int ax = 0; ax < 2; ++ax) {
+        // Wheels carry the paints of the wheel record in slots 1 and 2.
+        const carsetup::CarSetup::WheelKind& kind = setup_.kind[ax];
+        carmat::PaintTable rim_paint, tyre_paint;
+        for (int k = 0; k < 2; ++k) {
+            rim_paint.bit[k] = tyre_paint.bit[k] = 1u << k;
+            rim_paint.rec[k] = kind.rim[k];
+            tyre_paint.rec[k] = kind.tyre[k];
+        }
+        const CarFiles::Wheel& w = c.wheel[ax];
+        auto ws = std::make_unique<WheelSet>();
+        if (!ws->tyre.build(r, w.tyre, 0.0f, tyre_paint, rt, err) || !ws->rim.build(r, w.rim, 0.0f, rim_paint, rt, err) ||
+            !ws->parts.build(r, w.parts, 0.0f, rim_paint, rt, err)) {
+            return false;
+        }
+        std::string e;
+        if (!w.parts_r.model.meshes.empty() && !ws->parts_r.build(r, w.parts_r, 0.0f, rim_paint, rt, e))
+            log_info("garage3d: 2576 chunk 1 build: %s", e.c_str());
+        wheels_[ax] = std::move(ws);
+    }
+    built_yaw_ = -1e9;
+    car_ready_ = true;
+    return true;
+}
+
+// A picture with the alpha of the disc (128 = 1.0) instead of the scaled one.
+void Garage3D::raw_picture(Renderer& r, const modelpkg::Package& p, size_t block, GpuTexture& out) {
+    if (block >= p.textures.blocks.size()) return;
+    const modelpkg::TexBlock& b = p.textures.blocks[block];
+    if (!b.has_pixels || b.alpha_raw.size() * 4 != b.rgba.size()) return;
+    std::vector<uint8_t> px = b.rgba;
+    for (size_t i = 0; i < b.alpha_raw.size(); ++i) px[4 * i + 3] = b.alpha_raw[i];
+    std::string e;
+    if (!r.create_texture(b.width, b.height, px.data(), out, e)) log_info("garage3d: lamp picture: %s", e.c_str());
+}
+
+bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err) {
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    const std::shared_ptr<CarFiles> car = read_car(toc, game, save, err);
+    if (!car || !use_car(r, *car, err)) return false;
 
     // Lamp effects (FUN_00182BE0, FUN_001833C4); the car also works without them.
     {
         modelpkg::Package fx;
         std::string e;
-        if (!read_package(toc, game, kTocLampFx, fx, nullptr, e) || !lamp_fx_.build(r, fx, kTocLampFx, 0.0f, paint_, rt, e))
+        if (!read_package(toc, game, kTocLampFx, fx, nullptr, e) || !lamp_fx_.build(r, fx, 0.0f, carmat::PaintTable{}, carmat::Runtime{}, e))
             log_info("garage3d: no lamp effects: %s", e.c_str());
-        const auto raw_picture = [&](const modelpkg::Package& p, size_t block, GpuTexture& out) {
-            if (block >= p.textures.blocks.size()) return;
-            const modelpkg::TexBlock& b = p.textures.blocks[block];
-            if (!b.has_pixels || b.alpha_raw.size() * 4 != b.rgba.size()) return;
-            std::vector<uint8_t> px = b.rgba;
-            for (size_t i = 0; i < b.alpha_raw.size(); ++i) px[4 * i + 3] = b.alpha_raw[i];
-            if (!r.create_texture(b.width, b.height, px.data(), out, e)) log_info("garage3d: lamp picture: %s", e.c_str());
-        };
-        raw_picture(lod0_pkg_, 3, lamp_pics_[kPicLens]);
-        raw_picture(fx, 0, lamp_pics_[kPicGlow]);
-        raw_picture(fx, 4, lamp_pics_[kPicRoad]);
-    }
-
-    // Wheels: one rewritten set per distinct axle parameter set (the tyre rewrite depends on the tyre record).
-    const carsetup::TyreParams* P[2] = {&setup_.front, &setup_.rear};   // record "front" = axle 0, "rear" = axle 1
-    // Rim id per axle (FUN_00361BC0, see kTocRimBase). desc+0x2B / +0x2F are read from the save car record at these offsets
-    // (GUESS of the layout). Non-zero means an aftermarket rim (desc+0x58C / +0x5B8), not supported yet: fall back to the
-    // car id and log a warning.
-    uint32_t rim_toc_of_axle[2] = {0, 0};
-    for (int ax = 0; ax < 2; ++ax) {
-        const uint8_t sel = save.car_u8(ax == 0 ? 0x2B : 0x2F);
-        if (sel != 0) {
-            log_info("garage3d: WARNING axle %d rim selector %u (aftermarket rim, desc+0x%X): not supported, using the car id",
-                     ax, sel, ax == 0 ? 0x2B : 0x2F);
-        }
-        const uint32_t rim_id = car_id;
-        if (rim_id > kRimIdMax) {
-            err = "rim id outside the rim range";
-            return false;
-        }
-        rim_toc_of_axle[ax] = kTocRimBase + rim_id;
-        log_info("garage3d: axle %d rim id %u -> TOC %u", ax, rim_id, rim_toc_of_axle[ax]);
-    }
-    for (int ax = 0; ax < 2; ++ax) {
-        wheel_set_of_axle_[ax] = ax;
-        if (ax == 1 && P[1]->rim_in == P[0]->rim_in && P[1]->width_m == P[0]->width_m &&
-            P[1]->rim_width_in == P[0]->rim_width_in && P[1]->aspect == P[0]->aspect &&
-            rim_toc_of_axle[1] == rim_toc_of_axle[0]) {
-            wheel_set_of_axle_[1] = 0;
-            continue;
-        }
-        const uint32_t kTocRim = rim_toc_of_axle[ax];
-        auto ws = std::make_unique<WheelSet>();
-        std::vector<uint8_t> parts_raw, rim_raw;
-        if (!read_package(toc, game, kTocTyreA, ws->tyre_a_pkg, nullptr, err) ||
-            !read_package(toc, game, kTocTyreB, ws->tyre_b_pkg, nullptr, err) ||
-            !read_package(toc, game, kTocRim, ws->rim_pkg, &rim_raw, err) ||
-            !read_package(toc, game, kTocParts, ws->parts_pkg, &parts_raw, err)) {
-            return false;
-        }
-        // Chunk 2 of 2576 is the texture bank of the wheel parts (the brake disc, TBP 15648 in the oracle trace).
-        if (ws->parts_pkg.chunks.size() > 2) {
-            std::vector<uint8_t> d = parts_raw;
-            const uint32_t off2 = le32(d, 12);
-            d[0] = 2; d[1] = d[2] = d[3] = 0;                                              // two chunks: model + texture bank
-            for (int k = 0; k < 4; ++k) d[8 + k] = static_cast<uint8_t>(off2 >> (8 * k));   // offs[1] = offs[2]
-            // The bank is a TIM2 file of format 1 (128-byte alignment: the first picture is at +0x80); the bank parser reads
-            // the format 0 layout (picture at +0x10), so the header is closed up.
-            if (d.size() > off2 + 0x80 && std::memcmp(d.data() + off2, "TIM2", 4) == 0 && d[off2 + 5] == 1) {
-                d[off2 + 5] = 0;
-                d.erase(d.begin() + off2 + 0x10, d.begin() + off2 + 0x80);
-                // Picture 0 carries 5 palettes of 256 colours (clut_colors 1280); the decoder only de-swizzles a 256 colour CLUT.
-                const size_t ph = off2 + 0x10;
-                if (le32(d, ph + 4) == 5120 && d[ph + 14] == 0 && d[ph + 15] == 5) {
-                    d[ph + 4] = 0x00; d[ph + 5] = 0x04; d[ph + 6] = d[ph + 7] = 0;   // clut_size 1024
-                    d[ph + 14] = 0x00; d[ph + 15] = 0x01;                              // 256 colours
-                }
-            }
-            modelpkg::Package tp;
-            std::string e2;
-            if (modelpkg::parse_package(d, tp, e2)) ws->parts_pkg.textures = tp.textures;
-            else log_info("garage3d: 2576 chunk 2: %s", e2.c_str());
-        }
-        // Chunk 1 of 2576 is a second model chunk (audit 12.3): re-parse the package with chunk 1 as its only (model) chunk.
-        if (ws->parts_pkg.chunks.size() > 1) {
-            std::vector<uint8_t> d = parts_raw;
-            const uint32_t off1 = le32(d, 8);
-            for (int k = 0; k < 4; ++k) d[4 + k] = static_cast<uint8_t>(off1 >> (8 * k));   // offs[0] = offs[1]
-            d[0] = 1; d[1] = d[2] = d[3] = 0;                                              // one chunk
-            std::string e2;
-            if (!modelpkg::parse_package(d, ws->parts_r_pkg, e2)) log_info("garage3d: 2576 chunk 1: %s", e2.c_str());
-            ws->parts_r_pkg.textures = ws->parts_pkg.textures;
-        }
-        for (modelpkg::Package* tp : {&ws->tyre_a_pkg, &ws->tyre_b_pkg}) {
-            tyre::rewrite_tyre_mesh(*tp, 0, *P[ax], 0);
-            tyre::rewrite_tyre_mesh(*tp, 1, *P[ax], 1);
-            tyre::rewrite_tyre_mesh(*tp, 8, *P[ax], 0);
-        }
-        // The rim package's chunk 1 is its own texture bank: one 128 x 128 PSMT4 picture (16 colours, TOC 2582; the oracle
-        // draws the hub sub with TBP 15808 / CBP 15776). It is a format 1 TIM2 like the 2576 bank, so the header is closed up
-        // the same way before the bank parser reads it; without this the picture parses empty.
-        if (ws->rim_pkg.chunks.size() > 1 && rim_raw.size() > 0) {
-            std::vector<uint8_t> d = rim_raw;
-            const uint32_t offb = le32(d, 8);
-            if (d.size() > offb + 0x80 && std::memcmp(d.data() + offb, "TIM2", 4) == 0 && d[offb + 5] == 1) {
-                d[offb + 5] = 0;
-                d.erase(d.begin() + offb + 0x10, d.begin() + offb + 0x80);
-            }
-            modelpkg::Package tp;
-            std::string e2;
-            if (modelpkg::parse_package(d, tp, e2)) ws->rim_pkg.textures = tp.textures;
-            else log_info("garage3d: 2582 rim bank: %s", e2.c_str());
-        }
-        tyre::rewrite_rim(ws->rim_pkg, *P[ax]);
-        // Wheels carry only the body slot 1: the wheel record of the car DB (car_setup.h wheel_paint), not the body colour.
-        carmat::PaintTable wp;
-        wp.bit[0] = 0x1;
-        wp.rec[0] = setup_.wheel_paint[ax];
-        const carmat::PaintTable& none = wp;
-        carmat::Runtime wrt;
-        if (!ws->tyre_a.build(r, ws->tyre_a_pkg, kTocTyreA, 0.0f, none, wrt, err) ||
-            !ws->tyre_b.build(r, ws->tyre_b_pkg, kTocTyreB, 0.0f, none, wrt, err) ||
-            !ws->rim.build(r, ws->rim_pkg, kTocRim, 0.0f, none, wrt, err) ||
-            !ws->parts.build(r, ws->parts_pkg, kTocParts, 0.0f, none, wrt, err)) {
-            return false;
-        }
-        if (!ws->parts_r_pkg.model.meshes.empty()) {
-            std::string e2;
-            if (!ws->parts_r.build(r, ws->parts_r_pkg, kTocParts, 0.0f, none, wrt, e2)) log_info("garage3d: 2576 chunk 1 build: %s", e2.c_str());
-        }
-        wheels_[ax] = std::move(ws);
+        raw_picture(r, fx, 0, lamp_pics_[kPicGlow]);
+        raw_picture(r, fx, 4, lamp_pics_[kPicRoad]);
     }
 
     // Environment layer A: the room picture (TOC 0xB28 + env, env 1 day / 2 night), 256 x 256 PSMT8 + CLUT.
@@ -444,31 +420,35 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
             return false;
         }
     }
-    log_info("garage3d: LOD0 %zu draws %u vertices, LOD1 %zu / %u, shared %zu / %u", lod0_.subs().size(), lod0_.vertex_count(),
-             lod1_.subs().size(), lod1_.vertex_count(), shared_.subs().size(), shared_.vertex_count());
     loaded_ = true;
     return true;
 }
 
-void Garage3D::unload(Renderer& r) {
-    loaded_ = false;
+void Garage3D::release_car(Renderer& r) {
+    car_ready_ = false;
     pass_a_ = ModelPass{};
     pass_b_ = ModelPass{};
     lod0_.release(r);
     lod1_.release(r);
     lod1r_.release(r);
     shared_.release(r);
-    lamp_fx_.release(r);
-    for (GpuTexture& t : lamp_pics_) r.release_texture(t);
+    r.release_texture(lamp_pics_[kPicLens]);
     for (auto& w : wheels_) {
         if (!w) continue;
         w->parts.release(r);
         w->parts_r.release(r);
-        w->tyre_a.release(r);
-        w->tyre_b.release(r);
+        w->tyre.release(r);
         w->rim.release(r);
         w.reset();
     }
+}
+
+void Garage3D::unload(Renderer& r) {
+    loaded_ = false;
+    env_built_ = false;
+    release_car(r);
+    lamp_fx_.release(r);
+    for (GpuTexture& t : lamp_pics_) r.release_texture(t);
     for (GpuTexture* t : {&t3_, &depth_, &e_mirror_, &e_real_, &env_a_, &env_b_, &floor_tex_}) r.release_texture(*t);
     r.release_buffer(quad_vb_);
     r.release_buffer(quad_ib_);
@@ -477,42 +457,46 @@ void Garage3D::unload(Renderer& r) {
 void Garage3D::append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) const {
     // Reflection pass (audit 11.2): LOD1 for the lit sub-meshes (meshes 0, 11, 13, 14, 15 except the 0x100013 shell parts),
     // LOD0 for the unlit alpha / glass ones (mesh 8, the 0x100013 parts), mesh 12 and the shadow are not drawn.
-    for (uint32_t mesh : mesh_order(lod0_)) {
-        if (mesh_skipped(mesh) || mesh == 12) continue;
-        const bool lit_mesh = mesh == 0 || mesh == 11 || mesh == 13 || mesh == 14 || mesh == 15;
-        for (const ModelGpu::SubDraw* s0 : mesh_subs(lod0_, mesh)) {
-            const bool shell = (s0->mat.flags & 0xFFFFFFu) == kSubFlagLodZero;
-            const bool from_lod1 = lit_mesh && !shell;
-            if (from_lod1) {
-                if (const ModelGpu::SubDraw* s1 = find_sub(lod1_, mesh, s0->sub)) lod1_.append(pass, spec, *s1, banks_);
-            } else if (mesh == 8 || shell) {
-                lod0_.append(pass, spec, *s0, banks_);
-            }
+    for (uint32_t mesh : mesh_order(lod0_, look_)) {
+        if (mesh == 12 || mesh == 7) continue;
+        const std::vector<const ModelGpu::SubDraw*> near = mesh_subs(lod0_, mesh), far = mesh_subs(lod1_, mesh);
+        // Parts that are put together from several meshes can differ in the number of sub-parts.
+        const bool same = near.size() == far.size();
+        for (size_t i = 0; i < near.size(); ++i) {
+            const bool shell = (near[i]->mat.flags & 0xFFFFFFu) == kSubFlagLodZero;
+            if (mesh == 8 || shell || far.empty()) lod0_.append(pass, spec, *near[i], banks_);
+            else if (same) lod1_.append(pass, spec, *far[i], banks_);
         }
+        if (same || mesh == 8) continue;
+        for (const ModelGpu::SubDraw* s : far)
+            if ((s->mat.flags & 0xFFFFFFu) != kSubFlagLodZero) lod1_.append(pass, spec, *s, banks_);
     }
-    for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 6)) shared_.append(pass, spec, *s, banks_);
+    for (const ModelGpu::SubDraw* s : mesh_subs(shared_, carparts::kExhaustMesh)) shared_.append(pass, spec, *s, banks_);
 }
 
 void Garage3D::append_body_race(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh) const {
-    for (uint32_t mesh : mesh_order(lod0_)) {
-        if (mesh_skipped(mesh)) continue;
-        for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, mesh)) {
-            const ModelGpu::SubDraw* s1 = find_sub(lod1r_, mesh, s->sub);
-            if (s1) lod1r_.append(pass, spec, *s1, banks_);
-            else lod0_.append(pass, spec, *s, banks_);
+    for (uint32_t mesh : mesh_order(lod0_, look_)) {
+        const std::vector<const ModelGpu::SubDraw*> far = mesh_subs(lod1r_, mesh);
+        if (!far.empty() && mesh == carparts::kWingMesh) {
+            for (const ModelGpu::SubDraw* s : far) lod1r_.append(pass, spec, *s, banks_);
+        } else {
+            for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, mesh)) {
+                const ModelGpu::SubDraw* s1 = find_sub(lod1r_, mesh, s->sub);
+                if (s1) lod1r_.append(pass, spec, *s1, banks_);
+                else lod0_.append(pass, spec, *s, banks_);
+            }
         }
         if (after_mesh) after_mesh(mesh);
     }
-    for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 6)) shared_.append(pass, spec, *s, banks_);
+    for (const ModelGpu::SubDraw* s : mesh_subs(shared_, carparts::kExhaustMesh)) shared_.append(pass, spec, *s, banks_);
 }
 
 void Garage3D::append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh) const {
-    for (uint32_t mesh : mesh_order(lod0_)) {
-        if (mesh_skipped(mesh)) continue;
+    for (uint32_t mesh : mesh_order(lod0_, look_)) {
         for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, mesh)) lod0_.append(pass, spec, *s, banks_);
         if (after_mesh) after_mesh(mesh);
     }
-    for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 6)) shared_.append(pass, spec, *s, banks_);
+    for (const ModelGpu::SubDraw* s : mesh_subs(shared_, carparts::kExhaustMesh)) shared_.append(pass, spec, *s, banks_);
 }
 
 void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, ModelCull cull, const GpuTexture* env,
@@ -523,7 +507,7 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
     const modelxf::Mat4 view = race_view ? *race_view : modelxf::view_matrix();
     for (int w = 0; w < 4; ++w) {
         const carsetup::Wheel& wh = setup_.wheel[w];
-        const WheelSet& ws = *wheels_[wheel_set_of_axle_[wh.front ? 1 : 0]];
+        const WheelSet& ws = *wheels_[wh.front ? 1 : 0];
         const int side = wh.right ? 1 : 0;
         const float cam = static_cast<float>(wh.camber_deg * kPi / 180.0);
         // In race mode, +X is the front of the car (cam.car rows = F, U, R) and physics wheels are ordered
@@ -579,21 +563,16 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
         }
         const ModelDrawSpec rim_spec = spec_for(wh.right, spin);
         if (race_car) {
-            // Race main view: TOC 2578 mesh 8 with the flipped object matrix for the right wheels, no 2579 (race_start.md 25.3).
+            // Race main view: the coarse tyre (mesh 8) with the flipped object matrix for the right wheels (race_start.md 25.3).
             TextureBanks tb;
-            tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.tyre_a;
-            for (const ModelGpu::SubDraw* s : mesh_subs(ws.tyre_a, 8)) ws.tyre_a.append(pass, rim_spec, *s, tb);
-        }
-        // GARAGE: full 3D tyres (TOC 2578/2579 meshes 0/1 with the non-flipped tyre_spec).
-        for (const ModelGpu* g : {&ws.tyre_a, &ws.tyre_b}) {
-            if (race_car) break;
+            tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.tyre;
+            for (const ModelGpu::SubDraw* s : mesh_subs(ws.tyre, 8)) ws.tyre.append(pass, rim_spec, *s, tb);
+        } else {
+            // GARAGE: the full tyre, one mesh per side.
             TextureBanks tb;
-            tb.bank[0] = tb.bank[1] = tb.bank[2] = g;
-            for (const ModelGpu::SubDraw* s : mesh_subs(*g, static_cast<uint32_t>(side))) {
-                // The oracle never draws the lit textured sub of tyre 2578 (programs 2065 / 2128 only).
-                if (g == &ws.tyre_a && s->mat.vi09 == 0xc50) continue;
-                g->append(pass, tyre_spec, *s, tb);
-            }
+            tb.bank[0] = tb.bank[1] = tb.bank[2] = &ws.tyre;
+            const uint32_t mesh = setup_.kind[wh.front ? 1 : 0].pattern * 2u + static_cast<uint32_t>(side);
+            for (const ModelGpu::SubDraw* s : mesh_subs(ws.tyre, mesh)) ws.tyre.append(pass, tyre_spec, *s, tb);
         }
         // Race mode uses the textured wheel face meshes (2 = stopped/slow, 3 = medium spin blur, 4 = fast spin blur;
         // matches PS2 oracle race_start.md 25.3). GARAGE mode keeps the high-detail 3D rim (mesh 0).
@@ -643,11 +622,11 @@ void Garage3D::floor_quad(ModelPass& pass) const {
     pass.draws.push_back(d);
 }
 
-void Garage3D::build_passes(double yaw_deg) {
+void Garage3D::build_passes(double yaw_deg, bool car) {
     const float theta = static_cast<float>(yaw_deg * kPi / 180.0);
     const modelxf::Mat4 view = modelxf::view_matrix();
     const modelxf::Mat4 rot = modelxf::ry(theta);
-    const modelxf::Mat4 obj_up = modelxf::body_obj(theta, setup_.body_y);
+    const modelxf::Mat4 obj_up = modelxf::body_obj(theta, setup_.body_y, static_cast<float>(setup_.body_pitch_deg * kPi / 180.0));
     const modelxf::Mat4 obj_mirror = modelxf::mirror_of(obj_up);
 
     // Pass A: mirrored car (G7), then the floor sprite (G9).
@@ -660,11 +639,13 @@ void Garage3D::build_passes(double yaw_deg) {
         ModelDrawSpec m;
         m.screen = modelxf::screen_matrix(obj_mirror, true);
         m.mv = modelxf::mul(obj_mirror, view);
-        m.rot = rot;
+        m.rot = obj_up;
         m.cull = ModelCull::kFront;   // opposite winding (audit 11.7)
         m.env_tex = &e_mirror_;
-        append_body_mirror(pass_a_, m);
-        append_wheels(pass_a_, yaw_deg, true, ModelCull::kFront, &e_mirror_);
+        if (car) {
+            append_body_mirror(pass_a_, m);
+            append_wheels(pass_a_, yaw_deg, true, ModelCull::kFront, &e_mirror_);
+        }
         floor_quad(pass_a_);
     }
 
@@ -674,7 +655,7 @@ void Garage3D::build_passes(double yaw_deg) {
     pass_b_.clear_color = false;
     pass_b_.clear_depth = false;
     pass_b_.draws.clear();
-    {
+    if (car) {
         ModelDrawSpec sh;
         const modelxf::Mat4 obj_shadow = modelxf::shadow_obj(theta);
         sh.screen = modelxf::screen_matrix(obj_shadow, false);
@@ -688,7 +669,7 @@ void Garage3D::build_passes(double yaw_deg) {
         ModelDrawSpec u;
         u.screen = modelxf::screen_matrix(obj_up, false);
         u.mv = modelxf::mul(obj_up, view);
-        u.rot = rot;
+        u.rot = obj_up;
         u.cull = ModelCull::kBack;
         u.env_tex = &e_real_;
         append_body_upright(pass_b_, u);
@@ -855,7 +836,7 @@ void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const model
 }
 
 void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
-    if (!loaded_) return;
+    if (!loaded_ || !car_ready_) return;
     modelxf::Mat4 proj{};
     proj.m[0][0] = v.fx;
     proj.m[1][1] = v.fy;
@@ -906,7 +887,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         }
 
         ModelDrawSpec u;
-        const modelxf::Mat4 bodyw = v.car;
+        const modelxf::Mat4 bodyw = modelxf::mul(modelxf::rz(static_cast<float>(setup_.body_pitch_deg * kPi / 180.0)), v.car);
         u.screen = modelxf::mul(modelxf::mul(bodyw, view), proj);
         u.mv = modelxf::mul(bodyw, view);
         u.rot = v.car;
@@ -955,10 +936,11 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
     }
 }
 
-void Garage3D::emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop) {
+void Garage3D::emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop, bool show_car) {
     if (!loaded_) return;
     ensure_env(gs);
-    if (built_yaw_ != yaw_deg || pass_a_.draws.empty()) build_passes(yaw_deg);
+    if (built_yaw_ != yaw_deg || show_car != built_car_ || pass_a_.draws.empty()) build_passes(yaw_deg, show_car && car_ready_);
+    built_car_ = show_car;
 
     // G0 / G1: colour (17, 16, 15, 128), depth 0. G2..G4: the 2D backdrop (the scene's draws, into T3).
     gs.clear_target(t3_, 17.0f / 255.0f, 16.0f / 255.0f, 15.0f / 255.0f, 128.0f / 255.0f);

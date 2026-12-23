@@ -63,6 +63,7 @@ struct Options {
     bool dev_garage3d = false;
     int dev_garage3d_n = 30;
     int dev_garage3d_stages = 7;
+    int dev_car = -2;   // --dev-car N: car N of the owned cars becomes the current one (-2 = the car of the save)
     bool dev_garage3d_ui = true;
     std::string dump_xform;
     // --dev-race: the TEST COURSE start view alone (scenes/race_course.h), through the GARAGE field composite.

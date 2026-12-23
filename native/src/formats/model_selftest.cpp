@@ -254,7 +254,7 @@ bool car_selftest_json(const IFileSource& game, bool use_arg, uint32_t car_id, c
             modelpkg::Package pkg;
             if (!toc.read_entry(game, t, data, err) || !modelpkg::parse_package(data, pkg, err)) return false;
             carmat::Runtime rt;
-            rt.toc = t;
+            rt.shared = t == ids.shared;
             rt.mirror_lod_alpha = t == ids.lod[1];
             for (const modelpkg::Mesh& m : pkg.model.meshes) {
                 for (size_t si = 0; si < m.subs.size(); ++si) {

@@ -28,6 +28,11 @@ public:
     int rank() const { return u8(0xCD8); }
     int32_t cp_k() const { return s32(0xD70); }             // CP in units of 1,000
     uint32_t fan() const { return u32(0xD6C); }
+    // Owned cars: a list of `owned_cars()` records. current_index() -1 = the special record at 0x3880 (the car of the start).
+    int owned_cars() const { return s16(0xE44); }
+    int current_index() const { return s32(0x387C); }
+    // Makes car `index` the current one, in memory only: the memory card is never written.
+    void select_car(int index);
     int16_t car_model() const;                              // car record +8 (247 in the reference save)
     int8_t car_s8(size_t off) const;                        // signed byte of the current car record (ride / camber / toe steps)
     int16_t car_s16(size_t off) const;                      // s16 of the current car record (paint colour index, custom colour)

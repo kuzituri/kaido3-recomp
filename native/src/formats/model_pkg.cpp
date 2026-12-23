@@ -55,7 +55,7 @@ bool decode_packet(const std::vector<uint8_t>& d, size_t po, size_t pe, uint32_t
                    std::string& err) {
     struct Scratch {
         std::vector<std::array<float, 3>> pos, nrm;
-        std::vector<std::array<float, 2>> uv;
+        std::vector<std::array<float, 2>> uv, uv2;
         std::vector<std::array<int16_t, 3>> nrm16;
         std::vector<std::array<uint8_t, 4>> flag;
     } s;
@@ -110,7 +110,9 @@ bool decode_packet(const std::vector<uint8_t>& d, size_t po, size_t pe, uint32_t
             } else if (fmt == kFmtV4_16 && v4 && addr % 4 == 3) {  // uv = first two of four s16
                 if (!has(d, cur, 8 * size_t(num))) return fail_short(err);
                 s.uv.clear();
+                s.uv2.clear();
                 for (uint32_t i = 0; i < num; ++i) {
+                    s.uv2.push_back({le_s16(d.data() + cur + 8 * i + 4) / 4096.0f, le_s16(d.data() + cur + 8 * i + 6) / 4096.0f});
                     s.uv.push_back({le_s16(d.data() + cur + 8 * i) / 4096.0f, le_s16(d.data() + cur + 8 * i + 2) / 4096.0f});
                 }
                 b.layout |= kSlotUv4;
@@ -181,6 +183,10 @@ bool decode_packet(const std::vector<uint8_t>& d, size_t po, size_t pe, uint32_t
         if (i < s.uv.size()) {
             vx.uv[0] = s.uv[i][0];
             vx.uv[1] = s.uv[i][1];
+        }
+        if (i < s.uv2.size()) {
+            vx.uv2[0] = s.uv2[i][0];
+            vx.uv2[1] = s.uv2[i][1];
         }
         if (i < s.nrm.size()) {
             for (int k = 0; k < 3; ++k) vx.nrm[k] = s.nrm[i][k];

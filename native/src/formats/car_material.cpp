@@ -36,13 +36,14 @@ bool is_transparent(uint32_t flags) {
 PaintTable PaintTable::from_setup(const carsetup::CarSetup& s) {
     static constexpr uint32_t kRecordSlot[9] = {0x1, 0x2, 0x4, 0x8, 0x10, 0x40, 0x80, 0x100, 0x200};
     PaintTable t;
+    t.carbon = (s.carbon_bonnet ? 0x10u : 0u) | (s.carbon_boot ? 0x20u : 0u);
+    t.bit[0] = t.carbon;
+    t.rec[0] = s.paint[4];
     for (int i = 0; i < 9; ++i) {
-        t.bit[i] = kRecordSlot[i];
-        t.rec[i] = s.paint[i];
+        if (i == 4) continue;
+        t.bit[i + 1] = kRecordSlot[i];
+        t.rec[i + 1] = s.paint[i];
     }
-    // The lamp record also answers the 0x20 mask (model_material.py: paint[0x20] = paint[0x10]).
-    t.bit[9] = 0x20;
-    t.rec[9] = s.paint[4];
     return t;
 }
 
@@ -76,12 +77,12 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     } else if (s.mask & 0x80) {
         alpha = 1.0f - (1.0f - fade) * 0.1372549f;
     }
-    // Ground shadow quad 2479 / 0 / 0: FUN_00182FB0 (P = car draw object) ORs 0x18 into the flags (vi09 0x81B),
+    // Ground shadow quad (shared package, mesh 0, sub 0): FUN_00182FB0 (P = car draw object) ORs 0x18 into the flags (vi09 0x81B),
     // sets rgb 1.0 and alpha = max(P+0x49C, min(P+0x4A0, 0.114*P+0x1A4 + 0.587*P+0x1A0 + 0.29*P+0x1A8)), in that
     // float order (mula/madda/madd). Inputs (oracle_3d_audit 13.2, FACT): FUN_003658D0 stores the code constant
     // float [0x3CADE8] = 0.8 to P+0x49C and P+0x4A0 (0x365abc / 0x365ac8, unconditional); FUN_00184980 zeroes
     // P+0x1A0..0x1A8 when it initialises the object, and nothing writes them in the GARAGE.
-    if (rt.toc == 2479 && mesh.index == 0 && si == 0) {
+    if (rt.shared && mesh.index == 0 && si == 0) {
         s.vi09 |= 0x8;
         for (int k = 0; k < 3; ++k) rgb[k] = 1.0f;
         constexpr float kFloor = 0.8f;  // P+0x49C
@@ -107,6 +108,11 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     s.bank = h[0x45];
     s.block = static_cast<uint16_t>(h[0x46] | (h[0x47] << 8));
     s.textured = (s.prim & 0x10) != 0;
+    if ((s.flags & 0x80) && (s.mask & paint.carbon)) {
+        s.carbon = true;
+        s.carbon_bank = h[0x75];
+        s.carbon_block = static_cast<uint16_t>(h[0x76] | (h[0x77] << 8));
+    }
     return s;
 }
 

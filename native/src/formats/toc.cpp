@@ -124,3 +124,17 @@ bool BuildToc::read_entry(const IFileSource& game, size_t index, std::vector<uin
     if (out.size() > rec.unpacked) out.resize(rec.unpacked);  // as kaido_extract.py: out[:unpacked]
     return true;
 }
+
+bool BuildToc::read_stored(const IFileSource& game, size_t index, uint64_t offset, uint64_t len, std::vector<uint8_t>& out,
+                           std::string& err) const {
+    if (index >= records_.size() || records_[index].unpacked != 0 || offset + len > records_[index].packed) {
+        err = "not a stored part of entry " + std::to_string(index);
+        return false;
+    }
+    out.resize(static_cast<size_t>(len));
+    if (!game.read("BUILD.DAT", static_cast<uint64_t>(records_[index].lbn) * kSector + offset, out.data(), len)) {
+        err = "cannot read stored entry";
+        return false;
+    }
+    return true;
+}

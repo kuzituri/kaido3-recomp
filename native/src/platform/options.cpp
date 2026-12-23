@@ -112,7 +112,8 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.selftest_car = true;
         } else if (a == "--dev-garage3d") {
             out.dev_garage3d = true;
-        } else if (a == "--dev-garage3d-n" || a == "--dev-garage3d-stages" || a == "--dev-garage3d-ui") {
+        } else if (a == "--dev-garage3d-n" || a == "--dev-garage3d-stages" || a == "--dev-garage3d-ui" ||
+                   a == "--dev-car") {
             std::string v;
             if (!next(v)) return false;
             char* end = nullptr;
@@ -123,6 +124,7 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             }
             if (a == "--dev-garage3d-n") out.dev_garage3d_n = static_cast<int>(n);
             else if (a == "--dev-garage3d-stages") out.dev_garage3d_stages = static_cast<int>(n);
+            else if (a == "--dev-car") out.dev_car = static_cast<int>(n);
             else out.dev_garage3d_ui = n != 0;
         } else if (a == "--dev-race") {
             out.dev_race = true;
@@ -154,5 +156,5 @@ const char* usage_text() {
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"
            "                    [--selftest-model TOC | --selftest-car [--car-id N]] [--memcard DIR] [--out FILE]\n"
-           "                    [--road-filter] [--field-phase-odd] [--log-phys FILE] [--dev-garage3d [--dev-garage3d-n N] [--dev-garage3d-stages MASK] [--dev-garage3d-ui 0|1] [--dump-xform FILE]]\n                    [--dev-race | --dev-race-raw]\n";
+           "                    [--road-filter] [--field-phase-odd] [--log-phys FILE] [--dev-garage3d [--dev-garage3d-n N] [--dev-garage3d-stages MASK] [--dev-garage3d-ui 0|1] [--dump-xform FILE]] [--dev-car N]\n                    [--dev-race | --dev-race-raw]\n";
 }

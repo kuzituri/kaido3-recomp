@@ -28,6 +28,18 @@ TyreParams tyre_at(const uint8_t* rec, size_t base) {
     return p;
 }
 
+// Aftermarket wheels are `inches` larger: wider, with a lower tyre, so that the outer radius stays (FUN_00361F10, FUN_003620C0).
+TyreParams size_up(const TyreParams& p, int inches) {
+    constexpr double kInch = 0.0254;
+    const float outer = static_cast<float>(p.rim_in * kInch + static_cast<double>(p.width_m * p.aspect * 2.0f));
+    TyreParams q;
+    q.rim_in = p.rim_in + static_cast<float>(inches);
+    q.width_m = p.width_m + static_cast<float>(inches * 0.01);
+    q.rim_width_in = p.rim_width_in + static_cast<float>(inches * 0.5);
+    q.aspect = static_cast<float>((static_cast<double>(outer) - q.rim_in * kInch) / static_cast<double>(q.width_m * 2.0f));
+    return q;
+}
+
 // Python floor division (the tool's // on possibly negative numerators).
 int32_t floordiv(int32_t a, int32_t b) {
     int32_t q = a / b;
@@ -133,21 +145,50 @@ bool load_car_setup(const IFileSource& game, uint32_t car_id, const saveio::Save
     }
     const uint8_t* rec = db.data() + static_cast<size_t>(car_id) * kRecBytes;
     out = CarSetup();
-    out.front = tyre_at(rec, kFrontTyre);
-    out.rear = tyre_at(rec, kRearTyre);
+    const TyreParams stock[2] = {tyre_at(rec, kFrontTyre), tyre_at(rec, kRearTyre)};
+    out.carbon_bonnet = save.car_u8(0x32) == 1;
+    out.carbon_boot = save.car_u8(0x33) == 1;
+    // FUN_00360CF0 / FUN_00361BC0. Wheel record (0x2C bytes): name, rim colours at +8 (two of hue u16, sat, value; then the gloss), tyre
+    // colours at +0x14, tyre id at +0x20, rim number at +0x28.
+    constexpr size_t kWheelRec = 0x2C;
+    std::vector<uint8_t> list;
     for (int ax = 0; ax < 2; ++ax) {
-        const uint8_t* w = rec + 0x1BD0 + 12 * ax;
-        uint8_t rgb[3];
-        hsv_rgb(static_cast<uint16_t>(w[0] | (w[1] << 8)), w[2], w[3], rgb);
-        for (int k = 0; k < 3; ++k) out.wheel_paint[ax].rgb[k] = rgb[k] / 255.0f;
-        out.wheel_paint[ax].refl = w[8] / 255.0f;
-        out.wheel_paint[ax].alpha = 1.0f;
-        out.wheel_paint[ax].valid = true;
+        CarSetup::WheelKind& kind = out.kind[ax];
+        const uint8_t id = save.car_u8(ax == 0 ? 0x2B : 0x2F);
+        const uint8_t* w = rec + 0x1BC8;
+        if (id != 0) {
+            if (list.empty() && !toc.read_entry(game, kWheelListToc, list, err)) return false;
+            if (id * kWheelRec > list.size()) {
+                err = "wheel outside the wheel list";
+                return false;
+            }
+            w = &list[(id - 1) * kWheelRec];
+        }
+        const auto u32 = [&](size_t o) { uint32_t v; std::memcpy(&v, w + o, 4); return v; };
+        kind.rim_id = id == 0 ? car_id : u32(0x28) + 0xDB;
+        kind.tyre_id = u32(0x20);
+        kind.pattern = save.car_u8(ax == 0 ? 0x29 : 0x2D);
+        const auto paint = [&](size_t colour, size_t gloss) {
+            Paint p;
+            uint8_t rgb[3];
+            hsv_rgb(static_cast<uint16_t>(w[colour] | (w[colour + 1] << 8)), w[colour + 2], w[colour + 3], rgb);
+            for (int k = 0; k < 3; ++k) p.rgb[k] = rgb[k] / 255.0f;
+            p.refl = w[gloss] / 255.0f;
+            p.valid = true;
+            return p;
+        };
+        for (size_t k = 0; k < 2; ++k) {
+            kind.rim[k] = paint(8 + 4 * k, 0x10);
+            kind.tyre[k] = paint(0x14 + 4 * k, 0x1C);
+        }
+        (ax == 0 ? out.front : out.rear) = size_up(stock[ax], save.car_u8(ax == 0 ? 0x2C : 0x30));
     }
     out.radius_front = f32(rec, kFrontTyre + 0x2C);
     out.radius_rear = f32(rec, kRearTyre + 0x2C);
     out.wheelbase = f32(rec, 0x218);
-    const float track0 = f32(rec, 0x21C), track1 = f32(rec, 0x220);
+    const bool wide = save.car_u8(0x38) != 0;   // wide body: the wheels stand further out on each side
+    const float track0 = f32(rec, 0x21C) + (wide ? 2.0f * f32(rec, 0x224) : 0.0f);
+    const float track1 = f32(rec, 0x220) + (wide ? 2.0f * f32(rec, 0x228) : 0.0f);
 
     // FUN_00361030 (audit 12.4). Save car record bytes: 0x58 / 0x59 toe steps, 0x5A / 0x5B camber steps (x 0.25 deg),
     // 0x62 / 0x63 ride height (x 0.006 m).
@@ -188,7 +229,7 @@ bool load_car_setup(const IFileSource& game, uint32_t car_id, const saveio::Save
     for (int a = 0; a < 2; ++a) {
         const uint8_t* B = rec + 0x108 + 0x10 * a;
         WheelPart& wp = out.part[a];
-        const int rim = static_cast<int>(a == 0 ? out.front.rim_in : out.rear.rim_in);
+        const int rim = static_cast<int>(stock[a].rim_in);   // the brakes stay with larger wheels
         // Rim inch -> pb[0], pb[3] (the table of FUN_00361530; rims above 22 in use the last row).
         if (rim < 12) {
             wp.pb[0] = 0; wp.pb[3] = 0;

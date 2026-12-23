@@ -33,6 +33,7 @@ bool MainScene::load(Renderer& r, std::string& err) {
         log_info("home: warning: %s, HOME shows zeroed save values", save_err.c_str());
         save = saveio::SaveData::zeroed();
     }
+    if (flow_.dev_car >= -1) save.select_car(flow_.dev_car);
     // FUN_0020CBD0: the day / night byte of the save selects the music of HOME. The third song (a rival waits) is not used yet.
     home_song_ = save.usable() && save.u8(0xD14) == 0 ? audio::kSongHomeDay : audio::kSongHomeNight;
     if (save.usable()) audio::sound().set_levels(save.u8(0x21D6C), save.u8(0x21D6D));

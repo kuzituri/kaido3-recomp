@@ -12,6 +12,7 @@
 namespace carsetup {
 
 constexpr uint32_t kDbToc = 2870;       // car DB entry: 264 records of kRecBytes
+constexpr uint32_t kWheelListToc = 2869;   // aftermarket wheels: records of 0x2C bytes, id 1 first
 constexpr size_t kRecBytes = 0x1C00;
 constexpr size_t kFrontTyre = 0xBD4;    // tyre records inside a car record (FUN_00185e90)
 constexpr size_t kRearTyre = 0x1360;
@@ -57,9 +58,15 @@ struct CarSetup {
     // The 9 paint records of the GARAGE car in the order of FUN_00185EB0 (record i -> slot mask in car_material.cpp):
     // 0..3 body (car DB 2870 at 0x1AF4 + 16*c + 4*i), 4 lamps, 5 window tint A, 6 tint B, 7 tint C, 8 clear coat.
     Paint paint[9];
-    // Wheel paint (slot mask 1 of the tyre / rim packages): car record 0x1BD0 (front) / 0x1BDC (rear) = hue u16, sat, value
-    // (colour 0), colour 1 (+4, unused by the packages), refl u8 (+8). Alpha 255. GUESS of the layout (both sets equal for car 247).
-    Paint wheel_paint[2];
+    // The rim and the tyre of each axle (index = wheel set ax). A stock wheel comes from the car record (0x1BC8), an aftermarket one from
+    // the wheel list (TOC 2869, record +0x2B / +0x2F).
+    struct WheelKind {
+        uint32_t rim_id = 0;     // rim TOC = rim id + 0xA16
+        uint32_t tyre_id = 1;    // tyre TOC = tyre id + 0xA12
+        uint8_t pattern = 0;     // sidewall of the tyre: meshes 2 n and 2 n + 1, picture n
+        Paint rim[2], tyre[2];   // slot masks 1 and 2
+    } kind[2];
+    bool carbon_bonnet = false, carbon_boot = false;
 };
 
 // Reads the car record of `car_id`, the save's ride / camber / toe steps and the paint records of the save's car.

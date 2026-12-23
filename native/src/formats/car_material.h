@@ -26,12 +26,16 @@ struct SubMat {
     bool textured = false;         // PRIM TME
     bool mmag_linear = false;      // +0x40 bit 0x800000
     bool fbmsk_alpha = false;      // +0x40 bit 0x8000000: the alpha byte of the frame is not written
+    bool carbon = false;           // second layer (header +0x70): the carbon weave over the black bonnet or boot lid
+    uint8_t carbon_bank = 0;
+    uint16_t carbon_block = 0;
 };
 
 // Paint slots of the car: slot mask -> paint record (FUN_0017C970 looks up the first matching entry). Order and rule of
-// native/tools/model_material.py PAINT (dict order: records 0..8, then the 0x20 alias of the lamp record).
+// native/tools/model_material.py PAINT. Masks 0x10 (bonnet) and 0x20 (boot lid) come first and count only for carbon parts (FUN_00178500).
 struct PaintTable {
     static constexpr int kN = 10;
+    uint32_t carbon = 0;           // masks of the carbon parts (0x10 bonnet, 0x20 boot lid)
     uint32_t bit[kN] = {};
     carsetup::Paint rec[kN];
     static PaintTable from_setup(const carsetup::CarSetup& s);
@@ -40,7 +44,7 @@ struct PaintTable {
 struct Runtime {
     float fade = 0.0f;              // FUN_00181C00 window fade f (0 in the GARAGE upright pass)
     bool mirror_lod_alpha = false;  // the LOD1 table of the mirror pass: its FUN_00181C00 f is 1.0 (window alpha 1.0)
-    uint32_t toc = 0;               // for the shadow override (2479 mesh 0 sub 0)
+    bool shared = false;            // the shared package of a car: its mesh 0 sub 0 is the ground shadow
 };
 
 SubMat decode_sub(const modelpkg::Mesh& mesh, size_t sub, const PaintTable& paint, const Runtime& rt);

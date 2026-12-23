@@ -13,6 +13,7 @@ bool DevGarage3DScene::load(Renderer& r, std::string& err) {
         err = "dev-garage3d needs the save (--memcard): " + err;
         return false;
     }
+    if (car_ >= -1) save.select_car(car_);
     scene_ = std::make_unique<garage::GarageScene>(false, game_, std::move(save));
     if (!scene_->load(r, err)) return false;
     if (!scene_->layer3d().loaded()) {

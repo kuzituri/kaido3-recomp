@@ -74,13 +74,11 @@ void fill_model_uniforms(ModelVsUniform& vs, const ModelDrawSpec& spec, float am
     }
 }
 
-bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, float y_offset,
-                     const carmat::PaintTable& paint, const carmat::Runtime& rt_in, std::string& err) {
+bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, float y_offset,
+                     const carmat::PaintTable& paint, const carmat::Runtime& rt, std::string& err) {
     std::vector<ModelVertex> verts;
     std::vector<uint32_t> idx;
     std::vector<uint32_t> tris;
-    carmat::Runtime rt = rt_in;
-    rt.toc = toc;
 
     // One texture per bank block (the index is the block number the sub-part headers name).
     for (const modelpkg::TexBlock& tb : pkg.textures.blocks) {
@@ -102,6 +100,7 @@ bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, fl
             cur.family = family_from_vi09(cur.mat.vi09);
             cur.scale = scale_from_vi09(cur.mat.vi09);
             cur.first_index = static_cast<uint32_t>(idx.size());
+            const uint32_t first_vertex = static_cast<uint32_t>(verts.size());
             for (const modelpkg::Batch& b : sp.batches) {
                 if (b.verts.empty()) continue;
                 const uint32_t base = static_cast<uint32_t>(verts.size());
@@ -135,14 +134,11 @@ bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, fl
                     verts.push_back(mv);
                 }
                 modelpkg::strip_to_list(b, tris, cur.family == modelxf::kFamUnlitVcol);
-                // Colour-lane strip-restart rule: applies to unlit vertex-colour subs without an S-8 flag slot that carry V4-8 colour
-                // (trace: TOC 2474 mesh 15 sub 1 decal, 50/50 and 16/16 ADC bits; race_start.md 22.2), except vi09 bit 3 subs
-                // (shadow layer 1, TOC 2479 mesh 0 keeps the position-Y rule; FIT: chosen because it scores better, not from code).
+                // Strip restart of the unlit vertex-colour subs without an S-8 flag slot that carry V4-8 colour: bit 0 of the colour byte of lane 0
+                // (race_start.md 22.2, traced: TOC 2474 mesh 15 sub 1, 2479 mesh 1). The ground shadow (mesh 0) follows the same rule; the
+                // position-Y bits of these meshes are not flags (20 cars compared with PCSX2).
                 if (cur.family == modelxf::kFamUnlitVcol && !b.flag_slot &&
-                    (mesh.index == 1 || ((b.layout & modelpkg::kSlotColour4) && !(cur.mat.vi09 & 0x8)))) {
-                    // Shadow layer 2 (TOC 2479 mesh 1) (race_start.md 22.2, FACT from the trace of runs 1113..1120): the strip restart (ADC) is bit 0 of the
-                    // V4-8 byte of lane 0 (the S-8 flag broadcast to the colour lanes), not the position-Y bit 0 of the other unlit meshes; back faces are
-                    // then dropped by the cull (the VU back-face test), 216 of 218 traced ADC bits reproduced (the other two are zero-area triangles).
+                    (mesh.index == 1 || (b.layout & modelpkg::kSlotColour4))) {
                     tris.clear();
                     for (size_t i = 2; i < b.verts.size(); ++i) {
                         if (b.verts[i].flag[0] & 1u) continue;
@@ -157,6 +153,17 @@ bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, uint32_t toc, fl
                 for (uint32_t t : tris) idx.push_back(base + t);
             }
             cur.index_count = static_cast<uint32_t>(idx.size()) - cur.first_index;
+            if (cur.mat.carbon) {
+                const uint32_t base = static_cast<uint32_t>(verts.size());
+                for (const modelpkg::Batch& b : sp.batches)
+                    for (const modelpkg::Vertex& v : b.verts) {
+                        ModelVertex mv = verts[first_vertex + (verts.size() - base)];
+                        std::memcpy(mv.uv, v.uv2, sizeof mv.uv);
+                        verts.push_back(mv);
+                    }
+                cur.carbon_index = static_cast<uint32_t>(idx.size());
+                for (uint32_t i = 0; i < cur.index_count; ++i) idx.push_back(idx[cur.first_index + i] - first_vertex + base);
+            }
             if (cur.index_count != 0) subs_.push_back(cur);
         }
     }
@@ -231,6 +238,24 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
     d.ps.flags[1] = aref;
     d.fogged = (m.prim & 0x20) != 0;
     pass.draws.push_back(d);
+
+    // Carbon weave (header +0x70): the same triangles, white, over the black paint; ALPHA 0x98, TEST 0x5040B (alpha >= 0x40).
+    if (m.carbon && !spec.force_shadow) {
+        const GpuTexture* t = m.carbon_bank < 3 && banks.bank[m.carbon_bank] ? banks.bank[m.carbon_bank]->block_texture(m.carbon_block) : nullptr;
+        if (!t && m.carbon_bank == 2 && banks.bank[1]) t = banks.bank[1]->block_texture(m.carbon_block);
+        if (t) {
+            ModelDraw c = d;
+            c.first_index = s.carbon_index;
+            c.tex = t->tex;
+            c.blend = ModelBlend::kDstAlpha;
+            c.sampler = 3;
+            const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            fill_model_uniforms(c.vs, spec, m.qw56, white, s.family, s.scale, false, 0.0f);
+            c.ps.flags[0] = 1.0f;
+            c.ps.flags[1] = 63.0f;
+            pass.draws.push_back(c);
+        }
+    }
 
     // Reflection packet (prim 0x27C, ctx 2): the lit draw's triangles again, sampling the environment map. Only the lit-by-normal
     // programs 3152 (textured) and 3088 (untextured) have it (oracle_3d_audit 13).

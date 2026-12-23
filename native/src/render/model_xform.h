@@ -152,8 +152,9 @@ inline double turntable_yaw_deg(int n) {
 
 // Upright body: Ry(theta) + (0, 0.3179, 0). The -0.17556345 Y offset is in the vertex data (body packages), see the dev
 // scene. `hub_y` is the matrix translation (tyre radius, audit 11.1).
-inline Mat4 body_obj(float theta, float hub_y) {
-    Mat4 m = ry(theta);
+// `pitch`: front and rear ride height differ (FUN_00361030: a turn about the car's z axis, axle 0 (+x) up).
+inline Mat4 body_obj(float theta, float hub_y, float pitch = 0.0f) {
+    Mat4 m = pitch != 0.0f ? mul(rz(pitch), ry(theta)) : ry(theta);
     m.m[3][0] = 0.0f;
     m.m[3][1] = hub_y;
     m.m[3][2] = 0.0f;
