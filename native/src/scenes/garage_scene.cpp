@@ -672,6 +672,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 course_.emit_lens(gs, sl->lens);
             race::composite_course(gs, course_.target(), fb_, field_phase_odd());
             course_.emit_mirror(gs, fb_);
+            course_.emit_flares(gs, fb_);
             if (hud_ready_) {
                 std::vector<GsDraw> hud_draws;
                 // Needles, 3D car, speed digits and gear all show the same tick (F - 6), as PCSX2 does. The oracle shows the

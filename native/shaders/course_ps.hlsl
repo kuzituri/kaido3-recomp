@@ -116,6 +116,7 @@ float4 main(PSIn i) : SV_Target0
         {
             t = bilerp_uv(uv_px);
         }
+        t.a *= i.col.a;
         if (flags.y > 0.5 && !(t.a * 255.0 > flags.y)) discard;
         c = saturate(t.rgb * i.col.rgb / 128.0);
         ta = t.a;
@@ -131,7 +132,7 @@ float4 main(PSIn i) : SV_Target0
         c = (c * 255.0 * f + fogc.rgb * (255.0 - f)) / (256.0 * 255.0);
     }
     if (i.lamp > 0.0) c = saturate(c + c * headlights(i.luv, i.lamp));
-    if (glowu.w > 0.5) c = saturate(c + sun_glow(i.pos.xy) * (ta * 255.0 / 128.0));   // road pictures keep the raw GS alpha (128 = 1.0)
+    if (glowu.w > 0.5) c = saturate(c + sun_glow(i.pos.xy) * (floor(ta * 255.0 + 1e-3) / 128.0));   // road pictures keep the raw GS alpha (128 = 1.0)
     c = floor(c * 255.0 + 1e-3) / 255.0;
     if (blend.x > 0.5)
     {

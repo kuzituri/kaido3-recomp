@@ -314,6 +314,8 @@ bool NvrhiRenderer::create_layouts(std::string& err) {
     d2.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
     d2.addItem(nvrhi::BindingLayoutItem::Sampler(0));
     bl_2d_ = rhi_->createBindingLayout(d2);
+    d2.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
+    bl_gs_ = rhi_->createBindingLayout(d2);
 
     nvrhi::BindingLayoutDesc dm;
     dm.setVisibility(nvrhi::ShaderType::All);
@@ -335,7 +337,7 @@ bool NvrhiRenderer::create_layouts(std::string& err) {
     d3.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
     bl_model_ = rhi_->createBindingLayout(d3);
 
-    if (!bl_2d_ || !bl_movie_ || !bl_model_) {
+    if (!bl_2d_ || !bl_gs_ || !bl_movie_ || !bl_model_) {
         err = "createBindingLayout failed";
         return false;
     }
@@ -419,7 +421,7 @@ bool NvrhiRenderer::make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandl
     desc.renderState.rasterState.frontCounterClockwise = true;
     desc.renderState.rasterState.depthClipEnable = false;
     desc.renderState.rasterState.scissorEnable = false;
-    desc.bindingLayouts.push_back(bl_2d_);
+    desc.bindingLayouts.push_back(bl_gs_);
 
     nvrhi::FramebufferInfo fb;
     fb.addColorFormat(nvrhi::Format::RGBA8_UNORM);
@@ -565,6 +567,19 @@ nvrhi::IBindingSet* NvrhiRenderer::get_set_2d(TexObj* t, bool linear) {
     return t->sets_2d[idx].Get();
 }
 
+nvrhi::IBindingSet* NvrhiRenderer::get_set_gs(TexObj* t, TexObj* depth) {
+    if (!t->set_gs || t->gs_depth != depth->tex) {
+        t->gs_depth = depth->tex;
+        nvrhi::BindingSetDesc bsd;
+        bsd.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, cb_2d_.buf.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Texture_SRV(0, t->tex.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Sampler(0, sampler_linear_.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Texture_SRV(1, depth->tex.Get()));
+        t->set_gs = rhi_->createBindingSet(bsd, bl_gs_.Get());
+    }
+    return t->set_gs.Get();
+}
+
 nvrhi::IBindingSet* NvrhiRenderer::get_set_model(TexObj* t, int sampler_idx, bool course, TexObj* light) {
     const int idx = sampler_idx & 3;
     nvrhi::BindingSetHandle& slot = course ? t->sets_course[idx] : t->sets_model[idx];
@@ -692,7 +707,8 @@ bool NvrhiRenderer::create_depth_target(int w, int h, GpuTexture& out, std::stri
     td.height = static_cast<uint32_t>(h);
     td.format = nvrhi::Format::D32;
     td.isRenderTarget = true;
-    td.isShaderResource = false;
+    td.isShaderResource = true;
+    td.isTypeless = true;
     td.initialState = nvrhi::ResourceStates::DepthWrite;
     td.keepInitialState = true;
     td.useClearValue = true;
@@ -810,7 +826,7 @@ void NvrhiRenderer::draw_gs(const GsBatch& gs, uint32_t vb_offset) {
 
         TexObj* tex_obj = op.tex ? reinterpret_cast<TexObj*>(op.tex->tex) : reinterpret_cast<TexObj*>(white_.tex);
         if (!tex_obj) continue;
-        nvrhi::IBindingSet* bs = get_set_2d(tex_obj, true);
+        nvrhi::IBindingSet* bs = get_set_gs(tex_obj, reinterpret_cast<TexObj*>(op.depth ? op.depth->tex : white_.tex));
         if (!bs) continue;
 
         nvrhi::ViewportState vp;
@@ -1142,6 +1158,7 @@ void NvrhiRenderer::shutdown() {
         for (auto& p : plane) p = nullptr;
 
     bl_2d_ = nullptr;
+    bl_gs_ = nullptr;
     bl_movie_ = nullptr;
     bl_model_ = nullptr;
 

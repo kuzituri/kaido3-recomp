@@ -28,7 +28,7 @@ struct VSOut
 {
     float4 pos : SV_Position;
     float2 uv  : TEXCOORD0;
-    float4 col : COLOR0;       // GS colour = vertex byte / 2 (0..127.5), or the byte itself
+    float4 col : COLOR0;       // GS colour = vertex byte / 2 (0..127.5), or the byte itself; alpha 1.0 = 0x80
     noperspective float fogf : TEXCOORD1;   // GS fog F byte (VU1 program 0x748: per vertex, linear in screen space)
     float2 luv : TEXCOORD2;                 // picture of the headlight beam
     noperspective float lamp : TEXCOORD3;   // its strength, 0..1
@@ -47,7 +47,7 @@ VSOut main(VSIn i)
     VSOut o;
     o.pos = float4(ndc * w, scr.w, w);       // z / w = near / w
     o.uv = i.uv;
-    o.col = float4(round(i.col.rgb * 255.0) * (fog.w > 0.5 ? 1.0 : 0.5), 1.0);
+    o.col = float4(round(i.col.rgb * 255.0) * (fog.w > 0.5 ? 1.0 : 0.5), i.col.a * 255.0 / 256.0);
     // F = min(k (c - w), 255), FTOI4, GS F = bits 4..11 (race_start.md 16.1). The game leaves out objects past the end of the fog; F < 0
     // on the rest of a larger object is held at 0 here.
     const float fv = clamp(fog.y * (fog.x - p.w), 0.0, 255.0);

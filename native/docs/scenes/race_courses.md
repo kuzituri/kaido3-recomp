@@ -34,10 +34,16 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
 | +0x78, +0x7C, +0x80 | hills: fog colour, near, far |
 | +0xDC, +0xE0, +0xE4 | sky: fog colour, near, far |
 
-- The fog windows are groups of 0x14 bytes from +0x5C on: {draw distance, background colour, fog colour, near, far}; 0 course, 1 hills, 6 sky. FUN_0018EADC: far = the larger
+- The fog windows are groups of 0x14 bytes from +0x5C on: {draw distance, background colour, fog colour, near, far}; 0 course, 1 hills, 6 sky, 7 mirror (race_view.md). FUN_0018EADC: far = the larger
   of 1.1 * draw distance and far. Group 4 is the window of the car runs in the old TEST COURSE trace, but on the other courses the car fits the course window.
 - An object is drawn when a corner of its ground area is within draw distance + 50 m (FUN_0018E100) and its box reaches into the view, whose far plane is the
   draw distance (FUN_001AC820).
+- Draw distance (FUN_0019A4B0): an object that crosses the near plane or the edge of the GS coordinates is cut at all planes. Of the others every triangle
+  with a corner beyond the draw distance is left out. Object flag 0x40000 = always cut, 0x20000 = never cut.
+- Sections: part 4 of the texture package, one list per class, 0x80 bytes each {number, stretch, -, -, centre, 4 corners, box}. The model files follow in the
+  same order. A section with a stretch (word 1 not 0) owns two files and the game loads the first; drawing both puts one on top of the other.
+- Walls ("EDIH" groups, FUN_00367EB0): a section is left out when the line from the eye to its centre crosses a wall from the front, unless the eye is within
+  6 m of the line of the wall.
 - Reflection map (view tables 0x3B1680, 0x3B1700, 0x3B1760): the course uses group 4, with its own draw distance, window and colour (often black, so only what is
   near shows on the car). Its sky is under the same switch +0x18 as the sky of the main view and has no fog. The hills are not in the map.
 - Sun glare of the map: the VU program (0x11A0) squares the cosine while 2 + 4 + 8 + .. is below the exponent, so 20 gives the 8th power, 7 the 4th, 35 the 16th, 6 the 2nd.
@@ -90,7 +96,7 @@ Code: `src/game/race_petals.h`, `RaceCourse::draw_petals`. Parameters 0x3CB300, 
 - Checked against PCSX2_ref (course 1): the step against 2400 petal steps in its memory without a difference; with the petals of its memory
   the four pictures with a petal close to the camera have 35 dB, like their neighbours (30 dB without petals). In normal runs the places are random, so
   a close petal appears in other frames. Course 20 and night: only seen in native. Course 9: loads; all 543 trees of the table lie within 50 m
-  of the centre line (course 1: 128 of 128, course 20: 34 of 34), but no petal was seen in a run yet.
+  of the centre line (course 1: 128 of 128, course 20: 34 of 34). Seen beside a tree (section 1, point 593) in both pictures as the same small specks.
 
 ### 4.2 Moths, leaves, mist clouds, snowflakes (objects 0, 2, 4, 1)
 Code: `src/game/race_air.h`, `RaceCourse::draw_air`; the snow moves in `race_weather.h`.
@@ -149,6 +155,10 @@ thunder follows 10 to 59 frames after the end: program 0x10 of bank 0 (0x11 in t
 - Night: head, tail and licence-plate lamps are on for the whole race; in rain and snow the tail and plate lamps are on too.
 - Lenses FUN_00181C00, glows FUN_00182BE0 / FUN_00180420 (they shrink as the lamp turns away and grow with the distance), light of the headlights on the
   road FUN_001833C4. Pictures: TOC 18. GUESS: headlight kind 0 and full beam size.
+- Headlights on the course (FUN_0013A7C0, FUN_001ADCA0): picture TOC 2867 projected from 2 m ahead of the body origin, on a line 0.05 rad above the axis of
+  the car and pointing 0.05 rad down. Side / (0.6 k) and distance / k give the place in the picture (k = reach of the lamp), strength = min(1000 / distance^2, 128),
+  colour = course colour * (1 + A / 128). Only the course sections are lit, not gates, start line, cones or banners.
+- The glows of the car lamps grow by 1 + 10 * depth / draw distance.
 - Shadow strength from the brightness of the road FUN_00182FB0, with other limits when the lamps are on or the road is wet.
 - Street lamps: part 2 of the class packages, type 0x200, places of 0x30 bytes {position, size, colour}. GUESS: drawn 1 m in front of the lamp.
   The course fog dims them. FIT: the colour counts 128 as full light (255); with that they agree with PCSX2_ref near and far.

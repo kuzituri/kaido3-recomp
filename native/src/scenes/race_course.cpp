@@ -130,7 +130,7 @@ struct Rule {
     int pic = -1;                    // global picture index
     int tw = 1, th = 1;              // atlas size from the TIM2 TEX0
     int ws = 0, wt = 0, minu = 0, maxu = 0, minv = 0, maxv = 0;
-    bool road = false;               // header flag 0x01000000 (types 0..3): its texture alpha is the strength of the sun glow
+    bool road = false;               // header flag 0x01000000 and key below 50: its texture alpha is the strength of the sun glow
     bool ate = false;
     bool flat = false;               // PRIM without TME: vertex colours only
     bool full = false;               // header flag 0x40 clear: the VU program does not halve the vertex colours
@@ -269,7 +269,7 @@ struct Builder {
             v.col[0] = b.col[4 * i];
             v.col[1] = b.col[4 * i + 1];
             v.col[2] = b.col[4 * i + 2];
-            v.col[3] = 255;
+            v.col[3] = b.col[4 * i + 3] & 0xFE;   // twice the alpha of the GS
             v.spare = 1.0f;
             verts.push_back(v);
         }
@@ -624,7 +624,9 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             const size_t ho = 0x10 * (1 + static_cast<size_t>(types)) + 0xA0 * static_cast<size_t>(ty);
             if (ho + 0xA0 > tb.size()) break;
             const uint8_t* h = tb.data() + ho;
-            add_rule(static_cast<int>(ic) * kClassStride + static_cast<int>(ty), h, n_c);
+            // The game adds the sun glow after the types with a key below 50 and draws the others over it.
+            const int id = static_cast<int>(ic) * kClassStride + static_cast<int>(ty);
+            if (add_rule(id, h, n_c) && le32(tb.data() + 0x10 * (1 + static_cast<size_t>(ty))) >= 50) rules[id].road = false;
         }
     }
 
@@ -915,10 +917,25 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 ++sun_.glare_squares;
             }
             sun_.scale[1] = lef(rec + 0x38);
+            sun_.disc[0] = lef(rec + 0x2C);
+            sun_.disc[1] = lef(rec + 0x30);
+            sun_.star = lef(rec + 0x3C);
             if (glow_pic < texs.size()) sun_.side = texs[glow_pic].w;
             sun_.ok = glow_pic < static_cast<size_t>(n_a) && texs[glow_pic].w == texs[glow_pic].h && le32(rec + 0x20) != 0 && sun_.scale[0] > 0 && sun_.scale[1] > 0;
         }
         if (!sun_.ok) log_info("race course: no sun glow (%s)", e.c_str());
+        // The sun and the flares have a CLUT without alpha: 1.0.
+        for (GpuTexture& t : sun_tex_) r.release_texture(t);
+        static constexpr size_t kSunPic[5] = {0, 1, 3, 4, 5};
+        for (size_t k = 0; sun_.ok && k < 5; ++k) {
+            const size_t at = static_cast<size_t>(ci.sun_picture) + kSunPic[k];
+            if (at >= static_cast<size_t>(n_a)) break;
+            std::vector<uint8_t> px = texs[at].rgba;
+            for (size_t i = 3; i < px.size(); i += 4) px[i] = 128;
+            if (!r.create_texture(texs[at].w, texs[at].h, px.data(), sun_tex_[k], e)) log_info("race course: sun: %s", e.c_str());
+        }
+        flares_.assign(12 * 16, 0);
+        if (!cardb::elf_read(game, 0x3B1A10, flares_.data(), static_cast<uint32_t>(flares_.size()), e)) flares_.clear();
     }
     {   // half sphere of the sun glare: map position, unit normal in the camera frame, triangle list
         glare_.clear();
@@ -1328,10 +1345,72 @@ void RaceCourse::light_draw(ModelDraw& d, const float* world) const {
             }
 }
 
+// The sun and the lens flares (FUN_0018B5F0, main view; race_start.md 29).
+bool RaceCourse::sun_behind_mirror() const {
+    return !mirror_pass_.draws.empty() && sun_.at[0] >= kMirrorX && sun_.at[0] <= kMirrorX + kMirrorW && sun_.at[1] >= kMirrorY && sun_.at[1] <= kMirrorY + kMirrorH;
+}
+
+namespace {
+// Picture w x h drawn as the parallelogram a, a + u, a + v.
+void sun_quad(GsBatch& gs, const GpuTexture& target, const GpuTexture& tex, const double a[2], const double u[2], const double v[2], const float col[3], float alpha,
+              float flags, const GpuTexture& depth) {
+    GsVertex q[4];
+    for (int k = 0; k < 4; ++k) {
+        const double s = k & 1, t = k >> 1;
+        q[k] = {static_cast<float>(a[0] + s * u[0] + t * v[0] + 0.5), static_cast<float>(a[1] + s * u[1] + t * v[1] + 0.5), static_cast<float>(s), static_cast<float>(t),
+                col[0], col[1], col[2], alpha, flags};
+    }
+    gs.add_triangle(target, &tex, GsBlend::kAdd, {q[0], q[1], q[2]}, &depth);
+    gs.add_triangle(target, &tex, GsBlend::kAdd, {q[1], q[3], q[2]}, &depth);
+}
+}  // namespace
+
+void RaceCourse::emit_sun(GsBatch& gs) const {
+    if (!sun_.ok || !sun_.shown || !sun_tex_[0].tex || sun_behind_mirror()) return;
+    const double t = std::atan2(sun_.at[0] - 320.0, sun_.at[1] - 224.0), cs = std::cos(t), sn = std::sin(t);
+    const double w = sun_tex_[0].w * sun_.disc[0], h = sun_tex_[0].h * sun_.disc[1] * kFocalAspect;
+    const double u[2] = {w * cs, w * sn}, v[2] = {-h * sn, h * cs}, a[2] = {sun_.at[0] - 0.5 * (u[0] + v[0]), sun_.at[1] - 0.5 * (u[1] + v[1])};
+    const float white[3] = {128, 128, 128};
+    sun_quad(gs, color_, sun_tex_[0], a, u, v, white, 128.0f, 1.0f + 512.0f, depth_);
+}
+
+void RaceCourse::emit_flares(GsBatch& gs, const GpuTexture& fb) const {
+    if (!sun_.ok || !sun_.shown || flares_.empty() || sun_behind_mirror()) return;
+    // FUN_0018B290: no flares when the 16 x 16 pixels around the sun cross the left or the upper edge (unsigned compare); the other edges cut them.
+    if (sun_.at[0] < 8.0 || sun_.at[1] < 8.0 || sun_.at[0] >= 648.0 || sun_.at[1] >= 456.0) return;
+    const float at = static_cast<float>(sun_.at[0] + 16.0 + 1024.0 * (sun_.at[1] + 16.0));
+    if (sun_tex_[1].tex) {
+        const float white[3] = {128, 128, 128};
+        const double w = sun_tex_[1].w * sun_.star, h = sun_tex_[1].h * sun_.star * kFocalAspect;
+        static constexpr int kCos[4] = {1, 0, -1, 0}, kSin[4] = {0, 1, 0, -1};
+        for (int k = 0; k < 4; ++k) {
+            const double u[2] = {w * kCos[k], w * kSin[k]}, v[2] = {-h * kSin[k], h * kCos[k]};
+            sun_quad(gs, fb, sun_tex_[1], sun_.at, u, v, white, at, 1.0f + 1024.0f + 2048.0f, depth_);
+        }
+    }
+    for (size_t k = 0; k < 12; ++k) {
+        const uint8_t* e = flares_.data() + 16 * k;   // {size, place, picture, colour}
+        const GpuTexture* tex = le32(e + 8) < 3 ? &sun_tex_[2 + le32(e + 8)] : nullptr;
+        if (!tex || !tex->tex) continue;
+        const double s = lef(e), t = lef(e + 4), w = tex->w * s, h = tex->h * s * kFocalAspect;
+        const double u[2] = {w, 0}, v[2] = {0, h};
+        const double a[2] = {320.0 * t + sun_.at[0] * (1.0 - t) - 0.5 * w, 224.0 * t + sun_.at[1] * (1.0 - t) - 0.5 * h};
+        const float col[3] = {static_cast<float>(e[12]), static_cast<float>(e[13]), static_cast<float>(e[14])};
+        sun_quad(gs, fb, *tex, a, u, v, col, at, 1.0f + 1024.0f, depth_);
+    }
+}
+
 void RaceCourse::set_glow(const RaceCamera& cam) {
     // Sun glow on the road (FUN_0018B5F0 for the 128 x 128 map, FUN_001621A0 adds the map to the frame; race_start.md 27): the picture sits
     // at the mirror image of the sun, turned toward the map centre and stretched. Nothing is drawn when the sun is behind the camera.
     if (!sun_.ok) return;
+    double q[4];
+    for (int c = 0; c < 4; ++c) {
+        q[c] = cam.mvp[12 + c];
+        for (int k = 0; k < 3; ++k) q[c] += (cam.eye[k] + (k == 1 ? -1.0e4 : 1.0e4) * sun_.dir[k]) * cam.mvp[k * 4 + c];
+    }
+    sun_.shown = q[3] > 0.0;
+    for (int c = 0; sun_.shown && c < 2; ++c) sun_.at[c] = std::floor(q[c] / q[3] - 2048.0 + (c ? 224.0 : 320.0));
     double p[4];
     for (int c = 0; c < 4; ++c) {
         p[c] = cam.mvp[12 + c];
@@ -2491,6 +2570,7 @@ void RaceCourse::emit(GsBatch& gs) {
         }
     }
     gs.add_model(pass_);
+    emit_sun(gs);
     if (!mirror_pass_.draws.empty()) gs.add_model(mirror_pass_);
     if (!mist_verts_.empty()) {
         gs.clear_target(mist_target_, 0.0f, 0.0f, 0.0f, 1.0f);
@@ -2536,6 +2616,7 @@ void RaceCourse::unload(Renderer& r) {
     r.release_texture(color_);
     r.release_texture(mirror_color_);
     r.release_texture(lens_);
+    for (GpuTexture& t : sun_tex_) r.release_texture(t);
     r.release_texture(mirror_depth_);
     mirror_all_draws_.clear();
     mirror_pass_ = ModelPass{};

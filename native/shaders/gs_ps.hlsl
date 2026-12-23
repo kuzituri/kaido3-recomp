@@ -14,11 +14,14 @@
 //   bit 7  with bit 6: odd-field phase (fbp 140 recipe, rows y, y+1, y+2 with 15/32, 1/2, 1/32); clear = even recipe.
 //          Set by --field-phase-odd (dev only); off by default.
 //   bit 8  with bit 5: the picture has 5 bits per colour (the mirror of the race)
+//   bit 9  only where nothing but the sky is drawn (depth 0): the sun
+//   bits 10, 11: see gs_vs.hlsl
 //
 // Bindings: see sprite_vs.hlsl.
 
 Texture2D<float4> gsTex : register(t0);
 SamplerState gsSamp : register(s0);
+Texture2D<float> depthTex : register(t1);
 
 struct PSIn
 {
@@ -31,6 +34,7 @@ struct PSIn
 float4 main(PSIn i) : SV_Target0
 {
     const uint f = (uint)(i.flags + 0.5);
+    if ((f & 512u) != 0u && depthTex.Load(int3(floor(i.pos.xy), 0)) > 0.0) discard;
 
     if ((f & 32u) != 0u)
     {

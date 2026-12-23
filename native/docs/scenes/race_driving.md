@@ -100,7 +100,7 @@ Drive torque to wheels: FUN_0016A190 (open/locked diff variants by +0x950, final
 Course collision: GUESS. Wheel contact via FUN_0016ACB0 -> FUN_00157CD0 / FUN_00158180 / FUN_001581A0 (ground query). The collision ptr +0x15C (0xB723B0, vtable 0x3E06C0 slots 0x157F50...) is the collision body.
 Road surface data are probably TOC 14190 (polyline) / 14189 (course lines) / 14188 (HIDE boxes) per race_start.md s9; unverified. FUN_001923E0(section,offset) is the course line lookup (table 0x3F8680, section lengths, total 668 at +0x3F8684) used by AI and by FUN_00171430 for +0x1890/+0x18C0.
 
-Chase camera after GO: NOT FOUND. Camera object *(0x3F2710)+4*player = 0xB85FA0; FUN_00132B20 (mode select by byte param_1+5: 0..4 -> FUN_001393B0 / FUN_00138F00 / FUN_001373F0 / 0xA10 block) sets up the camera class,
+Chase camera after GO: race_camera_model.md; view from the seat: race_view.md. Camera object *(0x3F2710)+4*player = 0xB85FA0; FUN_00132B20 (mode select by byte param_1+5: 0..4 -> FUN_001393B0 / FUN_00138F00 / FUN_001373F0 / 0xA10 block) sets up the camera class,
 FUN_00135D80 is a camera follow update (reads car, sets FOV via FUN_00155B20/FUN_00155A50, copies pose into camera+0x420/0x430/0x440/0x450), FUN_00139670 captures the car pose (FUN_0016F2B0 = matrix, wheel positions averaged, FUN_0016F1A0 = rotation quaternion, FUN_0016FDC0 data) into the camera class.
 Parameters measured in race_start.md: eye = P - 6.424*f + 1.696*u, target = P + 0.988*u (P = car position). These can be used directly in the native camera; verify later by comparing with oracle frames.
 

@@ -307,3 +307,5 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 * **Rounding**: `car_tuning.cpp` and `derive_chassis` use the PS2 arithmetic (`ee::F`) in the order of the game. An error of 1e-7 in the mass grows to
   centimetres within two seconds, because the differentials decide on the last bits. The torque curve always runs through the power band
   interpolation (FUN_00186F50), also with a shift of 0; points below 0.01 become 0.
+* **Other courses**: from the normal start, course 9 agrees within 1 mm and course 1 within 1 cm after 370 frames (2.6 s of full throttle).
+  A start moved by a patch differs in the last bits and drifts by 6 cm in the same time.

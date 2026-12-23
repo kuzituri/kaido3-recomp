@@ -7,6 +7,22 @@ cbuffer GsParams : register(b0)
     float4 xf;
 };
 
+// Lens flares (flags bit 10): `a` holds the pixel of the sun, x + 16 + 1024 (y + 16). The share of the 16 x 16 pixels around it on which nothing
+// but the sky is drawn (depth 0) is the strength; with bit 11 the size, measured from the sun, shrinks with it as well.
+Texture2D<float> depthTex : register(t1);
+
+float sky_share(int2 sun)
+{
+    int n = 0;
+    for (int y = -8; y < 8; ++y)
+        for (int x = -8; x < 8; ++x)
+        {
+            const int2 p = sun + int2(x, y);
+            if (all(p >= 0) && p.x < 640 && p.y < 448 && depthTex.Load(int3(p, 0)) <= 0.0) ++n;
+        }
+    return n / 256.0;
+}
+
 // INA position, INB uv, INC colour, IND flags.
 struct VSIn
 {
@@ -27,9 +43,23 @@ struct VSOut
 VSOut main(VSIn i)
 {
     VSOut o;
-    o.pos = float4(i.pos * xf.xy + xf.zw, 0.0, 1.0);
+    float2 pos = i.pos;
     o.uv = i.uv;
     o.col = i.col;
+    const uint f = (uint)(i.flags + 0.5);
+    if ((f & 1024u) != 0u)
+    {
+        const int at = (int)(i.col.a + 0.5);
+        const int2 sun = int2(at & 1023, at >> 10) - 16;
+        const float v = sky_share(sun);
+        o.col.a = floor(128.0 * v);
+        if ((f & 2048u) != 0u)
+        {
+            o.col.a = v > 0.0 ? 128.0 : 0.0;
+            pos = sun + 0.5 + (pos - sun - 0.5) * v;
+        }
+    }
+    o.pos = float4(pos * xf.xy + xf.zw, 0.0, 1.0);
     o.flags = i.flags;
     return o;
 }

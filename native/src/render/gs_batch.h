@@ -27,6 +27,7 @@ struct GsVertex {
 struct GsOp {
     const GpuTexture* target = nullptr;  // render target (never null)
     const GpuTexture* tex = nullptr;     // sampled texture; nullptr = untextured (white)
+    const GpuTexture* depth = nullptr;   // depth target that the shaders read (gs_vs.hlsl, gs_ps.hlsl: sun and flares)
     GsBlend blend = GsBlend::kNormal;
     bool clear = false;                  // clear the target to clear_rgba and draw nothing
     float clear_rgba[4] = {0, 0, 0, 0};
@@ -70,12 +71,13 @@ public:
 
     // Appends one triangle (3 vertices) to the op for (target, tex, blend); consecutive triangles with the
     // same state share one draw call.
-    void add_triangle(const GpuTexture& target, const GpuTexture* tex, GsBlend blend, const GsVertex (&t)[3]) {
+    void add_triangle(const GpuTexture& target, const GpuTexture* tex, GsBlend blend, const GsVertex (&t)[3], const GpuTexture* depth = nullptr) {
         if (ops_.empty() || ops_.back().clear || ops_.back().model || ops_.back().target != &target || ops_.back().tex != tex ||
-            ops_.back().blend != blend) {
+            ops_.back().blend != blend || ops_.back().depth != depth) {
             GsOp op;
             op.target = &target;
             op.tex = tex;
+            op.depth = depth;
             op.blend = blend;
             op.first = static_cast<uint32_t>(verts_.size());
             op.count = 0;

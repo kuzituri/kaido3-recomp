@@ -786,7 +786,7 @@ FACT = read from the ELF / VU1 microcode, checked in PCSX2_ref display lists.
 - **Depth**: both layers use a projection with the near plane x 1.1 (immediate at 0x183088 in FUN_00182FB0), so a shadow pixel wins against ground up to 10 % closer to the camera. This is what
   keeps the shadow visible on a kerb: the drawn kerb rises above the plane, and the collision road under it is flat.
 - **Strength** (FUN_00182FB0): 0.587 c0 + 0.114 c1 + 0.29 c2 of the mean baked road colour under the wheels (FUN_00190C80), limited to 0.5 .. 0.9 (immediates at 0x13B7EC). With race flags
-  (P+0x190 block, bytes +2 / +3) the limits are 0.7 .. 1.0 (not in native). The third shadow set for point lights is not in native.
+  (P+0x190 block, bytes +2 / +3) the limits are 0.7 .. 1.0. The third shadow set (street lamps at night) is in race_courses.md 7.
 - Both layers have the back-face test (the code sets vi09 | 0x18).
 - **vi09 bit 0x10 = back-face test** in the VU1 programs. The race tyre TOC 2578 / 2579 meshes 8..10 sub 2 (sidewall and tread) have it clear and contain
   triangles of both windings; culling them made holes in the sidewall. Car mesh 12 sub 0 (TOC 2474 / 2475) is the other part without it. `ModelGpu::append` follows the bit.
@@ -807,7 +807,10 @@ ALPHA 0x58 = **Cd + Cs x Ad / 128**, TEST 0x33001 (colour only) (FUN_001621A0); 
 - Native: `RaceCourse::set_camera` works out the quad, `course_ps.hlsl` `sun_glow` adds picture x road alpha after the fog. The road pictures are kept a second time with their raw alpha
   (it goes above 0x80) and the glow picture below them, so there is no extra pass. Difference: no 16-bit steps in the map, the mean loss of 3.5 / 255 is subtracted instead.
 - Check: same inputs in PCSX2_ref and native, right turn across a kerb: kerb, grass and asphalt agree by eye; start view and GARAGE unchanged; nvrhi = sdlgpu, D3D12 / Vulkan within 1 / 255.
-- FUN_0018B5F0 also draws the sun disc and the lens flares (section 29: never on the screen in this course).
+- FUN_0018B5F0 also draws the sun disc and the lens flares (section 29).
+- **Which types** (FUN_0018CDF0, tables 0x3B17C0 / 0x3B1820): the types whose record (u32 before the headers) has a **key 0..49** are drawn before the glow sprite; the others come after it and get no glow,
+  whatever their flag 0x01000000 says (1067 such headers; they made the verges white in course 1).
+- **Vertex alpha** = colour byte 3 >> 1; only bit 0 is the strip flag. Roads have about 90..112, some objects 39, most 127. It scales the texture alpha for the glow, the alpha test and the blend.
 
 ## 28. Reflection map while driving
 
@@ -825,15 +828,20 @@ Until 6a923d5 native built the map camera once, at the start slot, and added a f
 - Check: the native map agrees with the PCSX2_ref map at the start slot and in the right turn across the kerb (left: noise of the minified pictures); roof, rear glass and boot lid agree by eye. The start view
   changes by 0.3 dB and stays above 35 dB. nvrhi = sdlgpu, D3D12 / Vulkan within 1 / 255 (map and picture).
 
-## 29. Sun disc and lens flares (FUN_0018B5F0, main view): not visible in the TEST COURSE, not in native
+## 29. Sun disc and lens flares (FUN_0018B5F0, main view)
 
-- Sun: picture 14191:(number at 0x3A3540 + 0x0C), added (0x48), at the projected sun direction, scale +0x2C / +0x30 of the scene record, depth-tested behind the scenery, turned like the ground glow.
-- Then, only if the visible fraction v is not 0: 4 quads of the next picture on the sun, turned by 0 / 90 / 180 / 270 degrees, scale +0x3C x v; and 12 flares from the table at 0x3B1A10 (scale, position t,
-  picture, colour) at centre x t + sun x (1 - t), added with alpha 128 v.
-- v (callback 0x18AFB0) = sky pixels / 256 in the 16 x 16 pixels around the sun, read back from the GS. Pixels off the screen do not count, so a sun centre more than 8 pixels off the screen gives v = 0: no flares.
-- **In the TEST COURSE none of this can show**: the centre line is flat (0 degrees over all its points), and the sun stands more than 20 degrees above the top of the chase view and 15 degrees above that of a
-  level camera. In the right turn of section 27 the camera heads almost at the sun (7 degrees) and v is 0 in the memory of PCSX2_ref. The part of the function that does show is the ground glow (section 27).
-- To do together with the first course whose scene record has a low sun; it can only be checked there.
+Seen only where the sun is low: course 0 by day (scene record +0x24 = -20 degrees), uphill. In the other courses the sun stands 39 degrees or higher, above the picture.
+- Pictures: P = number at 0x3A3540 + 0x0C in TOC 14191; P = disc, P + 1 = light around the sun, P + 2 = ground glow (section 27), P + 3 + n = flare n. 24-bit CLUT, so the alpha is that of the vertex.
+- Sun: eye + 10000 x sun direction, projected, whole pixels + 0.5; nothing when it is behind the camera.
+- Disc: size x record +0x2C / +0x30 (x 0.9125 for v), turned by atan2(dx, dy) from the picture centre, added (0x48), Z = 1: only where nothing but the sky is drawn (depth 0).
+- v (FUN_0018B290, callback 0x18AFB0) = sky pixels / 256 in the 16 x 16 pixels around the sun. **0 when these pixels cross the left or the upper edge** (an unsigned compare); the right and the lower
+  edge only cut them.
+- v > 0: 4 quads of P + 1 with one corner on the sun, turned by 0 / 90 / 180 / 270 degrees, size x (+0x3C) x v, alpha 0x80; then 12 flares from the table 0x3B1A10 {size, t, picture, colour} at
+  centre x t + sun x (1 - t), not turned, alpha 128 v. No depth test; after the frame is reduced to the field, before the dials.
+- With the mirror on the screen nothing of this is drawn while the sun is inside the rectangle of the mirror.
+- Native: `RaceCourse::emit_sun`, `emit_flares`; `gs_vs.hlsl` counts the sky pixels in the depth target, so nothing is read back.
+- Check: course 0 cannot be started by a patch in PCSX2_ref (the game stops), so course 1 with a patched sun (-14, 123.18): place, shape and flares agree by eye while driving; standing 34.2 / 35.2 dB, 5520
+  33.0 / 34.5 dB (trees, fences and wires, as without the sun). Not checked: flares over the mirror with the sun just outside of it.
 
 ## 30. Tail glow and car light (2026-12-23, replaces the fits of 14.3, 20.2 and 23.3)
 - The tail-lamp glow is the real picture of TOC 18 (FUN_00182BE0), no longer the gaussian stand-in with a fitted colour. FIT: strength 0.25 for the brake lamps

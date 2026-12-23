@@ -94,6 +94,7 @@ public:
     void set_mirror(bool on) { mirror_wanted_ = on; }   // the mirror of the view from the seat (OPTION)
     bool mirror_on() const { return mirror_wanted_; }
     void emit_mirror(GsBatch& gs, const GpuTexture& fb) const;
+    void emit_flares(GsBatch& gs, const GpuTexture& fb) const;   // over the finished picture, before the dials
     void emit_lens(GsBatch& gs, const game::RaceLens::Drops& drops);   // after emit(), before the picture is copied
     // ground, shade (optional): points {x, y, z} of the road under the four wheels and the mean road colour, for the ground shadow.
 
@@ -180,6 +181,10 @@ private:
     // Mirror of the view from the seat (view 6 of the game): 256 x 64 at (192, 72), with a draw distance and a fog of its own, no sky.
     bool mirror_wanted_ = true;
     GpuTexture mirror_color_, mirror_depth_;
+    GpuTexture sun_tex_[5];   // the sun, the light around it, the pictures of the lens flares
+    std::vector<uint8_t> flares_;   // table 0x3B1A10
+    void emit_sun(GsBatch& gs) const;
+    bool sun_behind_mirror() const;
     GpuTexture lens_;   // small copy of the picture
     ModelPass mirror_pass_;
     std::vector<ModelDraw> mirror_all_draws_;   // like boxes_
@@ -244,6 +249,10 @@ private:
         double map_keep = 0;                // darkening of the reflection map (factor)
         double glare = 0;                   // strength of the sun glare in the reflection map
         int glare_squares = 3;              // its exponent as a number of squarings
+        double disc[2] = {0, 0};            // size of the sun
+        double star = 0;                    // size of the light around it
+        bool shown = false;                 // in front of the camera
+        double at[2] = {0, 0};              // place in the picture (whole pixels)
     } sun_;
     // Half sphere of the sun glare in the reflection map (race_start.md 28), a triangle list.
     struct GlareVertex {
