@@ -26,6 +26,7 @@ ModelBlend blend_of(const carmat::SubMat& m) {
 
 int family_from_vi09(uint32_t vi09) {
     if (vi09 & 0x400) return modelxf::kFamLitNormal;
+    if ((vi09 & 0x340) == 0x140) return modelxf::kFamMirror;
     if (vi09 & 0x1) return modelxf::kFamUnlitVcol;
     return modelxf::kFamLitVcol;
 }
@@ -267,10 +268,12 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
     // Class A: ALPHA 0x58, strength = destination alpha (the paint texture's CLUT alpha). Class B: 0x48, strength = As =
     // trunc(128 qw53.w). See car_material.cpp.
     const bool env_a = m.env_dst_alpha;
-    if (spec.env && spec.env_tex && s.family == modelxf::kFamLitNormal && !spec.force_shadow &&
+    const GpuTexture* env = spec.env_tex;
+    if (!env && m.env_ref && m.env_bank < 3 && banks.bank[m.env_bank]) env = banks.bank[m.env_bank]->block_texture(m.env_block);
+    if (spec.env && env && s.family == modelxf::kFamLitNormal && !spec.force_shadow &&
         (env_a || m.textured || refl != 0.0f)) {
         ModelDraw e = d;
-        e.tex = spec.env_tex->tex;
+        e.tex = env->tex;
         e.blend = env_a ? ModelBlend::kEnvDstAlpha : ModelBlend::kAdd;
         e.sampler = 1;  // bilinear, clamp (TEX1 0x60, CLAMP 0x5)
         fill_model_uniforms(e.vs, spec, m.qw56, qw54, s.family, s.scale, true, refl);

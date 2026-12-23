@@ -85,6 +85,7 @@ bool UiPackage::parse(std::vector<uint8_t> bytes, std::string& err) {
         s.anchor_y = f32(d, p + 0x2C);
         s.sx = f32(d, p + 0x30);
         s.sy = f32(d, p + 0x34);
+        s.rot = f32(d, p + 0x38);
         s.alpha = f32(d, p + 0x3C);
         s.color = u32(d, p + 0x64);
         s.tw = u32(d, p + 0x4C);

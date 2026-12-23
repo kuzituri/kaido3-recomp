@@ -19,7 +19,7 @@ constexpr double kValueX = 48.0, kNameX = 332.0, kRowsY = 120.0;   // groups 34 
 
 }  // namespace
 
-void InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
     home::HomeArt::Ctx cx;
     cx.L = L;
     cx.show = true;
@@ -29,10 +29,12 @@ void InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, const
     clear.clear = true;
     clear.target = &fb;
     out.push_back(clear);
-    if (L < v.first) return;
+    if (L < v.first) return 0;
     const int64_t c = L - v.first;
-    if (v.leave >= 0 && L >= v.leave + kCancelFade) return;
+    if (v.leave >= 0 && L >= v.leave + kCancelFade) return 0;
     if (v.item == kStatePlayerItem) player(kit, cx, c);
+    size_t under = 0;
+    if (v.item == kPrizeInfoItem) under = prize(kit, cx, v.prize_at(L), v.leave >= 0 && L >= v.leave);
 
     kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     kit.cp_text(cx);
@@ -40,6 +42,7 @@ void InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, const
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (c + 1 < kFadeInLen - 1) kit.emit_black(cx, static_cast<int>(128 * (kFadeInLen - c - 1) / kFadeInLen));
     if (v.leave >= 0 && L > v.leave) kit.emit_black(cx, static_cast<int>(128 * (L - v.leave) / kCancelFade));
+    return under;
 }
 
 // FUN_002F6050.

@@ -7,7 +7,8 @@
 namespace garage {
 namespace {
 
-constexpr int kFontSmall = 0, kFontBig = 1;   // HomeArt::cell_texture: 19069, 19068
+constexpr int kFontSmall = 0, kFontBig = 1, kFontAtlas = 2;   // HomeArt::cell_texture: 19069, 19068, 19072
+constexpr uint32_t kAtlasCells = 128;
 constexpr uint32_t kMinus = 22, kPoint = 23;
 
 void digits(std::vector<uint32_t>& out, int64_t v, int width, char fill, uint32_t bank) {
@@ -68,32 +69,86 @@ InfoText::Glyphs InfoText::money(const home::HomeArt& kit, int k, int bank) {
     return message(kit, 0x324, {bank, m, std::abs(t % 1000), std::abs(k % 1000), 0, bank}, bank);
 }
 
-int InfoText::width(const home::HomeArt& kit, const Glyphs& g, bool big) {
+int InfoText::advance(const home::HomeArt& kit, uint32_t code, Font font) {
+    return font == kLatin && code < kAtlasCells ? kit.adv(code) : kit.glyph_adv(code, font == kBig);
+}
+
+int InfoText::width(const home::HomeArt& kit, const Glyphs& g, Font font) {
     int w = 0;
-    for (uint32_t c : g) w += kit.glyph_adv(c & 0xFFFF, big);
+    for (uint32_t c : g) w += advance(kit, c & 0xFFFF, font);
     return w;
 }
 
 void InfoText::put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part, double gx, double gy,
-                   const Glyphs& g, bool big) {
+                   const Glyphs& g, Font font) {
     constexpr uint32_t kCentre = 18, kRight = 20;
     const home::HomeArt::Box b = kit.box(pkid, part);
-    const int line_height = big ? 22 : 16;
-    double y = gy + b.y;
+    if (gx + b.x < 0.0 || gx + b.x >= 640.0) return;   // a text that begins outside of the screen is left out as a whole
+    const int line_height = font == kBig ? 22 : 16;
+    double y = std::floor(gy + b.y + 0.5);   // whole pixels
     for (size_t i = 0; i <= g.size(); ++i) {
         size_t e = i;
         while (e < g.size() && g[e] != kBreak) ++e;
         const Glyphs line(g.begin() + static_cast<std::ptrdiff_t>(i), g.begin() + static_cast<std::ptrdiff_t>(e));
-        const int w = width(kit, line, big);
+        const int w = width(kit, line, font);
         double pen = gx + b.x + (b.kind == kRight ? b.w - w : b.kind == kCentre ? std::floor((b.w - w) / 2.0) : 0.0);
         for (uint32_t c : line) {
             const uint32_t code = c & 0xFFFF;
-            if (code != 0) kit.emit_glyph(cx, kit.cell_texture(big ? kFontBig : kFontSmall, code, static_cast<int>(c >> 16)), pen, y, 128);
-            pen += kit.glyph_adv(code, big);
+            if (code != 0) kit.emit_glyph(cx, kit.cell_texture(font == kBig ? kFontBig : font == kLatin && code < kAtlasCells ? kFontAtlas : kFontSmall, code, static_cast<int>(c >> 16)), pen, y, 128);
+            pen += advance(kit, code, font);
         }
         y += line_height;
         i = e;
     }
+}
+
+void InfoText::cut(std::vector<GsDraw>& out, size_t from, double y0, double y1) {
+    std::vector<GsDraw> kept;
+    const auto mix = [](const GsVtx& a, const GsVtx& b, double t) {
+        const auto m = [t](int32_t p, int32_t q) { return static_cast<int32_t>(std::lround(p + (q - p) * t)); };
+        return GsVtx{m(a.x, b.x), m(a.y, b.y), m(a.u, b.u), m(a.v, b.v), m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), m(a.a, b.a)};
+    };
+    for (size_t k = from; k < out.size(); ++k) {
+        GsDraw& d = out[k];
+        const int32_t lo = d.ofy + gs_q16(y0 + prog_dy(false)), hi = d.ofy + gs_q16(y1 + prog_dy(false));
+        std::vector<GsVtx> p = d.verts;
+        for (int side = 0; side < 2; ++side) {
+            const int32_t at = side == 0 ? lo : hi;
+            const auto in = [&](const GsVtx& v) { return side == 0 ? v.y >= at : v.y <= at; };
+            const auto cross = [&](const GsVtx& a, const GsVtx& b) { return mix(a, b, static_cast<double>(at - a.y) / (b.y - a.y)); };
+            if (d.prim == 6) {   // two corners
+                if (p.size() != 2) break;
+                const GsVtx a = p[0], b = p[1];
+                if (!in(a) && !in(b)) p.clear();
+                else for (GsVtx* v : {&p[0], &p[1]}) {
+                    if (in(*v)) continue;
+                    v->v = cross(a, b).v;
+                    v->y = at;
+                }
+                continue;
+            }
+            std::vector<GsVtx> q;
+            for (size_t i = 0; i < p.size(); ++i) {
+                const GsVtx &a = p[i], &b = p[(i + 1) % p.size()];
+                if (in(a)) q.push_back(a);
+                if (in(a) != in(b)) q.push_back(cross(a, b));
+            }
+            p = std::move(q);
+        }
+        if (d.prim == 6) {
+            if (p.size() == 2 && p[0].y != p[1].y) {
+                d.verts = p;
+                kept.push_back(d);
+            }
+        } else {
+            for (size_t i = 2; i < p.size(); ++i) {
+                d.verts = {p[0], p[i - 1], p[i]};
+                kept.push_back(d);
+            }
+        }
+    }
+    out.resize(from);
+    for (GsDraw& d : kept) out.push_back(std::move(d));
 }
 
 }  // namespace garage

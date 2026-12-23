@@ -1,4 +1,4 @@
-# Information screens of GARAGE (STATE PLAYER)
+# Information screens of GARAGE (STATE PLAYER, PRIZE INFO)
 
 Opened by OK on an item of the GARAGE row (garage.md 11.2). Code: `info_screens.*`, `info_text.*`, `garage_scene.cpp` (`tick_info`).
 Labels as in garage_state.h. `F` = first label of the screen, `Lp` = press label. Reference: PCSX2_ref, both fields.
@@ -7,7 +7,7 @@ Labels as in garage_state.h. `F` = first label of the screen, `Lp` = press label
 
 | From | What |
 | --- | --- |
-| OK in GARAGE | fade to black `128 k / 40`, black for 12 labels (`info_open_delay`), F = Lp + 52 |
+| OK in GARAGE | fade to black `128 k / 40`, black for 12 labels (18 for PRIZE INFO, `info_open_delay`), F = Lp + 52 (58) |
 | F | fade-in `128 (20 - c) / 20` for c = 1..18 as in GARAGE; the entry animation runs under it from F |
 | F + 31 | the texts are written; buttons from F + 32 |
 | CANCEL (or OK on STATE PLAYER) | fade to black as above, black for 26 labels (`info_close_delay`), then GARAGE from the start: fade-in, entry animation, cursor on the item |
@@ -36,6 +36,7 @@ Labels as in garage_state.h. `F` = first label of the screen, `Lp` = press label
 | FFE6 - n | n digits wide, filled with zeros |
 | FFDC - n | CLUT bank n (0..5) |
 
+- A text starts on a whole pixel line (its y is rounded). One whose x lies outside of 0..640 is left out as a whole (seen while a page slides).
 - Amounts (FUN_00221C80): units of 1,000 CP; messages 0x320 (0), 0x322, 0x323, 0x324 by the number of groups, points between them.
 
 ## 3. STATE PLAYER (screen 0x29, FUN_002F6990)
@@ -60,3 +61,38 @@ screen only fades. OK and CANCEL both leave, with their own sounds.
 | 14 | prizes: bits 0..39 of `+0xD03C` | 0xE51 |
 
 Measured against PCSX2_ref: the screen, its fades and its entry 48 to 58 dB, GARAGE after it 41 to 51 dB.
+
+## 4. PRIZE INFO (screen 0x1B, FUN_002C5940)
+
+Code: `prize_info.*`, `prize_model.*`, `list_view.h`, `input/pad_repeat.h`. Packages 19397 (backdrop), 19398 (list), 19399 (plates of a prize),
+19400 (NOT OWNED). 40 prizes; the record of prize n is at `+0xCE5C + 12 n` {u8 from a rival (0) or a cup (1), u32 id at +4, u32 day at +8}, the
+bit that it is owned at `+0xD03C`.
+
+### 4.1 List
+
+- 9 lines, 32 apart, cut off at y 96 and 376. Entry sequence 0x198 (26 labels), exit 0x199 (14), then 2 empty labels before the other page.
+- UP / DOWN act at once, again after 27 vsyncs and then every 7. On the first and the last line the list scrolls by one line in 6 labels
+  (0x19E, 0x19F); there is one line more while it moves. R2 / L2 turn a page. OK opens the prize, CANCEL leaves.
+- Name 0x9C6 + n, `?` text 0x3F0 when it is not owned, number 0x3F1.
+- The arrows of the lists are one picture of an arrow to the left, turned by the angle in the part (+0x38 of a sprite).
+
+### 4.2 Page of a prize
+
+- Entry 0x19A (20), exit 0x19B (10). LEFT / RIGHT go around the 40 prizes: 0x19D / 0x19C, 20 labels, the texts change at 10. The arrows begin to
+  blink anew after the turn.
+- OK and CANCEL go back to the list, which keeps its window.
+
+### 4.3 Model
+
+- Order: backdrop, 3D layer (as in GARAGE: the 3D target through the three-line copy), ring, plates and texts.
+- Package 18821 + n: model, pictures, and the path of the camera: ten channels (field of view, three angles of the up vector, eye, target) with
+  one key for every frame. After the last frame the model turns by -0.004363323 rad per frame (FUN_00362270).
+- Lights 0x3CAA30: directions (-20,-20,-20), (20,0,10), (0,0,10) with 1.0, 0.5, 0.5; the ambient light 0.4 is multiplied by the value at +0x10 of
+  the sub-part, which is 0 for nearly all of them.
+- Flag 0x80000 of a sub-part: the picture of the reflection comes from the package (bank +0x75, block +0x76). vi09 with
+  `& 0x340 == 0x140` is the VU1 program 0x14C0: uv from the normal, the colour of the material, no light.
+- The model is read when the page begins or 10 labels after LEFT / RIGHT. The backdrop covers the 3D layer with the ring on it; the camera already
+  moves under it, and the cover goes in 20 labels (sequence 0x358). The ring and the waits are there in comparison runs only.
+
+Measured against PCSX2_ref, both fields: list, scrolling, pages and the prizes 1 and 40 at 36 to 51 dB, every frame that was taken. GARAGE after it
+comes 4 labels later in the original in one of the runs (time of the disc), the picture is the same (48 dB).

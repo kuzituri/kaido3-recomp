@@ -17,6 +17,7 @@ constexpr uint32_t kTocPopup = 19307, kTocHeader = 19301, kTocHelp = 19241;
 constexpr int kSeqBlink = 0, kSeqArrows = 0x2B, kSeqName = 0x2C, kSeqDotsIn = 0x2D, kSeqDotsOut = 0x2E, kSeqList = 0xDA;
 constexpr int kSeqMenuIn = 0xDB, kSeqMenuOut = 0xDC, kSeqPopupIn = 0xA, kSeqPopupOut = 0xB;
 constexpr int kSeqLoadIn = 0x357, kSeqLoadOut = 0x358, kSeqLoad = 0x359;
+constexpr uint32_t kCoverPart = 10;
 constexpr int64_t kLoadInLen = 17, kLoadDelay = 1;
 constexpr int kPropAlpha = 15, kPropBank = 23;
 constexpr uint32_t kNumberBox = 45, kArrows = 46, kEndCaps = 47;
@@ -130,8 +131,8 @@ void CarSelectArt::ui(const home::HomeArt& kit, int64_t L, const CarSelectView& 
 }
 
 void CarSelectArt::loading(const home::HomeArt& kit, int64_t L, int64_t from, int64_t ready, const GpuTexture& fb,
-                           std::vector<GsDraw>& out) const {
-    const int64_t c = ready >= 0 ? std::max<int64_t>(L - from - kLoadDelay, L < from ? -1 : 0) : L - from - kLoadDelay;   // a car that is ready at once has its cover at once
+                           std::vector<GsDraw>& out, bool cover, bool grown) const {
+    const int64_t c = grown ? L - from + kLoadInLen + 1 : ready >= 0 ? std::max<int64_t>(L - from - kLoadDelay, L < from ? -1 : 0) : L - from - kLoadDelay;   // a car that is ready at once has its cover at once
     if (c < 0 || (ready >= 0 && L >= ready + kLoadingOutLen)) return;
     home::HomeArt::Ctx cx;
     cx.L = L;
@@ -140,7 +141,15 @@ void CarSelectArt::loading(const home::HomeArt& kit, int64_t L, int64_t from, in
     kit.play_seq(cx, kTocLoading, kSeqLoadIn, c, false);
     if (c > kLoadInLen) kit.play_seq(cx, kTocLoading, kSeqLoad, c - kLoadInLen, true);
     if (ready >= 0 && L >= ready) kit.play_seq(cx, kTocLoading, kSeqLoadOut, L - ready, false);
+    if (!cover) cx.ov[{kTocLoading, kCoverPart}][kPropAlpha] = 0.0;
     kit.walk(cx, kTocLoading, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+}
+
+double CarSelectArt::cover_alpha(const home::HomeArt& kit, int64_t t) const {
+    if (t < 0 || t >= kLoadingOutLen) return t < 0 ? 1.0 : 0.0;
+    home::HomeArt::Ctx cx;
+    kit.play_seq(cx, kTocLoading, kSeqLoadOut, t, false);
+    return cx.ov[{kTocLoading, kCoverPart}][kPropAlpha];
 }
 
 }  // namespace garage

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "input/pad_repeat.h"
 #include "input/pad_state.h"
 
 namespace game {
@@ -27,7 +28,6 @@ public:
     struct Values { int music = 15, effects = 15; bool vibration = true; };
 
     static constexpr int64_t kOpenLen = 30, kCloseLen = 10;   // lengths of the motion sequences 0x1F and 0x20
-    static constexpr int kRepeatFirst = 27, kRepeatNext = 7;  // ticks until a held direction acts again (measured in PCSX2_ref)
 
     void open(const Values& v) {
         v_ = PauseView{};
@@ -35,8 +35,8 @@ public:
         v_.c = -1;   // the first picture comes one tick later
         set(v);
         old_ = v;
-        act_ = held_ = 0;
-        hold_ = 0;
+        act_ = 0;
+        repeat_.reset();
         close_in_ = -1;
         retire_ = false;
     }
@@ -63,7 +63,7 @@ public:
         if (v_.state == PauseView::kClosing && v_.c > kCloseLen) v_.state = PauseView::kClosed;
         if (v_.state == PauseView::kOpening && v_.c > kOpenLen) begin(PauseView::kOpen);
         const uint16_t act = act_;
-        act_ = holds() && close_in_ < 0 ? edges(in) : 0;
+        act_ = holds() && close_in_ < 0 ? repeat_.edges(in) : 0;
         if (!holds() || close_in_ >= 0) return Event::kNone;
         if ((in.triggered & pad::kStart) != 0) return close(Event::kStart);
         if ((act & pad::kCross) != 0 && (v_.row == kContinue || v_.row == kRetire)) {
@@ -111,25 +111,10 @@ private:
         v_.bar_c = 0;
         return Event::kChanged;
     }
-    // Buttons that act: pressed now, or a direction that is held.
-    uint16_t edges(const PadFrame& in) {
-        constexpr uint16_t kDirs = pad::kUp | pad::kDown | pad::kLeft | pad::kRight;
-        const uint16_t dirs = in.pressed & kDirs;
-        uint16_t out = in.triggered;
-        if (dirs == 0 || dirs != held_) {
-            hold_ = 0;
-        } else if (++hold_ >= kRepeatFirst && (hold_ - kRepeatFirst) % kRepeatNext == 0) {
-            out |= dirs;
-        }
-        held_ = dirs;
-        return out;
-    }
-
     PauseView v_;
     Values old_;
     uint16_t act_ = 0;    // buttons of the previous tick
-    uint16_t held_ = 0;
-    int hold_ = 0;
+    PadRepeat repeat_;
     int close_in_ = -1;   // ticks until the menu starts to close, or is gone (RETIRE)
     bool retire_ = false;
 };

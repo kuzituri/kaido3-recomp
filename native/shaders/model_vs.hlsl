@@ -18,7 +18,7 @@ cbuffer ModelVsParams : register(b0)
     float4 light1;                 // direction toward light 1 (xyz)
     float4 amb;                    // x = qw56 (ambient factor)
     float4 mat;                    // qw54 rgba
-    float4 family;                 // x = program family (0 lit normal, 1 lit x vcol, 2 unlit vcol), y = qw218 scale,
+    float4 family;                 // x = program family (0 lit normal, 1 lit x vcol, 2 unlit vcol, 3 mirror), y = qw218 scale,
                                    // z = 1: reflection packet (env draw), w = qw53.w
     float4 xyoff;                  // xy = GS offset in pixels (1728, 1824)
     float4 target;                 // xy = target size (640, 448), z = depth scale, w = pixel centre shift
@@ -81,6 +81,11 @@ float4 vertex_colour(float3 nrm, float4 vcolf)
         c.rgb = min(float3(255.0, 255.0, 255.0), trunc(light * (vc * scale / 255.0 * mat.rgb)));
         c.a = min(128.0, trunc(va * 128.0 / 255.0 * mat.a));
     }
+    else if (fam == 3)
+    {
+        c.rgb = trunc(scale * mat.rgb);
+        c.a = trunc(128.0 * mat.a);
+    }
     else
     {
         // unlit vertex colour: trunc(vcol * qw218 / 255 * qw54), no clamp, no light
@@ -119,6 +124,11 @@ VSOut main(VSIn i)
     else
     {
         o.uv = i.uv;
+        if ((int)family.x == 3)   // VU1 program 0x14C0: the uv of the reflection packet
+        {
+            const float3 vm = mul(float4(i.nrm, 0.0), mv).xyz;
+            o.uv = 0.5 * (vm.xy + 1.0);
+        }
         o.col = vertex_colour(i.nrm, i.col);
     }
     return o;

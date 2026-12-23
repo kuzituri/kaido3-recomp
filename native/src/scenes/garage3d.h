@@ -45,6 +45,7 @@ public:
     bool loaded() const { return loaded_; }
 
     const GpuTexture& target() const { return t3_; }
+    const GpuTexture& depth() const { return depth_; }
 
     // Adds the ops of one frame to `gs`: clear T3, `backdrop()` (the scene's 2D backdrop into T3), then the model passes
     // with the environment-map builds in between. `yaw_deg` = turntable yaw of the car (modelxf::turntable_yaw_deg).

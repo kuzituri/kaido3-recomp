@@ -29,6 +29,9 @@ struct SubMat {
     bool carbon = false;           // second layer (header +0x70): the carbon weave over the black bonnet or boot lid
     uint8_t carbon_bank = 0;
     uint16_t carbon_block = 0;
+    bool env_ref = false;          // the header names the picture that is reflected (header +0x70)
+    uint8_t env_bank = 0;
+    uint16_t env_block = 0;
     bool env_dst_alpha = false;   // reflection with the strength of the destination alpha (class A), else qw53.w (class B)
 };
 

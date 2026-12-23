@@ -29,10 +29,17 @@ public:
     // FUN_00221C80: an amount in units of 1,000 CP, written with points between the thousands.
     static Glyphs money(const home::HomeArt& kit, int k, int bank = 0);
 
-    static int width(const home::HomeArt& kit, const Glyphs& g, bool big);
-    // Text box `part` of package pkid, whose group stands at (gx, gy). big = the 22-line font 19068, else 19069 (16 lines).
+    // kSmall: 19069 (16 lines); kBig: 19068 (22 lines); kLatin: digits and letters of the atlas 19072, all else as kSmall.
+    enum Font { kSmall, kBig, kLatin };
+    static int width(const home::HomeArt& kit, const Glyphs& g, Font font);
+    // Text box `part` of package pkid, whose group stands at (gx, gy).
     static void put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part, double gx, double gy,
-                    const Glyphs& g, bool big = false);
+                    const Glyphs& g, Font font = kSmall);
+    // Cuts the draws from index `from` on to the frame lines y0 .. y1.
+    static void cut(std::vector<GsDraw>& out, size_t from, double y0, double y1);
+
+private:
+    static int advance(const home::HomeArt& kit, uint32_t code, Font font);
 };
 
 }  // namespace garage

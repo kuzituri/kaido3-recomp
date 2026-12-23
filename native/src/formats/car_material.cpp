@@ -124,6 +124,11 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
         s.carbon_bank = h[0x75];
         s.carbon_block = static_cast<uint16_t>(h[0x76] | (h[0x77] << 8));
     }
+    if (s.flags & 0x80000) {   // FUN_00199F50
+        s.env_ref = true;
+        s.env_bank = h[0x75];
+        s.env_block = static_cast<uint16_t>(h[0x76] | (h[0x77] << 8));
+    }
     return s;
 }
 

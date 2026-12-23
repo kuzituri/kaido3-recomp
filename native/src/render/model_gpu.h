@@ -51,7 +51,7 @@ struct ModelDrawSpec {
         float amb;
     };
     const RaceLight* race_light = nullptr;   // null = the GARAGE lighting (two lights 0.5, ambient 0.53)
-    const GpuTexture* env_tex = nullptr;   // the environment map of this pass (256 x 256, garage_render.md 2.2)
+    const GpuTexture* env_tex = nullptr;   // the environment map of this pass (256 x 256, garage_render.md 2.2); null = the one that the package names
     // Race windows (race_start.md 22.1): colour of the glass, its reflection strength (0 = the package value) and the fade with the distance
     // of the car, 0 = near (see-through) .. 1 = far (opaque).
     struct Window {

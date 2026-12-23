@@ -21,6 +21,7 @@ struct UiSprite {
     uint32_t w = 0, h = 0;    // +0x20 / +0x24 pixels
     float anchor_x = 0, anchor_y = 0;
     float sx = 1, sy = 1;     // +0x30 / +0x34 scale
+    float rot = 0;            // +0x38 turn in degrees
     float alpha = 1;          // +0x3C (1.0 = opaque)
     uint32_t color = 0;       // +0x64 modulation colour 0x00BBGGRR
     uint32_t tw = 0, th = 0;  // +0x4C / +0x50 texture rectangle (0 = use w / h)

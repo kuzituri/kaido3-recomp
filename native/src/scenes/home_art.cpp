@@ -115,6 +115,7 @@ double HomeArt::node_default(uint32_t pkid, uint32_t p, int prop) const {
         case kPropY: return s.y;
         case kPropSx: return s.sx;
         case kPropSy: return s.sy;
+        case kPropRot: return s.rot;
         case kPropAlpha: return s.alpha;
         case kPropBank: return static_cast<double>(s.clut_sel);
         default: return 0.0;
@@ -451,11 +452,10 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     if (pkid == kTocHeader && p == 18) bank = save_.night() ? 1 : 0;
     const GpuTexture* tex = picture_texture(pkid, fr.image, bank);
     const UiPicture& pp = pk.pictures[fr.image];
-    const double tw = sp.tw ? sp.tw : sp.w, th = sp.th ? sp.th : sp.h;
     const double left = gx + gsx * (x + sp.anchor_x * sx);
     const double top = gy + gsy * (y + sp.anchor_y * sy);
-    const double w = tw * sx * gsx;
-    const double h = th * sy * gsy;
+    const double w = sp.w * sx * gsx;
+    const double h = sp.h * sy * gsy;
     if (w <= 0 || h <= 0) return;
     const double uv[4] = {fr.u0 * pp.width, fr.v0 * pp.height, fr.u1 * pp.width, fr.v1 * pp.height};
     const bool field = sp.layer < kLayerFb0Min;
@@ -472,13 +472,14 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
         }
         return;
     }
-    const auto rot = P.find(kPropRot);
-    if (rot != P.end() && rot->second != 0.0) {
-        // Turned about its position (the loading ring).
+    const auto rot_it = P.find(kPropRot);
+    const double rot = rot_it != P.end() ? rot_it->second : sp.rot;
+    if (rot != 0.0) {
+        // Turned about its position (the loading ring, the arrows of the lists).
         const size_t first = cx.out->size();
         emit_quad(cx, field, tex, left, top, left + w, top + h, uv, rgba);
         constexpr double kRad = 3.14159265358979323846 / 180.0;
-        const double c = std::cos(rot->second * kRad), s = std::sin(rot->second * kRad);
+        const double c = std::cos(rot * kRad), s = std::sin(rot * kRad);
         const double px = kOfx + gs_q16(gx + gsx * x - 0.5), py = kOfyFb0 + gs_q16(gy + gsy * y + prog_dy(field));
         for (size_t i = first; i < cx.out->size(); ++i) {
             for (GsVtx& v : (*cx.out)[i].verts) {

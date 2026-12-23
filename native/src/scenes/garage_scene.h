@@ -25,6 +25,7 @@
 #include "scenes/garage3d.h"
 #include "scenes/garage_art.h"
 #include "scenes/garage_state.h"
+#include "scenes/prize_model.h"
 #include "scenes/race_course.h"
 #include "scenes/race_hud.h"
 #include "scenes/scene.h"
@@ -121,6 +122,7 @@ private:
     bool stats_ = false;       // the numbers of the car are there from its first label (not from HOME)
     InfoView info_;            // the information screen opened last
     bool info_on_ = false;     // it takes the input
+    PadRepeat info_pad_;
     // Car change on the turntable: labels from swap_from_ to swap_ready_ have no car (swap_ready_ = -1: still loading).
     static int64_t swap_min_len() { return load_waits::frames(37); }
     static constexpr int64_t kInfoCarRead = 42;     // the same after an information screen, from the first label of GARAGE
@@ -202,6 +204,8 @@ private:
     bool unlock_logged_ = false;
     int64_t enter_ = 0;
     uint64_t clock_ = 0;
+    void draw_prize(int64_t L, GsBatch& gs);
+    PrizeModel prize_model_;
     Garage3D g3d_;    // the 3D layer (car, mirror, floor, composite source)
     bool g3d_ok_ = false;
     DevPin pin_;

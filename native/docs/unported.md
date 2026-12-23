@@ -6,7 +6,6 @@
 
 | 順 | 項目 | 画面 | 内容 |
 |---|---|---|---|
-| 2 | GARAGE → PRIZE INFO | 0x1B | メダルの一覧と説明 |
 | 3 | GARAGE → COURSE INFO | 0x04 | LONG / SHORT のコース情報 |
 | 4 | GARAGE → RIVAL INFO | 0x24 | ライバルの一覧、並べ替え、詳しいページ |
 | 5 | GARAGE → SPONSOR INFO | 0x28 | スポンサーの一覧（見るところまで。契約の解除は C） |

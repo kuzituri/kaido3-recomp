@@ -48,6 +48,7 @@ void GarageScene::unload(Renderer& r) {
     if (hud_ready_) race_hud_.unload(r);
     if (course_.loaded()) course_.unload(r);
     preview_.close(r);
+    prize_model_.release(r);
     art_.unload(r);
     r.release_texture(fb_);
 }
@@ -122,7 +123,10 @@ void GarageScene::tick() {
             info_on_ = true;
             info_ = {};
             info_.item = tl_.cursor();
-            info_.first = L + kCancelFade + info_open_delay();
+            info_.first = L + kCancelFade + info_open_delay(info_.item);
+            info_.prize.open(info_.first);
+            info_.keep(L);
+            info_pad_.reset();
             if (log_) log_info("garage: OK tick=%llu (label %lld): item %d", static_cast<unsigned long long>(clock_), static_cast<long long>(L), info_.item);
             break;
         }
@@ -432,10 +436,24 @@ void GarageScene::tick_car_select(int64_t L, const PadFrame& in) {
 }
 
 void GarageScene::tick_info(int64_t L, const PadFrame& in) {
-    if (L < info_.first + kInfoInput) return;
-    const bool ok = (in.triggered & pad::kCross) != 0;
-    if (!ok && (in.triggered & pad::kTriangle) == 0) return;
-    audio::sound().cue(ok ? audio::kCueOk : audio::kCueCancel);
+    const uint16_t edges = info_pad_.edges(in);
+    if (info_.item == kPrizeInfoItem) {
+        const PrizeInfo::Event e = info_.prize.tick(L, edges);
+        info_.keep(L);
+        switch (e) {
+            case PrizeInfo::Event::kNone: return;
+            case PrizeInfo::Event::kMove: audio::sound().cue(audio::kCueMove); return;
+            case PrizeInfo::Event::kBlocked: audio::sound().cue(audio::kCueBlocked); return;
+            case PrizeInfo::Event::kOk: audio::sound().cue(audio::kCueOk); return;
+            case PrizeInfo::Event::kCancel: audio::sound().cue(audio::kCueCancel); return;
+            case PrizeInfo::Event::kLeave: audio::sound().cue(audio::kCueCancel); break;
+        }
+    } else {
+        if (L < info_.first + kInfoInput) return;
+        const bool ok = (edges & pad::kCross) != 0;
+        if (!ok && (edges & pad::kTriangle) == 0) return;
+        audio::sound().cue(ok ? audio::kCueOk : audio::kCueCancel);
+    }
     info_.leave = L;
     info_on_ = false;
     // GARAGE is built anew, with the cursor on the item.
@@ -448,6 +466,35 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
     turntable_from_ = swap_ready_ + kSwapTurntable;
     fade_in_ = stats_ = true;
     if (log_) log_info("garage: item %d left (label %lld)", info_.item, static_cast<long long>(L));
+}
+
+// The 3D layer of PRIZE INFO, between the backdrop and the plates: the backdrop goes into T3, the model of the prize on it, and T3 comes back
+// as the field copy of the 3D target. While the model is read the backdrop covers it and the ring turns.
+void GarageScene::draw_prize(int64_t L, GsBatch& gs) {
+    if (!g3d_ok_ || !r_) return;
+    const PrizeInfo& v = info_.prize_at(L);
+    const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
+    const auto copy = [&](const GpuTexture& to, const GpuTexture& from, float flags, float a = 128.0f) {
+        const auto vtx = [&](float x, float y) { return GsVertex{x * W, y * H, x, y, 128, 128, 128, a, flags}; };
+        const GsVertex t1[3] = {vtx(0, 0), vtx(1, 0), vtx(0, 1)}, t2[3] = {vtx(1, 0), vtx(0, 1), vtx(1, 1)};
+        gs.add_triangle(to, &from, GsBlend::kNormal, t1);
+        gs.add_triangle(to, &from, GsBlend::kNormal, t2);
+    };
+    const bool shown = v.model(L) && PrizeInfo::owned(save_, v.list.cursor);
+    copy(g3d_.target(), fb_, 32);
+    const double cover = art_.car_select().cover_alpha(art_.kit(), L - v.fade_from());
+    if (shown && L >= v.path_from() && cover < 1.0) {
+        copy(fb_, g3d_.target(), 32);   // the same picture with alpha 1
+        std::string err;
+        if (prize_model_.load(*r_, *game_, v.list.cursor, err)) prize_model_.emit(gs, g3d_.target(), g3d_.depth(), L - v.path_from() + 1);
+        else log_info("garage: prize %d: %s", v.list.cursor, err.c_str());
+        if (cover > 0.0) copy(g3d_.target(), fb_, 1, static_cast<float>(128.0 * 128.0 / 255.0 * cover));
+    }
+    copy(fb_, g3d_.target(), field_phase_odd() ? 192.0f : 64.0f);
+    if (!shown || !load_waits::reference) return;
+    std::vector<GsDraw> ring;
+    art_.car_select().loading(art_.kit(), L, v.asked() - (v.turn < 0 ? 0 : 1), v.fade_from(), fb_, ring, false, v.turn < 0);
+    for (const GsDraw& d : ring) emit_draw(d, gs);
 }
 
 void GarageScene::show_car(int index, int64_t from) {
@@ -747,8 +794,10 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
         update_car(L);
         if (info_.active() && L >= info_.first && (info_.end() < 0 || L < info_.end())) {
             std::vector<GsDraw> ui;
-            art_.info().draw(art_.kit(), L, info_, fb_, ui);
-            for (const GsDraw& d : ui) emit_draw(d, gs);
+            const size_t under = art_.info().draw(art_.kit(), L, info_, fb_, ui);
+            for (size_t i = 0; i < under; ++i) emit_draw(ui[i], gs);
+            if (under > 0) draw_prize(L, gs);
+            for (size_t i = under; i < ui.size(); ++i) emit_draw(ui[i], gs);
         } else if (L >= enter_) {
             std::vector<GsDraw> ui;
             TestRunView tv;

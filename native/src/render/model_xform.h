@@ -229,8 +229,9 @@ constexpr float kLightColour = 0.5f;
 constexpr float kAmbient = 0.53f;
 
 // Program family per batch (audit 11.3): 0 = lit by normal (programs 3088 / 3152), 1 = lit x vertex colour
-// (2064 / 2066 / 2128), 2 = unlit vertex colour (2049 / 2065 / 2067 / 2075).
-enum Family : int { kFamLitNormal = 0, kFamLitVcol = 1, kFamUnlitVcol = 2 };
+// (2064 / 2066 / 2128), 2 = unlit vertex colour (2049 / 2065 / 2067 / 2075), 3 = the picture as a reflection, no light (2369 / 2385,
+// VU1 program 0x14C0: the uv of the reflection packet).
+enum Family : int { kFamLitNormal = 0, kFamLitVcol = 1, kFamUnlitVcol = 2, kFamMirror = 3 };
 
 struct Colour {
     float rgba[4];  // GS colour bytes (integer valued): rgb up to 255, alpha up to 128 (1.0)
