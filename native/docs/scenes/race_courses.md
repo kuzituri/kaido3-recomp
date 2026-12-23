@@ -67,7 +67,8 @@ Code: `src/game/race_petals.h`, `RaceCourse::draw_petals`. Parameters 0x3CB300, 
 - They stand still while the pause menu is open.
 - Checked against PCSX2_ref (course 1): the step against 2400 petal steps in its memory without a difference; with the petals of its memory
   the four pictures with a petal close to the camera have 35 dB, like their neighbours (30 dB without petals). In normal runs the places are random, so
-  a close petal appears in other frames. Course 20 and night: only seen in native. Course 9: loads, no tree seen yet.
+  a close petal appears in other frames. Course 20 and night: only seen in native. Course 9: loads; all 543 trees of the table lie within 50 m
+  of the centre line (course 1: 128 of 128, course 20: 34 of 34), but no petal was seen in a run yet.
 
 ## 5. Grip
 (0.8 + 0.04 * grade) * factor * weather. Grade 0x3966F0 (by weather and tyre compound), 0x3967B0 for the loose kinds 1 and 8; factor per road kind

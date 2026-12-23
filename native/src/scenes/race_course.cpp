@@ -1708,7 +1708,13 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         const float* p = smoke[i].pos;
         order.push_back({p[0] * depth[0] + p[1] * depth[1] + p[2] * depth[2] + v.view.m[3][2], i});
     }
-    std::sort(order.begin(), order.end(), [](const Item& a, const Item& b) { return a.d > b.d; });   // far to near
+    // Smoke far to near. The flames come after all of it, in their own order: the game draws its effect objects one after the other
+    // (FUN_00373F00: 0 = smoke and dust, 1..4 = flames of the pipes) and does not sort between them.
+    std::stable_sort(order.begin(), order.end(), [&](const Item& a, const Item& b) {
+        const bool fa = smoke[a.i].type >= 20, fb = smoke[b.i].type >= 20;
+        if (fa != fb) return fb;
+        return !fa && a.d > b.d;
+    });
     auto tex_for = [&](uint8_t type) -> GpuTextureObj* {
         if (type == 20 || type == 21) return flame_tex_[type - 20].tex;
         if (type == 1) return spray_tex_.tex;
@@ -1744,7 +1750,8 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         static const float cx[4] = {-1, 1, -1, 1}, cy[4] = {-1, -1, 1, 1};
         for (int k = 0; k < 4; ++k) {
             const bool up = game::RaceSmoke::upright(s);
-            const float ox = h * (cs * cx[k] - sn * cy[k]), oy = h * (sn * cx[k] + cs * cy[k]);
+            // The turned picture is mirrored left to right (seen in PCSX2_ref on the exhaust flame and the dust).
+            const float ox = -h * (cs * cx[k] - sn * cy[k]), oy = h * (sn * cx[k] + cs * cy[k]);
             ModelVertex mv{};
             for (int c = 0; c < 3; ++c) mv.pos[c] = s.pos[c] + (up ? 0.5f * h * cx[k] * right[c] + (c == 1 && cy[k] < 0 ? h : 0.0f) : ox * right[c] + oy * down[c]);
             mv.uv[0] = cx[k] < 0 ? 0.0f : 1.0f;
