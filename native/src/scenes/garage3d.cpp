@@ -155,6 +155,7 @@ struct CarFiles {
     cardb::CarTocIds ids;
     modelpkg::Package lod[2], shared;
     modelpkg::Package race_textures;   // the pictures of LOD2 (half size), without meshes
+    modelpkg::Package far;             // LOD4
     float y_offset = 0.0f;
     bool exhaust[4] = {};
     float exhaust_local[4][3] = {};
@@ -184,6 +185,7 @@ std::shared_ptr<CarFiles> Garage3D::read_car(const BuildToc& toc, const IFileSou
     }
     if (!read_package(toc, game, c.ids.lod[2], c.race_textures, nullptr, err)) return nullptr;
     c.race_textures.model.meshes.clear();
+    if (!read_package(toc, game, c.ids.lod[4], c.far, nullptr, err)) return nullptr;
     if (!read_package(toc, game, c.ids.shared, c.shared, &shared_raw, err)) return nullptr;
     carparts::add_exhaust(c.shared, c.look);
     if (!carparts::fill_pictures(toc, game, c.lod[0], c.look, err)) return nullptr;
@@ -288,7 +290,7 @@ bool Garage3D::use_car(Renderer& r, const CarFiles& c, std::string& err) {
     rt_shared.shared = true;
     if (!lod0_.build(r, c.lod[0], c.y_offset, paint, rt, err) || !lod1_.build(r, c.lod[1], c.y_offset, paint, rt_mirror_lod, err) ||
         !lod1r_.build(r, c.lod[1], c.y_offset, paint, rt, err) || !shared_.build(r, c.shared, c.y_offset, paint, rt_shared, err) ||
-        !race_textures_.build(r, c.race_textures, 0.0f, paint, rt, err)) {
+        !race_textures_.build(r, c.race_textures, 0.0f, paint, rt, err) || !lod4_.build(r, c.far, c.y_offset, paint, rt, err)) {
         return false;
     }
     banks_.bank[0] = &shared_;
@@ -438,6 +440,7 @@ void Garage3D::release_car(Renderer& r) {
     lod1_.release(r);
     lod1r_.release(r);
     race_textures_.release(r);
+    lod4_.release(r);
     shared_.release(r);
     r.release_texture(lamp_pics_[kPicLens]);
     for (auto& w : wheels_) {
@@ -819,6 +822,49 @@ void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const model
         // Mesh 6 = tail and brake lamps; meshes 0..3 = kinds of headlights (GUESS: 0).
         const float red[4] = {0.5f, 0.0f, 0.0f, level}, white[4] = {0.5f, 0.5f, 0.5f, level};
         append_lamp_fx(pass, lamp_fx_, banks_, p.kind == 'h' ? 0 : 6, lamp_pics_[kPicGlow], obj, v.view, proj, p.kind == 'h' ? white : red);
+    }
+}
+
+// FUN_00183F00 with the record {0, 0, 1, 3} at 0x3975D0: LOD4, mirrored at the plane of the road under the wheels, in view 3.
+void Garage3D::race_reflection(const RaceView& v, std::vector<ModelDraw>& out) const {
+    if (!loaded_ || !car_ready_ || !v.have_ground) return;
+    float a[3], b[3];
+    for (int i = 0; i < 3; ++i) {
+        a[i] = v.ground[3][i] - v.ground[0][i];
+        b[i] = v.ground[2][i] - v.ground[1][i];
+    }
+    float n[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (len <= 0.0f) return;
+    for (float& x : n) x /= len;
+    const float at = n[0] * v.ground[0][0] + n[1] * v.ground[0][1] + n[2] * v.ground[0][2];
+    modelxf::Mat4 mirror = modelxf::identity();
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) mirror.m[i][j] -= 2.0f * n[i] * n[j];
+        mirror.m[3][i] = 2.0f * at * n[i];
+    }
+    modelxf::Mat4 proj{};
+    proj.m[0][0] = v.fx;
+    proj.m[1][1] = v.fy;
+    proj.m[2][0] = proj.m[2][1] = modelxf::kCentreGs;
+    proj.m[2][3] = 1.0f;
+    proj.m[3][2] = v.near * 1048576.0f;
+    ModelDrawSpec u;
+    u.mv = modelxf::mul(modelxf::mul(v.car, mirror), v.view);
+    u.screen = modelxf::mul(u.mv, proj);
+    u.rot = v.car;
+    u.cull = ModelCull::kNone;
+    u.env = false;
+    ModelPass pass;
+    for (const ModelGpu::SubDraw& s : lod4_.subs()) lod4_.append(pass, u, s, banks_);
+    for (ModelDraw& d : pass.draws) {
+        d.tex = nullptr;
+        d.blend = ModelBlend::kOpaque;
+        d.depth = ModelDepth::kWrite;
+        d.ps = {};
+        d.ps.flags[3] = 1.0f;   // one colour: black
+        d.ps.fogc[3] = 1.0f;
+        out.push_back(d);
     }
 }
 

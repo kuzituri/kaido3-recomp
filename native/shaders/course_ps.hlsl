@@ -15,13 +15,14 @@ cbuffer CoursePsParams : register(b1)
     float4 blend;   // x: 0 opaque, 1 Cs As + Cd (1 - As), 2 only Cs As (the blend state adds or subtracts it)
     float4 fogc;    // FOGCOL rgb (0..255)
     float4 tsize;   // texture w, h, first row of the glow picture, side of the glow picture
-    float4 glowu;   // glow map: u = dot(glowu.xyz, (px, py, 1)), w = 1 enables
+    float4 glowu;   // glow map: u = dot(glowu.xyz, (px, py, 1)), w = 1 enables, 2 = with the mirrored car
     float4 glowv;   // v = dot(glowv.xyz, (px, py, 1)), w = its colour without a sun (r + 256 g + 65536 b)
 };
 
 Texture2D<float4> courseTex : register(t0);
 SamplerState courseSamp : register(s0);
 Texture2D<float4> lampTex : register(t1);   // beam of the headlights, 64 x 64, raw alpha
+Texture2D<float4> carTex : register(t2);    // the car mirrored in the wet road, black on white, on the pixels of the 128 x 128 glow map
 
 struct PSIn
 {
@@ -67,6 +68,16 @@ float3 sun_glow(float2 px)
     const int x = (int)fl.x, y = (int)fl.y;
     const float3 c = lerp(lerp(glow_tap(x, y), glow_tap(x + 1, y), a.x), lerp(glow_tap(x, y + 1), glow_tap(x + 1, y + 1), a.x), a.y);
     return grey + max(c - 3.5 / 255.0, 0.0);   // the 16-bit map drops the low 3 bits: 3.5 on average
+}
+
+float car_tap(int x, int y) { return carTex.Load(int3(clamp(x, 0, 127), clamp(y, 0, 127), 0)).r; }
+
+// In the wet the game draws the car, black and mirrored in the road, over the glow map: 0 = the car, 1 = nothing in the way.
+float beside_car(float2 px)
+{
+    const float2 p = px * float2(0.2, 128.0 / 448.0) - 0.5, fl = floor(p), a = p - fl;
+    const int x = (int)fl.x, y = (int)fl.y;
+    return lerp(lerp(car_tap(x, y), car_tap(x + 1, y), a.x), lerp(car_tap(x, y + 1), car_tap(x + 1, y + 1), a.x), a.y);
 }
 
 float lamp_tap(int x, int y) { return lampTex.Load(int3(clamp(x, 0, 63), clamp(y, 0, 63), 0)).a; }
@@ -134,7 +145,12 @@ float4 main(PSIn i) : SV_Target0
         c = (c * 255.0 * f + fogc.rgb * (255.0 - f)) / (256.0 * 255.0);
     }
     if (i.lamp > 0.0) c = saturate(c + c * headlights(i.luv, i.lamp));
-    if (glowu.w > 0.5) c = saturate(c + sun_glow(i.pos.xy) * (floor(ta * 255.0 + 1e-3) / 128.0));   // road pictures keep the raw GS alpha (128 = 1.0)
+    if (glowu.w > 0.5)
+    {
+        float3 g = sun_glow(i.pos.xy);
+        if (glowu.w > 1.5) g *= beside_car(i.pos.xy);
+        c = saturate(c + g * (floor(ta * 255.0 + 1e-3) / 128.0));   // road pictures keep the raw GS alpha (128 = 1.0)
+    }
     c = floor(c * 255.0 + 1e-3) / 255.0;
     if (blend.x > 0.5)
     {

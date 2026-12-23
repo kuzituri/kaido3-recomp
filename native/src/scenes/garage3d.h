@@ -91,6 +91,8 @@ public:
     void ensure_env(GsBatch& gs);
     // The draws of the car (ground shadow, body, wheels) for the race view, appended to `out` (model program 0).
     void race_draws(const RaceView& v, std::vector<ModelDraw>& out);
+    // The car mirrored in the road, all black (the coarsest model, without wheels): it keeps the light of the sun off the wet road.
+    void race_reflection(const RaceView& v, std::vector<ModelDraw>& out) const;
     // Lights of the race car (VU1 data memory qw 5..11 of the car runs, race_start.md 14.3 / 15.1): the sun, nothing opposite to it, a weak
     // light straight down, the ambient constant. The values come from the scene record of the course.
     void set_race_light(const ModelDrawSpec::RaceLight& l) { race_light_ = l; }
@@ -135,6 +137,7 @@ private:
     enum { kPicLens, kPicGlow, kLampPics };
     GpuTexture lamp_pics_[kLampPics];   // with the alpha of the disc (128 = 1.0)
     ModelGpu lamp_fx_;   // TOC 18: lamp glows and the headlight picture on the road
+    ModelGpu lod4_;   // the coarsest model, for race_reflection
     TextureBanks banks_;
     TextureBanks race_banks_;
     std::unique_ptr<WheelSet> wheels_[2];   // axle 0 / axle 1

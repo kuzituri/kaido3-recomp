@@ -47,6 +47,7 @@ private:
         nvrhi::BindingSetHandle sets_model[4];   // [sampler & 3]
         nvrhi::BindingSetHandle sets_course[4];  // [sampler & 3]
         nvrhi::TextureHandle course_light[4];    // second picture of sets_course
+        nvrhi::TextureHandle course_mask[4];     // third picture of sets_course
         nvrhi::BindingSetHandle set_gs;          // with gs_depth
         nvrhi::TextureHandle gs_depth;
     };
@@ -75,7 +76,7 @@ private:
     nvrhi::IFramebuffer* get_depth_fb(TexObj* color, TexObj* depth, std::string& err);
     nvrhi::IBindingSet* get_set_2d(TexObj* t, bool linear);
     nvrhi::IBindingSet* get_set_gs(TexObj* t, TexObj* depth);
-    nvrhi::IBindingSet* get_set_model(TexObj* t, int sampler_idx, bool course, TexObj* light);
+    nvrhi::IBindingSet* get_set_model(TexObj* t, int sampler_idx, bool course, TexObj* light, TexObj* mask);
 
     void reset_cb_caches();
     void update_cb(CachedCb& cb, const void* data, size_t size);

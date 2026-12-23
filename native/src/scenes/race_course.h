@@ -117,6 +117,10 @@ private:
     float env_back_[3] = {};                    // colour behind everything in the reflection map
     float env_fog_[5] = {};                     // far, 255 / (far - near), colour of the fog of the reflection map
     bool wet_ = false;                          // any weather but fine
+    bool rain_ = false;                         // rain or storm: the car is mirrored in the road
+    bool road_mirror_ = false;                  // it is this frame
+    ModelPass road_pass_;     // the mirrored car, black on white, on the pixels of the glow map
+    GpuTexture road_color_, road_depth_;
     bool car_built_ = false;
     // Tyre smoke (fx3), tail-lamp glow, and skid marks: drawn into the race target (depth test, no depth write).
     Renderer* r_ = nullptr;

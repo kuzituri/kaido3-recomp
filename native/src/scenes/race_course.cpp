@@ -41,6 +41,7 @@ constexpr uint8_t kDefaultCameraAngleIdx = 2;   // 12 deg (FUN_00313B20(0)+0x21D
 constexpr double kDegToRad = 0.017453292519943295;
 constexpr double kFocalX = 614.714, kFocalAspect = 0.9125;
 constexpr uint32_t kEnvSize = 128;
+constexpr uint32_t kGlowSize = 128;   // the glow map of the road (view 3)
 // Reflection map camera (FUN_00155F20, race_start.md 28): from the body origin + kEnvEyeUp toward the main eye lowered by kEnvTargetDown; the sky
 // uses the main camera turned round, with 1/5 of its focal length.
 constexpr double kEnvEyeUp = 0.5, kEnvTargetDown = 1.57, kEnvFocal = 32.0, kEnvSkyFocal = kFocalX / 5.0;
@@ -929,6 +930,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             window_near_ = lef(rec + 0x12C);
             window_far_ = lef(rec + 0x130);
             wet_ = sel.weather != 0;
+            rain_ = sel.weather == 1 || sel.weather == 4;   // FUN_0013AE20
             sun_.scale[0] = lef(rec + 0x34);
             sun_.map_keep = std::min(le32(rec + 0x40), 128u) / 128.0;
             // Glow map of the road: cleared to a colour of the record (grey in the wet) and dimmed (FUN_00162350) before the sun is added; 5 bits per colour.
@@ -1471,7 +1473,7 @@ void RaceCourse::set_glow(const RaceCamera& cam) {
         for (int k = 0; k < 3; ++k) p[c] += (cam.eye[k] + 1.0e4 * sun_.dir[k]) * cam.mvp[k * 4 + c];
     }
     const bool on = p[3] > 0.0;
-    float gu[4] = {0, 0, -1, 1}, gv[4] = {0, 0, -1, sun_.road_grey};   // outside of the picture
+    float gu[4] = {0, 0, -1, road_mirror_ ? 2.0f : 1.0f}, gv[4] = {0, 0, -1, sun_.road_grey};   // outside of the picture
     if (on) {
         constexpr double kMap = 128.0, kMapAspect = 4.0 / 3.0;   // the map is a square picture of a 4 : 3 view
         const double ux = kMap / Renderer::kTargetW, uy = kMap / Renderer::kTargetH;   // map pixels per target pixel
@@ -1711,6 +1713,18 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
             return;
         }
     }
+    if (rain_ && sun_.ok && !road_draws_.empty() && !road_color_.tex) {
+        std::string e;
+        if (!r.create_render_target(kGlowSize, kGlowSize, road_color_, e) || !r.create_depth_target(kGlowSize, kGlowSize, road_depth_, e)) {
+            log_info("race course: target of the wet road: %s", e.c_str());
+            return;
+        }
+        for (size_t i : road_draws_) all_draws_[i].mask = road_color_.tex;
+    }
+    road_pass_ = ModelPass{};
+    road_pass_.color = &road_color_;
+    road_pass_.depth = &road_depth_;
+    std::fill_n(road_pass_.clear_rgba, 4, 1.0f);
     env_pass_ = pass_;
     env_pass_.color = &env_color_;
     env_pass_.depth = &env_depth_;
@@ -1803,6 +1817,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         change_pictures(display_tick);
     }
     set_headlights(cam.car, lamps);
+    road_mirror_ = road_color_.tex && ground && !view.seat();   // GUESS: from the seat the road mirrors no car
     set_camera(cam);
     set_car_light(g, shade);
     if (view.seat()) env_pass_.draws.clear();   // the car is not seen
@@ -1848,6 +1863,16 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         v.shadow_alpha = std::clamp(0.587f * shade[0] + 0.114f * shade[1] + 0.29f * shade[2], dark ? 0.7f : 0.5f, dark ? 1.0f : 0.9f);
     }
     if (lamps.night) lamp_shadows(v);
+    road_pass_.draws.clear();
+    if (road_mirror_) {
+        garage::Garage3D::RaceView m = v;
+        const float scale = static_cast<float>(kGlowSize) / Renderer::kTargetW;
+        m.fx = v.fx * scale;
+        m.fy = v.fy * scale * 4.0f / 3.0f;   // see set_glow
+        m.width = m.height = static_cast<float>(kGlowSize);
+        g.race_reflection(m, road_pass_.draws);
+        for (ModelDraw& d : road_pass_.draws) fit_target(d, m);
+    }
 
     std::vector<game::SmokeParticle> parts;
     if (smoke) parts = *smoke;
@@ -2627,6 +2652,7 @@ void RaceCourse::emit(GsBatch& gs) {
             gs.add_triangle(env_color_, nullptr, GsBlend::kAdd, t);
         }
     }
+    if (road_mirror_) gs.add_model(road_pass_);
     gs.add_model(pass_);
     emit_sun(gs);
     if (!mirror_pass_.draws.empty()) gs.add_model(mirror_pass_);
@@ -2682,7 +2708,11 @@ void RaceCourse::unload(Renderer& r) {
     pass_ = ModelPass{};
     car_pass_ = ModelPass{};
     env_pass_ = ModelPass{};
+    road_mirror_ = false;
+    road_pass_ = ModelPass{};
     r.release_texture(env_color_);
+    r.release_texture(road_color_);
+    r.release_texture(road_depth_);
     r.release_texture(env_depth_);
     r.release_texture(smoke_tex_);
     r.release_texture(dirt_tex_);

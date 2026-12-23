@@ -335,6 +335,7 @@ bool NvrhiRenderer::create_layouts(std::string& err) {
     d3.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
     d3.addItem(nvrhi::BindingLayoutItem::Sampler(0));
     d3.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
+    d3.addItem(nvrhi::BindingLayoutItem::Texture_SRV(2));
     bl_model_ = rhi_->createBindingLayout(d3);
 
     if (!bl_2d_ || !bl_gs_ || !bl_movie_ || !bl_model_) {
@@ -579,17 +580,21 @@ nvrhi::IBindingSet* NvrhiRenderer::get_set_gs(TexObj* t, TexObj* depth) {
     return t->set_gs.Get();
 }
 
-nvrhi::IBindingSet* NvrhiRenderer::get_set_model(TexObj* t, int sampler_idx, bool course, TexObj* light) {
+nvrhi::IBindingSet* NvrhiRenderer::get_set_model(TexObj* t, int sampler_idx, bool course, TexObj* light, TexObj* mask) {
     const int idx = sampler_idx & 3;
     nvrhi::BindingSetHandle& slot = course ? t->sets_course[idx] : t->sets_model[idx];
-    if (!slot || (course && t->course_light[idx] != light->tex)) {
-        if (course) t->course_light[idx] = light->tex;
+    if (!slot || (course && (t->course_light[idx] != light->tex || t->course_mask[idx] != mask->tex))) {
+        if (course) {
+            t->course_light[idx] = light->tex;
+            t->course_mask[idx] = mask->tex;
+        }
         nvrhi::BindingSetDesc bsd;
         bsd.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, (course ? cb_course_vs_ : cb_model_vs_).buf.Get()));
         bsd.addItem(nvrhi::BindingSetItem::ConstantBuffer(1, (course ? cb_course_ps_ : cb_model_ps_).buf.Get()));
         bsd.addItem(nvrhi::BindingSetItem::Texture_SRV(0, t->tex.Get()));
         bsd.addItem(nvrhi::BindingSetItem::Sampler(0, sampler_model_[idx].Get()));
         bsd.addItem(nvrhi::BindingSetItem::Texture_SRV(1, light->tex.Get()));
+        bsd.addItem(nvrhi::BindingSetItem::Texture_SRV(2, mask->tex.Get()));
         slot = rhi_->createBindingSet(bsd, bl_model_.Get());
     }
     return slot.Get();
@@ -888,7 +893,8 @@ void NvrhiRenderer::draw_models(const ModelPass& mp) {
 
         TexObj* tex_obj = d.tex ? reinterpret_cast<TexObj*>(d.tex) : reinterpret_cast<TexObj*>(white_.tex);
         if (!tex_obj) continue;
-        nvrhi::IBindingSet* bs = get_set_model(tex_obj, d.sampler & 3, course, reinterpret_cast<TexObj*>(d.light ? d.light : white_.tex));
+        nvrhi::IBindingSet* bs = get_set_model(tex_obj, d.sampler & 3, course, reinterpret_cast<TexObj*>(d.light ? d.light : white_.tex),
+                                                reinterpret_cast<TexObj*>(d.mask ? d.mask : white_.tex));
         if (!bs) continue;
 
         nvrhi::GraphicsState state;

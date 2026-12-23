@@ -88,6 +88,7 @@ struct ModelDraw {
     // (the sky). blend is ignored. The uniforms are cvs / cps instead of vs / ps.
     uint8_t program = 0;
     GpuTextureObj* light = nullptr;  // picture of the headlight beam (program 1)
+    GpuTextureObj* mask = nullptr;   // the car mirrored in the wet road, black on white (program 1, cps.glowu[3] = 2)
     CourseVsUniform cvs{};
     CoursePsUniform cps{};
 };
