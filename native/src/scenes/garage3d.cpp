@@ -805,7 +805,7 @@ void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const model
         }
         len = std::sqrt(len);
         if (len < 1.0f || depth < v.near) continue;
-        const float size = face * std::max(1.0f, 1.0f + depth / 15.0f);
+        const float size = face * std::max(1.0f, 1.0f + 10.0f * depth / v.draw);
         modelxf::Mat4 obj = modelxf::identity();
         for (int i = 0; i < 3; ++i) {
             obj.m[0][i] = -v.view.m[i][2] * face;

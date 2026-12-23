@@ -715,6 +715,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             // The reflection map has a draw distance and a fog of its own, group 4 (often black: only what is near shows on the car).
             const FogWin map = window(4);
             env_draw = env_draw_ = map.draw;
+            draw_ = fog_course.draw;
             const FogWin mirror = window(7);
             mirror_far_ = mirror.draw;
             mirror_fog_[0] = mirror.farv;
@@ -1043,6 +1044,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                     b.far = b.env_far = run.key.kind == 2 ? 0.0f : fog_course.farv;
                 }
                 b.section = run.section;
+                b.lit = run.section >= 0 || sections_.empty();
                 b.main = (run.key.views & 1) != 0;
                 b.mirror = run.key.kind != 2 && (run.key.views & 2) != 0;
                 b.env = (run.key.views & 8) != 0 && (run.key.kind == 0 || (run.key.kind == 1 && rules.at(run.key.id).env));   // no hills in the map (FUN_0018D370)
@@ -1218,7 +1220,7 @@ void RaceCourse::set_camera(const RaceCamera& cam) {
         if (!is_sky && (!boxes_[i - sky_draws_].main || !box_shown(boxes_[i - sky_draws_], cam.eye, course, half_w, half_h))) continue;
         pass_.draws.push_back(all_draws_[i]);
         std::memcpy(pass_.draws.back().cvs.mvp, is_sky ? sky : course, sizeof course);
-        if (!is_sky) light_draw(pass_.draws.back(), nullptr);
+        if (!is_sky && boxes_[i - sky_draws_].lit) light_draw(pass_.draws.back(), nullptr);
     }
     add_banners(pass_, course, half_w, half_h, nullptr);
 }
@@ -1467,7 +1469,7 @@ void RaceCourse::update_env(const RaceCamera& cam) {
         }
         env_pass_.draws.push_back(env_all_draws_[i]);
         std::memcpy(env_pass_.draws.back().cvs.mvp, is_sky ? sky : course, sizeof course);
-        if (!is_sky) light_draw(env_pass_.draws.back(), nullptr);
+        if (!is_sky && boxes_[i - rv_sky_.size()].lit) light_draw(env_pass_.draws.back(), nullptr);
     }
     const SubView sub{static_cast<float>(kEnvSize), static_cast<float>(kEnvSize), kEnvNear, env_fog_};
     add_banners(env_pass_, course, kEnvSize * 0.5f + 1.0f, kEnvSize * 0.5f + 1.0f, &sub);
@@ -1646,6 +1648,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     std::copy(window_rgb_, window_rgb_ + 3, v.window_rgb);
     v.window_refl = window_refl_;
     v.window_near = window_near_;
+    if (draw_ > 0.0f) v.draw = draw_;
     v.window_far = window_far_;
     v.fog_near = car_fog_[0];
     v.fog_far = car_fog_[1];

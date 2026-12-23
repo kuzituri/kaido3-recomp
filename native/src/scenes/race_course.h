@@ -179,7 +179,8 @@ private:
     ModelPass mirror_pass_;
     std::vector<ModelDraw> mirror_all_draws_;   // like boxes_
     float mirror_far_ = 0.0f;                   // draw distance
-    float env_draw_ = 0.0f;                     // that of the reflection map
+    float env_draw_ = 0.0f;
+    float draw_ = 0.0f;   // draw distance of the view                     // that of the reflection map
     float mirror_fog_[5] = {};                  // like env_fog_
     float mirror_back_[3] = {};
     GpuBufferObj *mirror_lamp_vb_ = nullptr, *mirror_lamp_ib_ = nullptr, *mirror_smoke_vb_ = nullptr, *mirror_smoke_ib_ = nullptr;
@@ -195,6 +196,7 @@ private:
         bool env = true;          // drawn into the reflection map as well
         bool mirror = true;       // and into the mirror
         int section = -1;         // section it belongs to
+        bool lit = true;          // the headlights reach it: not the gates and cones
     };
     // Sections are drawn as a whole or not at all (FUN_0018E100): by distance, by view, and not when a wall or a hill stands between
     // the eye and their middle (FUN_00367EB0).

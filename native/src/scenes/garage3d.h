@@ -66,6 +66,7 @@ public:
         modelxf::Mat4 view;
         float fx = 614.714f, fy = 560.93f, near = 0.5f;
         float width = 640.0f, height = 448.0f;   // of the target
+        float draw = 150.0f;                     // draw distance: the glows of the lamps grow by its tenth
         const GpuTexture* env = nullptr;   // the reflection map of the car (race: the rear-view picture), null = the GARAGE map
         float wheel_spin[4] = {0.0f, 0.0f, 0.0f, 0.0f};   // per-wheel spin angle (rad, FR/FL/RR/RL)
         float wheel_omega[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // per-wheel angular velocity (rad/s, FR/FL/RR/RL) for rim spin blur
