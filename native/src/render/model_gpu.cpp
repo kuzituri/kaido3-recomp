@@ -167,6 +167,7 @@ bool ModelGpu::build(Renderer& r, const modelpkg::Package& pkg, float y_offset,
             if (cur.index_count != 0) subs_.push_back(cur);
         }
     }
+    if (pkg.model.meshes.empty() && !textures_.empty()) return true;   // a package used for its pictures only
     if (verts.empty() || idx.empty()) {
         err = "model package has no triangles";
         return false;

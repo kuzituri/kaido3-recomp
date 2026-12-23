@@ -223,6 +223,8 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
   Asphalt: rate +0x08 + +0x0C * slip_n, scale +0x10, type 0. Dirt (kind 8): rate +0x18 * intensity, type 5; after leaving the dirt +0x1C * intensity for as many frames as spent on it (capped).
   Rear plume (both rear wheels on dirt): rate from +0x18 and the mean intensity, type 8. Types 5/8 belong to effect object +0x1A1 = 7 or 11 (7 on the TEST COURSE, from a RAM dump), the others use 6/7.
 * Particle descriptors: table 0x3CC700 (descriptor, picture number of TOC 19740). Curves (+0xBC alpha, +0xC0 size) are {time, value} pairs ended by a negative time. Spawn FUN_00377960, square box FUN_00376DE0, alpha fade 1 - u^3 (FUN_00377210).
+* The curves are read before the age is counted up (FUN_003778C0): a drawn particle has the alpha and size of the age before. Checked against the particles in the memory of PCSX2_ref: number, place,
+  speed and size agree; drawing the particles of the game gives 35 to 36 dB around the car (Altezza). What stays different is the place of each particle (random numbers), 31 to 35 dB in frames with much dust.
 * Tyre marks FUN_00371CE0, descriptor 0x3CB550: life, width, alpha, fade frames, draw distance (FUN_0037AC00). A wheel slipping on asphalt above +0x98 stores one node per frame
   from slipping frame +0x9C to +0xA0; ring of +0x94 nodes, no new node while full (FUN_0037B1D0). Picture 2 of TOC 19740 (FUN_0037B550).
   GUESS: one picture per segment, u along the mark (the vertex data has no texture coordinates; the VU1 program was not read); no GUESS any more: the smoke quad side is 2 x particle size, confirmed in the VU1 program 0x38BC10. Emitters by weather and the wet road: race_courses.md 6; grip by weather: race_courses.md 5.

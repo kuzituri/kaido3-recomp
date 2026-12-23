@@ -49,11 +49,15 @@ float RaceSmoke::rnd() {
     return static_cast<float>((rng_ >> 16) & 0x7fff) * 3.051851e-05f;
 }
 
-float RaceSmoke::size(const SmokeParticle& s) { return curve(desc_of(s.type).size, s.age) * s.scale; }
+// The game reads the curves before it counts the age up (FUN_003778C0), so a drawn particle has the values of the age before.
+// Flames keep the age of the curves (RaceFlame::step).
+static float curve_age(const SmokeParticle& s) { return s.type >= 20 ? s.age : std::max(0.0f, s.age - 1.0f); }
+
+float RaceSmoke::size(const SmokeParticle& s) { return curve(desc_of(s.type).size, curve_age(s)) * s.scale; }
 
 float RaceSmoke::alpha(const SmokeParticle& s) {
-    const float u = std::min(1.0f, s.age / std::max(1.0f, s.life));
-    return std::max(0.0f, curve(desc_of(s.type).alpha, s.age) * (1.0f - u * u * u));
+    const float age = curve_age(s), u = std::min(1.0f, age / std::max(1.0f, s.life));
+    return std::max(0.0f, curve(desc_of(s.type).alpha, age) * (1.0f - u * u * u));
 }
 
 void RaceSmoke::color(const SmokeParticle& s, uint8_t rgb[3]) {

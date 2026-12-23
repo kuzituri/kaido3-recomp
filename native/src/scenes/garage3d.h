@@ -121,10 +121,12 @@ private:
     carparts::Look look_;
     bool car_ready_ = false;
     ModelGpu lod0_, lod1_, lod1r_, shared_;
+    ModelGpu race_textures_;   // LOD2 pictures only: the race draws the LOD1 body with them
     enum { kPicLens, kPicGlow, kPicRoad, kLampPics };
     GpuTexture lamp_pics_[kLampPics];   // with the alpha of the disc (128 = 1.0)
     ModelGpu lamp_fx_;   // TOC 18: lamp glows and the headlight picture on the road
     TextureBanks banks_;
+    TextureBanks race_banks_;
     std::unique_ptr<WheelSet> wheels_[2];   // axle 0 / axle 1
 
     GpuTexture t3_, depth_, e_mirror_, e_real_;

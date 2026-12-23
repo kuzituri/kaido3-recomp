@@ -766,6 +766,9 @@ FACT = reproduced from traced VU1 memory / GS draw list; GUESS = inferred.
 ### 25.1 Race body from LOD1 (FACT)
 - Every lit body run in the trace (mesh 0 subs 0, 1, 2, 4, 5; meshes 11, 12, 13, 14, 15 sub 0) matches only LOD1 (TOC 2475) batches, with window alpha 0.667 / 0.863 from the non-mirror runtime (`rt`, `mirror_lod_alpha = false`). GARAGE upright remains LOD0; the race main view uses LOD1.
 - Native (`garage3d.{h,cpp}`): added `lod1r_` built from `lod1_pkg_` with the normal `rt` (not `rt_mirror_lod`) and `append_body_race(pass, spec, after_mesh)` which uses `find_sub(lod1r_, mesh, sub)` where it exists and falls back to LOD0, keeping the mesh 90 lamps callback after mesh 11. Called only from `Garage3D::race_draws`; GARAGE paths (`append_body_upright`, `append_body_mirror`) are untouched.
+- 2026-12-23, checked against PCSX2_ref with five cars: a mesh that LOD1 has is drawn with **all its LOD1 sub-parts** (the number differs from LOD0: the badges of car 107 are mesh 8
+  subs 1 and 2 of LOD1 only); a mesh LOD1 lacks comes from LOD0. The body **pictures are those of LOD2** (third entry of `toc_ids_of_model`: 256 x 256 instead of 512 x 512, same block
+  numbers); a block without pixels there is LOD0's. GUESS: read off the pictures (straight-line frames 35.7 -> 39.3 dB for car 200, 38.2 -> 40.4 dB for car 107), the code that loads them was not read.
 
 ### 25.2 Start car frame and follow-camera constants (FACT values; not a derived rule)
 - Native (`race_course.cpp` `make_start_camera`): uses the car frame `(F, U, R)` (`F = (-0.0979796648, 0.00241690851, -0.995185494)`, `U = (1.97007321e-05, 0.999997079, 0.00242665433)`, `R = (0.995188475, 0.000218156725, -0.0979794264)`) and 9-digit follow constants (`kFollowBack = 6.424013730`, `kFollowUp = 1.696084742`, `kTargetUp = 0.988123561`) read from the oracle trace / RDRAM at race start (game physics state, not a rule yet). `kCarY = 0.365` is kept (traced `P.y` 0.36548391 is not needed).

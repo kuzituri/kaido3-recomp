@@ -154,6 +154,7 @@ struct CarFiles {
     carparts::Look look;
     cardb::CarTocIds ids;
     modelpkg::Package lod[2], shared;
+    modelpkg::Package race_textures;   // the pictures of LOD2 (half size), without meshes
     float y_offset = 0.0f;
     bool exhaust[4] = {};
     float exhaust_local[4][3] = {};
@@ -181,6 +182,8 @@ std::shared_ptr<CarFiles> Garage3D::read_car(const BuildToc& toc, const IFileSou
         carparts::add_wing(c.lod[i], lod_raw[i], c.look);
         if (!carparts::set_mud_flaps(game, c.lod[i], c.look, err)) return nullptr;
     }
+    if (!read_package(toc, game, c.ids.lod[2], c.race_textures, nullptr, err)) return nullptr;
+    c.race_textures.model.meshes.clear();
     if (!read_package(toc, game, c.ids.shared, c.shared, &shared_raw, err)) return nullptr;
     carparts::add_exhaust(c.shared, c.look);
     if (!carparts::fill_pictures(toc, game, c.lod[0], c.look, err)) return nullptr;
@@ -284,12 +287,15 @@ bool Garage3D::use_car(Renderer& r, const CarFiles& c, std::string& err) {
     carmat::Runtime rt_shared;
     rt_shared.shared = true;
     if (!lod0_.build(r, c.lod[0], c.y_offset, paint, rt, err) || !lod1_.build(r, c.lod[1], c.y_offset, paint, rt_mirror_lod, err) ||
-        !lod1r_.build(r, c.lod[1], c.y_offset, paint, rt, err) || !shared_.build(r, c.shared, c.y_offset, paint, rt_shared, err)) {
+        !lod1r_.build(r, c.lod[1], c.y_offset, paint, rt, err) || !shared_.build(r, c.shared, c.y_offset, paint, rt_shared, err) ||
+        !race_textures_.build(r, c.race_textures, 0.0f, paint, rt, err)) {
         return false;
     }
     banks_.bank[0] = &shared_;
     banks_.bank[1] = &lod0_;
     banks_.bank[2] = &lod1_;
+    race_banks_ = banks_;
+    race_banks_.bank[2] = &race_textures_;
     raw_picture(r, c.lod[0], 3, lamp_pics_[kPicLens]);
 
     for (int ax = 0; ax < 2; ++ax) {
@@ -432,6 +438,7 @@ void Garage3D::release_car(Renderer& r) {
     lod0_.release(r);
     lod1_.release(r);
     lod1r_.release(r);
+    race_textures_.release(r);
     shared_.release(r);
     r.release_texture(lamp_pics_[kPicLens]);
     for (auto& w : wheels_) {
@@ -478,15 +485,10 @@ void Garage3D::append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) co
 void Garage3D::append_body_race(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh) const {
     for (uint32_t mesh : mesh_order(lod0_, look_)) {
         const std::vector<const ModelGpu::SubDraw*> far = mesh_subs(lod1r_, mesh);
-        if (!far.empty() && mesh == carparts::kWingMesh) {
-            for (const ModelGpu::SubDraw* s : far) lod1r_.append(pass, spec, *s, banks_);
-        } else {
-            for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, mesh)) {
-                const ModelGpu::SubDraw* s1 = find_sub(lod1r_, mesh, s->sub);
-                if (s1) lod1r_.append(pass, spec, *s1, banks_);
-                else lod0_.append(pass, spec, *s, banks_);
-            }
-        }
+        // The mesh of LOD1 with all its sub-parts: their number differs from LOD0 (badges of car 107, mesh 8).
+        for (const ModelGpu::SubDraw* s : far) lod1r_.append(pass, spec, *s, race_banks_);
+        if (far.empty())
+            for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, mesh)) lod0_.append(pass, spec, *s, banks_);
         if (after_mesh) after_mesh(mesh);
     }
     for (const ModelGpu::SubDraw* s : mesh_subs(shared_, carparts::kExhaustMesh)) shared_.append(pass, spec, *s, banks_);
