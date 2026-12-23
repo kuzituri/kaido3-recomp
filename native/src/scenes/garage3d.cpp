@@ -277,10 +277,11 @@ bool Garage3D::use_car(Renderer& r, const CarFiles& c, std::string& err) {
     }
     lamp_points_ = c.lamp_points;
     const carmat::PaintTable paint = carmat::PaintTable::from_setup(setup_);
-    const carmat::Runtime rt;
+    carmat::Runtime rt;
+    rt.body = true;
     carmat::Runtime rt_mirror_lod = rt;
     rt_mirror_lod.mirror_lod_alpha = true;
-    carmat::Runtime rt_shared = rt;
+    carmat::Runtime rt_shared;
     rt_shared.shared = true;
     if (!lod0_.build(r, c.lod[0], c.y_offset, paint, rt, err) || !lod1_.build(r, c.lod[1], c.y_offset, paint, rt_mirror_lod, err) ||
         !lod1r_.build(r, c.lod[1], c.y_offset, paint, rt, err) || !shared_.build(r, c.shared, c.y_offset, paint, rt_shared, err)) {
@@ -302,12 +303,12 @@ bool Garage3D::use_car(Renderer& r, const CarFiles& c, std::string& err) {
         }
         const CarFiles::Wheel& w = c.wheel[ax];
         auto ws = std::make_unique<WheelSet>();
-        if (!ws->tyre.build(r, w.tyre, 0.0f, tyre_paint, rt, err) || !ws->rim.build(r, w.rim, 0.0f, rim_paint, rt, err) ||
-            !ws->parts.build(r, w.parts, 0.0f, rim_paint, rt, err)) {
+        if (!ws->tyre.build(r, w.tyre, 0.0f, tyre_paint, carmat::Runtime{}, err) || !ws->rim.build(r, w.rim, 0.0f, rim_paint, carmat::Runtime{}, err) ||
+            !ws->parts.build(r, w.parts, 0.0f, rim_paint, carmat::Runtime{}, err)) {
             return false;
         }
         std::string e;
-        if (!w.parts_r.model.meshes.empty() && !ws->parts_r.build(r, w.parts_r, 0.0f, rim_paint, rt, e))
+        if (!w.parts_r.model.meshes.empty() && !ws->parts_r.build(r, w.parts_r, 0.0f, rim_paint, carmat::Runtime{}, e))
             log_info("garage3d: 2576 chunk 1 build: %s", e.c_str());
         wheels_[ax] = std::move(ws);
     }

@@ -61,3 +61,5 @@ The driving of the other cars has not been compared with a recording.
 
 `carparts::look_of()` turns the record into meshes, assembled wing and exhaust, carbon parts and stickers; wheels, tyres, brakes and
 the number plate are in `car_setup.*` and `plate.*`. `--dev-car N` starts with owned car N.
+The body paints go only to the slots that FUN_00178500 lists (meshes 0, 4..6, 0x33, 0x34, 0x37, 0x38 and the assembled wing); the
+other meshes keep their own colour even when a sub-part carries a paint mask, for example the tail lamps of the RS6.

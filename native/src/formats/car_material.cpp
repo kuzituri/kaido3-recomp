@@ -30,6 +30,13 @@ bool is_transparent(uint32_t flags) {
     return (flags & 0x4000000) != 0 || (flags & 0x100000) != 0;
 }
 
+// FUN_00178500: the slots of the body package that take the body paints: the body, roof, bonnet, boot, side and wing meshes. The others keep
+// the colour of the header even where a sub-part has a paint mask (the tail lamps of the Audi RS6, mesh 14).
+constexpr uint32_t kBodyPaints = 0x23F;
+bool is_painted(uint32_t mesh) {
+    return mesh == 0 || (mesh >= 4 && mesh <= 6) || mesh == 0x33 || mesh == 0x34 || mesh == 0x37 || mesh == 0x38 || mesh >= 0x100;
+}
+
 }  // namespace
 
 // Paint slot masks of the records (FUN_00185EB0 order, model_material.py SLOT_OF_RECORD).
@@ -59,8 +66,9 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     float rgb[3] = {f32(h, 0x20), f32(h, 0x24), f32(h, 0x28)};
     float alpha = f32(h, 0x2C);
     float refl = f32(h, 0x0C);
+    const uint32_t paints = rt.body && !is_painted(mesh.index) ? s.mask & ~kBodyPaints : s.mask;
     for (int i = 0; i < PaintTable::kN; ++i) {
-        if (!(s.mask & paint.bit[i])) continue;
+        if (!(paints & paint.bit[i])) continue;
         const carsetup::Paint& pv = paint.rec[i];
         if (!(s.mask & 0x400)) {
             for (int k = 0; k < 3; ++k) rgb[k] = pv.rgb[k];

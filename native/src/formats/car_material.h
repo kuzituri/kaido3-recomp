@@ -44,6 +44,7 @@ struct PaintTable {
 struct Runtime {
     float fade = 0.0f;              // FUN_00181C00 window fade f (0 in the GARAGE upright pass)
     bool mirror_lod_alpha = false;  // the LOD1 table of the mirror pass: its FUN_00181C00 f is 1.0 (window alpha 1.0)
+    bool body = false;              // a body package: only some meshes take the body paint (is_painted)
     bool shared = false;            // the shared package of a car: its mesh 0 sub 0 is the ground shadow
 };
 
