@@ -73,7 +73,6 @@ build\native\Release\kaido_native.exe --game game --memcard <folder with your me
 |---|---|
 | `--game <folder-or-iso>` | game files: an extracted folder or an ISO image (if omitted, a game folder is searched for) |
 | `--memcard DIR` | memory card folder; the save is read, never written |
-| `--renderer nvrhi\|sdlgpu` | renderer; default `nvrhi`, and `sdlgpu` is used by itself if NVRHI does not start |
 | `--driver direct3d12\|vulkan` | GPU API; default `direct3d12` |
 | `--show-fps` | FPS overlay (F3 toggles) |
 | `--fixed-step --frames N --capture-dir DIR [--capture-from F]` | deterministic run that writes frames for comparison |

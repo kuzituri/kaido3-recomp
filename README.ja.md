@@ -73,7 +73,6 @@ build\native\Release\kaido_native.exe --game game --memcard <メモリーカー�
 |---|---|
 | `--game <フォルダーまたは ISO>` | ゲームのファイル。抜き出したフォルダーか ISO イメージ（省略するとゲームのフォルダーを探す） |
 | `--memcard DIR` | メモリーカードのフォルダー。セーブは読むだけで書かない |
-| `--renderer nvrhi\|sdlgpu` | レンダラー。既定は `nvrhi`（起動できない環境では自動で `sdlgpu` になる） |
 | `--driver direct3d12\|vulkan` | GPU の API。既定は `direct3d12` |
 | `--show-fps` | FPS の表示（F3 で切り替え） |
 | `--fixed-step --frames N --capture-dir DIR [--capture-from F]` | 比較用にフレームを書き出す、決まった進み方の実行 |

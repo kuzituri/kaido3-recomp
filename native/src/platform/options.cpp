@@ -41,10 +41,12 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.stats = true;
         } else if (a == "--show-fps") {
             out.show_fps = true;
-        } else if (a == "--renderer") {
-            if (!next(out.renderer)) return false;
         } else if (a == "--driver") {
             if (!next(out.driver)) return false;
+            if (out.driver != "direct3d12" && out.driver != "vulkan") {
+                err = "--driver must be direct3d12 or vulkan, not '" + out.driver + "'";
+                return false;
+            }
         } else if (a == "--prefer-low-power") {
             out.prefer_low_power = true;
         } else if (a == "--scene") {
@@ -147,7 +149,7 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
 
 const char* usage_text() {
     return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
-           "                    [--fixed-step] [--stats] [--renderer nvrhi|sdlgpu] [--driver NAME] [--prefer-low-power] [--scene boot|test]\n"
+           "                    [--fixed-step] [--stats] [--driver direct3d12|vulkan] [--prefer-low-power] [--scene boot|test]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"

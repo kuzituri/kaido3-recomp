@@ -1,12 +1,7 @@
-// Sprite pixel shader. Texture and sampler are in space2, as SDL_GPU expects. For SPIR-V, SDL_GPU
-// wants set 2 with COMBINED image samplers (SDL_gpu.h, graphics pipeline resource sets), so the
-// texture and sampler are declared as one combined pair at set 2, binding 0.
-#include "bindings.hlsli"
+// Sprite pixel shader. Bindings: see sprite_vs.hlsl.
 
-TEXTURE_SLOT(0)
-Texture2D<float4> spriteTex : REG_T(0);
-TEXTURE_SLOT(0)
-SamplerState spriteSamp : REG_S(0);
+Texture2D<float4> spriteTex : register(t0);
+SamplerState spriteSamp : register(s0);
 
 struct PSIn
 {

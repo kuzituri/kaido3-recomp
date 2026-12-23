@@ -60,7 +60,7 @@ interlaced picture.
 | TEST COURSE driving | 33 falling to 24 (trend only: driving passes by state match and a visual check) |
 
 The 4-tap filter of distant road texels (`course_ps.hlsl`) is not in the game. It is off by default and turned on with
-`--road-filter` (user decision 2026-12-22). NVRHI and SDL_GPU, Direct3D 12 and
+`--road-filter` (user decision 2026-12-22). NVRHI and SDL_GPU (since removed), Direct3D 12 and
 Vulkan: GARAGE 9 frames and TEST COURSE 10 frames (7 after the filter change), renderers identical per driver, drivers differ by at most 1 of 255.
 
 ## Same driving in both (2026-12-22)

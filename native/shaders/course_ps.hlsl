@@ -6,10 +6,8 @@
 //   alpha test (TEST ATE, raw AREF 0x40): drop when the filtered alpha <= 128 / 255 (the texel alpha is min(255, raw * 2)), or
 //   <= 64 / 255 for road pictures, which keep the raw alpha.
 //   The result is floored to a byte (the prototype truncates to uint8).
-#include "bindings.hlsli"
 
-PS_UNIFORMS
-cbuffer CoursePsParams : REG_PS_UNIFORMS
+cbuffer CoursePsParams : register(b1)
 {
     float4 flags;   // x = textured, y = alpha test: 0 off, else the limit in texel units, z = fog, w = road filter (--road-filter)
     float4 pic;     // atlas tw, th, picture pw, ph
@@ -22,10 +20,8 @@ cbuffer CoursePsParams : REG_PS_UNIFORMS
     float4 glowv;   // v = dot(glowv.xyz, (px, py, 1))
 };
 
-TEXTURE_SLOT(0)
-Texture2D<float4> courseTex : REG_T(0);
-TEXTURE_SLOT(0)
-SamplerState courseSamp : REG_S(0);
+Texture2D<float4> courseTex : register(t0);
+SamplerState courseSamp : register(s0);
 
 struct PSIn
 {

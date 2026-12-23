@@ -6,10 +6,8 @@
 //   screen px = target / 2 + (clip.xy / clip.w - 2048) + 0.5 + (0, oy)   (+0.5: a GS pixel is sampled at its integer
 //   coordinate, native/docs/pcsx2_compare.md; oy = -0.5 for the vsync whose XYOFFSET y has a fraction)
 // Vertex layout is the ModelVertex of render/model_gpu.h (40 bytes); only pos, uv and the colour bytes are read.
-#include "bindings.hlsli"
 
-VS_UNIFORMS
-cbuffer CourseVsParams : REG_VS_UNIFORMS
+cbuffer CourseVsParams : register(b0)
 {
     row_major float4x4 mvp;    // [x y z 1] * mvp = clip (columns: x, y, 0, w)
     float4 scr;                // x, y = target size, z = oy, w = near
@@ -18,10 +16,10 @@ cbuffer CourseVsParams : REG_VS_UNIFORMS
 
 struct VSIn
 {
-    float3 pos : VIN0;
-    float2 uv  : VIN1;
-    float3 nrm : VIN2;
-    float4 col : VIN3;
+    float3 pos : INA;
+    float2 uv  : INB;
+    float3 nrm : INC;
+    float4 col : IND;
 };
 
 struct VSOut

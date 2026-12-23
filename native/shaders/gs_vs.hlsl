@@ -1,21 +1,19 @@
 // GS-model vertex shader (LOAD SYSTEM DATA passes). Pixel coordinates of the target in, NDC out; the texture
 // coordinates arrive already normalised. Binding convention as in sprite_vs.hlsl.
-#include "bindings.hlsli"
 
-VS_UNIFORMS
-cbuffer GsParams : REG_VS_UNIFORMS
+cbuffer GsParams : register(b0)
 {
     // xy = scale (2/W, -2/H), zw = offset (-1, 1): maps pixels (top-left origin) to NDC.
     float4 xf;
 };
 
-// SDL_GPU names vertex inputs TEXCOORD<location> on D3D12: 0 = position, 1 = uv, 2 = colour, 3 = flags.
+// INA position, INB uv, INC colour, IND flags.
 struct VSIn
 {
-    float2 pos   : VIN0;
-    float2 uv    : VIN1;
-    float4 col   : VIN2;
-    float  flags : VIN3;
+    float2 pos   : INA;
+    float2 uv    : INB;
+    float4 col   : INC;
+    float  flags : IND;
 };
 
 struct VSOut

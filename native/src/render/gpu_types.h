@@ -1,8 +1,7 @@
 #pragma once
 #include <cstdint>
 
-// Opaque handles owned by the active Renderer implementation.
-// Never defined here; each backend casts them to its own type.
+// Opaque handles owned by the Renderer. Never defined here; render/nvrhi/ casts them to its own types.
 struct GpuTextureObj;
 struct GpuBufferObj;
 

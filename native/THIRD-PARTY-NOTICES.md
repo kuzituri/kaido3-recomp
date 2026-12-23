@@ -1,6 +1,6 @@
 # Third-party notices (native port)
 
-Code linked into `kaido_native` by the NVRHI renderer (`KAIDO_WITH_NVRHI`). NVRHI is statically linked.
+Code linked into `kaido_native` by the renderer. NVRHI is statically linked.
 
 ## NVRHI
 

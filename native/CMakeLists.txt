@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # SDL3 is static, so the exe needs no DLL next to it.
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_GPU OFF CACHE BOOL "" FORCE)   # the renderer uses NVRHI
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -38,22 +39,19 @@ if(NOT EXISTS "${KAIDO_FFMPEG_DIR}/include/libavcodec/avcodec.h")
 endif()
 set(KAIDO_FFMPEG_DLLS avcodec-62.dll avutil-60.dll swscale-9.dll swresample-6.dll)   # avcodec-62 imports swresample-6
 
-# Main renderer on NVRHI (Direct3D 12 and Vulkan). OFF leaves only the SDL_GPU renderer.
-option(KAIDO_WITH_NVRHI "Build the NVRHI renderer" ON)
-if(KAIDO_WITH_NVRHI)
-    if(NOT WIN32)
-        message(FATAL_ERROR "KAIDO_WITH_NVRHI is only set up for Windows")
-    endif()
-    set(NVRHI_INSTALL OFF CACHE BOOL "" FORCE)
-    set(NVRHI_WITH_VALIDATION ON CACHE BOOL "" FORCE)
-    set(NVRHI_WITH_DX12 ON CACHE BOOL "" FORCE)
-    set(NVRHI_WITH_VULKAN ON CACHE BOOL "" FORCE)
-    # Pinned commit of https://github.com/NVIDIA-RTX/NVRHI (MIT; no release tags). It fetches the Vulkan and DirectX headers.
-    FetchContent_Declare(nvrhi
-        GIT_REPOSITORY https://github.com/NVIDIA-RTX/NVRHI.git
-        GIT_TAG 648f745142a929a1a61c91799a3be1f6969bbcf8)
-    FetchContent_MakeAvailable(nvrhi)
+# The renderer draws through NVRHI (Direct3D 12 and Vulkan), set up for Windows only.
+if(NOT WIN32)
+    message(FATAL_ERROR "The renderer is only set up for Windows")
 endif()
+set(NVRHI_INSTALL OFF CACHE BOOL "" FORCE)
+set(NVRHI_WITH_VALIDATION ON CACHE BOOL "" FORCE)
+set(NVRHI_WITH_DX12 ON CACHE BOOL "" FORCE)
+set(NVRHI_WITH_VULKAN ON CACHE BOOL "" FORCE)
+# Pinned commit of https://github.com/NVIDIA-RTX/NVRHI (MIT; no release tags). It fetches the Vulkan and DirectX headers.
+FetchContent_Declare(nvrhi
+    GIT_REPOSITORY https://github.com/NVIDIA-RTX/NVRHI.git
+    GIT_TAG 648f745142a929a1a61c91799a3be1f6969bbcf8)
+FetchContent_MakeAvailable(nvrhi)
 
 add_executable(kaido_native
     src/main.cpp
@@ -61,8 +59,9 @@ add_executable(kaido_native
     src/vfs/folder_source.cpp
     src/vfs/iso_source.cpp
     src/vfs/game_source.cpp
-    src/render/renderer_sdl.cpp
-    src/render/renderer_factory.cpp
+    src/render/nvrhi/renderer_nvrhi.cpp
+    src/render/nvrhi/device_d3d12.cpp
+    src/render/nvrhi/device_vulkan.cpp
     src/render/present_common.cpp
     src/render/model_gpu.cpp
     src/formats/toc.cpp
@@ -127,15 +126,8 @@ target_include_directories(kaido_native PRIVATE src "${KAIDO_FFMPEG_DIR}/include
 target_link_libraries(kaido_native PRIVATE ${KAIDO_SDL_TARGET}
     "${KAIDO_FFMPEG_DIR}/lib/avcodec.lib"
     "${KAIDO_FFMPEG_DIR}/lib/avutil.lib"
-    "${KAIDO_FFMPEG_DIR}/lib/swscale.lib")
-if(KAIDO_WITH_NVRHI)
-    target_sources(kaido_native PRIVATE
-        src/render/nvrhi/renderer_nvrhi.cpp
-        src/render/nvrhi/device_d3d12.cpp
-        src/render/nvrhi/device_vulkan.cpp)
-    target_compile_definitions(kaido_native PRIVATE KAIDO_WITH_NVRHI=1)
-    target_link_libraries(kaido_native PRIVATE nvrhi nvrhi_d3d12 nvrhi_vk Vulkan-Headers d3d12 dxgi dxguid)
-endif()
+    "${KAIDO_FFMPEG_DIR}/lib/swscale.lib"
+    nvrhi nvrhi_d3d12 nvrhi_vk Vulkan-Headers d3d12 dxgi dxguid)
 foreach(dll IN LISTS KAIDO_FFMPEG_DLLS)
     add_custom_command(TARGET kaido_native POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KAIDO_FFMPEG_DIR}/bin/${dll}" "$<TARGET_FILE_DIR:kaido_native>/${dll}")

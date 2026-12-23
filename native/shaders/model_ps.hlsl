@@ -5,22 +5,17 @@
 // Output alpha is As / 128 so the blend states of the renderer (SRC_ALPHA) use the GS alpha directly (audit 11.3,
 // garage_render.md 2.2). COLCLAMP = 1: the result is saturated.
 //
-// Fragment uniforms in space3 (set 3 for SPIR-V, the SDL_GPU convention for fragment uniform buffers).
-#include "bindings.hlsli"
+// Bindings: see sprite_vs.hlsl.
 
-PS_UNIFORMS
-cbuffer ModelPsParams : REG_PS_UNIFORMS
+cbuffer ModelPsParams : register(b1)
 {
     float4 flags;              // x = textured (sample the texture), y = alpha-key AREF (0 = none),
                                // z = 1 / 2: blend kPremul for a texture with raw CLUT alpha (0..255, 128 = 1.0), w unused
     float4 fogc;               // FOGCOL rgb (0..255)
 };
 
-// Texture and sampler in space2 (set 2 for SPIR-V), as in gs_ps.hlsl.
-TEXTURE_SLOT(0)
-Texture2D<float4> modelTex : REG_T(0);
-TEXTURE_SLOT(0)
-SamplerState modelSamp : REG_S(0);
+Texture2D<float4> modelTex : register(t0);
+SamplerState modelSamp : register(s0);
 
 struct PSIn
 {

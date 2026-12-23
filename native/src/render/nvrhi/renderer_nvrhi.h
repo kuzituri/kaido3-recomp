@@ -35,7 +35,6 @@ public:
 
     const char* driver_name() const override { return dev_ ? dev_->driver_name() : "none"; }
     const char* api_name() const override;
-    const char* backend_name() const override { return "NVRHI"; }
     uint64_t window_flags(const char* driver) const override;
 
 private:

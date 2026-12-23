@@ -13,24 +13,24 @@
 #include "platform/log.h"
 #include "render/debug_font8x8.h"
 #include "render/present_common.h"
-#include "render/shaders_gen/nv_course_ps_dxil.h"
-#include "render/shaders_gen/nv_course_ps_spirv.h"
-#include "render/shaders_gen/nv_course_vs_dxil.h"
-#include "render/shaders_gen/nv_course_vs_spirv.h"
-#include "render/shaders_gen/nv_gs_ps_dxil.h"
-#include "render/shaders_gen/nv_gs_ps_spirv.h"
-#include "render/shaders_gen/nv_gs_vs_dxil.h"
-#include "render/shaders_gen/nv_gs_vs_spirv.h"
-#include "render/shaders_gen/nv_model_ps_dxil.h"
-#include "render/shaders_gen/nv_model_ps_spirv.h"
-#include "render/shaders_gen/nv_model_vs_dxil.h"
-#include "render/shaders_gen/nv_model_vs_spirv.h"
-#include "render/shaders_gen/nv_movie_ps_dxil.h"
-#include "render/shaders_gen/nv_movie_ps_spirv.h"
-#include "render/shaders_gen/nv_sprite_ps_dxil.h"
-#include "render/shaders_gen/nv_sprite_ps_spirv.h"
-#include "render/shaders_gen/nv_sprite_vs_dxil.h"
-#include "render/shaders_gen/nv_sprite_vs_spirv.h"
+#include "render/shaders_gen/course_ps_dxil.h"
+#include "render/shaders_gen/course_ps_spirv.h"
+#include "render/shaders_gen/course_vs_dxil.h"
+#include "render/shaders_gen/course_vs_spirv.h"
+#include "render/shaders_gen/gs_ps_dxil.h"
+#include "render/shaders_gen/gs_ps_spirv.h"
+#include "render/shaders_gen/gs_vs_dxil.h"
+#include "render/shaders_gen/gs_vs_spirv.h"
+#include "render/shaders_gen/model_ps_dxil.h"
+#include "render/shaders_gen/model_ps_spirv.h"
+#include "render/shaders_gen/model_vs_dxil.h"
+#include "render/shaders_gen/model_vs_spirv.h"
+#include "render/shaders_gen/movie_ps_dxil.h"
+#include "render/shaders_gen/movie_ps_spirv.h"
+#include "render/shaders_gen/sprite_ps_dxil.h"
+#include "render/shaders_gen/sprite_ps_spirv.h"
+#include "render/shaders_gen/sprite_vs_dxil.h"
+#include "render/shaders_gen/sprite_vs_spirv.h"
 
 namespace {
 
@@ -43,6 +43,8 @@ inline GpuBufferObj* gpu_buf_ptr(void* p) { return reinterpret_cast<GpuBufferObj
 nvrhi::Color make_color(const float rgba[4]) { return nvrhi::Color(rgba[0], rgba[1], rgba[2], rgba[3]); }
 
 }  // namespace
+
+std::unique_ptr<Renderer> create_renderer() { return std::make_unique<NvrhiRenderer>(); }
 
 NvrhiRenderer::~NvrhiRenderer() { shutdown(); }
 
@@ -152,8 +154,7 @@ bool NvrhiRenderer::init(SDL_Window* window, bool fixed_step, const char* driver
         return false;
     }
 
-    // Samplers. SDL's samplers have max_lod = 0, so the GPU always picks the magnification filter.
-    // NVRHI has no max LOD field, so set minFilter = magFilter = SDL's mag filter and disable mipFilter.
+    // Samplers. The GS picks one filter for the texture whatever the size on screen, so min and mag are the same; no mipmaps.
     nvrhi::SamplerDesc smp;
     smp.mipFilter = false;
     smp.setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
@@ -249,32 +250,32 @@ bool NvrhiRenderer::create_shaders(bool use_dxil, std::string& err) {
     };
 
     return load(nvrhi::ShaderType::Vertex, "sprite_vs",
-                nv_sprite_vs_dxil, sizeof(nv_sprite_vs_dxil),
-                nv_sprite_vs_spirv, sizeof(nv_sprite_vs_spirv), vs_) &&
+                sprite_vs_dxil, sizeof(sprite_vs_dxil),
+                sprite_vs_spirv, sizeof(sprite_vs_spirv), vs_) &&
            load(nvrhi::ShaderType::Pixel, "sprite_ps",
-                nv_sprite_ps_dxil, sizeof(nv_sprite_ps_dxil),
-                nv_sprite_ps_spirv, sizeof(nv_sprite_ps_spirv), ps_) &&
+                sprite_ps_dxil, sizeof(sprite_ps_dxil),
+                sprite_ps_spirv, sizeof(sprite_ps_spirv), ps_) &&
            load(nvrhi::ShaderType::Pixel, "movie_ps",
-                nv_movie_ps_dxil, sizeof(nv_movie_ps_dxil),
-                nv_movie_ps_spirv, sizeof(nv_movie_ps_spirv), movie_ps_) &&
+                movie_ps_dxil, sizeof(movie_ps_dxil),
+                movie_ps_spirv, sizeof(movie_ps_spirv), movie_ps_) &&
            load(nvrhi::ShaderType::Vertex, "gs_vs",
-                nv_gs_vs_dxil, sizeof(nv_gs_vs_dxil),
-                nv_gs_vs_spirv, sizeof(nv_gs_vs_spirv), gs_vs_) &&
+                gs_vs_dxil, sizeof(gs_vs_dxil),
+                gs_vs_spirv, sizeof(gs_vs_spirv), gs_vs_) &&
            load(nvrhi::ShaderType::Pixel, "gs_ps",
-                nv_gs_ps_dxil, sizeof(nv_gs_ps_dxil),
-                nv_gs_ps_spirv, sizeof(nv_gs_ps_spirv), gs_ps_) &&
+                gs_ps_dxil, sizeof(gs_ps_dxil),
+                gs_ps_spirv, sizeof(gs_ps_spirv), gs_ps_) &&
            load(nvrhi::ShaderType::Vertex, "model_vs",
-                nv_model_vs_dxil, sizeof(nv_model_vs_dxil),
-                nv_model_vs_spirv, sizeof(nv_model_vs_spirv), model_vs_) &&
+                model_vs_dxil, sizeof(model_vs_dxil),
+                model_vs_spirv, sizeof(model_vs_spirv), model_vs_) &&
            load(nvrhi::ShaderType::Pixel, "model_ps",
-                nv_model_ps_dxil, sizeof(nv_model_ps_dxil),
-                nv_model_ps_spirv, sizeof(nv_model_ps_spirv), model_ps_) &&
+                model_ps_dxil, sizeof(model_ps_dxil),
+                model_ps_spirv, sizeof(model_ps_spirv), model_ps_) &&
            load(nvrhi::ShaderType::Vertex, "course_vs",
-                nv_course_vs_dxil, sizeof(nv_course_vs_dxil),
-                nv_course_vs_spirv, sizeof(nv_course_vs_spirv), course_vs_) &&
+                course_vs_dxil, sizeof(course_vs_dxil),
+                course_vs_spirv, sizeof(course_vs_spirv), course_vs_) &&
            load(nvrhi::ShaderType::Pixel, "course_ps",
-                nv_course_ps_dxil, sizeof(nv_course_ps_dxil),
-                nv_course_ps_spirv, sizeof(nv_course_ps_spirv), course_ps_);
+                course_ps_dxil, sizeof(course_ps_dxil),
+                course_ps_spirv, sizeof(course_ps_spirv), course_ps_);
 }
 
 bool NvrhiRenderer::create_layouts(std::string& err) {

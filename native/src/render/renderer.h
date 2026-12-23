@@ -12,7 +12,7 @@
 
 struct SDL_Window;
 
-// Abstract renderer interface.
+// What scenes and loaders draw through. Implemented by render/nvrhi/ only; no GPU library type appears here.
 // Each frame: the SpriteBatch is drawn into an offscreen 640x448 RGBA8 target, then that
 // target is drawn onto the window with a 4:3 letterbox.
 class Renderer {
@@ -55,8 +55,6 @@ public:
     virtual const char* driver_name() const = 0;
     // Human name of the API: "Direct3D 12", "Vulkan", ...
     virtual const char* api_name() const = 0;
-    // Backend name shown in the window title (e.g. "SDL_GPU").
-    virtual const char* backend_name() const = 0;
     // SDL window flags the backend needs at window creation.
     virtual uint64_t window_flags(const char* /*driver*/) const { return 0; }
 
@@ -74,5 +72,5 @@ protected:
     std::string overlay_line2_;
 };
 
-// Creates a renderer by name ("sdlgpu", "nvrhi"). On error, sets err and returns nullptr.
-std::unique_ptr<Renderer> create_renderer(const std::string& name, std::string& err);
+// Creates the NVRHI renderer (render/nvrhi/renderer_nvrhi.cpp); init() starts it.
+std::unique_ptr<Renderer> create_renderer();

@@ -245,10 +245,9 @@ bool run_dump_save(const Options& opt, const std::string& game_dir) {
     return true;
 }
 
-// Opens the window for the named renderer and starts it. On failure, both are closed again and err is set.
-static bool start_renderer(App& app, const std::string& name, std::string& err) {
-    app.renderer = create_renderer(name, err);
-    if (!app.renderer) return false;
+// Opens the window and starts the renderer. On failure, both are closed again and err is set.
+static bool start_renderer(App& app, std::string& err) {
+    app.renderer = create_renderer();
     app.window = SDL_CreateWindow("KAIDO native", kWindowW, kWindowH,
                                   SDL_WINDOW_RESIZABLE | (app.opt.fixed_step ? SDL_WINDOW_HIDDEN : 0) |
                                       app.renderer->window_flags(app.opt.driver.c_str()));
@@ -379,18 +378,17 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         log_error("SDL_Init failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
-    if (app->opt.renderer.empty()) {
-        // Default: NVRHI, or SDL_GPU where NVRHI is not built in or does not start (an old GPU or driver).
-        if (!start_renderer(*app, "nvrhi", err)) {
-            log_error("renderer: nvrhi did not start (%s); using sdlgpu", err.c_str());
-            err.clear();
-            if (!start_renderer(*app, "sdlgpu", err)) {
-                log_error("renderer: %s", err.c_str());
-                return SDL_APP_FAILURE;
-            }
+    if (!start_renderer(*app, err)) {
+        const bool vulkan = app->opt.driver == "vulkan";
+        log_error("renderer: the graphics (%s) did not start: %s", vulkan ? "Vulkan" : "Direct3D 12", err.c_str());
+        if (!app->opt.fixed_step) {  // automated runs must not wait for a click
+            const std::string text =
+                std::string("Could not start the graphics (") + (vulkan ? "Vulkan" : "Direct3D 12") + ").\n" + err +
+                "\n\nUpdate the graphics driver, or start with " + (vulkan ? "--driver direct3d12" : "--driver vulkan") + "." +
+                "\n\n描画を開始できませんでした。グラフィックドライバーを更新するか、" +
+                (vulkan ? "--driver direct3d12" : "--driver vulkan") + " を付けて起動してください。";
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "KAIDO native", text.c_str(), nullptr);
         }
-    } else if (!start_renderer(*app, app->opt.renderer, err)) {
-        log_error("renderer: %s", err.c_str());
         return SDL_APP_FAILURE;
     }
     log_info("renderer: GPU driver %s, offscreen %dx%d RGBA8, fixed-step=%d",
@@ -398,8 +396,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     {
         // Window title names the rendering path so it is never confused with the emulated runner.
         const std::string title =
-            std::string("KAIDO native [native port, no emulation | ") + app->renderer->backend_name() + " / " +
-            app->renderer->api_name() + "]";
+            std::string("KAIDO native [native port, no emulation | NVRHI / ") + app->renderer->api_name() + "]";
         SDL_SetWindowTitle(app->window, title.c_str());
     }
     app->show_fps = app->opt.show_fps;

@@ -1,6 +1,6 @@
 """Runs kaido_native twice (two exes and / or two option sets) over fixed cases and compares the captured frames byte by byte.
 
-Used to check a renderer change or a second renderer against the SDL_GPU one (no oracle needed):
+Used to check a renderer change against the build before it, or Direct3D 12 against Vulkan (--driver); no PCSX2 needed:
   python -I native/tools/compare_renderers.py --work DIR --a "EXE [options]" --b "EXE [options]" [--cases test,movie,...]
 Captures go to DIR/<label>/<case>/. A finished capture (DONE file) with the same label is reused, so give a new --a-label or
 --b-label when the exe changes. Exit code 0 = every case is within --max-diff (default 0) and has the expected frames.

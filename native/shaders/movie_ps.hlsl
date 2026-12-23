@@ -11,17 +11,12 @@
 //
 // All arithmetic is integer on the 0..255 values (texels are fetched with Load, so there is no filtering;
 // round(texel * 255) recovers the exact byte). The result is written back as value / 255 into an UNORM target.
-// Texture and sampler pairs are in space2, as SDL_GPU expects (see sprite_ps.hlsl): A at slot 0, B at 1.
-#include "bindings.hlsli"
+// Bindings (see sprite_vs.hlsl): A at t0 / s0, B at t1 / s1.
 
-TEXTURE_SLOT(0)
-Texture2D<float4> movA : REG_T(0);
-TEXTURE_SLOT(0)
-SamplerState movSampA : REG_S(0);
-TEXTURE_SLOT(1)
-Texture2D<float4> movB : REG_T(1);
-TEXTURE_SLOT(1)
-SamplerState movSampB : REG_S(1);
+Texture2D<float4> movA : register(t0);
+SamplerState movSampA : register(s0);
+Texture2D<float4> movB : register(t1);
+SamplerState movSampB : register(s1);
 
 struct PSIn
 {

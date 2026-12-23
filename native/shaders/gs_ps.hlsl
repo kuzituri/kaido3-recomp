@@ -14,13 +14,10 @@
 //   bit 7  with bit 6: odd-field phase (fbp 140 recipe, rows y, y+1, y+2 with 15/32, 1/2, 1/32); clear = even recipe.
 //          Set by --field-phase-odd (dev only); off by default.
 //
-// Texture and sampler are in space2, as SDL_GPU expects (see sprite_ps.hlsl).
-#include "bindings.hlsli"
+// Bindings: see sprite_vs.hlsl.
 
-TEXTURE_SLOT(0)
-Texture2D<float4> gsTex : REG_T(0);
-TEXTURE_SLOT(0)
-SamplerState gsSamp : REG_S(0);
+Texture2D<float4> gsTex : register(t0);
+SamplerState gsSamp : register(s0);
 
 struct PSIn
 {

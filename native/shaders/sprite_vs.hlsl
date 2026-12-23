@@ -1,23 +1,21 @@
 // Sprite vertex shader. Pixel coordinates in, NDC out.
-// Binding convention for SDL_GPU: vertex uniform buffers are b0 in space1. For SPIR-V the same
-// slot is set 1, binding 0 (SDL_gpu.h, SDL_CreateGPUPipeline: vertex uniforms in set 1).
-#include "bindings.hlsli"
+// Binding convention of all shaders here: everything in space0, vertex uniforms b0, pixel uniforms b1, textures t0 / t1 and samplers
+// s0 / s1. The SPIR-V bindings come from the -fvk-*-shift options of compile_shaders.ps1 (NVRHI's default VulkanBindingOffsets: t 0,
+// s 128, b 256). NVRHI's D3D12 input layout uses the semantic index for array elements only, so each vertex input has its own name.
 
-VS_UNIFORMS
-cbuffer SpriteParams : REG_VS_UNIFORMS
+cbuffer SpriteParams : register(b0)
 {
     // xy = scale (2/W, -2/H), zw = offset (-1, 1): maps pixels (top-left origin) to NDC.
     float4 xf;
 };
 
-// SDL_GPU names every vertex input TEXCOORD<location> on D3D12: 0 = position, 1 = uv, 2 = colour,
-// 3 = GS modulate factors (even row, odd row).
+// INA position, INB uv, INC colour, IND GS modulate factors (even row, odd row).
 struct VSIn
 {
-    float2 pos : VIN0;
-    float2 uv  : VIN1;
-    float4 col : VIN2;
-    float2 mod : VIN3;
+    float2 pos : INA;
+    float2 uv  : INB;
+    float4 col : INC;
+    float2 mod : IND;
 };
 
 struct VSOut

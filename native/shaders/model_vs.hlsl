@@ -7,11 +7,9 @@
 //   colour = the per-family formula of audit 11.3, in GS colour bytes (the PS divides by 255 / 128)
 // SV_Position = (ndc * W, depth * W, W) so the rasteriser divides by W again and interpolates perspective-correct.
 //
-// Binding convention as in gs_vs.hlsl: vertex uniforms in space1 (set 1 for SPIR-V).
-#include "bindings.hlsli"
+// Bindings: see sprite_vs.hlsl.
 
-VS_UNIFORMS
-cbuffer ModelVsParams : REG_VS_UNIFORMS
+cbuffer ModelVsParams : register(b0)
 {
     row_major float4x4 screen;     // obj x view x projection
     row_major float4x4 rot;        // upright object rotation (normals, lighting)
@@ -33,10 +31,10 @@ cbuffer ModelVsParams : REG_VS_UNIFORMS
 // The spare float (triangle winding sign) is not read by this shader.
 struct VSIn
 {
-    float3 pos : VIN0;
-    float2 uv  : VIN1;
-    float3 nrm : VIN2;
-    float4 col : VIN3;
+    float3 pos : INA;
+    float2 uv  : INB;
+    float3 nrm : INC;
+    float4 col : IND;
 };
 
 struct VSOut

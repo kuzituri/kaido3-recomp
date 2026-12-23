@@ -3,7 +3,7 @@
 #include <string>
 
 // Command line: kaido_native.exe [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]
-//                                [--fixed-step] [--stats] [--renderer NAME] [--driver <sdl gpu driver name>]
+//                                [--fixed-step] [--stats] [--driver direct3d12|vulkan]
 //                                [--scene boot|test] [--show-fps]
 //                                [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]
 //                                [--disable-mode-select] [--log-scene] [--selftest-mode-select]
@@ -15,9 +15,8 @@ struct Options {
     bool fixed_step = false;  // one logic tick per rendered frame, no vsync wait
     bool stats = false;       // print fps and tick rate once per second
     bool show_fps = false;    // --show-fps: FPS overlay on the window (F3 toggles it at run time)
-    std::string renderer;     // --renderer NAME: nvrhi or sdlgpu; empty = nvrhi, with sdlgpu if it does not start
-    std::string driver;       // GPU API: direct3d12 or vulkan; empty = the renderer's choice
-    bool prefer_low_power = false;  // --prefer-low-power: ask SDL for the low-power GPU (iGPU) if there is one
+    std::string driver;       // GPU API: direct3d12 or vulkan; empty = direct3d12
+    bool prefer_low_power = false;  // --prefer-low-power: ask for the low-power GPU (iGPU) if there is one
     std::string scene = "boot";  // "boot" (default) or "test"
     // Hidden developer options (unit checks against native/tools/kaido_extract.py): write the
     // unpacked bytes of TOC entry dump_entry, or the RGBA8 of its first TIM2 picture, to dump_out.
