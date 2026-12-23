@@ -21,9 +21,10 @@ int TestRunTimeline::current_screen() const { return ev_.empty() ? kScreenTune :
 
 int64_t TestRunTimeline::accept_from() const {
     const Ev& e = ev_.back();
+    if (e.back && (e.to == kScreenOption || e.to == kScreenCourse)) return e.first;
     if (e.to == kScreenOption) return e.first + kTestInputAfterOption;
     if (e.to != kScreenList) return e.first + kTestInputAfter;
-    int64_t at = e.first + kTestInputAfterList;
+    int64_t at = e.first + (e.back ? kTestInputAfterListBack : kTestInputAfterList);
     for (const Move& m : mv_)
         if ((m.f == kFieldLong || m.f == kFieldShort) && m.Lp >= e.first) at = std::max(at, m.Lp + kTestListMove);
     return at;
@@ -45,6 +46,19 @@ TestRunTimeline::Outcome TestRunTimeline::open(int64_t Lp, int to, int64_t first
     e.exit_at = exit_at;
     ev_.push_back(e);
     return Outcome::kScreen;
+}
+
+TestRunTimeline::Outcome TestRunTimeline::back(int64_t Lp, int to, int64_t exit_len) {
+    open(Lp, to, Lp + exit_len, false, Lp);
+    ev_.back().back = true;
+    return Outcome::kScreen;
+}
+
+int64_t TestRunTimeline::entry_first(size_t i) const {
+    const int to = ev_[i].to;
+    if (to == kScreenOption || to == kScreenCourse)
+        while (i > 0 && (ev_[i].to != to || ev_[i].back)) --i;
+    return ev_[i].first;
 }
 
 int TestRunTimeline::field(Field f, int64_t L) const {
@@ -118,12 +132,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             return Outcome::kScreen;
         }
         if (cmd == Cmd::kCancel) {
-            Ev e;
-            e.Lp = Lp;
-            e.to = kScreenTiles;
-            e.first = Lp;
-            ev_.push_back(e);
-            return Outcome::kScreen;
+            return back(Lp, kScreenTiles, kTestPageExit);
         }
         return Outcome::kNone;
     case kScreenList: {
@@ -140,7 +149,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
                 mv_.push_back(Move{Lp, kFieldWeather, 0});
                 mv_.push_back(Move{Lp, kFieldNight, 0});
             }
-            return open(Lp, kScreenOption, Lp + kTestListExit, false, Lp + 1);
+            return open(Lp, kScreenOption, Lp, false, 0);   // PCSX2_ref: at once, without the exit sequences of the list
         }
         if (cmd == Cmd::kCancel) return open(Lp, kScreenTiles, Lp + kTestFadeLen + kTestBlack, true, 0);
         return Outcome::kNone;
@@ -163,7 +172,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             mv_.push_back(Move{Lp, kFieldPopup, 1});
             return open(Lp, kScreenPopup, Lp + kTestPopupDelay, false, 0);
         }
-        if (cmd == Cmd::kCancel) return open(Lp, kScreenList, Lp, false, 0);
+        if (cmd == Cmd::kCancel) return back(Lp, kScreenList, kTestPageExit);
         return Outcome::kNone;
     }
     case kScreenPopup:
@@ -190,7 +199,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             return Outcome::kRaceRequested;
         }
         if (cmd == Cmd::kCancel) {
-            return open(Lp, base_screen(ev_.size()), Lp, false, 0);
+            return back(Lp, base_screen(ev_.size()), kTestPopupExit);
         }
         return Outcome::kNone;
     }
@@ -208,13 +217,14 @@ TestRunView TestRunTimeline::view(int64_t L) const {
         if (t0 <= L) idx = static_cast<int>(i);
     }
     const int prev_to = idx > 0 ? ev_[idx - 1].to : kScreenTune;
-    const int64_t prev_first = idx > 0 ? ev_[idx - 1].first : 0;
+    const int64_t prev_first = idx > 0 ? entry_first(static_cast<size_t>(idx) - 1) : 0;
     // Before the first event, the frame is TUNE UP (screen 0x2C) with no overlay.
     if (idx < 0) return v;
     const Ev& e = ev_[idx];
     v.pressed = true;
     v.back_first = ev_.front().first;
     int shown = prev_to;
+    int at = idx - 1;   // event of the shown screen
     int64_t shown_first = prev_first;
     if (e.fade) {
         const int64_t k = L - e.fade_start;
@@ -226,6 +236,7 @@ TestRunView TestRunTimeline::view(int64_t L) const {
         } else {
             shown = e.to;
             shown_first = e.first;
+            at = idx;
             if (e.fadein) {
                 const int64_t c = L - e.first + 1;
                 if (c >= 1 && c < kTestFadeInLen - 1) v.a128 = static_cast<int>(128 * (kTestFadeInLen - c) / kTestFadeInLen);
@@ -233,9 +244,10 @@ TestRunView TestRunTimeline::view(int64_t L) const {
         }
     } else if (L >= e.first) {
         shown = e.to;
-        shown_first = e.first;
+        shown_first = entry_first(static_cast<size_t>(idx));
+        at = idx;
     } else if (e.exit_at > 0 && L >= e.exit_at) {
-        v.exit_c = L - e.exit_at;  // the previous screen (state 0) plays its exit sequence
+        v.exit_c = L - e.exit_at;  // the previous screen plays its exit sequence
         v.help_next = L >= e.first - kTestHelpLead;
     }
     // A previous-screen frame during a fade-out must keep the previous screen's own first label.
@@ -247,8 +259,8 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     v.first = shown_first;
     v.course_first = shown_first;
     if (shown == kScreenPopup) {
-        for (int i = idx; i >= 0; --i) {
-            if (ev_[i].to == kScreenCourse || ev_[i].to == kScreenOption) { v.course_first = ev_[i].first; v.base = ev_[i].to; break; }
+        for (int i = at; i >= 0; --i) {
+            if (ev_[i].to == kScreenCourse || ev_[i].to == kScreenOption) { v.course_first = entry_first(static_cast<size_t>(i)); v.base = ev_[i].to; break; }
         }
     }
     if (shown == kScreenTune) {
@@ -279,9 +291,25 @@ TestRunView TestRunTimeline::view(int64_t L) const {
     // The tiles' backdrop starts again after the list.
     for (int i = idx; i >= 0; --i)
         if (ev_[i].to == kScreenTiles && ev_[i].fade && ev_[i].first <= L) { v.back_first = ev_[i].first; break; }
+    v.leaving = e.fade && at == idx - 1;
+    // The row pulse starts again when the cursor changes rows and stands still while the popup is up.
+    if (v.course_first >= 0 && (shown == kScreenOption || shown == kScreenCourse || shown == kScreenPopup)) {
+        const int64_t start = v.course_first + ((shown == kScreenPopup ? v.base : shown) == kScreenOption ? kTestPulseOption : kTestPulse1);
+        int64_t from = start;
+        for (const Move& m : mv_)
+            if (m.f == kFieldSel && m.Lp <= L && m.Lp >= v.course_first + 1) from = std::max(from, m.Lp);
+        int64_t held = 0;
+        for (int i = 0; i <= idx; ++i) {
+            if (ev_[i].to != kScreenPopup || ev_[i].Lp < from) continue;
+            const int64_t end = i + 1 <= idx && ev_[i + 1].back ? std::min(L, ev_[i + 1].first) : L;
+            held += end - ev_[i].Lp;
+        }
+        v.pulse = L >= from ? L - from - held : -1;
+    }
     // Blink phase: last cursor move on this screen, else the screen's input opening.
-    v.blink_origin = shown_first + (shown == kScreenTiles ? kTestInputAfter : shown == kScreenPopup ? kTestInputAfterPopup :
-                                    shown == kScreenList ? kTestInputAfterList : shown == kScreenOption ? kTestInputAfterOption : kTestInputAfter1);
+    v.back = at >= 0 && ev_[at].back;
+    v.blink_origin = v.back && (shown == kScreenOption || shown == kScreenCourse) ? ev_[at].first : shown_first + (shown == kScreenTiles ? kTestInputAfter : shown == kScreenPopup ? kTestInputAfterPopup :
+                                    shown == kScreenList ? (v.back ? kTestInputAfterListBack : kTestInputAfterList) : shown == kScreenOption ? kTestInputAfterOption : kTestInputAfter1);
     for (const Move& m : mv_) {
         if (m.Lp <= L && m.Lp > v.blink_origin) v.blink_origin = m.Lp;
     }

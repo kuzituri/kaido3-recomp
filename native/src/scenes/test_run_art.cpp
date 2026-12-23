@@ -23,7 +23,6 @@ constexpr int kSeqBlink = 0;             // highlight blink (period 31), as GARA
 constexpr int kBlinkPeriod = 31;
 constexpr int kSeqPulse = 0x1f;           // generic 120-frame alpha pulse 0.2 -> 1.0 -> 0.2 (object 77 in its own package)
 constexpr int64_t kPulseLen = 120;
-constexpr int64_t kPulseStart = 40;       // FIT
 constexpr int kBlinkPeriodCourse = 30;  // FIT: oracle gold frame restarts every 30 labels in state 1 (F3470, 3500, ..., 3620)
 constexpr int kPropAlpha = 15;
 constexpr int kPropBank = 23;
@@ -37,8 +36,9 @@ constexpr int kSeqCourseIn = 0x272;      // 19605 slot 0 (35 f): state 1 entry
 constexpr int kSeqListBackIn = 0x26E, kSeqListBackLoop = 0x26F;   // 19603
 constexpr uint32_t kListBackPlate0 = 7, kListBackBase = 15;        // 19603: plates (draw layer 10), base (layer 15)
 constexpr int kSeqOptionIn = 0x270;                               // 19604
-constexpr int kSeqNamesIn = 0x90, kSeqNamesOut = 0x91, kSeqNamesRight = 0x92, kSeqNamesLeft = 0x93;   // 19386
-constexpr int kSeqMapIn = 0x96, kSeqMapOut = 0x97, kSeqMapMark = 0x98;                                // 19388
+constexpr int kSeqOptionOut = 0x271, kSeqCourseOut = 0x273, kSeqPopupClose = 0xb;
+constexpr int kSeqNamesIn = 0x90, kSeqNamesRight = 0x92, kSeqNamesLeft = 0x93;   // 19386
+constexpr int kSeqMapIn = 0x96, kSeqMapMark = 0x98;                                // 19388
 constexpr uint32_t kMsgListHelp = 0xE7E;
 constexpr uint32_t kMsgOptionHelp[3] = {0x3C1, 0x3C3, 0x3C4};
 constexpr uint32_t kMsgDownhill = 0x333, kMsgDaytime = 0x33F, kMsgTime = 0x3A5;
@@ -189,10 +189,10 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
         }
     };
     if (v.screen == kScreenList) {
-        const bool leaving = v.exit_c >= 0;
+        const int64_t input = v.back ? kTestInputAfterListBack : kTestInputAfterList;
         const uint32_t cur = static_cast<uint32_t>(v.list);
         // Name (parts 2 / 3), length and height (4 / 5), badge (6 / 7): the second part of each pair is the arriving course.
-        kit.play_seq(cx, kTocNames, leaving ? kSeqNamesOut : kSeqNamesIn, leaving ? v.exit_c : std::max<int64_t>(c, 0), false);
+        kit.play_seq(cx, kTocNames, kSeqNamesIn, v.back ? kTestInputAfterList : std::max<int64_t>(c, 0), false);
         const int64_t mc = v.list_step != 0 ? L - v.list_move : kTestListMove;
         const bool moving = mc < kTestListMove;
         if (moving) kit.play_seq(cx, kTocNames, v.list_step > 0 ? kSeqNamesRight : kSeqNamesLeft, mc, false);
@@ -203,30 +203,32 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
             cx.frame_ov[{kTocNames, 3 + 2 * i}] = base[i] + cur;
         }
         if (v.list >= kListLong) cx.ov[{kTocNames, 11}][kPropAlpha] = 0.0;   // the SHORT COURSE has no badges
-        const bool open = !leaving && L >= f + kTestInputAfterList;
+        const bool open = L >= f + input && !v.leaving;
         cx.ov[{kTocNames, 8}][kPropAlpha] = open ? kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, (L - v.blink_origin) % kBlinkPeriod, 1.0) : 0.0;
         // The mark of the place starts when the screen takes input and again after a move.
-        const int64_t mark = std::max(f + kTestInputAfterList, v.list_step != 0 ? v.list_move + kTestListMove : 0);
+        const int64_t mark = std::max(f + input, v.list_step != 0 ? v.list_move + kTestListMove : 0);
         kit.play_seq(cx, kTocMap, kSeqMapMark, std::max<int64_t>(L - mark, 0), true);
-        kit.play_seq(cx, kTocMap, leaving ? kSeqMapOut : kSeqMapIn, leaving ? v.exit_c : std::max<int64_t>(c, 0), false);
+        kit.play_seq(cx, kTocMap, kSeqMapIn, std::max<int64_t>(c, 0), false);
         for (uint32_t i = 0; i < static_cast<uint32_t>(kListCourses); ++i)
             if (i != cur || !open || moving) cx.ov[{kTocMap, i}][kPropAlpha] = 0.0;
         kit.walk(cx, kTocMap, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         kit.walk(cx, kTocNames, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-        frame(v.help_next ? kMsgOptionHelp[0] : kMsgListHelp);
+        frame(kMsgListHelp);
     }
     if (v.screen == kScreenOption || (v.screen == kScreenPopup && v.base == kScreenOption)) {
         const int64_t cf = v.screen == kScreenPopup ? v.course_first : f;
         const int64_t oc = std::max<int64_t>(L - cf, 0);
         const bool sh = v.list >= kListLong;
         const uint32_t sel = static_cast<uint32_t>(v.sel);
+        const bool leaving = v.screen == kScreenOption && v.exit_c >= 0;
         kit.play_seq(cx, kTocOption, kSeqOptionIn, oc, false);
+        if (leaving) kit.play_seq(cx, kTocOption, kSeqOptionOut, v.exit_c, false);
         cx.frame_ov[{kTocOption, 71}] = static_cast<uint32_t>(v.list);   // course name
         // Rows 59..61: the plate of the cursor row pulses. Frames 20..27: cursor. Frames 31..38: the chosen icons.
-        const bool open = oc >= kTestInputAfterOption;
+        const bool open = !leaving && oc >= kTestInputAfterOption;
         for (uint32_t i = 0; i < 3; ++i) cx.ov[{kTocOption, 59 + i}][kPropAlpha] = 0.0;
         if (open) cx.ov[{kTocOption, 59 + sel}][kPropAlpha] =
-            kit.seqs_.at(kSeqPulse).value(77, kPropAlpha, (oc - kTestInputAfterOption) % (kPulseLen + 1), 1.0);
+            kit.seqs_.at(kSeqPulse).value(77, kPropAlpha, std::max<int64_t>(v.pulse, 0) % (kPulseLen + 1), 1.0);
         for (uint32_t i = 0; i < 8; ++i) {
             cx.ov[{kTocOption, 20 + i}][kPropAlpha] = 0.0;
             cx.ov[{kTocOption, 31 + i}][kPropAlpha] = 0.0;
@@ -257,17 +259,18 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
     } else if (v.screen == kScreenCourse || v.screen == kScreenPopup) {
         const int64_t cf = v.screen == kScreenPopup ? v.course_first : f;   // state 1's own entry counter
         const int64_t c = L - cf;
+        const bool leaving = v.screen == kScreenCourse && v.exit_c >= 0;
         if (L >= cf) {
             kit.play_seq(cx, kTocCourse, kSeqCourseIn, c, false);
-            // 0x273 (slot 1, 20 f) is state 1's EXIT sequence (its end values hide the icons): not played here.
+            if (leaving) kit.play_seq(cx, kTocCourse, kSeqCourseOut, v.exit_c, false);
         }
         // Row plates: the cursor row's plate (group 17: object 50 / 51, A) pulses by the generic 120-frame alpha loop
         // 0.2 -> 1.0 -> 0.2 (motion bank seq 0x1f, keys only; its object is retargeted; loop period 121 as the kit's loops;
         // FIT: starts at first + 40, peaks measured at oracle F3525 / 3646 / 3768). The other row's A plate is hidden.
         cx.ov[{kTocCourse, 50}][kPropAlpha] = 0.0;
         cx.ov[{kTocCourse, 51}][kPropAlpha] = 0.0;
-        if (started && c >= kPulseStart) {
-            const int64_t k = (c - kPulseStart) % (kPulseLen + 1);
+        if (started && !leaving && v.pulse >= 0) {
+            const int64_t k = v.pulse % (kPulseLen + 1);
             cx.ov[{kTocCourse, 50 + static_cast<uint32_t>(v.sel)}][kPropAlpha] = kit.seqs_.at(kSeqPulse).value(77, kPropAlpha, k, 1.0);
         }
         // Option frames: the cursor frame blinks on the selected option of the cursor row (objects 0x18 / 0x19 = groups
@@ -275,11 +278,11 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
         for (uint32_t i = 0; i < 8; ++i) cx.ov[{kTocCourse, 16 + i}][kPropAlpha] = 0.0;
         for (uint32_t i = 0; i < 8; ++i) cx.ov[{kTocCourse, 26 + i}][kPropAlpha] = 0.0;
         const int64_t gate = kTestShow1;
-        if (started && c >= gate) {
+        if (started && !leaving && c >= gate) {
             cx.ov[{kTocCourse, 26 + static_cast<uint32_t>(v.dir)}][kPropAlpha] = 1.0;
             cx.ov[{kTocCourse, 28}][kPropAlpha] = 1.0;  // weather FINE (the only weather of the test course)
         }
-        if (started && c >= gate) {  // the cursor frame holds the blink's first value until the input opens
+        if (started && !leaving && c >= gate) {  // the cursor frame holds the blink's first value until the input opens
             const int64_t k = L >= v.blink_origin ? (L - v.blink_origin) % kBlinkPeriodCourse : 0;
             const uint32_t part = v.sel == 0 ? 16 + static_cast<uint32_t>(v.dir) : 18;
             // Under the popup the cursor frame is off (F: oracle holds the bare cell from popup first; before it the blink runs).
@@ -288,12 +291,12 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
         kit.walk(cx, kTocCourse, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         Boxes boxes;
         collect_boxes(kit, kTocCourse, -1, 0.0, 0.0, boxes);
-        if (c >= kTestShowText1) {  // texts (oracle F3464)
-        // Labels and values of state 1 are navy (oracle F3600: 0x0B175E on the text coverage; black elsewhere).
+        if (!leaving && c >= kTestShowText1) {  // texts (oracle F3464)
+        // The labels of state 1 are navy (oracle F3600: 0x0B175E on the text coverage), the values black.
         text_at(kit, cx, kTocCourse, boxes, 0, kMsgStart, kLabelFont, kCourseTextRgb);
-        text_at(kit, cx, kTocCourse, boxes, 1, kMsgClockWise + static_cast<uint32_t>(v.dir), kLabelFont, kCourseTextRgb);
+        text_at(kit, cx, kTocCourse, boxes, 1, kMsgClockWise + static_cast<uint32_t>(v.dir), kLabelFont);
         text_at(kit, cx, kTocCourse, boxes, 2, kMsgWeather, kLabelFont, kCourseTextRgb);
-        text_at(kit, cx, kTocCourse, boxes, 3, kMsgWeatherFine, kLabelFont, kCourseTextRgb);
+        text_at(kit, cx, kTocCourse, boxes, 3, kMsgWeatherFine, kLabelFont);
         }
         cx.cursor = v.sel;
         kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
@@ -313,15 +316,16 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
         // 19307 objects 16 / 17 / 34 / 38 / 39; its twin 0xb is the closing). The cursor option's gold bar is group 1 / 2.
         const int64_t pc = L - f;
         if (pc >= 0) {
-            kit.play_seq(cx, kTocPopup, kSeqPopupOpen, pc, false);
+            const bool closing = v.exit_c >= 0;
+            kit.play_seq(cx, kTocPopup, closing ? kSeqPopupClose : kSeqPopupOpen, closing ? v.exit_c : pc, false);
             // Gold cursor bar: follows the white bars' alpha (object 38 of the opening seq), blinks once the input is open.
             const int64_t bk = L >= v.blink_origin ? (L - v.blink_origin) % kBlinkPeriod : 0;  // period 31 (F: measured 3798 / 3829 / 3860)
-            const double gold = (pc < kTestInputAfterPopup || v.confirmed) ? 0.0 : kit.seqs_.at(kSeqPopupOpen).value(38, kPropAlpha, pc, 1.0) *
+            const double gold = (pc < kTestInputAfterPopup || v.confirmed || closing) ? 0.0 : kit.seqs_.at(kSeqPopupOpen).value(38, kPropAlpha, pc, 1.0) *
                                 kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
             cx.ov[{kTocPopup, 8}][kPropAlpha] = v.popup == 0 ? gold : 0.0;
             cx.ov[{kTocPopup, 9}][kPropAlpha] = v.popup == 1 ? gold : 0.0;
             kit.walk(cx, kTocPopup, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-            if (pc >= kPopupTextAfter) {
+            if (pc >= kPopupTextAfter && !closing) {
                 Boxes boxes;
                 collect_boxes(kit, kTocPopup, -1, 0.0, 0.0, boxes);
                 text_at(kit, cx, kTocPopup, boxes, 0, kMsgYes, kLabelFont);

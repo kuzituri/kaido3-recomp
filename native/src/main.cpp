@@ -30,6 +30,7 @@ extern "C" __declspec(dllimport) int __stdcall SetWindowPos(void *hwnd, void *in
 #include "input/input_script.h"
 #include "input/live_input.h"
 #include "input/pad_state.h"
+#include "scenes/course_preview.h"
 #include "scenes/dev_garage3d_scene.h"
 #include "scenes/env_layer_b.h"
 #include "scenes/main_scene.h"
@@ -59,6 +60,8 @@ struct App {
     uint64_t stat_start = 0;   // ns
     uint64_t stat_frames = 0;
     uint64_t stat_ticks = 0;
+    uint64_t stat_last = 0;    // ns: start of the previous frame
+    uint64_t stat_worst = 0;   // ns: longest frame of this second
     uint64_t run_start = 0;
 
     FpsCounter fps;            // --show-fps overlay (and F3): 0.5 s averages of the frame interval
@@ -245,18 +248,21 @@ bool run_dump_save(const Options& opt, const std::string& game_dir) {
     return true;
 }
 
+// Runs without a player: their window opens behind all others and does not take the focus.
+static bool automated(const Options& o) { return o.fixed_step || o.input_script_set; }
+
 // Opens the window and starts the renderer. On failure, both are closed again and err is set.
 static bool start_renderer(App& app, std::string& err) {
     app.renderer = create_renderer();
     app.window = SDL_CreateWindow("KAIDO native", kWindowW, kWindowH,
-                                  SDL_WINDOW_RESIZABLE | (app.opt.fixed_step ? SDL_WINDOW_HIDDEN : 0) |
+                                  SDL_WINDOW_RESIZABLE | (automated(app.opt) ? SDL_WINDOW_HIDDEN : 0) |
                                       app.renderer->window_flags(app.opt.driver.c_str()));
     if (!app.window) {
         err = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
         app.renderer.reset();
         return false;
     }
-    if (app.opt.fixed_step) {
+    if (automated(app.opt)) {
 #if defined(_WIN32)
         // HWND_BOTTOM, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
         void* hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(app.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
@@ -371,8 +377,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     // rate). Fixed-step runs are not paced: they render as fast as they can, one tick per frame.
     if (!app->opt.fixed_step) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "60");
 
-    // Automated (fixed-step) runs open behind all other windows and do not take the focus.
-    if (app->opt.fixed_step) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+    // Automated runs open behind all other windows and do not take the focus.
+    if (automated(app->opt)) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+
+    garage::CoursePreview::wait_for_pictures = app->opt.fixed_step;
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         log_error("SDL_Init failed: %s", SDL_GetError());
@@ -551,15 +559,18 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     }
     ++app->frames;
     ++app->stat_frames;
+    if (app->stat_last != 0) app->stat_worst = std::max<uint64_t>(app->stat_worst, now - app->stat_last);
+    app->stat_last = now;
 
     if (app->opt.stats && now - app->stat_start >= 1000000000ull) {
         const double secs = static_cast<double>(now - app->stat_start) / 1e9;
-        log_info("stats: fps=%.2f ticks/s=%.2f (frames=%llu ticks=%llu)", app->stat_frames / secs,
-                 app->stat_ticks / secs, static_cast<unsigned long long>(app->frames),
+        log_info("stats: fps=%.2f ticks/s=%.2f worst=%.1f ms (frames=%llu ticks=%llu)", app->stat_frames / secs,
+                 app->stat_ticks / secs, static_cast<double>(app->stat_worst) / 1e6, static_cast<unsigned long long>(app->frames),
                  static_cast<unsigned long long>(app->ticks));
         app->stat_start = now;
         app->stat_frames = 0;
         app->stat_ticks = 0;
+        app->stat_worst = 0;
     }
 
     if (app->opt.frames > 0 && app->frames >= app->opt.frames) {

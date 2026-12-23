@@ -26,8 +26,12 @@ constexpr int64_t kTestInputAfterPopup = 26; // FIT: popup cursor blink origin =
 constexpr int64_t kTestInputAfter = 40;     // input / caption / highlight at the first draw label + 40 (= length of 0x26A, slot 0 of the screen; FIT on F3199..3201)
 
 constexpr int64_t kTestInputAfterList = 70;    // length of 0x90, the last entry sequence of the list
-constexpr int64_t kTestListExit = 20;          // length of 0x91 / 0x97: the option page starts after them
+constexpr int64_t kTestInputAfterListBack = 50;  // length of 0x96: coming back from the option page only the map enters
+constexpr int64_t kTestPageExit = 20;          // length of 0x271 / 0x273, the exit sequences of the option pages (CANCEL)
+constexpr int64_t kTestPopupExit = 24;         // length of 0xb, the closing of the popup (CANCEL)
 constexpr int64_t kTestInputAfterOption = 46;  // length of 0x270
+constexpr int64_t kTestPulseOption = 48;       // FIT: start of the row pulse on the option page
+constexpr int64_t kTestPulse1 = 40;            // FIT: the same on state 1
 constexpr int64_t kTestListMove = 11;          // length of 0x92 / 0x93
 constexpr int kListCourses = 19;               // courses of the lists: 0..10 LONG, 11..18 SHORT (FUN_0022A0C0 order)
 constexpr int kListLong = 11;
@@ -61,9 +65,12 @@ struct TestRunView {
     int popup = 1;                 // popup cursor: 0 YES, 1 NO (default NO with shift assist off, tune_up.md 9.3)
     int64_t course_first = 0;      // popup: first draw label of the state 1 screen under it
     int64_t back_first = 0;        // first draw label of the TEST RUN visit: the backdrop (19601) animations run from here across states
-    int64_t exit_c = -1;           // state 0 leaving: counter of its exit sequence 0x26D (-1 = not leaving)
+    int64_t exit_c = -1;           // the shown screen is leaving: counter of its exit sequence (-1 = not leaving)
+    bool back = false;             // list: entered by CANCEL on the option page (the names are there at once)
     bool help_next = false;        // exit gap: the next screen's help text already replaced the old one
     bool confirmed = false;        // popup answered (OK): the gold cursor bar is off during the fade (oracle F4071..)
+    bool leaving = false;          // the shown screen is under the fade-out to another one
+    int64_t pulse = -1;            // age of the cursor row's plate pulse (-1 = not started)
     int64_t blink_origin = -1;     // label of the last cursor move (blink phase reset)
 };
 
@@ -101,6 +108,8 @@ private:
     static bool is_short(int tile) { return tile == 2; }
     Outcome open(int64_t Lp, int to, int64_t first, bool fade, int64_t exit_at);
     int base_screen(size_t before) const;   // the screen under the popup
+    int64_t entry_first(size_t i) const;    // first draw label of the entry sequences of event i's screen
+    Outcome back(int64_t Lp, int to, int64_t exit_len);
     struct Ev {
         int64_t Lp = 0;       // press label
         int to = kScreenTiles;
@@ -109,6 +118,7 @@ private:
         int64_t fade_start = 0;
         int64_t first = 0;    // first draw label of the new screen
         int64_t exit_at = 0;  // label where the previous screen's exit sequence starts (0 = none, the screen changes at first)
+        bool back = false;    // CANCEL to this screen: the option pages under the popup do not enter again
     };
     struct Move {
         int64_t Lp;
