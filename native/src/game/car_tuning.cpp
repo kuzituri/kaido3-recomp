@@ -300,6 +300,11 @@ bool tune_car(const IFileSource& game, const uint8_t* db, const uint8_t* r, Tune
     return tune(game, db, r, true, out, err);
 }
 
+int drive_icon(uint32_t car_id, const uint8_t* rec) {
+    if (rec[0x2F6] >= 4) return car_id == 0xB6 ? 1 : 0;   // 4WD
+    return rec[0x2F6] + 2;
+}
+
 bool car_stats(const IFileSource& game, uint32_t car_id, const uint8_t* r, CarStats& out, std::string& err) {
     out = CarStats{};
     BuildToc toc;
@@ -314,9 +319,8 @@ bool car_stats(const IFileSource& game, uint32_t car_id, const uint8_t* r, CarSt
     TunedCar car;
     if (!tune(game, rec, r, false, car, err)) return false;
     const Record d{car.rec};
-    static constexpr int kDriveIcon[5] = {2, 3, 4, 5, 0};
     out.maker_msg = rec[0x2F5];
-    out.drive_icon = car_id == 0xB6 ? 1 : kDriveIcon[std::min<int>(rec[0x2F6], 4)];
+    out.drive_icon = drive_icon(car_id, rec);
     out.turbo = rec[0x2C5] != 0 || (r && r[0x11] != 0);
     out.known = geti(rec + 0x2C8) != 0 && !(r && r[0xC4] == 2);
     const Band b = power_band(d, r ? static_cast<int8_t>(r[0x6B]) : 0);

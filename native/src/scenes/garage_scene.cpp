@@ -151,12 +151,13 @@ void GarageScene::tick() {
                 }
                 if (log_phys_fp_) {
                     std::fprintf(log_phys_fp_,
-                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f smk%zu sl%.1f,%.1f,%.1f,%.1f vib%u k%u%u%u%u ch%.3f fl%.4f\n",
+                                 "%llu spd%.4f z%.4f x%.4f y%.3f hdg%.4f yr%.4f sa%.4f rpm%.0f g%d thr%.2f clu%.2f b%.3f tw%.6f bh%.4f smk%zu sl%.1f,%.1f,%.1f,%.1f vib%u k%u%u%u%u ch%.3f fl%.4f w%.2f,%.2f,%.2f,%.2f\n",
                                  static_cast<unsigned long long>(vsync_eq), st.speed_ms, st.pos[2], st.pos[0], st.pos[1],
                                  st.yaw_rad, st.yaw_rate, st.steer_angle, st.rpm, st.gear, st.throttle, st.clutch,
                                  st.boost_bar, st.tyre_wear, brake_heat_, smoke_.particles().size(), st.wheel_slip_speed[0],
                                  st.wheel_slip_speed[1], st.wheel_slip_speed[2], st.wheel_slip_speed[3], static_cast<unsigned>(vibration_),
-                                 st.wheel_kind[0], st.wheel_kind[1], st.wheel_kind[2], st.wheel_kind[3], st.flame_charge, st.flame_scale);
+                                 st.wheel_kind[0], st.wheel_kind[1], st.wheel_kind[2], st.wheel_kind[3], st.flame_charge, st.flame_scale,
+                                 st.wheel_omega[0], st.wheel_omega[1], st.wheel_omega[2], st.wheel_omega[3]);
                 }
             }
             push_history();
@@ -485,6 +486,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                 }
             }
             race_hud_state_.has_boost = car_phys_.spec().turbo;
+            race_hud_state_.drive_icon = car_phys_.spec().drive_icon;
             if (r_ && !hud_ready_) {
                 std::string eh;
                 hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), car_phys_.spec().tach_type, eh);

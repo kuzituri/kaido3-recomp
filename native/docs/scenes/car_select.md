@@ -56,7 +56,8 @@ Stats block (FUN_00222AF0): weight, displacement, power and torque with their rp
 hides the numbers (rival cars). Checked: the block of all 20 owned cars of the test save shows the same text as PCSX2_ref.
 The driving values of car 247 are unchanged by this code (same physics log over a 29 s drive with full braking).
 Checked in TEST RUN against PCSX2_ref with the NSX-R (tuned, no turbo): same buttons, speed within 1 km/h from 0 to 167 km/h, same gears.
-Three things follow the car there: the camera hangs from the mean wheel hub (`CarSpec::hub_drop`), the body matrix of the physics already
+Also an FR car (HKS Altezza, wheel speeds from the memory of the game: only the rear wheels slip, speed within 0.2 km/h) and a 4WD car
+(Audi RS6, within 1.2 km/h). These things follow the car there: the camera hangs from the mean wheel hub (`CarSpec::hub_drop`), the body matrix of the physics already
 holds the rake (do not add `body_pitch_deg` again), and the dials (FUN_001FE510: rev counter by DB+0x3D9, boost meter only with a turbo).
 
 ## 6. Looks

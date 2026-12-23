@@ -30,6 +30,8 @@ struct CarStats {
     int torque_x10 = 0;     // kg m x 10
     int torque_rpm = 0;
 };
+// Drive picture (FF, FR, MR, RR, 4WD) of a car DB record; the same order on the stats block and on the race label (0x1F93F4).
+int drive_icon(uint32_t car_id, const uint8_t* rec);
 bool car_stats(const IFileSource& game, uint32_t car_id, const uint8_t* r, CarStats& out, std::string& err);
 
 }  // namespace game

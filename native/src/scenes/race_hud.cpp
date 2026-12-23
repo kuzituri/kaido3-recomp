@@ -179,6 +179,7 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     kit.walk(cx, kTocHud, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 
     // 6. Top-left label (19272): car icon (prim=4) + TOC 19074 texts with narrow font 19067 (font 3, CLUT bank 3).
+    cx.frame_ov[{kTocLabel, 3}] = 11u + static_cast<uint32_t>(st.drive_icon);
     kit.walk(cx, kTocLabel, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     auto draw_label = [&](uint32_t part, const std::vector<uint32_t>& codes) {
         std::vector<int> advs;

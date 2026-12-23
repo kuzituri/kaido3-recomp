@@ -101,6 +101,7 @@ struct CarSpec {
     float brake_str_r = 2.52f;       // spec+0x88 (DB+0x11C)
     float abs_f = 0.7f;              // spec+0x8C (DB+0x110); slip threshold = 1 - abs_f
     float abs_r = 0.7f;              // spec+0x90 (DB+0x120); slip threshold = 1 - abs_r
+    int drive_icon = 0;              // car_tuning.h
     int tach_type = 15;              // DB+0x3D9: dial of the rev counter (race_hud.h)
     float disc_max = 800.0f;         // spec+0xA4 (DB+0x128): highest brake disc temperature, C
     float disc_fade = 650.0f;        // spec+0xA8 (DB+0x12C): the BRAKE bar fills above it

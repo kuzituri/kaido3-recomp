@@ -723,7 +723,7 @@ Bubble F4275..F4299 (FACT frames): appears dim at F4275 while the overlay still 
 Draw order: parts in reverse, so the layout is shadows (group 6) < right gauge group 2 < tire / brake bars < labels; the dial face textures are drawn by the meter code (FUN_00207CC0 / FUN_002098E0, 0x4A84 = 19076 object) between the shadow and the group 2 sprites (GUESS for z, FACT that the face is visible with the sprites over it).
 | element | package / part | position | value at start |
 |---|---|---|---|
-| left label icon | 19272 part 3 (frame 11, 32 x 32 blue car icon) | (24, 24) | fixed |
+| left label icon | 19272 part 3 (32 x 32 drive layout icon) | (24, 24) | frame 11 + `drive_icon()`: 11 4WD, 12 car 182, 13 FF, 14 FR, 15 MR, 16 RR (0x1F93F4, DB+0x2F6) |
 | line 1 "SPECIAL" | 19272 text box 1, (56, 24) 200 x 16, brown (151, 59, 19) | text x 58 | message 2913 SPECIAL (FACT string) |
 | line 2 "RIVAL CAR 322" | text box 0 (56, 40) | x 58..182 | rival car name from the race car record (GUESS: messages 4334..5046 are `RIVAL<35>nnn`, code 35 = space / 'No.' glyph) |
 | "RIV322" | text box 2 (64, 24), right aligned to x 264 (text x 206..260) | | short id (GUESS) |

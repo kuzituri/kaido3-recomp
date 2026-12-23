@@ -28,6 +28,7 @@ struct HudState {
     int gear = 0;              // 0 = N (frame 17), 1..8 = '1'..'8' (frames 8..15), -1 = R (frame 18), 9 = D (frame 16)
     bool mt = true;            // true = MT (frame 20), false = AT (frame 19)
     bool has_boost = true;     // true when turbo car (hud+0x68 != 0)
+    int drive_icon = 0;        // CarSpec::drive_icon, the picture left of the car name
     bool night = false;        // race+7: lit dial faces
     float throttle = 0.0f;     // 0..1; MT tag CLUT bank 1 when == 1.0f exactly
     double tach_deg = -96.45;  // prop 14 deg (0 up, +clockwise): idle -96.45 at start
