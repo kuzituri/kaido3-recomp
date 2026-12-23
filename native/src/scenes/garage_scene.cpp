@@ -152,6 +152,12 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
     if (was_shown) tick_pause(in);
     const int64_t n = L - race_first_ - held_ticks_;
     if (pause_.holds() || retire_at_ >= 0) {
+        // FUN_001DAFB0 / FUN_001F6B6C: no sign and no corner arrows under the menu. The sign starts anew when the race goes on.
+        wrong_way_.restart_sign();
+        const auto org = car_phys_.body_origin();
+        arrows_.step(org.x.v, org.z.v, car_phys_.state().speed_ms * 3.6f, wrong_way_.on(), false);
+        race_hud_state_.wrong_way = -1;
+        race_hud_state_.arrows = retire_at_ >= 0 ? arrows_.shown() : race::HudState{}.arrows;
         ++held_ticks_;
         push_history(n - 1);   // the state of the tick before
         return;
@@ -258,7 +264,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         if (has_wrong_way_) wrong_way_.step(st.speed_ms * 3.6f, st.vel, arrows_.direction());
         if (wrong_way_.beep()) audio::sound().cue(audio::kCueWrongWay);
         race_hud_state_.wrong_way = wrong_way_.age();
-        arrows_.step(org.x.v, org.z.v, st.speed_ms * 3.6f, wrong_way_.on());
+        arrows_.step(org.x.v, org.z.v, st.speed_ms * 3.6f, wrong_way_.on(), wrong_way_.age() >= 0);
         race_hud_state_.arrows = arrows_.shown();
         race_hud_state_.tach_deg = race::step_meter(race_hud_state_.tach_deg, st.rpm, 0.0, race::tach_max_rpm(car_phys_.spec().tach_type), -114.0, 127.0, 10.0);
         race_hud_state_.boost_deg =

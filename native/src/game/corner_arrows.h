@@ -63,8 +63,9 @@ public:
         return {s * (b[0] - a[0]), s * (b[1] - a[1]), s * (b[2] - a[2])};
     }
 
-    // One frame: position of the car body and its speed. wrong_way: the corners are those of the other direction and none is shown.
-    void step(double x, double z, float kmh, bool wrong_way = false) {
+    // One frame: position of the car body and its speed. wrong_way: the corners are those of the other direction,
+    // sign: the sign REVERSE takes their place.
+    void step(double x, double z, float kmh, bool wrong_way, bool sign) {
         if (pts_.size() < 2) return;
         const int pos = position(x, z);
         if (list_.empty()) return;
@@ -85,7 +86,7 @@ public:
             now.push_back({c.kind, in ? static_cast<float>(pos - c.first) / static_cast<float>(c.last - c.first) : 0.01f, id});
         }
         ahead_ = now;
-        if (wrong_way) on_.fill(CornerArrow{0xB, 1.0f, -1});
+        if (sign) on_.fill(CornerArrow{0xB, 1.0f, -1});
         else track();
     }
 
@@ -166,6 +167,7 @@ public:
         }
         age_ = on_ ? age_ + 1 : -1;
     }
+    void restart_sign() { age_ = -1; }   // by the pause menu
     bool on() const { return on_; }
     int age() const { return age_; }                  // ticks since the sign appeared, -1 = no sign
     bool beep() const { return age_ >= 0 && age_ % 40 == 1; }

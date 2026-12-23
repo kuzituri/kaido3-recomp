@@ -17,7 +17,8 @@ Original: object `*0x4C97F0`, FUN_001EBBA0 .. FUN_001ED820; wrong way FUN_001714
 
 ## Sound
 Car sounds stop, the race music waits and goes on where it stopped. The second word of the ambience table (`FUN_001E0C40`) is heard from its beginning while the
-menu is open, the first one starts again afterwards. After RETIRE everything stops when the screen is black.
+menu is open, the first one starts again afterwards. It goes on after RETIRE (heard in PCSX2_ref 40 frames later);
+everything stops when the screen is black.
 
 ## RETIRE
 Menu and dark layer vanish at once, the picture stays 67 ticks, fades out in 20, then TEST RUN opens with its cursor on TEST COURSE. PCSX2_ref is black
@@ -29,13 +30,16 @@ The song of HOME starts 16 ticks after the first picture of TEST RUN.
   (90 while the flag is set). A counter runs while this differs from the flag and stands still otherwise; at 30 the flag changes. Never on
   TEST COURSE and on the gymkhana.
 - Sign REVERSE: TOC 19192, sequence 0x1C (alpha 1, 0.3, 1; period 41). Sound 3 in the second tick and every 40 ticks. No corner arrows meanwhile.
+- Under the open menu neither the sign nor corner arrows are drawn. The sign starts anew, with its sound, when the race goes on; the flag stays.
 
 ## Compared with PCSX2_ref
 - TEST COURSE, car at rest, 196 pictures: opening, all rows, held LEFT, limits, CANCEL, START, RETIRE until black: all at least 39.8 dB, rows of the open
   menu 45 dB. The tiles afterwards (their loading time taken out): 39 dB or better, except counts 6157 to 6159 at about 34 dB, where PCSX2_ref
   skips one frame while it loads.
-- LONG COURSE: car position and speed equal after three pauses in a row; REVERSE appears in the same frame and keeps its phase for 260 frames.
+- LONG COURSE: car position and speed equal after three pauses in a row; REVERSE appears in the same frame and keeps its phase for 260 frames, also after a
+  pause in between.
   The picture as a whole has 28 to 35 dB there, with and without the menu: single pixels of trees, fences and wires. Open: counts 5553 to
   5556 of the reversing run show two white dust pictures below the car that native does not have (30 dB).
-- On LONG COURSE the even rows of PCSX2_ref belong to the `--field-phase-odd` capture and the odd rows to the normal one.
-- Not compared: the menu of a real race (more rows), the pause ambience against a recording.
+- In the runs to LONG COURSE the even rows of PCSX2_ref belong to the `--field-phase-odd` capture and the odd rows to the normal one, also on the
+  tiles after RETIRE; in the run to TEST COURSE it is the usual way round. Try both.
+- Not compared: the menu of a real race (other rows), corner arrows under the menu (from the code), the pause ambience against a recording.
