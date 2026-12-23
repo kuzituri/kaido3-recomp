@@ -105,8 +105,8 @@ FUN_003843B0. The puffs do not go into the frame directly:
    TOC 19740, ALPHA 0x48 (added), no fog. The vertical scale of view 9 is 6/7 of the one of the main view, so the mist does not follow the picture exactly.
 3. FUN_00384080 adds the small picture, enlarged with bilinear filtering, to the frame.
 Every puff loses the fraction of its colour (whole steps of the GS); with some twenty layers this is visible.
-- Native: one 64 x 56 tile per distance range instead of the small depth buffer; each tile is added at its own distance with the depth test of the frame.
-  So the edge of the mist at the car and the walls is sharp, in the original it is as coarse as the small picture.
+- Native: every puff has a cell of its own in the small resolution; the enlarged cell is added at the distance of the puff with the depth test of
+  the frame. So the edge of the mist at the car and the walls is sharp, in the original it is as coarse as the small picture.
 - Checked against PCSX2_ref with the puffs of its memory (GYMKHANA, cloudy): same pattern, brightness within about 1 level of 255.
 
 ### 4.4 Lightning (object 9, weather 4)

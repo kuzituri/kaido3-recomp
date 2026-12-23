@@ -62,10 +62,10 @@ struct FogWin {
 };
 constexpr float kNear = 0.5f;
 constexpr float kGuardX = 2000.0f, kGuardY = 1400.0f;   // clip matrix of the particle VU program: 1.921 / 6.25 and 2.504 / 6.25 in view units
-constexpr int kMistW = 64, kMistH = 56, kMistCols = 6, kMistRows = 4, kMistTiles = kMistCols * kMistRows;   // size of view 9; our tiles by distance
+constexpr int kMistW = 64, kMistH = 56;                   // size of view 9, the small picture of the mist
 constexpr float kMistScale = 10.0f;                       // main view / view 9
-constexpr int kMistGain = 4;                              // ours: brightness of the copy that is added to the frame
-constexpr float kMistNear = 2.0f, kMistStep = 1.2f;       // ours: first distance and ratio of the tiles
+constexpr int kMistAtlasW = 512, kMistAtlasH = 512;       // ours: one cell per puff
+constexpr int kMistGain = 16;                             // ours: brightness of the copy that is added to the frame
 constexpr float kEnvNear = 0.2f;   // the reflection map camera is 0.5 m above the ground
 constexpr float kSmokeSide = 2.0f;   // smoke quad side / particle size (VU1 program: +-size)
 constexpr float kBackground[3] = {150.0f / 255.0f, 175.0f / 255.0f, 210.0f / 255.0f};
@@ -479,8 +479,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             if (!weather_.snow().empty()) decode_fx(0x9000, 0x9400, 1, air_tex_[4], "snow");   // picture 14
             if (!weather_.mist().empty()) {
                 decode_fx(0x7680, 0x7A80, 0, mist_tex_, "weather mist");   // picture 11 (FUN_0037BCA0)
-                if (!r.create_render_target(kMistCols * kMistW, kMistRows * kMistH, mist_target_, es) ||
-                    !r.create_render_target(kMistCols * kMistW, kMistRows * kMistH, mist_sum_, es)) log_info("race course: mist target: %s", es.c_str());
+                if (!r.create_render_target(kMistAtlasW, kMistAtlasH, mist_target_, es) ||
+                    !r.create_render_target(kMistAtlasW, kMistAtlasH, mist_sum_, es)) log_info("race course: mist target: %s", es.c_str());
             }
             if (petals_.any()) decode_fx(0x5D00, 0x6100, 1, petal_tex_, "petal");   // picture 8 (FUN_00378990)
             if (!air_.moths().empty()) decode_fx(0x1A80, 0x1E80, 1, air_tex_[0], "moth");   // picture 3 (FUN_0037AAA0)
@@ -1596,12 +1596,12 @@ void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick)
         for (uint32_t t : {0u, 1u, 2u, 1u, 3u, 2u}) idx.push_back(base + t);
     };
     // Mist (FUN_003843B0): the original draws it into a 64 x 56 picture (views 9 and 10) with whole steps of the GS, and adds
-    // that picture, enlarged, to the frame. Its depth buffer is a small copy of the frame's one; here the puffs are sorted
-    // into tiles by distance instead, and each tile is added at its own depth.
+    // that picture, enlarged, to the frame. Its depth buffer is a small copy of the frame's one; here every puff gets a cell of
+    // its own at the same resolution, and the enlarged cell is added at the distance of the puff.
     mist_verts_.clear();
-    float mist_z[kMistTiles] = {};
     if (mist_tex_.tex && mist_target_.tex && mist_sum_.tex) {
         const float fx = v.fx / kMistScale, fy = v.fy / kMistScale * (6.0f / 7.0f);   // 0.9125 of the main view, 0.782 of view 9
+        int cell_x = 0, cell_y = 0, row_h = 0;
         for (const game::WeatherPuff& s : weather_.mist()) {
             const float d = depth(s.pos);
             if (d < kNear) continue;
@@ -1609,38 +1609,38 @@ void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick)
             for (int i = 0; i < 3; ++i) x += (s.pos[i] - eye[i]) * right[i], y += (s.pos[i] - eye[i]) * down[i];
             const float h = 0.5f * s.size;
             if ((std::fabs(x) + h) * fx > kGuardX * d || (std::fabs(y) + h) * fy > kGuardY * d) continue;
-            // Target pixels; the GS samples at whole coordinates, the target at + 0.5.
+            // Pixels of the small picture; the GS samples at whole coordinates, the target at + 0.5.
             const float x0 = (x - h) * fx / d + 0.5f * kMistW + 0.5f, x1 = (x + h) * fx / d + 0.5f * kMistW + 0.5f;
             const float y0 = (y - h) * fy / d + 0.5f * kMistH + 0.5f, y1 = (y + h) * fy / d + 0.5f * kMistH + 0.5f;
-            const float cx0 = std::max(x0, 0.0f), cx1 = std::min(x1, static_cast<float>(kMistW));
-            const float cy0 = std::max(y0, 0.0f), cy1 = std::min(y1, static_cast<float>(kMistH));
-            if (cx0 >= cx1 || cy0 >= cy1) continue;
-            const int tile = std::clamp(static_cast<int>(std::log(d / kMistNear) / std::log(kMistStep)), 0, kMistTiles - 1);
-            mist_z[tile] = kMistNear * std::pow(kMistStep, static_cast<float>(tile) + 0.5f);
-            const float ox = static_cast<float>((tile % kMistCols) * kMistW), oy = static_cast<float>((tile / kMistCols) * kMistH);
+            if (x1 <= 0.0f || x0 >= kMistW || y1 <= 0.0f || y0 >= kMistH) continue;
+            // The cell: the visible part with one free pixel around it for the bilinear filter.
+            const int ix0 = static_cast<int>(std::floor(std::max(x0, 0.0f))) - 1, ix1 = static_cast<int>(std::ceil(std::min(x1, static_cast<float>(kMistW)))) + 1;
+            const int iy0 = static_cast<int>(std::floor(std::max(y0, 0.0f))) - 1, iy1 = static_cast<int>(std::ceil(std::min(y1, static_cast<float>(kMistH)))) + 1;
+            if (cell_x + ix1 - ix0 > kMistAtlasW) cell_x = 0, cell_y += row_h, row_h = 0;
+            if (cell_y + iy1 - iy0 > kMistAtlasH) break;
+            const float ox = static_cast<float>(cell_x - ix0), oy = static_cast<float>(cell_y - iy0);
+            cell_x += ix1 - ix0;
+            row_h = std::max(row_h, iy1 - iy0);
+            const float cx0 = std::max(x0, static_cast<float>(ix0)), cx1 = std::min(x1, static_cast<float>(ix1));
+            const float cy0 = std::max(y0, static_cast<float>(iy0)), cy1 = std::min(y1, static_cast<float>(iy1));
             GsVertex q[4];
+            const uint32_t base = static_cast<uint32_t>(verts.size());
             for (int k = 0; k < 4; ++k) {
                 const float px = (k & 1) ? cx1 : cx0, py = (k & 2) ? cy1 : cy0;
                 q[k] = {ox + px, oy + py, (px - x0) / (x1 - x0), (py - y0) / (y1 - y0), 128, 128, 128, std::trunc(s.alpha), 1};
-            }
-            for (int k : {0, 1, 2, 1, 3, 2}) mist_verts_.push_back(q[k]);
-        }
-        // The enlarged tiles: 10 x 8 pixels per texel, clamped at the edge of the tile.
-        for (int t = 0; t < kMistTiles; ++t) {
-            if (mist_z[t] <= 0.0f) continue;
-            const uint32_t base = static_cast<uint32_t>(verts.size());
-            for (int k = 0; k < 4; ++k) {
-                const float px = (k & 1) ? static_cast<float>(Renderer::kTargetW) : 0.0f, py = (k & 2) ? static_cast<float>(Renderer::kTargetH) : 0.0f;
-                const float x = (px - 0.5f * Renderer::kTargetW) * mist_z[t] / v.fx, y = (py - 0.5f * Renderer::kTargetH) * mist_z[t] / v.fy;
+                // The enlarged cell in the frame: 10 x 8 pixels per pixel of the small picture.
+                const float tx = std::clamp((k & 1) ? ix1 - 0.5f : ix0 + 0.5f, 0.0f, static_cast<float>(kMistW));
+                const float ty = std::clamp((k & 2) ? iy1 - 0.5f : iy0 + 0.5f, 0.0f, static_cast<float>(kMistH));
+                const float sx = (tx - 0.5f * kMistW) * Renderer::kTargetW / kMistW * d / v.fx, sy = (ty - 0.5f * kMistH) * Renderer::kTargetH / kMistH * d / v.fy;
                 ModelVertex mv{};
-                for (int i = 0; i < 3; ++i) mv.pos[i] = eye[i] + mist_z[t] * dir[i] + x * right[i] + y * down[i], mv.col[i] = 128;
+                for (int i = 0; i < 3; ++i) mv.pos[i] = eye[i] + d * dir[i] + sx * right[i] + sy * down[i], mv.col[i] = 128;
                 mv.col[3] = 256 / kMistGain;   // the shader takes 255 as 1.0
-                mv.uv[0] = (static_cast<float>((t % kMistCols) * kMistW) + ((k & 1) ? kMistW - 0.5f : 0.5f)) / (kMistCols * kMistW);
-                mv.uv[1] = (static_cast<float>((t / kMistCols) * kMistH) + ((k & 2) ? kMistH - 0.5f : 0.5f)) / (kMistRows * kMistH);
+                mv.uv[0] = (ox + tx) / kMistAtlasW;
+                mv.uv[1] = (oy + ty) / kMistAtlasH;
                 mv.spare = 1.0f;
                 verts.push_back(mv);
             }
-            for (uint32_t k : {0u, 1u, 2u, 1u, 3u, 2u}) idx.push_back(base + k);
+            for (uint32_t k : {0u, 1u, 2u, 1u, 3u, 2u}) mist_verts_.push_back(q[k]), idx.push_back(base + k);
         }
     }
     const uint32_t mist_count = static_cast<uint32_t>(idx.size());
@@ -2114,12 +2114,12 @@ void RaceCourse::emit(GsBatch& gs) {
             const GsVertex t[3] = {mist_verts_[i], mist_verts_[i + 1], mist_verts_[i + 2]};
             gs.add_triangle(mist_target_, &mist_tex_, GsBlend::kAdd, t);
         }
-        const float w = static_cast<float>(kMistCols * kMistW), h = static_cast<float>(kMistRows * kMistH), c = 128.0f * kMistGain;
+        const float w = static_cast<float>(kMistAtlasW), h = static_cast<float>(kMistAtlasH), c = 128.0f * kMistGain;
         // Each puff left its own alpha behind: back to 1.0 without a change of the colours.
         const GsVertex o[4] = {{0, 0, 0, 0, 0, 0, 0, 128, 0}, {w, 0, 0, 0, 0, 0, 0, 128, 0}, {0, h, 0, 0, 0, 0, 0, 128, 0}, {w, h, 0, 0, 0, 0, 0, 128, 0}};
         gs.add_triangle(mist_target_, nullptr, GsBlend::kAdd, {o[0], o[1], o[2]});
         gs.add_triangle(mist_target_, nullptr, GsBlend::kAdd, {o[1], o[3], o[2]});
-        // Four times as bright: every tile added to the frame is rounded, and a quarter of a level is not lost then.
+        // A brighter copy: every puff added to the frame is rounded to whole levels, small fractions would add up otherwise.
         gs.clear_target(mist_sum_, 0.0f, 0.0f, 0.0f, 1.0f);
         const GsVertex q[4] = {{0, 0, 0, 0, c, c, c, 128, 1}, {w, 0, 1, 0, c, c, c, 128, 1}, {0, h, 0, 1, c, c, c, 128, 1}, {w, h, 1, 1, c, c, c, 128, 1}};
         gs.add_triangle(mist_sum_, &mist_target_, GsBlend::kNormal, {q[0], q[1], q[2]});

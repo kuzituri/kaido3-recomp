@@ -134,7 +134,7 @@ private:
     int64_t weather_tick_ = -1;
     GpuTexture weather_tex_;                    // white (rain)
     GpuTexture mist_tex_;                       // mist of bad weather, raw alpha
-    GpuTexture mist_target_, mist_sum_;         // the small pictures of the mist, one per distance, and a brighter copy
+    GpuTexture mist_target_, mist_sum_;         // cells of the mist puffs in the small resolution, and a brighter copy
     std::vector<GsVertex> mist_verts_;
     GpuBufferObj* weather_vb_ = nullptr;
     GpuBufferObj* weather_ib_ = nullptr;
