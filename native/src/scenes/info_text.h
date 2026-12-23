@@ -31,10 +31,11 @@ public:
 
     // kSmall: 19069 (16 lines); kBig: 19068 (22 lines); kLatin: digits and letters of the atlas 19072, all else as kSmall.
     enum Font { kSmall, kBig, kLatin };
+    static Font font_of(const home::HomeArt& kit, uint32_t pkid, uint32_t part);   // the font that a text box of a package asks for
     static int width(const home::HomeArt& kit, const Glyphs& g, Font font);
     // Text box `part` of package pkid, whose group stands at (gx, gy).
     static void put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part, double gx, double gy,
-                    const Glyphs& g, Font font = kSmall);
+                    const Glyphs& g, Font font = kSmall, int alpha = 128);
     // Cuts the draws from index `from` on to the frame lines lo .. hi, or to these columns.
     static void cut(std::vector<GsDraw>& out, size_t from, double lo, double hi, bool columns = false);
 

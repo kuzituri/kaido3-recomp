@@ -6,7 +6,6 @@
 
 | 順 | 項目 | 画面 | 内容 |
 |---|---|---|---|
-| 4 | GARAGE → RIVAL INFO | 0x24 | ライバルの一覧、並べ替え、詳しいページ |
 | 5 | GARAGE → SPONSOR INFO | 0x28 | スポンサーの一覧（見るところまで。契約の解除は C） |
 | 6 | PLAYER'S CAR の STATE CAR のページと R1 の一覧 | 0x19 | 車の詳しい情報 |
 | 7 | TUNE UP → PARTS LIBRARY | 0x17 | パーツの一覧 |
@@ -20,7 +19,7 @@
 
 ## C. ユーザーの判断待ち（セーブの内容が変わるもの）
 
-- TUNE UP の SETTING、ROM SETTING、NUMBER PLATE、GARAGE の DOLL、SPONSOR INFO の契約の解除
+- TUNE UP の SETTING、ROM SETTING、NUMBER PLATE、GARAGE の DOLL、SPONSOR INFO の契約の解除、RIVAL INFO のプロフィールでの決定（車をもらう）
 - HOME の MYSTERIOUS SHOP（買い物）、GO DAY TIME、OPTION、END GAME（セーブの確認を含む）、モード選択の GAME OPTION
 - NEW GAME と ADVANCE NEW GAME（名前の登録からセーブの作成まで）
 - GARAGE の CONNECTION NET（元のサービスの状態を含めて未調査）

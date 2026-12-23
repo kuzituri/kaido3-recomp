@@ -117,6 +117,7 @@ add_executable(kaido_native
     src/scenes/info_screens.cpp
     src/scenes/info_text.cpp
     src/scenes/prize_info.cpp
+    src/scenes/rival_info.cpp
     src/scenes/prize_model.cpp
     src/scenes/course_info.cpp
     src/scenes/course_map.cpp

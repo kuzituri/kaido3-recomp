@@ -127,6 +127,8 @@ void GarageScene::tick() {
             info_.first = L + kCancelFade + info_open_delay(info_.item);
             info_.prize.open(info_.first);
             info_.course.open(info_.first, save_.usable() ? save_.u32(0x49C4) : 0x7FFFFu);
+            if (info_.item == kRivalInfoItem) info_.rival.open(info_.first, &art_.info().rivals(), &save_);
+            rival_car_ = false;
             info_.keep(L);
             info_pad_.reset();
             if (log_) log_info("garage: OK tick=%llu (label %lld): item %d", static_cast<unsigned long long>(clock_), static_cast<long long>(L), info_.item);
@@ -457,6 +459,21 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
         audio::sound().cue(e == CourseInfo::Event::kMove ? audio::kCueMove : e == CourseInfo::Event::kBlocked ? audio::kCueBlocked
                            : e == CourseInfo::Event::kOk ? audio::kCueOk : audio::kCueCancel);
         if (e != CourseInfo::Event::kLeave) return;
+    } else if (info_.item == kRivalInfoItem) {
+        RivalInfo& ri = info_.rival;
+        const int64_t turned = ri.turn, left = ri.page_out;
+        const RivalInfo::Event e = ri.tick(L, edges, [&](int id) { return InfoArt::profile_lines(art_.kit(), id); });
+        info_.keep(L);
+        if (e == RivalInfo::Event::kNone) return;
+        audio::sound().cue(e == RivalInfo::Event::kMove ? audio::kCueMove : e == RivalInfo::Event::kBlocked ? audio::kCueBlocked
+                           : e == RivalInfo::Event::kOk ? audio::kCueOk : audio::kCueCancel);
+        const bool entered = ri.page_out != left && ri.next == RivalInfo::Page::kRival && ri.page == RivalInfo::Page::kList;
+        if ((entered || (ri.turn != turned && ri.turn >= 0)) && RivalTable::known(save_, ri.id())) {
+            rival_car_ = true;
+            show_car(kRivalCar + ri.id(), entered ? ri.next_from() : ri.turn + RivalInfo::kSwap);
+            ring_grown_ = entered;   // it is there with the page
+        }
+        if (e != RivalInfo::Event::kLeave) return;
     } else {
         if (L < info_.first + kInfoInput) return;
         const bool ok = (edges & pad::kCross) != 0;
@@ -469,10 +486,17 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
     enter_ = info_.end();
     tl_.reset(enter_, info_.item, kMaskAll);
     // As after a car change: the ring turns while the car is read. Here it is still in memory.
+    if (rival_car_) {
+        rival_car_ = false;
+        swap_from_ = swap_ready_ = -1;
+        show_car(save_.current_index(), enter_ - load_waits::frames(kInfoRingLead));
+        swap_earliest_ = enter_ + load_waits::frames(kInfoCarRead, 1);
+    } else {
+        swap_from_ = enter_ - load_waits::frames(kInfoRingLead);
+        swap_ready_ = enter_ + load_waits::frames(kInfoCarRead);
+        turntable_from_ = swap_ready_ + kSwapTurntable;
+    }
     old_from_ = old_ready_ = -1;
-    swap_from_ = enter_ - load_waits::frames(kInfoRingLead);
-    swap_ready_ = enter_ + load_waits::frames(kInfoCarRead);
-    turntable_from_ = swap_ready_ + kSwapTurntable;
     fade_in_ = stats_ = true;
     if (log_) log_info("garage: item %d left (label %lld)", info_.item, static_cast<long long>(L));
 }
@@ -535,6 +559,58 @@ void GarageScene::draw_course(int64_t L, GsBatch& gs) {
     for (const GsDraw& d : ring) emit_draw(d, gs);
 }
 
+// RIVAL INFO: the car of the rival on the turntable of GARAGE, before the backdrop of the screen.
+void GarageScene::draw_rival(int64_t L, GsBatch& gs, const std::vector<GsDraw>& ui, size_t under) {
+    if (!g3d_ok_ || !r_) return;
+    const RivalInfo& v = info_.rival_at(L);
+    if (!v.car_page() || !RivalTable::known(save_, v.shown(L))) return;
+    if (car_ok_ && !(swap_from_ >= 0 && L >= swap_from_ && (swap_ready_ < 0 || L < swap_ready_))) {
+        g3d_.emit(gs, turntable_yaw(L), kStageAll, [&]() {
+            for (size_t i = 0; i < under; ++i) {
+                GsDraw d = ui[i];
+                d.target = &g3d_.target();
+                emit_draw(d, gs);
+            }
+        });
+        composite_3d(gs);
+        const double cover = swap_from_ >= 0 && L >= swap_from_ ? art_.car_select().cover_alpha(art_.kit(), L - swap_ready_) : 0.0;
+        for (size_t i = 0; cover > 0.0 && i < under; ++i) {   // the backdrop goes from the car
+            GsDraw d = ui[i];
+            if (d.clear) continue;
+            for (GsVtx& x : d.verts) x.a = static_cast<int32_t>(std::floor(x.a * cover + 0.5));
+            emit_draw(d, gs);
+        }
+    }
+    if (swap_from_ < 0) return;
+    const bool old = L < swap_from_;
+    if (old && old_from_ < 0) return;
+    std::vector<GsDraw> ring;
+    art_.car_select().loading(art_.kit(), L, old ? old_from_ : swap_from_, old ? old_ready_ : swap_ready_, fb_, ring, false, !old && ring_grown_);
+    for (const GsDraw& d : ring) emit_draw(d, gs);
+}
+
+void GarageScene::composite_3d(GsBatch& gs) {
+    const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
+    const float cf = field_phase_odd() ? 192.0f : 64.0f;  // 64 composite, +128 odd-field phase
+    const auto vtx = [&](float x, float y) { return GsVertex{x * W, y * H, x, y, 128, 128, 128, 128, cf}; };
+    const GsVertex c1[3] = {vtx(0, 0), vtx(1, 0), vtx(0, 1)}, c2[3] = {vtx(1, 0), vtx(0, 1), vtx(1, 1)};
+    gs.add_triangle(fb_, &g3d_.target(), GsBlend::kNormal, c1);
+    gs.add_triangle(fb_, &g3d_.target(), GsBlend::kNormal, c2);
+}
+
+saveio::SaveData GarageScene::save_with_car(int index) const {
+    saveio::SaveData sv = save_;
+    if (index < kRivalCar) {
+        sv.select_car(index);
+        return sv;
+    }
+    // A copy of the save with the car of the rival as its special car.
+    const auto record = art_.info().rivals().record(index - kRivalCar);
+    if (sv.sys.size() >= 0x3880 + record.size()) std::copy(record.begin(), record.end(), sv.sys.begin() + 0x3880);
+    sv.select_car(-1);
+    return sv;
+}
+
 void GarageScene::show_car(int index, int64_t from) {
     if (!g3d_ok_) return;
     const bool loading = swap_from_ >= 0 && swap_ready_ < 0;
@@ -544,11 +620,12 @@ void GarageScene::show_car(int index, int64_t from) {
         swap_from_ = from;
     }
     swap_ready_ = -1;
+    ring_grown_ = false;
     swap_earliest_ = from + swap_min_len();
+    if (index >= kRivalCar) swap_earliest_ = from + load_waits::frames(kRivalCarRead);
     swap_index_ = index;
     if (car_load_.valid()) return;     // update_car() sees that another car is wanted
-    saveio::SaveData sv = save_;
-    sv.select_car(index);
+    saveio::SaveData sv = save_with_car(index);
     car_load_ = std::async(std::launch::async, [this, index, sv = std::move(sv)] {
         std::string err;
         std::shared_ptr<CarFiles> car = Garage3D::read_car(toc_, *game_, sv, err);
@@ -847,6 +924,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             const size_t under = art_.info().draw(art_.kit(), L, info_, fb_, ui, has_film ? &film : nullptr);
             for (size_t i = 0; i < under; ++i) emit_draw(ui[i], gs);
             if (under > 0 && info_.item == kCourseInfoItem) draw_course(L, gs);
+            else if (under > 0 && info_.item == kRivalInfoItem) draw_rival(L, gs, ui, under);
             else if (under > 0) draw_prize(L, gs);
             for (size_t i = under; i < ui.size(); ++i) emit_draw(ui[i], gs);
         } else if (L >= enter_) {
@@ -871,14 +949,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     }
                     for (const GsDraw& d : bd) emit_draw(d, gs);
                 });
-                const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
-                const float cf = field_phase_odd() ? 192.0f : 64.0f;  // 64 composite, +128 odd-field phase
-                const GsVertex c1[3] = {{0, 0, 0, 0, 128, 128, 128, 128, cf}, {W, 0, 1, 0, 128, 128, 128, 128, cf},
-                                        {0, H, 0, 1, 128, 128, 128, 128, cf}};
-                const GsVertex c2[3] = {{W, 0, 1, 0, 128, 128, 128, 128, cf}, {0, H, 0, 1, 128, 128, 128, 128, cf},
-                                        {W, H, 1, 1, 128, 128, 128, 128, cf}};
-                gs.add_triangle(fb_, &g3d_.target(), GsBlend::kNormal, c1);
-                gs.add_triangle(fb_, &g3d_.target(), GsBlend::kNormal, c2);
+                composite_3d(gs);
             } else {
                 GsDraw clear;
                 clear.clear = true;

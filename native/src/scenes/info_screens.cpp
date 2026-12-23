@@ -38,6 +38,17 @@ size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, con
     if (v.item == kPrizeInfoItem) under = prize(kit, cx, v.prize_at(L), v.leave >= 0 && L >= v.leave);
     int64_t in = c, gone = v.leave >= 0 ? L - v.leave : 0;
     bool header = true, help = true;
+    if (v.item == kRivalInfoItem) {
+        const RivalInfo& ri = v.rival_at(L);
+        if (ri.fading() && L >= ri.page_out + kCancelFade) return 0;
+        under = rival(kit, cx, ri, gone > 0);
+        in = L - ri.fade_from;
+        if (ri.fading()) gone = L - ri.page_out;
+        const int id = ri.shown(L);
+        if ((ri.page == RivalInfo::Page::kRival && RivalTable::wins(kit.save(), id) == 0) ||
+            (ri.page == RivalInfo::Page::kProfile && RivalTable::status(kit.save(), id) < 3))
+            cx.ov[{kTocHelp, 1}][kPropBank] = 2.0;   // OK is off
+    }
     if (v.item == kCourseInfoItem) {
         const CourseInfo& ci = v.course_at(L);
         if (ci.black(L)) return 0;

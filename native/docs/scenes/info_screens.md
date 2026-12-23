@@ -124,3 +124,33 @@ Code: `course_info.*`, `course_map.*`, the film from `course_preview.h`. Package
 Measured against PCSX2_ref, both fields: tiles, texts, maps, camera moves and the way back at 36 to 51 dB. The time that the original needs to read a page
 changes from run to run (up to 61 labels between two runs of the same inputs), so pages and films were compared at the same time since their own
 beginning: films 49 to 51 dB in the even field, 37 to 47 dB in the odd one. D3D12 and Vulkan give the same pixels.
+
+## 6. RIVAL INFO (screen 0x24, FUN_002DA380)
+
+Code: `rival_info.*`; the car of the rival is drawn by `GarageScene::draw_rival`. Packages 19397 (backdrop), 19401 (list), 19402 (sort menu), 19403 and
+19404 (one rival), 19488 (profile), 19400 (rival that is not known yet).
+
+### 6.1 Data
+
+- Table of the 357 rivals: BUILD.TOC entry 3101, 0x184 bytes each: +0x30 kind of battle, +0x34 bit 29 direction, +0x48 course, +0x4C setup of the car,
+  +0x170 car, +0x174 team (-1 = none), +0x17D mark. `RivalTable::record` makes the 0xD8 bytes of a car of the save from the setup (FUN_003273F0).
+- Results in the save: sys + 0x49CC + 6 * rival: s16 losses, s16 wins, u8 status (2 and more = known, 3 and more = honor).
+- Messages: 0x43F name, 0x6C0 nickname, 0x8F9 team, 0x124E profile.
+
+### 6.2 Pages
+
+- The list starts in the order of the numbers. The sort menu (R1) sorts the order that is there, with a shell sort. The comparison for a course is no
+  strict order, so the same sort has to be used to get the same list.
+- After OK in the sort menu the picture fades in 40 labels, with the rows of the menu moved by one line (a slip of the original), and the list starts at
+  the top. CANCEL goes back to the list as it was.
+- LEFT and RIGHT on the page of a rival go through the order of the list, around its ends. The car is asked for 10 labels after the press.
+- OK is off (help bar pale) for a rival who has not been beaten, and on the profile below status 3. From status 3 on, the original asks there whether to
+  take the car, which writes the save: not done, OK is refused.
+- The turntable starts with each car and goes on under the profile. GARAGE loads the car of the player again when the screen has shown another one.
+
+### 6.3 Measured against PCSX2_ref
+
+Both fields: list, sort menu and all the orders tried (one course and the five others with a fixed rule) 42 to 49 dB, page of a rival and profile 36 to 52 dB,
+cars 40 to 46 dB at the same time since their own appearance (the time of a load changes from run to run, by up to 23 labels). Stops at a button press
+hold two pictures at once and were not counted. D3D12 and Vulkan: the same but for 1 to 5 pixels of the car in some frames, by one step of 255.
+Not compared: a rival that is not known (the save knows all of them).

@@ -79,8 +79,17 @@ int InfoText::width(const home::HomeArt& kit, const Glyphs& g, Font font) {
     return w;
 }
 
+InfoText::Font InfoText::font_of(const home::HomeArt& kit, uint32_t pkid, uint32_t part) {
+    const UiPackage& pk = kit.pkg(pkid);
+    int type = 0;
+    uint32_t idx = 0;
+    pk.part(part, type, idx);
+    const uint32_t font = pk.data[pk.others[idx]];
+    return font == 0 ? kLatin : font == 3 ? kBig : kSmall;   // 1 = the narrow font, which only the car blocks use
+}
+
 void InfoText::put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part, double gx, double gy,
-                   const Glyphs& g, Font font) {
+                   const Glyphs& g, Font font, int alpha) {
     constexpr uint32_t kCentre = 18, kRight = 20;
     const home::HomeArt::Box b = kit.box(pkid, part);
     if (gx + b.x < 0.0 || gx + b.x >= 640.0) return;   // a text that begins outside of the screen is left out as a whole
@@ -94,7 +103,7 @@ void InfoText::put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk
         double pen = gx + b.x + (b.kind == kRight ? b.w - w : b.kind == kCentre ? std::floor((b.w - w) / 2.0) : 0.0);
         for (uint32_t c : line) {
             const uint32_t code = c & 0xFFFF;
-            if (code != 0) kit.emit_glyph(cx, kit.cell_texture(font == kBig ? kFontBig : font == kLatin && code < kAtlasCells ? kFontAtlas : kFontSmall, code, static_cast<int>(c >> 16)), pen, y, 128);
+            if (code != 0) kit.emit_glyph(cx, kit.cell_texture(font == kBig ? kFontBig : font == kLatin && code < kAtlasCells ? kFontAtlas : kFontSmall, code, static_cast<int>(c >> 16)), pen, y, alpha);
             pen += advance(kit, code, font);
         }
         y += line_height;
