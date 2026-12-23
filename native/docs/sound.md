@@ -33,8 +33,9 @@ Volume: `0x3998 * option / 15` on the left, `63/64` of that on the right. Ambien
 
 ### Sequenced songs
 Songs from 0x47 on are not streams (the film needs the disc): table 0x3BEA80, song 0x47 + n = bank header `0xBC6 + n`, bank body `0xBCA + n`,
-sequence `0xBCE + n`; 0x49 and 0x4A belong to other screens. They play on port 10 with 24 voices and port volume `0x100 * option / 15`; the
-effect volume is 0xFFF while they play, else 0.
+sequence `0xBCE + n`; 0x49 and 0x4A belong to other screens. They play on port 10 with 24 voices and port volume 0x100 (measured with the
+option of the reference save). Scaling it by `option / 15` is a choice of native, not compared: the volume command of the game would give
+`0x180 * option / 15`. The effect volume is 0xFFF while they play, else 0.
 
 File: "Vers", "Sequ" and "Midi" blocks; offset of song 0 at Midi +0x10; the song has u32 offset of its events, u16 ticks per quarter note.
 Events are MIDI with running status and these rules (module MODMIDI): 0x8n has only the note; when bit 7 of the last data byte is set, no
@@ -70,7 +71,8 @@ velocity, in the voice velocity and in the channel volume; pan and doppler follo
 - Off-road rumble: in 25 save states the register divided by the channel volume of the formula is constant (104.1) in 20; the others
   are 1 % or, right after wheels touched or left the ground, up to 15 % off (the register is one frame behind the state). Loud wall hits depend on the
   impulse of the crash, which differs between the two runs, so only the sample and the pitch were compared.
-- Song 0x48, four save states at ticks 3661 .. 32169 of the sequence: offset, pitch, both volumes and ADSR of all 176 voices of the song equal; never
+- Song 0x48, four save states at ticks 3661 .. 32169 of the sequence: offset, pitch, both volumes and ADSR in all 176 voice registers of the song
+  (sounding or ended) equal those of a note native had started by then; never
   more than 21 voices. Effect unit: its registers equal the preset; the level in its work area is within 8 % of the sum of both cores and
   correlates 0.76 .. 0.93 (notes start up to a few ms apart). The original has one unit per core, and that of core 1 has the two crossed
   reflections swapped; native has one unit for all voices.
