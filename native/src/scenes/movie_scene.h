@@ -15,15 +15,13 @@
 // device frame 0 (frame 960), the title's at 6501 * 800. Each sound is cut by the next clip.
 #include <chrono>
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "formats/mpeg2_decoder.h"
-#include "formats/pss.h"
 #include "platform/audio_out.h"  // rate and channels
 #include "render/renderer.h"
+#include "scenes/film_clip.h"
 #include "scenes/scene.h"
 #include "vfs/file_source.h"
 
@@ -54,11 +52,6 @@ public:
 private:
     enum class Kind { kOpening, kTitle };
 
-    struct Picture {
-        int index;
-        GpuTexture tex;
-    };
-
     // One PSS stream played from its first frame (picture 0 at frame `start`).
     struct Clip {
         Kind kind = Kind::kOpening;
@@ -66,18 +59,7 @@ private:
         int last_local = 0;       // last local frame with picture content (video end)
         uint64_t audio_start = 0; // device frame of audio sample 0
         uint64_t audio_end = 0;   // device frame where the audio is cut (UINT64_MAX = natural end)
-        PssDemuxer demux;
-        Mpeg2Decoder decoder;
-        std::deque<Picture> pictures;  // decoded pictures still needed (GPU textures)
-        int decoded = 0;               // pictures decoded so far (index of the next one)
-        bool video_eof = false;
-        // Audio: SShd/SSbd container parsed from the payloads, then 1024-byte blocks [L 512][R 512].
-        std::vector<uint8_t> hdr;
-        bool header_done = false;
-        uint32_t body_left = 0;
-        std::vector<uint8_t> block;
-        std::deque<int16_t> pcm;  // interleaved stereo samples not yet pushed
-        bool audio_eof = false;
+        FilmClip film;
     };
 
     // Where frame f falls in the cycle.
@@ -93,14 +75,8 @@ private:
     static uint64_t audio_device_start(int start);
     Clip* clip_for(int start) const;
     bool open_clip(size_t n, std::string& err);
-    bool decode_to(Clip& c, int picture, std::string& err);
-    bool take_pictures(Clip& c, std::string& err);
-    bool audio_feed(Clip& c, const std::vector<uint8_t>& payload, std::string& err);
-    bool fill_pcm(Clip& c, size_t frames, std::string& err);
     bool push_audio(int frame, std::string& err);
     void retire_clip(Clip& c);
-    static const GpuTexture* find(const Clip& c, int picture);
-    void release_before(Clip& c, int picture);
 
     const IFileSource* game_;
     Renderer* renderer_ = nullptr;

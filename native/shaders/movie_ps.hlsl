@@ -1,13 +1,16 @@
 // Movie pixel shader: the exact GS field-copy model (native/docs/scenes/title.md section 4; the same
-// model as native/tools/compose_title.py, bit-exact against the oracle for 00_OP and 01_TITLE).
+// model as native/tools/compose_title.py but for the position of the samples).
 // Output pixel (x, y) of the 640x448 target. Picture A (texture 0) feeds the EVEN output rows and picture B
 // (texture 1) the ODD rows; the caller binds the same picture to both when the two fields agree, and a black
 // picture where a field is not shown.
 //
-//   T(x, r)   = picture(x + 1, r) for x + 1 < 640 and 0 <= r < 448, else 0      (one column shift, no blur)
-//   fr        = 9 on even rows, 1 on odd rows (4-bit bilinear fraction of the field copy)
-//   pass(d)   = (T(x, y+d) * (16 - fr) + T(x, y+d+1) * fr + 8) >> 4              d = 0, 1
+//   T(x, r)   = picture(x, r) inside the picture, else 0
+//   first     = y - 1 and fr = 9 on even rows, y and 1 on odd rows (fr: 4-bit bilinear fraction of the field copy)
+//   pass(d)   = (T(x, first+d) * (16 - fr) + T(x, first+d+1) * fr + 8) >> 4              d = 0, 1
 //   out       = (pass(0) >> 1) + (pass(1) >> 1)
+//
+// Position of the samples as PCSX2 draws them (kaido_theater.md, "Films"); the oracle is one column further and, on even
+// rows, one row lower.
 //
 // All arithmetic is integer on the 0..255 values (texels are fetched with Load, so there is no filtering;
 // round(texel * 255) recovers the exact byte). The result is written back as value / 255 into an UNORM target.
@@ -29,7 +32,7 @@ struct PSIn
 static const int kW = 640;
 static const int kH = 448;
 
-// Byte values of picture texel (sx, sy) from A or B; zero outside the picture (column 640 and rows outside).
+// Byte values of picture texel (sx, sy) from A or B; zero outside the picture.
 int3 tap(bool useB, int sx, int sy)
 {
     if (sx >= kW || sy < 0 || sy >= kH) return int3(0, 0, 0);
@@ -43,12 +46,13 @@ float4 main(PSIn i) : SV_Target0
     const int y = (int)floor(i.pos.y);
     const bool useB = (y & 1) == 1;
     const int fr = useB ? 1 : 9;
+    const int first = useB ? y : y - 1;
     int3 acc = int3(0, 0, 0);
     [unroll]
     for (int d = 0; d < 2; ++d)
     {
-        const int3 p0 = tap(useB, x + 1, y + d);
-        const int3 p1 = tap(useB, x + 1, y + d + 1);
+        const int3 p0 = tap(useB, x, first + d);
+        const int3 p1 = tap(useB, x, first + d + 1);
         const int3 v = (p0 * (16 - fr) + p1 * fr + 8) >> 4;
         acc += v >> 1;
     }

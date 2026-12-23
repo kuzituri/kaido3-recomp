@@ -30,8 +30,8 @@ bool HomeTimeline::press(int64_t Lp, Cmd cmd) {
     case Cmd::kRight: next = step(cur, +1); break;
     case Cmd::kCancel: next = n8_ ? 7 : 6; break;  // jumps to END GAME
     case Cmd::kOk:
-        if (cur == 0) {
-            fade_ = Lp;  // GARAGE: 40-frame fade-out, then the placeholder (other items: nothing)
+        if (cur == 0 || theater()) {
+            fade_ = Lp;  // GARAGE, KAIDO THEATER: 40-frame fade-out, then their screen (other items: nothing)
             return true;
         }
         return false;

@@ -167,10 +167,10 @@ void HomeArt::play_seq(Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop
 
 void HomeArt::overrides(Ctx& cx) const {
     const uint32_t bd = kTocBackdrop, ip = cx.ip;
-    const int64_t c = std::max<int64_t>(cx.L - cx.first - 1, 0);  // c_seq (SEQ_DELAY = 1)
-    play_seq(cx, bd, kSeqBuild, c, false);
+    const int64_t c = std::max<int64_t>(cx.L - cx.first, 0);
+    play_seq(cx, bd, kSeqBuild, c, false, true);
     play_seq(cx, bd, kSeqIdle, c, true);
-    play_seq(cx, ip, cx.n8 ? kSeqIcons8 : kSeqIcons7, c, false);
+    play_seq(cx, ip, cx.n8 ? kSeqIcons8 : kSeqIcons7, c, false, true);
     cx.ov[{bd, kBackdropCurtainA}][kPropBank] = 1.0;     // FUN_002461C0: CLUT bank 1 of the curtain sprites
     cx.ov[{bd, kBackdropCurtainB}][kPropBank] = 1.0;
     const uint32_t n = cx.n8 ? 8 : 7;

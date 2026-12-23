@@ -22,10 +22,10 @@ void HomeScene::unload(Renderer& r) {
     r.release_texture(fb_);
 }
 
-void HomeScene::start(int64_t first_label) {
+void HomeScene::start(int64_t first_label, int cursor) {
     started_ = true;
     first_ = first_label;
-    tl_.reset(first_label, art_.eight_icons(), 0);  // CONTINUE: the cursor starts on GARAGE (item 0)
+    tl_.reset(first_label, art_.eight_icons(), cursor);  // CONTINUE: the cursor starts on GARAGE (item 0)
     if (log_) log_info("home: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
@@ -56,9 +56,9 @@ void HomeScene::tick() {
         if (changed) audio::sound().cue(b.cmd == HomeTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == HomeTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
         if (log_ && L >= first_ + kInputUnlockC + 1) {
             if (changed && tl_.fading()) {
-                log_info("home: OK on GARAGE tick=%llu (label %lld): fade-out k = 0 at label %lld, placeholder at %lld",
+                log_info("home: OK on item %d tick=%llu (label %lld): fade-out k = 0 at label %lld, its screen at %lld", tl_.cursor(),
                          static_cast<unsigned long long>(clock_), static_cast<long long>(L), static_cast<long long>(L),
-                         static_cast<long long>(tl_.garage_label()));
+                         static_cast<long long>(tl_.next_label()));
             } else if (changed) {
                 log_info("home: %s tick=%llu (label %lld): cursor %d -> %d", b.name, static_cast<unsigned long long>(clock_),
                          static_cast<long long>(L), before, tl_.cursor());

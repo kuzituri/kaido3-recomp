@@ -100,7 +100,7 @@ in and out 35.5 dB or more. The time that the original needs to read a car varie
 SPEC, EQUIPMENT (four pages, one under the other) and PARTS (the parts in the store) stand side by side. LEFT / RIGHT move by one: the old page
 goes out for 20 labels, then the next one comes in for 20. UP / DOWN / L2 / R2 turn the pages of EQUIPMENT (10 labels) or move the cursor of PARTS.
 OK and CANCEL fade back to the menu, which comes in again with the cursor on STATE CAR. EQUIPMENT is left out for the rival cars of kind 2 and 3 (record +0xC4).
-EQUIPMENT always opens on its last page seen.
+EQUIPMENT opens on its last page seen, within one visit.
 
 | Package | Content | Sequences |
 | --- | --- | --- |

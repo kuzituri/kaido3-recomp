@@ -7,8 +7,8 @@
 namespace garage {
 
 struct ListView {
-    static constexpr int kScrollLen = 6;
-
+    int scroll_len = 6;             // labels
+    bool cyclic = false;            // the last entry is followed by the first; entry() may then be outside of the list
     int total = 0, lines = 0;
     int cursor = 0, line = 0;       // the entry, and its line in the window
     int64_t blink = 0;              // start of the blinking of the highlight
@@ -22,15 +22,16 @@ struct ListView {
         blink = arrows = L;
         scroll = -1;
         // The window as it was left, with the cursor in it.
+        if (cyclic) return;
         if (total - lines < cursor - line) line = lines - (total - cursor);
         else if (cursor < line) line = cursor;
     }
     int first() const { return cursor - line; }
     // Up or down by one entry. false = at the end of the list.
     bool step(int d, int64_t L) {
-        if (cursor + d < 0 || cursor + d >= total) return false;
+        if (!cyclic && (cursor + d < 0 || cursor + d >= total)) return false;
         arrows = L;
-        cursor += d;
+        cursor = (cursor + d + total) % total;
         if (total > lines && line == (d > 0 ? lines - 1 : 0)) {
             scroll = L;
             dir = d;
@@ -60,7 +61,7 @@ struct ListView {
         return cursor != from;
     }
     // Ticks since the start of the scroll, -1 = the list stands.
-    int scrolled(int64_t L) const { return scroll >= 0 && L >= scroll && L < scroll + kScrollLen ? static_cast<int>(L - scroll) : -1; }
+    int scrolled(int64_t L) const { return scroll >= 0 && L >= scroll && L < scroll + scroll_len ? static_cast<int>(L - scroll) : -1; }
     // The entry of line `i` at label L; one line more than the window while the list moves.
     int entry(int i, int64_t L) const {
         const int t = scrolled(L);
@@ -70,7 +71,7 @@ struct ListView {
     // First entry as the scroll bar shows it.
     double bar(int64_t L) const {
         const int t = scrolled(L);
-        return t < 0 ? first() : first() - dir * (1.0 - static_cast<double>(t) / kScrollLen);
+        return t < 0 ? first() : first() - dir * (1.0 - static_cast<double>(t) / scroll_len);
     }
 };
 

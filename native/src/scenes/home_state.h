@@ -27,6 +27,7 @@ class HomeTimeline {
 public:
     static constexpr int64_t kUnlock = 62;     // input open from label first + 62
     static constexpr int64_t kFadeLen = 40;    // overlay A = floor(128 k / 40), black from k = 40
+    static int64_t theater_at() { return load_waits::frames(68, kFadeLen + 1); }  // the same of KAIDO THEATER
     static int64_t garage_at() { return load_waits::frames(53, kFadeLen + 1); }   // first GARAGE draw, from Lp
 
     enum class Cmd { kLeft, kRight, kCancel, kOk };
@@ -39,7 +40,8 @@ public:
 
     bool fading() const { return fade_ >= 0; }
     int64_t fade_label() const { return fade_; }                                     // -1 = no fade
-    int64_t garage_label() const { return fade_ >= 0 ? fade_ + garage_at() : -1; }     // -1 = no fade
+    int64_t next_label() const { return fade_ >= 0 ? fade_ + (theater() ? theater_at() : garage_at()) : -1; }   // first label of the item's screen, -1 = no fade
+    bool theater() const { return n8_ && cursor() == 6; }                              // KAIDO THEATER
     int cursor() const { return moves_.empty() ? cur0_ : moves_.back().to; }
 
 private:

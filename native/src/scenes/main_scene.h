@@ -15,6 +15,7 @@
 #include "scenes/mode_select_scene.h"
 #include "scenes/movie_scene.h"
 #include "scenes/scene.h"
+#include "scenes/theater_scene.h"
 
 using modesel::ModeSelectScene;
 
@@ -45,8 +46,9 @@ private:
     // kMovie: the attract movies play. kSkipFade: black fades in over the still running movie.
     // kBlack: screen black, waiting for the constructor. kSelect: the ModeSelectScene runs.
     // kHome: the HOME screen (entered from the CONQUEST sub menu after CONTINUE, native/docs/scenes/home.md).
+    // kTheater: KAIDO THEATER, entered from HOME.
     // kGarage: GARAGE placeholder (black, home.md 10.7): entered from HOME at OK label + 53, after the OK-fade.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage };
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kTheater };
 
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame
     void leave(Phase to, uint64_t t);   // another screen takes the input at tick t
@@ -68,5 +70,6 @@ private:
     std::unique_ptr<ModeSelectScene> select_;
     std::unique_ptr<home::HomeScene> home_;
     std::unique_ptr<garage::GarageScene> garage_;
+    std::unique_ptr<theater::TheaterScene> theater_;
     GpuTexture white_;        // 1x1 white texture for the black fade quad (flow enabled only)
 };

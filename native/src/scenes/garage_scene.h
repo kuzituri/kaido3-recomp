@@ -53,7 +53,7 @@ public:
 
     // Clock of the tick being run (the input clock: the pad tick). Called before tick().
     void set_clock(uint64_t t) { clock_ = t; }
-    // First GARAGE draw label E (HOME OK label + 53, or HOME's garage_label()). Starts the timeline with the cursor
+    // First GARAGE draw label E (HOME OK label + 53, or HOME's next_label()). Starts the timeline with the cursor
     // on item 0 (coming from HOME, garage.md 11.2).
     void start(int64_t enter_label);
     // Label at which HOME is rebuilt after CANCEL, or -1 while no CANCEL is pending (garage.md 11.6).

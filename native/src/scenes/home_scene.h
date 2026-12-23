@@ -28,7 +28,7 @@ public:
     // Clock of the tick being run (the input clock: the pad tick). Called before tick().
     void set_clock(uint64_t t) { clock_ = t; }
     // First HOME draw label (CONTINUE select label + first_delay_from_select()). Set once, when HOME takes the screen.
-    void start(int64_t first_label);
+    void start(int64_t first_label, int cursor = 0);
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);
 
@@ -41,8 +41,10 @@ public:
 
     bool input_open(int64_t L) const { return started_ && L >= first_ + kInputUnlockC + 1; }
     int64_t first() const { return first_; }
-    // Label of the GARAGE placeholder's first draw (OK label + 53), or -1 while no OK-fade is running.
-    int64_t garage_label() const { return tl_.garage_label(); }
+    // First label of the screen that OK opens (OK label + 53), or -1 while no OK-fade is running.
+    int64_t next_label() const { return tl_.next_label(); }
+    bool theater() const { return tl_.theater(); }   // that screen is KAIDO THEATER, otherwise GARAGE
+    HomeArt& kit() { return art_; }
 
 private:
     bool log_;

@@ -73,6 +73,8 @@ fitted 4x4 kernel of `compose_movie.py` on sharp edges (logo strokes, box outlin
 
 ### Exact field model (replaces the fitted kernel; bit-exact against the oracle)
 
+The native version now samples as PCSX2 does: no column shift, even rows from y-1 (`kaido_theater.md` section 2).
+
 Per output row y (full 448-row frame), T = picture shifted left by one column (x+1; column 639 and rows >= 448 read black):
 
 ```

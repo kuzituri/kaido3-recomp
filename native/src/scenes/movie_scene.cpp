@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstring>
 #include <limits>
 
 #include "audio/sound_system.h"
@@ -13,8 +12,8 @@ namespace {
 
 constexpr const char* kOpeningPath = "MOV/MV0/00_OP.PSS";
 constexpr const char* kTitlePath = "MOV/MV0/01_TITLE.PSS";
-constexpr int kPictureW = 640;
-constexpr int kPictureH = 448;
+constexpr int kPictureW = FilmClip::kWidth;
+constexpr int kPictureH = FilmClip::kHeight;
 constexpr int kFirstFrame = 960;         // 00_OP picture 0; frames before it belong to the boot scene
 static_assert(kFirstFrame == MovieScene::kStartFrame, "MovieScene::kStartFrame must match kFirstFrame");
 // Times of PCSX2_ref (opening_movie.md section 12).
@@ -24,17 +23,9 @@ int title_offset() { return static_cast<int>(load_waits::frames(6501, kOpeningLa
 // 00_OP start to the next 00_OP start
 int cycle_period() { return static_cast<int>(load_waits::frames(8403, title_offset() + kTitleLast + 1)); }
 constexpr int kClipLead = 4;             // a clip is opened this many ticks before its first frame
-constexpr size_t kAudioHeaderBytes = 0x28;  // SShd (0x00) and SSbd (0x20) container header
-constexpr size_t kAudioBlockBytes = 1024;   // 512 bytes per channel, L then R
-constexpr size_t kAudioBlockFrames = 256;   // stereo frames per block
 constexpr size_t kAudioFramesPerTick = AudioOut::kRate / 60;  // 800
 constexpr int kSoundOverlap = 50;                             // ticks
 constexpr size_t kAudioPrimeFrames = 1600;                    // queued ahead of the first tick
-
-uint32_t le32(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
 
 uint64_t now_ns() {
     return static_cast<uint64_t>(
@@ -130,9 +121,9 @@ bool MovieScene::load(Renderer& r, std::string& err) {
 }
 
 void MovieScene::retire_clip(Clip& c) {
-    demux_bytes_ += c.demux.bytes_read();
-    for (Picture& p : c.pictures) renderer_->release_texture(p.tex);
-    c.pictures.clear();
+    demux_bytes_ += c.film.bytes_read();
+    decoded_total_ += static_cast<uint64_t>(c.film.decoded());
+    c.film.close(*renderer_);
 }
 
 void MovieScene::unload(Renderer& r) {
@@ -140,20 +131,6 @@ void MovieScene::unload(Renderer& r) {
     clips_.clear();
     r.release_texture(black_);
     renderer_ = nullptr;
-}
-
-const GpuTexture* MovieScene::find(const Clip& c, int picture) {
-    for (const Picture& p : c.pictures) {
-        if (p.index == picture) return &p.tex;
-    }
-    return nullptr;
-}
-
-void MovieScene::release_before(Clip& c, int picture) {
-    while (!c.pictures.empty() && c.pictures.front().index < picture) {
-        renderer_->release_texture(c.pictures.front().tex);
-        c.pictures.pop_front();
-    }
 }
 
 bool MovieScene::open_clip(size_t n, std::string& err) {
@@ -166,98 +143,10 @@ bool MovieScene::open_clip(size_t n, std::string& err) {
     // Both sounds are a little longer than the time to the next film, which cuts them. Without the loading times the end of the
     // old one goes on under the new one.
     c->audio_end = audio_device_start(clip_start(n + 1)) + static_cast<uint64_t>(load_waits::frames(0, kSoundOverlap)) * kAudioFramesPerTick;
-    if (!c->demux.open(*game_, path, err)) return false;
-    if (!c->decoder.open(err)) return false;
+    if (!c->film.open(*game_, path, err)) return false;
     log_info("movie: clip %s opened at frame %d (audio device frame %llu)", path, c->start,
              static_cast<unsigned long long>(c->audio_start));
     clips_.push_back(std::move(c));
-    return true;
-}
-
-bool MovieScene::take_pictures(Clip& c, std::string& err) {
-    std::vector<uint8_t> rgba;
-    while (c.decoder.pop(rgba)) {
-        if (c.decoder.width() != kPictureW || c.decoder.height() != kPictureH) {
-            err = "movie: unexpected picture size";
-            return false;
-        }
-        GpuTexture tex;
-        if (!renderer_->create_texture(kPictureW, kPictureH, rgba.data(), tex, err)) return false;
-        c.pictures.push_back(Picture{c.decoded, tex});
-        ++c.decoded;
-        ++decoded_total_;
-    }
-    return true;
-}
-
-bool MovieScene::decode_to(Clip& c, int picture, std::string& err) {
-    while (c.decoded <= picture && !c.video_eof) {
-        std::vector<uint8_t> es;
-        if (!c.demux.next_video(es, err)) {
-            if (!err.empty()) return false;
-            c.video_eof = true;
-            if (!c.decoder.finish(err)) return false;
-            return take_pictures(c, err);
-        }
-        if (!c.decoder.feed(es.data(), es.size(), err)) return false;
-        if (!take_pictures(c, err)) return false;
-    }
-    return true;
-}
-
-bool MovieScene::audio_feed(Clip& c, const std::vector<uint8_t>& payload, std::string& err) {
-    size_t i = 0;
-    while (i < payload.size()) {
-        if (!c.header_done) {
-            const size_t take = std::min(kAudioHeaderBytes - c.hdr.size(), payload.size() - i);
-            c.hdr.insert(c.hdr.end(), payload.begin() + static_cast<std::ptrdiff_t>(i),
-                         payload.begin() + static_cast<std::ptrdiff_t>(i + take));
-            i += take;
-            if (c.hdr.size() < kAudioHeaderBytes) break;
-            // native/docs/FORMATS.md section 8.3: codec 1 (16-bit PCM LE), 48 kHz, 2 channels, 512-byte interleave.
-            if (std::memcmp(c.hdr.data(), "SShd", 4) != 0 || std::memcmp(c.hdr.data() + 0x20, "SSbd", 4) != 0) {
-                err = "movie: audio container magic not found";
-                return false;
-            }
-            if (le32(&c.hdr[8]) != 1 || le32(&c.hdr[12]) != AudioOut::kRate || le32(&c.hdr[16]) != 2 ||
-                le32(&c.hdr[20]) != 512) {
-                err = "movie: unexpected audio format (expected PCM16 48 kHz stereo, 512-byte interleave)";
-                return false;
-            }
-            c.body_left = le32(&c.hdr[0x24]);
-            c.header_done = true;
-            continue;
-        }
-        if (c.body_left == 0) break;
-        const size_t take = std::min<size_t>(c.body_left, payload.size() - i);
-        for (size_t n = 0; n < take; ++n) {
-            c.block.push_back(payload[i + n]);
-            if (c.block.size() == kAudioBlockBytes) {
-                for (size_t f = 0; f < kAudioBlockFrames; ++f) {
-                    const uint8_t* l = &c.block[f * 2];
-                    const uint8_t* r = &c.block[512 + f * 2];
-                    c.pcm.push_back(static_cast<int16_t>(l[0] | (l[1] << 8)));
-                    c.pcm.push_back(static_cast<int16_t>(r[0] | (r[1] << 8)));
-                }
-                c.block.clear();
-            }
-        }
-        c.body_left -= static_cast<uint32_t>(take);
-        i += take;
-    }
-    return true;
-}
-
-bool MovieScene::fill_pcm(Clip& c, size_t frames, std::string& err) {
-    while (c.pcm.size() < frames * AudioOut::kChannels && !c.audio_eof) {
-        std::vector<uint8_t> payload;
-        if (!c.demux.next_audio(payload, err)) {
-            if (!err.empty()) return false;
-            c.audio_eof = true;
-            break;
-        }
-        if (!audio_feed(c, payload, err)) return false;
-    }
     return true;
 }
 
@@ -278,10 +167,7 @@ bool MovieScene::push_audio(int frame, std::string& err) {
         buf.assign(n * AudioOut::kChannels, 0);
         for (const auto& c : clips_) {
             if (pos < c->audio_start || pos >= c->audio_end) continue;
-            if (!fill_pcm(*c, n, err)) return false;
-            const size_t samples = std::min(n * AudioOut::kChannels, c->pcm.size());
-            for (size_t i = 0; i < samples; ++i) buf[i] = static_cast<int16_t>(std::clamp(buf[i] + c->pcm[i], -32768, 32767));
-            c->pcm.erase(c->pcm.begin(), c->pcm.begin() + static_cast<std::ptrdiff_t>(samples));
+            if (!c->film.add_sound(buf.data(), n, err)) return false;
         }
         audio::sound().movie(buf.data(), n);
         audio_pushed_ += n;
@@ -313,7 +199,7 @@ void MovieScene::tick() {
         if (!p.a_black) { need = std::max(need, p.a); first = std::min(first, p.a); }
         if (!p.b_black) { need = std::max(need, p.b); first = std::min(first, p.b); }
         const uint64_t t0 = now_ns();
-        const bool ok = c && decode_to(*c, need, err);
+        const bool ok = c && c->film.decode_to(*renderer_, need, err);
         const uint64_t dt = now_ns() - t0;
         decode_ns_ += dt;
         decode_max_ns_ = std::max(decode_max_ns_, dt);
@@ -323,7 +209,7 @@ void MovieScene::tick() {
             failed_ = true;
             return;
         }
-        release_before(*c, first);
+        c->film.release_before(*renderer_, first);
     }
 
     if (!push_audio(f, err)) {
@@ -337,7 +223,7 @@ void MovieScene::tick() {
     for (size_t i = 0; i < clips_.size();) {
         Clip& c = *clips_[i];
         const bool video_over = f > c.start + c.last_local + kClipLead;
-        const bool audio_over = pos >= c.audio_end || (c.audio_eof && c.pcm.empty());
+        const bool audio_over = pos >= c.audio_end || c.film.silent();
         if (video_over && audio_over) {
             retire_clip(c);
             clips_.erase(clips_.begin() + static_cast<std::ptrdiff_t>(i));
@@ -353,8 +239,8 @@ bool MovieScene::movie(MoviePass& out) const {
     const Clip* c = clip_for(s.start);
     if (!c) return false;
     const FramePictures p = pictures_of(s.kind == Kind::kTitle ? 1 : 0, s.local);
-    const GpuTexture* a = p.a_black ? &black_ : find(*c, p.a);
-    const GpuTexture* b = p.b_black ? &black_ : find(*c, p.b);
+    const GpuTexture* a = p.a_black ? &black_ : c->film.picture(p.a);
+    const GpuTexture* b = p.b_black ? &black_ : c->film.picture(p.b);
     if (!a || !b) return false;
     out.active = true;
     out.a = a;
@@ -365,10 +251,14 @@ bool MovieScene::movie(MoviePass& out) const {
 void MovieScene::report() const {
     const double calls = static_cast<double>(decode_calls_);
     uint64_t demux = demux_bytes_;
-    for (const auto& c : clips_) demux += c->demux.bytes_read();
+    uint64_t decoded = decoded_total_;
+    for (const auto& c : clips_) {
+        demux += c->film.bytes_read();
+        decoded += static_cast<uint64_t>(c->film.decoded());
+    }
     log_info("movie: %llu pictures decoded, decode %.2f ms avg / %.2f ms max per call (%llu calls), "
              "audio frames pushed %llu, demux bytes %llu",
-             static_cast<unsigned long long>(decoded_total_), calls > 0 ? decode_ns_ / 1e6 / calls : 0.0,
+             static_cast<unsigned long long>(decoded), calls > 0 ? decode_ns_ / 1e6 / calls : 0.0,
              decode_max_ns_ / 1e6, static_cast<unsigned long long>(decode_calls_),
              static_cast<unsigned long long>(audio_pushed_), static_cast<unsigned long long>(demux));
 }

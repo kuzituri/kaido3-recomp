@@ -40,6 +40,10 @@ namespace race {
 class RaceHud;
 }
 
+namespace theater {
+class TheaterArt;
+}
+
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
@@ -58,6 +62,7 @@ class HomeArt {
     friend class garage::CarPagesArt;
     friend class garage::InfoText;
     friend class race::RaceHud;      // race HUD (race_hud.h) too
+    friend class theater::TheaterArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err);

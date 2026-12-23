@@ -274,11 +274,23 @@ void SoundSystem::race_end() {
     car_ready_ = false;
 }
 
-void SoundSystem::cue(int program) {
+void SoundSystem::cue(int program) { effect(program, kCueNote); }
+
+void SoundSystem::effect(int program, int note) {
     if (!open_) return;
     std::lock_guard<std::mutex> lock(mu_);
     synth_.program(kCuePort, 0, program);
-    synth_.note_on(kCuePort, 0, kCueNote, race_ports_ ? kCueVelocity : kCueVelocity * effects15_ / 15);
+    synth_.note_on(kCuePort, 0, note, race_ports_ ? kCueVelocity : kCueVelocity * effects15_ / 15);
+}
+
+bool SoundSystem::effect_playing() {
+    std::lock_guard<std::mutex> lock(mu_);
+    return open_ && synth_.active(kCuePort) > 0;
+}
+
+void SoundSystem::effects_stop() {
+    std::lock_guard<std::mutex> lock(mu_);
+    synth_.all_off(kCuePort);
 }
 
 void SoundSystem::thunder(int volume) {
