@@ -9,6 +9,7 @@
 #include "formats/car_db.h"
 #include "formats/model_pkg.h"
 #include "formats/toc.h"
+#include "game/car_tuning.h"
 #include "platform/log.h"
 
 namespace game {
@@ -86,8 +87,8 @@ F eval_torque_curve(const CarSpec& s, F rpm_frac) {
 // Chassis values the game derives from the car DB record when it builds the spec: FUN_00172D40 (copy), FUN_00174ED0 (alignment
 // settings), FUN_00165140 (units), FUN_001645E0 (wheels) and FUN_001646D0 (masses, springs, dampers, inertia), in the order of
 // operations of the game. The last bits matter: the differentials decide on rounding residues (see step()).
-// Stock parts only: the part upgrades of FUN_00173630 and the spring / damper / brake settings of FUN_00174ED0 are not ported.
-void derive_chassis(const uint8_t* rec, const CarTune& tune, CarSpec& s) {
+// `rec` holds the parts and the other settings already (car_tuning.h); `ride` = height of the axles against the stock car.
+void derive_chassis(const uint8_t* rec, const CarTune& tune, const float ride[2], CarSpec& s) {
     constexpr float kDeg = 0.017453292f;   // 0x3C8EFA35
     constexpr float kG = 9.8f;
     const auto db = [rec](size_t off) { return lef(rec + off); };
@@ -120,6 +121,7 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, CarSpec& s) {
         float* hub = a ? s.hub_r : s.hub_f;
         hub[0] = ax[a].x;
         hub[1] = ee_sub(0.0f, ee_add(ax[a].radius, ee_mul(ee_mul(0.5f, width), sn)));
+        if (ride[a] != 0.0f) hub[1] = ee_add(ride[a], hub[1]);
         hub[2] = ee_sub(ax[a].z, ee_mul(ax[a].radius, sn));
         (a ? s.wheel_radius_r : s.wheel_radius_f) = ax[a].radius;
         (a ? s.wheel_inertia_r : s.wheel_inertia_f) = inertia;
@@ -191,9 +193,9 @@ bool load_surface_mu(const IFileSource& game, int course, int weather, CarSpec& 
 }
 
 // Collision box (FUN_0017AD80): the bounding box of the car's body model, lowered by the mean height of its four hub nodes.
-bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, CarSpec& s, std::string& err) {
+bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, bool wide, CarSpec& s, std::string& err) {
     uint16_t model = 0;
-    if (!cardb::model_id_of_car(game, car_id, 0, model, err)) return false;
+    if (!cardb::model_id_of_car(game, car_id, wide ? 1 : 0, model, err)) return false;
     const cardb::CarTocIds ids = cardb::toc_ids_of_model(model);
     std::vector<uint8_t> raw;
     modelpkg::Package body, shared;
@@ -226,11 +228,13 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
         err = "car_physics: car id " + std::to_string(car_id) + " out of range in car DB";
         return false;
     }
-    const uint8_t* rec = db.data() + base;
+    TunedCar tuned;
+    if (!tune_car(game, db.data() + base, tune.record, tuned, err)) return false;
+    const uint8_t* rec = tuned.rec.data();
 
     spec_ = CarSpec{};
     spec_.car_id = car_id;
-    if (!load_box(game, toc, car_id, spec_, err)) return false;
+    if (!load_box(game, toc, car_id, tune.record && tune.record[0x38] != 0, spec_, err)) return false;
     spec_.mass = lef(rec + 0x214);
     spec_.wheelbase = lef(rec + 0x218);
     spec_.drive_layout = le32(rec + 0x164);
@@ -281,13 +285,23 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
     const float ar = lef(rec + 0x120);
     const float bb = lef(rec + 0x140);
     spec_.handbrake_str = std::max(0.0f, lef(rec + 0x138));
+    if (lef(rec + 0x128) > 20.0f) {
+        spec_.disc_max = lef(rec + 0x128);
+        spec_.disc_fade = lef(rec + 0x12C);
+    }
     if (bf > 0.0f) spec_.brake_str_f = bf;
     if (br > 0.0f) spec_.brake_str_r = br;
     if (af > 0.0f && af < 1.0f) spec_.abs_f = af;
     if (ar > 0.0f && ar < 1.0f) spec_.abs_r = ar;
     if (bb > 0.0f && bb < 1.0f) spec_.brake_bias = bb;
 
-    derive_chassis(rec, tune, spec_);
+    for (int i = 0; i < 3; ++i) {
+        spec_.lsd_f[i] = lef(rec + 0x88 + 4 * i);
+        spec_.lsd_r[i] = lef(rec + 0xC8 + 4 * i);
+    }
+
+    const float ride[2] = {tuned.ride_f, tuned.ride_r};
+    derive_chassis(rec, tune, ride, spec_);
     if (!load_surface_mu(game, course, weather, spec_, err)) return false;
 
     log_info("car_physics: loaded car %u (mass=%.0f/%.0f, layout=%u, gears=%u, max_rpm=%.0f, peak_tq=%.1f)",
@@ -751,9 +765,9 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
             }
         };
         if (spec_.drive_layout == 1) roll_free(0, i_axle_f, spec_.wheel_radius_f);
-        else lsd(0, dw_wf, i_axle_f, spec_.wheel_radius_f, 0.6f, 0.0f, 32.0f);
+        else lsd(0, dw_wf, i_axle_f, spec_.wheel_radius_f, spec_.lsd_f[0], spec_.lsd_f[1], spec_.lsd_f[2]);
         if (spec_.drive_layout == 0) roll_free(2, i_axle_r, spec_.wheel_radius_r);
-        else lsd(2, dw_wr, i_axle_r, spec_.wheel_radius_r, 1.5f, 1.0f, 65.0f);
+        else lsd(2, dw_wr, i_axle_r, spec_.wheel_radius_r, spec_.lsd_r[0], spec_.lsd_r[1], spec_.lsd_r[2]);
         turn_engine(dw_e.v);
     }
     for (int w = 0; w < 4; ++w) st_.wheel_fy[w] = -fy_acc[w].v;   // wheel+0x2CC (mean over the substeps)

@@ -36,7 +36,7 @@ constexpr int kPalDash = 22, kComma = 21, kCpCell = 33, kCpBank = 4;
 constexpr int kHelpX = 24, kHelpY = 393;
 constexpr int kLayerFb0Min = 0xC;
 constexpr int kMaxMsgId = 709;
-constexpr int kCarTurboModel = 247;                                // TRACED turbo badge (database lookup not implemented)
+
 constexpr int kBlinkPeriod = 31;
 constexpr int kSeqArt = 903;                                       // art cross-fade (cmd 48 alpha, c = 0..10 after a move)
 
@@ -47,7 +47,6 @@ const uint32_t kLabelMsg7[7] = {974, 980, 976, 977, 979, 997, 982};
 const uint32_t kHelpMsg8[8] = {0x9EE, 0x9F5, 0x9F0, 0x9F1, 0x9F6, 0x9F3, 0x9F4, 0x9F8};
 const uint32_t kHelpMsg7[7] = {0x9EE, 0x9F5, 0x9F0, 0x9F1, 0x9F6, 0x9F3, 0x9F8};
 const uint32_t kWeekdayFrame[7] = {33, 37, 38, 36, 32, 34, 35};
-const uint32_t kSpecialCodes[7] = {55, 52, 41, 39, 45, 37, 48};   // "SPECIAL" (TRACED)
 
 // GS geometry of the fb0 stage (as mode_select_art.cpp)
 constexpr int32_t kOfx = 27648, kOfyFb0 = 29184;
@@ -217,10 +216,6 @@ bool HomeArt::frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeStat
             return true;
         }
     }
-    if ((pkid == kTocCar || pkid == kTocCarGarage) && p == 1) {
-        fidx = save_.car_model() == kCarTurboModel ? 7u : 6u;      // NA / TURBO badge
-        return true;
-    }
     if (pkid == icons_pkg_ && p == 6) {
         fidx = night ? 9u : 5u;                                      // GO DAY TIME: sun by night, moon by day
         return true;
@@ -323,6 +318,7 @@ bool HomeArt::load(Renderer& r, const IFileSource& game, const saveio::SaveData&
         return false;
     }
     r_ = &r;
+    game_ = &game;
     return true;
 }
 
@@ -473,6 +469,23 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
             const double part = std::min(1.0, static_cast<double>(fr.u1) - i);
             const double cuv[4] = {0.0, uv[1], part * pp.width, uv[3]};
             emit_quad(cx, field, tex, left + i * cw, top, left + (i + part) * cw, top + h, cuv, rgba);
+        }
+        return;
+    }
+    const auto rot = P.find(kPropRot);
+    if (rot != P.end() && rot->second != 0.0) {
+        // Turned about its position (the loading ring).
+        const size_t first = cx.out->size();
+        emit_quad(cx, field, tex, left, top, left + w, top + h, uv, rgba);
+        constexpr double kRad = 3.14159265358979323846 / 180.0;
+        const double c = std::cos(rot->second * kRad), s = std::sin(rot->second * kRad);
+        const double px = kOfx + gs_q16(gx + gsx * x - 0.5), py = kOfyFb0 + gs_q16(gy + gsy * y + prog_dy(field));
+        for (size_t i = first; i < cx.out->size(); ++i) {
+            for (GsVtx& v : (*cx.out)[i].verts) {
+                const double dx = v.x - px, dy = v.y - py;
+                v.x = static_cast<int32_t>(std::lround(px + dx * c - dy * s));
+                v.y = static_cast<int32_t>(std::lround(py + dx * s + dy * c));
+            }
         }
         return;
     }
@@ -676,13 +689,43 @@ void HomeArt::small_row(Ctx& cx, uint32_t part, const std::vector<uint32_t>& cod
     line(cx, codes, advs, box(cx.car_pkid, part), 24, 16, 0, 3, bank);
 }
 
-void HomeArt::car_text(Ctx& cx) const {
-    const int mid = save_.car_model();
-    const std::vector<uint32_t> special(kSpecialCodes, kSpecialCodes + 7);
-    small_row(cx, 2, special, 0);
-    small_row(cx, 3, msg(0x16 + static_cast<uint32_t>(mid)), 0);
-    small_row(cx, 4, msg(0x142 + static_cast<uint32_t>(mid)), kCpBank);
-    for (uint32_t part = 6; part <= 11; ++part) small_row(cx, part, std::vector<uint32_t>(5, kPalDash), 3);
+const HomeArt::CarInfo& HomeArt::car(int index) const {
+    const auto it = cars_.find(index);
+    if (it != cars_.end()) return it->second;
+    saveio::SaveData sv = save_;
+    sv.select_car(index);
+    CarInfo& c = cars_[index];
+    c.car_id = static_cast<uint32_t>(static_cast<uint16_t>(sv.car_model()));
+    std::string err;
+    if (game_ && !game::car_stats(*game_, c.car_id, sv.car_record(), c.stats, err)) log_error("car %u: no numbers: %s", c.car_id, err.c_str());
+    return c;
+}
+
+// FUN_00222AF0.
+void HomeArt::car_block(Ctx& cx) const {
+    const CarInfo& c = car(cx.car_index == INT_MIN ? save_.current_index() : cx.car_index);
+    const game::CarStats& s = c.stats;
+    cx.frame_ov[{cx.car_pkid, 0}] = static_cast<uint32_t>(s.drive_icon);
+    cx.frame_ov[{cx.car_pkid, 1}] = s.turbo ? 7u : 6u;
+    walk(cx, cx.car_pkid, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    small_row(cx, 2, msg(static_cast<uint32_t>(s.maker_msg)), 0);
+    small_row(cx, 3, msg(0x16 + c.car_id), 0);
+    small_row(cx, 4, msg(0x142 + c.car_id), kCpBank);
+    const auto number = [&](uint32_t part, int v, int decimals) {
+        std::vector<uint32_t> codes(5, kPalDash);   // dashes: the numbers of a rival car are secret
+        if (s.known) {
+            codes.clear();
+            for (char ch : std::to_string(decimals ? v / 10 : v)) codes.push_back(static_cast<uint32_t>(1 + (ch - '0')));
+            if (decimals) codes.insert(codes.end(), {23u, static_cast<uint32_t>(1 + v % 10)});
+        }
+        small_row(cx, part, codes, 3);
+    };
+    number(6, s.weight_kg, 0);
+    number(7, s.cc, 0);
+    number(8, s.ps, 0);
+    number(9, s.torque_x10, 1);
+    number(10, s.ps_rpm, 0);
+    number(11, s.torque_rpm, 0);
     small_row(cx, 12, {104}, kCpBank);
     small_row(cx, 13, {102}, kCpBank);
     small_row(cx, 14, {103, 24}, kCpBank);
@@ -747,8 +790,7 @@ void HomeArt::label_draws(int64_t L, int64_t first, const HomeState& st, const G
     if (cx.show) texts_19329(cx);
     walk(cx, icons_pkg_, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (cx.show) texts_icons(cx);
-    if (cx.show) walk(cx, kTocCar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    if (cx.show) car_text(cx);
+    if (cx.show) car_block(cx);
     walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     help_panel(cx);
     walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);

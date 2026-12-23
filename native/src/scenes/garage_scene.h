@@ -4,17 +4,21 @@
 // The 3D car is NOT here: draw_3d_target() is the hook for the 3D task (called after the backdrop, under the 2D UI).
 #include <deque>
 #include <cstdint>
+#include <future>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "formats/save_data.h"
+#include "formats/toc.h"
 #include "game/car_physics.h"
 #include "game/course_collision.h"
 #include "game/race_skid.h"
 #include "game/race_vibration.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
+#include "scenes/car_select_state.h"
 #include "scenes/course_preview.h"
 #include "scenes/garage3d.h"
 #include "scenes/garage_art.h"
@@ -51,6 +55,8 @@ public:
     // Label at which HOME is rebuilt after CANCEL, or -1 while no CANCEL is pending (garage.md 11.6).
     int64_t exit_label() const { return tl_.exit_label(); }
     bool started() const { return started_; }
+    // The car in use (SaveData::current_index()); PLAYER'S CAR changes it in memory only, like the original.
+    int current_car() const { return save_.current_index(); }
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);
 
@@ -76,6 +82,12 @@ private:
     static constexpr int kVeilStartAfterEnter = 38;        // c = 39 -> L = E + 38
     static constexpr int kVeilLen = 20;
     double turntable_yaw(int64_t L) const;
+    // PLAYER'S CAR (screen 0x19, car_select.md): input while it is open.
+    void tick_car_select(int64_t L, const PadFrame& in);
+    // Puts owned car `index` on the turntable: the car on show is gone from label `from` on, the ring turns until the new one is read.
+    void show_car(int index, int64_t from);
+    // The part of show_car() that needs the GPU, called for every drawn label. finish = wait for the car now.
+    void update_car(int64_t L, bool finish = false);
     // TUNE UP (screen 0x2C, tune_up.md): input while it is open. CANCEL returns to GARAGE (cursor on TUNE UP).
     void tick_tune_up(int64_t L, const PadFrame& in);
     // TEST RUN (screen 0x2A, tune_up.md 9): input while it is on screen (fades refuse input).
@@ -86,6 +98,20 @@ private:
     saveio::SaveData save_;
     GarageArt art_;
     GarageTimeline tl_;
+    CarSelectTimeline cars_;   // PLAYER'S CAR timeline
+    int64_t cars_build_ = -1;  // its first draw label, -1 = not opened since HOME
+    bool cars_on_ = false;     // it takes the input
+    bool from_home_ = true;    // GARAGE was entered from HOME (fade-in), not from PLAYER'S CAR
+    // Car change on the turntable: labels from swap_from_ to swap_ready_ have no car (swap_ready_ = -1: still loading).
+    static constexpr int64_t kSwapMinLen = 36;
+    static constexpr int64_t kSwapTurntable = -2;   // turntable reset after swap_ready_
+    BuildToc toc_;
+    std::future<std::shared_ptr<CarFiles>> car_load_;
+    int64_t swap_from_ = -1, swap_ready_ = -1, swap_earliest_ = 0;
+    int64_t old_from_ = -1, old_ready_ = -1;   // the change before, drawn until swap_from_
+    int swap_index_ = -1, load_index_ = -1;   // the car wanted, the car being read
+    int64_t turntable_from_ = -1;   // first label of the turntable after a car change, -1 = since the entry
+    bool car_ok_ = true;
     TuneUpTimeline tune_;      // TUNE UP timeline (active while tune_on_)
     bool tune_on_ = false;     // OK on TUNE UP was accepted and TUNE UP has not been left by CANCEL
     TestRunTimeline test_;     // TEST RUN timeline (entered by OK on TUNE UP row 4)

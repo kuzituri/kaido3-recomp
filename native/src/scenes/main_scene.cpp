@@ -126,6 +126,7 @@ void MainScene::flow_tick(uint64_t t) {
             const int64_t ex = garage_->exit_label();
             if (ex >= 0 && L >= ex) {
                 phase_ = Phase::kHome;
+                home_->select_car(garage_->current_car());
                 home_->start(ex);
                 if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
             }

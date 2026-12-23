@@ -8,6 +8,7 @@ void GarageTimeline::reset(int64_t enter, int cursor0, uint32_t mask) {
     mask_ = mask;
     moves_.clear();
     cancel_ = -1;
+    ok_ = -1;
 }
 
 // FUN_001ED560: repeat cur += d (mod 9) until the bit of an enabled item is found; wraps 8 -> 0 and 0 -> 8.
@@ -35,8 +36,7 @@ bool GarageTimeline::press(int64_t Lp, Cmd cmd) {
         cancel_ = Lp;
         return true;
     case Cmd::kOk:
-        // OK on item 1 (TUNE UP) opens screen 0x2C (garage.md 11.7); the other items are not ported yet (no-op).
-        if (cursor() != kTuneUpItem) return false;
+        if (cursor() != kPlayersCarItem && cursor() != kTuneUpItem) return false;   // the other items are not ported yet
         ok_ = Lp;
         return true;
     case Cmd::kUp:

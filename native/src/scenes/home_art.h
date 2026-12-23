@@ -7,6 +7,7 @@
 // Game data is read at runtime from the TOC: packages 19329, 19673 or 19328 (by icon variant), 19304, 19301, 19241;
 // motion bank 19297; glyph widths 19073; messages 19074 / 19075; fonts 19072 (Latin atlas), 19068 / 19069 (glyph
 // fonts), 19067 (narrow car-panel font). Nothing is embedded; the save values come from saveio::SaveData.
+#include <climits>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "formats/save_data.h"
+#include "game/car_tuning.h"
 #include "scenes/home_state.h"
 #include "scenes/mode_select_art.h"
 #include "ui/gs_draw.h"
@@ -27,6 +29,7 @@ namespace garage {
 class GarageArt;  // reuses the HOME kit (walker, emitters, text helpers) for the GARAGE 2D art
 class TuneUpArt;  // and for the TUNE UP 2D art (tune_up_art.h)
 class TestRunArt; // and for the TEST RUN 2D art (test_run_art.h)
+class CarSelectArt; // and for PLAYER'S CAR (car_select_art.h)
 }
 
 namespace race {
@@ -46,6 +49,7 @@ class HomeArt {
     friend class garage::GarageArt;  // GARAGE art (garage_art.h) uses the same walker and text helpers
     friend class garage::TuneUpArt;  // TUNE UP art (tune_up_art.h) too
     friend class garage::TestRunArt; // TEST RUN art (test_run_art.h) too
+    friend class garage::CarSelectArt;
     friend class race::RaceHud;      // race HUD (race_hud.h) too
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
@@ -59,6 +63,7 @@ public:
 
     bool eight_icons() const { return n8_; }
     const saveio::SaveData& save() const { return save_; }
+    void select_car(int index) { save_.select_car(index); }   // in memory only, as the original
 
 private:
     // Draw context of one label: the timeline values, the overrides of the object properties and the output list.
@@ -71,6 +76,7 @@ private:
         bool n8 = true;
         bool show = false;                     // texts and car panel: c >= 60
         uint32_t car_pkid = 19304;             // car panel package of the stats texts (19304 HOME, 19305 GARAGE)
+        int car_index = INT_MIN;               // owned car of the stats block, INT_MIN = the current one
         std::map<std::pair<uint32_t, uint32_t>, std::map<int, double>> ov;
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> frame_ov;
         const GpuTexture* fb = nullptr;
@@ -104,7 +110,12 @@ private:
     int adv(uint32_t code) const;
     void texts_19329(Ctx& cx) const;
     void texts_icons(Ctx& cx) const;
-    void car_text(Ctx& cx) const;
+    void car_block(Ctx& cx) const;         // the stats block: badges, names and numbers
+    struct CarInfo {
+        uint32_t car_id = 0;
+        game::CarStats stats;
+    };
+    const CarInfo& car(int index) const;   // index as in SaveData::current_index()
     void small_row(Ctx& cx, uint32_t part, const std::vector<uint32_t>& codes, int bank) const;
     void help_text(Ctx& cx) const;
     void cp_text(Ctx& cx) const;
@@ -128,6 +139,8 @@ private:
     std::vector<uint8_t> small_clut_;       // 6 banks x 64 bytes
 
     Renderer* r_ = nullptr;
+    const IFileSource* game_ = nullptr;
+    mutable std::map<int, CarInfo> cars_;
     mutable std::map<std::tuple<uint32_t, uint32_t, int>, GpuTexture> pic_tex_;
     mutable std::map<std::tuple<int, uint32_t, int, int>, GpuTexture> cell_tex_;
 };

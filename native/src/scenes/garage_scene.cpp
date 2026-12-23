@@ -1,6 +1,7 @@
 #include "scenes/garage_scene.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -29,7 +30,7 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     if (!art_.load(r, *game_, save_, err)) return false;
     // The 3D layer: when it cannot load (no car data) the GARAGE still shows the 2D screen.
     std::string e3;
-    g3d_ok_ = g3d_.load(r, *game_, save_, e3);
+    g3d_ok_ = toc_.load(*game_, e3) && g3d_.load(r, *game_, save_, e3);
     if (!g3d_ok_) log_info("garage: 3D layer not loaded: %s", e3.c_str());
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
     out_ = r.output_target();
@@ -53,6 +54,10 @@ void GarageScene::start(int64_t enter_label) {
     started_ = true;
     enter_ = enter_label;
     tl_.reset(enter_label, 0, kMaskAll);
+    update_car(enter_label, true);
+    swap_from_ = swap_ready_ = old_from_ = old_ready_ = turntable_from_ = cars_build_ = -1;
+    cars_on_ = false;
+    from_home_ = true;
     if (log_) log_info("garage: start, first draw label %lld", static_cast<long long>(enter_label));
 }
 
@@ -115,20 +120,22 @@ void GarageScene::tick() {
             // FIT: X = 0.67 * 6272.8 * brake. The oracle's X is 2.509 * the decel the brake really applied (6272.8 at full
             // brake) and 0 on the frames where the brake step stops the wheel; over the 110 full-brake frames of the run the
             // four wheels had X > 0 on 91 / 76 / 48 / 36 frames (mean X / 6272.8 = 0.87 / 0.69 / 0.65 / 0.47, all 0.67), which
-            // native cannot see from outside CarPhysics. With the constant, the heat curve fed by the oracle's own omega and
-            // brake stays within 0.39 of the oracle's 0..100 over V8000..8300. The constants 800 / 650 / 0.3179 are car 247's
-            // spec+0xA4 / +0xA8 / +0x184 (rdram dump of the oracle).
+            // native cannot see from outside CarPhysics. With the factor, the heat curve fed by the oracle's own omega and
+            // brake stays within 0.39 of the oracle's 0..100 over V8000..8300. 800 / 650 / 0.3179 / 6272.8
+            // are the values of car 247 (spec+0xA4, +0xA8, +0x184, static load * brake strength).
             {
                 const float dt = 1.0f / 60.0f, f4 = 150.0f * dt;
                 const bool braking = st.brake > 0.0f;
+                const game::CarSpec& cs = car_phys_.spec();
                 for (int w = 0; w < 4; ++w) {
+                    const float force = cs.susp_preload * (w < 2 ? cs.brake_str_f * 2.0f * cs.brake_bias : cs.brake_str_r * 2.0f * (1.0f - cs.brake_bias));
                     float f3 = 0.0f;
-                    if (braking) f3 = 0.01f * dt * st.wheel_omega[w] * (0.67f * 6272.8f * st.brake) * 0.3179f;
+                    if (braking) f3 = 0.01f * dt * st.wheel_omega[w] * (0.67f * force * st.brake) * (w < 2 ? cs.wheel_radius_f : cs.wheel_radius_r);
                     float t = brake_disc_t_[w] + f3;
-                    t -= f4 * (t - 20.0f) / (800.0f - 20.0f);
-                    t = std::clamp(t, 20.0f, 800.0f);
+                    t -= f4 * (t - 20.0f) / (cs.disc_max - 20.0f);
+                    t = std::clamp(t, 20.0f, cs.disc_max);
                     brake_disc_t_[w] = t;
-                    if (braking && f4 < f3 && 650.0f < t) brake_heat_ = std::clamp(brake_heat_ + (t - 650.0f) * 0.2f / 800.0f, 0.0f, 100.0f);
+                    if (braking && f4 < f3 && cs.disc_fade < t) brake_heat_ = std::clamp(brake_heat_ + (t - cs.disc_fade) * 0.2f / cs.disc_max, 0.0f, 100.0f);
                 }
                 brake_heat_ = std::clamp(brake_heat_ - dt * 0.5f, 0.0f, 100.0f);
                 race_hud_state_.brake_frac = brake_heat_ / 100.0f;
@@ -166,6 +173,11 @@ void GarageScene::tick() {
         tick_tune_up(L, in);
         return;
     }
+    if (cars_on_ && cars_.end() >= 0 && L >= cars_.end()) cars_on_ = false;
+    if (cars_on_) {
+        tick_car_select(L, in);
+        return;
+    }
     struct Button {
         uint16_t bit;
         GarageTimeline::Cmd cmd;
@@ -180,6 +192,13 @@ void GarageScene::tick() {
         const int before = tl_.cursor();
         const bool changed = tl_.press(L, b.cmd);
         if (changed) audio::sound().cue(b.cmd == GarageTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == GarageTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
+        if (b.cmd == GarageTimeline::Cmd::kOk && changed && tl_.cursor() == kPlayersCarItem) {
+            cars_on_ = true;
+            cars_build_ = L + kCarSelBuild;
+            cars_.open(cars_build_, save_.current_index(), save_.owned_cars());
+            if (log_) log_info("garage: OK tick=%llu (label %lld): PLAYER'S CAR", static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+            break;
+        }
         if (b.cmd == GarageTimeline::Cmd::kOk && changed) {
             // OK on TUNE UP: GARAGE exits (seq 387) and TUNE UP is built kTuneBuildAfterOk labels later (no fade).
             tune_on_ = true;
@@ -189,7 +208,7 @@ void GarageScene::tick() {
                                static_cast<long long>(L), static_cast<long long>(tune_build_));
             break;
         }
-        if (log_ && L >= enter_ + kInputC) {
+        if (log_ && L >= tl_.enter() + kInputC) {
             if (b.cmd == GarageTimeline::Cmd::kCancel && changed) {
                 log_info("garage: CANCEL tick=%llu (label %lld): fade-out k = 0, HOME rebuilt at %lld",
                          static_cast<unsigned long long>(clock_), static_cast<long long>(L),
@@ -259,6 +278,76 @@ const GarageScene::RaceSnap* GarageScene::snap_at(int64_t tick) const {
     if (tick <= hist_.front().tick) return &hist_.front();
     if (tick >= hist_.back().tick) return &hist_.back();
     return &hist_[static_cast<size_t>(tick - hist_.front().tick)];
+}
+
+void GarageScene::tick_car_select(int64_t L, const PadFrame& in) {
+    using Cmd = CarSelectTimeline::Cmd;
+    using Outcome = CarSelectTimeline::Outcome;
+    static constexpr std::pair<uint16_t, Cmd> kButtons[] = {{pad::kLeft, Cmd::kLeft}, {pad::kRight, Cmd::kRight}, {pad::kUp, Cmd::kUp},
+                                                            {pad::kDown, Cmd::kDown}, {pad::kCross, Cmd::kOk}, {pad::kTriangle, Cmd::kCancel}};
+    for (const auto& [bit, cmd] : kButtons) {
+        if ((in.triggered & bit) == 0) continue;
+        const Outcome o = cars_.press(L, cmd);
+        if (o == Outcome::kNone) continue;
+        audio::sound().cue(cmd == Cmd::kOk ? audio::kCueOk : cmd == Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
+        if (o == Outcome::kCar) show_car(cars_.index(), L);
+        if (o == Outcome::kChange) {
+            save_.select_car(cars_.index());
+            art_.kit().select_car(cars_.index());
+            if (log_) log_info("garage: car %d is the current one (label %lld)", cars_.index(), static_cast<long long>(L));
+        }
+        if (o == Outcome::kLeave) {
+            // GARAGE plays its entry again; another car than the current one leaves the turntable.
+            if (cars_.index() != save_.current_index()) show_car(save_.current_index(), L);
+            tl_.reset(cars_.end(), kPlayersCarItem, kMaskAll);
+            from_home_ = false;
+            return;
+        }
+    }
+}
+
+void GarageScene::show_car(int index, int64_t from) {
+    if (!g3d_ok_) return;
+    const bool loading = swap_from_ >= 0 && swap_ready_ < 0;
+    if (!loading) {   // else the ring goes on
+        old_from_ = swap_from_;
+        old_ready_ = swap_ready_;
+        swap_from_ = from;
+    }
+    swap_ready_ = -1;
+    swap_earliest_ = from + kSwapMinLen;
+    swap_index_ = index;
+    if (car_load_.valid()) return;     // update_car() sees that another car is wanted
+    saveio::SaveData sv = save_;
+    sv.select_car(index);
+    car_load_ = std::async(std::launch::async, [this, index, sv = std::move(sv)] {
+        std::string err;
+        std::shared_ptr<CarFiles> car = Garage3D::read_car(toc_, *game_, sv, err);
+        if (!car) log_error("garage: car %d not loaded: %s", index, err.c_str());
+        return car;
+    });
+    load_index_ = index;
+}
+
+void GarageScene::update_car(int64_t L, bool finish) {
+    if (!car_load_.valid() || !r_) return;
+    const bool wait = finish || CoursePreview::wait_for_pictures;
+    if (load_index_ != swap_index_) {
+        // The player went on to another car while this one was read.
+        if (!wait && car_load_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        car_load_.get();
+        const int64_t earliest = swap_earliest_;
+        show_car(swap_index_, L);
+        swap_earliest_ = earliest;
+    }
+    if (!finish && L < swap_earliest_) return;
+    if (!wait && car_load_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const std::shared_ptr<CarFiles> car = car_load_.get();
+    std::string err;
+    car_ok_ = car && g3d_.use_car(*r_, *car, err);
+    if (!err.empty()) log_error("garage: car %d not shown: %s", swap_index_, err.c_str());
+    swap_ready_ = L;
+    turntable_from_ = L + kSwapTurntable;
 }
 
 void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
@@ -365,7 +454,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
                 const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
                 const game::CarTune tune = save.usable()
                     ? game::CarTune{save.car_s8(0x58), save.car_s8(0x59), save.car_s8(0x5A), save.car_s8(0x5B), save.car_s8(0x68), save.car_s8(0x69),
-                                    save.car_s8(0x1B)}
+                                    save.car_s8(0x1B), save.car_record()}
                     : game::CarTune{};
                 phys_ready_ = car_phys_.load_spec(*game_, car_id, tune, sel.course, sel.weather, ep);
                 audio::RaceSetup rs;
@@ -411,7 +500,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
 
 double GarageScene::turntable_yaw(int64_t L) const {
     if (pin_.on) return modelxf::turntable_yaw_deg(pin_.turntable_n);
-    return modelxf::turntable_yaw_deg(static_cast<int>(L - enter_ - kTurntableResetAfterEnter));
+    return modelxf::turntable_yaw_deg(static_cast<int>(L - (turntable_from_ >= 0 ? turntable_from_ : enter_ + kTurntableResetAfterEnter)));
 }
 
 void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
@@ -473,6 +562,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
         // Frame F shows the reference label F - kDisplayLag + kLabelOfTick (progressive, one state per frame).
         const int64_t L = pin_.on ? enter_ + pin_.label_after_enter
                                   : static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
+        update_car(L);
         if (L >= enter_) {
             std::vector<GsDraw> ui;
             TestRunView tv;
@@ -480,7 +570,8 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             if (r_) preview_.update(*r_, *game_, tv, L);
             const bool tdraw = test_on_ && tv.mode != TestMode::kTune;  // TEST RUN screen or black
             const bool tblack = tdraw && tv.mode == TestMode::kBlack;
-            const bool draw3d = g3d_ok_ && !tblack && !tdraw && (pin_.on || L >= enter_ + kFirst3dAfterEnter);  // TEST RUN: no car (oracle)
+            const bool draw3d = g3d_ok_ && !tblack && !tdraw && (pin_.on || L >= enter_ + kFirst3dAfterEnter) &&
+                                car_ok_ && !(swap_from_ >= 0 && L >= swap_from_ && swap_ready_ < 0);  // no car: only the backdrop (TEST RUN, car change)
             if (draw3d) {
                 // 3D target T3: clear, backdrop, environment maps, mirrored car, floor, shadow, car (garage_render.md 8),
                 // then the composite of T3 into the frame target (the 2-tap of the oracle's field copy).
@@ -532,6 +623,10 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     }
                 }
             }
+            if (!tdraw && swap_from_ >= 0) {
+                const bool old = L < swap_from_;
+                if (!old || old_from_ >= 0) art_.car_select().loading(art_.kit(), L, old ? old_from_ : swap_from_, old ? old_ready_ : swap_ready_, fb_, ui);
+            }
             // TUNE UP replaces the GARAGE 2D UI from its build label on; the backdrop and 3D layer are the same.
             if (tdraw) {
                 art_.test_ui(L, tv, fb_, ui);
@@ -541,7 +636,11 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 art_.tune_ui(L, tune_build_, ts, fb_, ui);
                 if (test_on_ && tv.a128 > 0) art_.black_overlay(tv.a128, fb_, ui);  // TUNE UP fading to / from TEST RUN
             } else if (!pin_.on || pin_.ui) {
-                art_.ui(L, enter_, tl_.state(L), fb_, ui);
+                if (cars_build_ >= 0 && L >= cars_build_ && (cars_.end() < 0 || L < cars_.end())) {
+                    art_.car_select().ui(art_.kit(), L, cars_.view(L), fb_, ui);
+                } else {
+                    art_.ui(L, tl_.enter(), from_home_, tl_.state(L), fb_, ui);
+                }
             }
             for (const GsDraw& d : ui) emit_draw(d, gs);
         } else {

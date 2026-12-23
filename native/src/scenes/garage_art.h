@@ -14,6 +14,7 @@
 #include "formats/save_data.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
+#include "scenes/car_select_art.h"
 #include "scenes/garage_state.h"
 #include "scenes/home_art.h"
 #include "scenes/test_run_art.h"
@@ -32,8 +33,9 @@ public:
 
     // Backdrop of label L (package 19500, below the 3D target). Drawn first, from E on.
     void backdrop(int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out) const;
-    // 2D UI of label L with the timeline state st (E = the first draw label), then the fade overlays.
-    void ui(int64_t L, int64_t enter, const GarageState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    // 2D UI of label L with the timeline state st (E = the first draw label), then the fade overlays. first_entry: from HOME, with
+    // the fade-in; otherwise back from PLAYER'S CAR.
+    void ui(int64_t L, int64_t enter, bool first_entry, const GarageState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     // 2D UI of TUNE UP (screen 0x2C) at label L; build = its first draw label (tune_up_art.h). The backdrop and the 3D
     // layer stay GARAGE's (drawn by GarageScene before this).
     void tune_ui(int64_t L, int64_t build, const TuneUpState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
@@ -44,11 +46,14 @@ public:
     void test_ui(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void black_overlay(int a128, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
+    const CarSelectArt& car_select() const { return car_select_; }
+
     home::HomeArt& kit() { return kit_; }
     const home::HomeArt& kit() const { return kit_; }
 
 private:
     home::HomeArt kit_;  // the HOME kit: owns the TOC packages, fonts and the motion bank (friend access)
+    CarSelectArt car_select_;
     TuneUpArt tune_;     // TUNE UP 2D art (uses kit_; package 19556 is loaded here)
     TestRunArt test_;    // TEST RUN 2D art (uses kit_; packages 19601, 19602, 19605, 19307 are loaded here)
 };

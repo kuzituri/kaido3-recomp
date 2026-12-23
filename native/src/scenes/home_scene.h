@@ -32,6 +32,8 @@ public:
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);
 
+    void select_car(int index) { save_.select_car(index); art_.select_car(index); }   // the car chosen in GARAGE
+
     bool input_open(int64_t L) const { return started_ && L >= first_ + kInputUnlockC + 1; }
     int64_t first() const { return first_; }
     // Label of the GARAGE placeholder's first draw (OK label + 53), or -1 while no OK-fade is running.

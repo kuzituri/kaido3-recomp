@@ -33,6 +33,7 @@ public:
     int current_index() const { return s32(0x387C); }
     // Makes car `index` the current one, in memory only: the memory card is never written.
     void select_car(int index);
+    const uint8_t* car_record() const;                      // the current car record (0xD8 bytes), null without a save
     int16_t car_model() const;                              // car record +8 (247 in the reference save)
     int8_t car_s8(size_t off) const;                        // signed byte of the current car record (ride / camber / toe steps)
     int16_t car_s16(size_t off) const;                      // s16 of the current car record (paint colour index, custom colour)

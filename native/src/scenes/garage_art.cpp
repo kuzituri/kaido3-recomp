@@ -26,7 +26,6 @@ constexpr int kHelpFont = 1;              // kanji / kana font 19068
 constexpr int kHelpX = 24, kHelpY = 393;  // help text pen (authored, garage_render.md 11.3)
 // Glyph cell top = text box y + 1 (garage_render.md 11.3, the HOME text rule of home_art.cpp).
 constexpr int kTextDy = 0;  // glyph cell top = text box y
-constexpr int kCpBank = 4, kPalDash = 22;  // as HOME car_text()
 
 }  // namespace
 
@@ -38,6 +37,13 @@ bool GarageArt::load(Renderer& r, const IFileSource& game, const saveio::SaveDat
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !kit_.pk_[id].parse(std::move(data), err)) {
             err = "GARAGE package " + std::to_string(id) + ": " + err;
+            return false;
+        }
+    }
+    for (uint32_t id : kCarSelectPackages) {
+        std::vector<uint8_t> data;
+        if (!toc.read_entry(game, id, data, err) || !kit_.pk_[id].parse(std::move(data), err)) {
+            err = "PLAYER'S CAR package " + std::to_string(id) + ": " + err;
             return false;
         }
     }
@@ -58,7 +64,7 @@ void GarageArt::backdrop(int64_t L, const GpuTexture& fb, std::vector<GsDraw>& o
 
 // Every element is placed from its package record (x, y of the group / part / text box) with the HOME emitters. GARAGE
 // and HOME use the same field rule (prog_dy, gs_draw.h).
-void GarageArt::ui(int64_t L, int64_t enter, const GarageState& st, const GpuTexture& fb,
+void GarageArt::ui(int64_t L, int64_t enter, bool first_entry, const GarageState& st, const GpuTexture& fb,
                    std::vector<GsDraw>& out) const {
     home::HomeArt::Ctx cx;
     cx.L = L;
@@ -85,25 +91,14 @@ void GarageArt::ui(int64_t L, int64_t enter, const GarageState& st, const GpuTex
     kit_.walk(cx, kTocMenu, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
     // Item label (message 983 + n) in the label bar, written from E + 36 (oracle c = 37, garage_render.md 11.2).
-    if (st.ui_visible) {
+    if (st.ui_visible && !(st.cursor == kPlayersCarItem && st.ok_label >= 0)) {   // gone at once when PLAYER'S CAR opens
         const std::vector<uint32_t> codes = kit_.msg(kLabelMsg0 + static_cast<uint32_t>(st.cursor));
         std::vector<int> advs;
         for (uint32_t c : codes) advs.push_back(kit_.adv(c));
         kit_.line(cx, codes, advs, kit_.box(kTocMenu, kLabelBoxPart), 32, 16, kTextDy, kLabelFont, 0);
-        // Stats block (UI object 4, TOC 19305): the HOME rows at the authored GARAGE positions, no instance offset.
-        kit_.walk(cx, kTocCar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-        const int mid = kit_.save_.car_model();
-        kit_.small_row(cx, 2, {55, 52, 41, 39, 45, 37, 48}, 0);  // "SPECIAL" (TRACED, as HOME)
-        kit_.small_row(cx, 3, kit_.msg(0x16 + static_cast<uint32_t>(mid)), 0);
-        kit_.small_row(cx, 4, kit_.msg(0x142 + static_cast<uint32_t>(mid)), kCpBank);
-        for (uint32_t part = 6; part <= 11; ++part) kit_.small_row(cx, part, std::vector<uint32_t>(5, kPalDash), 3);
-        kit_.small_row(cx, 12, {104}, kCpBank);
-        kit_.small_row(cx, 13, {102}, kCpBank);
-        kit_.small_row(cx, 14, {103, 24}, kCpBank);
-        kit_.small_row(cx, 15, {108, 24}, kCpBank);
-        kit_.small_row(cx, 16, {107}, kCpBank);
-        kit_.small_row(cx, 17, {107}, kCpBank);
     }
+    // Stats block (UI object 4, TOC 19305); after another screen it stays on.
+    if (st.ui_visible || !first_entry) kit_.car_block(cx);
 
     // Top info panel (header 19301, money) and the help bar (19241 + help text, message 2827 + n).
     kit_.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
@@ -121,7 +116,7 @@ void GarageArt::ui(int64_t L, int64_t enter, const GarageState& st, const GpuTex
 
     // Fade-in overlay: A = int(128 (20 - c) / 20) for c = L - E + 1 = 1..18 (oracle c = tick - ctor, garage_render.md 11.2).
     const int64_t c = L - enter + 1;
-    if (c >= 1 && c < kFadeInLen - 1) {
+    if (first_entry && c >= 1 && c < kFadeInLen - 1) {
         kit_.emit_black(cx, static_cast<int>(128.0 * (kFadeInLen - c) / static_cast<double>(kFadeInLen)));
     }
     // CANCEL fade-out: A = floor(128 k / 40), black from k = 40 (garage_render.md 11.4).

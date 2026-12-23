@@ -56,6 +56,8 @@ struct CarSpec {
     float wheel_radius_f = 0.0f;   // S_f+0x34 (S_f = spec+0x150, S_r = spec+0x260)
     float wheel_radius_r = 0.0f;   // S_r+0x34
     float wheelbase = 2.4f;         // spec+0x004 (DB+0x528)
+    float lsd_f[3] = {};            // S_f+0x104: limited-slip differential: locking on the throttle, off it, preload (N m)
+    float lsd_r[3] = {};            // S_r+0x104
     float tyre_grip_f = 0.0f;      // T_f+0x60
     float tyre_grip_r = 0.0f;      // T_r+0x60
     float tyre_wear_rate[2] = {};  // S+0xB4
@@ -99,6 +101,8 @@ struct CarSpec {
     float brake_str_r = 2.52f;       // spec+0x88 (DB+0x11C)
     float abs_f = 0.7f;              // spec+0x8C (DB+0x110); slip threshold = 1 - abs_f
     float abs_r = 0.7f;              // spec+0x90 (DB+0x120); slip threshold = 1 - abs_r
+    float disc_max = 800.0f;         // spec+0xA4 (DB+0x128): highest brake disc temperature, C
+    float disc_fade = 650.0f;        // spec+0xA8 (DB+0x12C): the BRAKE bar fills above it
     float handbrake_str = 0.0f;      // spec+0x94 (DB+0x138); rear wheels, 0 = no handbrake
     float brake_bias = 0.5f;         // spec+0x138 (DB+0x140); front share (0..1)
     bool abs_enabled = true;         // phys+0x95A (ABS assist flag)
@@ -116,6 +120,7 @@ struct CarTune {
     int8_t camber_f = 0, camber_r = 0;  // 0.25 deg steps
     int8_t split_set = 0, split_rear = 0;  // record+0x68 / 0x69: torque split setting of a 4WD car, rear share in 1/20
     int flame_part = 0;                    // record+0x1B: level of the part behind the exhaust flames
+    const uint8_t* record = nullptr;       // the whole record (car_tuning.h): parts and the other settings; null = a stock car
 };
 
 struct CarInput {

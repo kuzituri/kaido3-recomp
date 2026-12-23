@@ -23,13 +23,13 @@ public:
     // 2D UI of the TEST RUN screen of label L, with the fade overlay of v.a128 on top (black mode: full black).
     void ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
- private:
     using Boxes = std::map<uint32_t, std::pair<double, double>>;  // text box part -> absolute origin
     // Text boxes of package pkid with their absolute origin (group chain of the walker, scale 1).
     static void collect_boxes(const home::HomeArt& kit, uint32_t pkid, int gid, double gx, double gy, Boxes& out);
     // One line of text in box `part` of package pkid, at the origin of collect_boxes.
     static void text_at(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const Boxes& boxes, uint32_t part,
                         uint32_t msg_id, int font, int tint = -1);
+    static void question(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const Boxes& boxes, uint32_t msg_id);
 };
 
 }  // namespace garage
