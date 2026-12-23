@@ -24,7 +24,7 @@ T at(const uint8_t* p, size_t off) {
 
 bool read_curve(const IFileSource& game, uint32_t va, bool integer, std::vector<FxKey>& out, std::string& err) {
     out.clear();
-    if (va == 0) return true;   // no curve (type 3, not used here)
+    if (va == 0) return true;   // no curve (type 3)
     for (size_t i = 0; i < kMaxKeys; ++i) {
         uint8_t b[8];
         if (!cardb::elf_read(game, va + static_cast<uint32_t>(8 * i), b, sizeof b, err)) return false;
@@ -42,6 +42,9 @@ bool read_desc(const IFileSource& game, uint32_t table, uint32_t type, FxDesc& d
     if (!cardb::elf_read(game, at<uint32_t>(e, 0), b, sizeof b, err)) return false;
     d.mass = at<float>(b, 0x04);
     d.mass_var = at<float>(b, 0x08);
+    d.size0 = at<float>(b, 0x0C);
+    d.size_var = at<float>(b, 0x10);
+    d.spin = static_cast<float>(b[0x15]);
     for (int i = 0; i < 3; ++i) d.col[i] = at<float>(b, 0x18 + 4 * i);
     for (int i = 0; i < 3; ++i) d.fall[i] = b[0x9C] ? at<float>(b, 0x40 + 4 * i) * at<float>(b, 0x4C) : 0.0f;
     d.lift = b[0xA0] ? at<float>(b, 0x64) : 0.0f;
@@ -52,9 +55,11 @@ bool read_desc(const IFileSource& game, uint32_t table, uint32_t type, FxDesc& d
     d.speed = at<float>(b, 0x84);
     d.speed_var = at<float>(b, 0x88);
     d.box = b[0x70] ? at<float>(b, 0x8C) : 0.0f;   // +0x70 selects the spawn function: 0 = from a point
+    d.ring = b[0x70] == 2;
     d.life = at<float>(b, 0x94);
     d.life_var = at<float>(b, 0x98);
     d.upright = (at<uint16_t>(b, 0xC8) & 0x20) != 0;
+    d.opaque = at<uint16_t>(b, 0xCA) == 2;
     d.additive = (at<uint16_t>(b, 0xCA) & 4) != 0;
     return read_curve(game, at<uint32_t>(b, 0xBC), true, d.alpha, err) && read_curve(game, at<uint32_t>(b, 0xC0), false, d.size, err);
 }
@@ -85,6 +90,12 @@ bool load_race_fx(const IFileSource& game, std::string& err) {
     p.w_road_rate = at<float>(e, 0x7C);
     p.w_road_scale = at<float>(e, 0x84);
     p.w_slip_min_kmh = at<float>(e, 0x88);
+    p.leaf_rate = at<float>(e, 0x64);
+    p.leaf_lo = at<float>(e, 0x68);
+    p.leaf_hi = at<float>(e, 0x6C);
+    p.petal_rate = at<float>(e, 0x70);
+    p.petal_lo = at<float>(e, 0x74);
+    p.petal_hi = at<float>(e, 0x78);
     p.skid_nodes = at<uint32_t>(e, 0x94);
     p.skid_slip_kmh = at<float>(e, 0x98);
     p.skid_frames_min = at<int32_t>(e, 0x9C);

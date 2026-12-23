@@ -34,11 +34,14 @@ float curve(const std::vector<FxKey>& k, float age) {
 void RaceSmoke::set_course(int course, int weather) {
     dirt_course_ = course == 7 || course == 11;
     wet_ = weather != 0 && weather != 3;
+    fine_ = weather == 0;
 }
 
 void RaceSmoke::reset(uint32_t seed) {
     rng_ = seed;
     for (float& a : acc_) a = 0.0f;
+    for (float& a : acc_leaf_) a = 0.0f;
+    for (float& a : acc_petal_) a = 0.0f;
     for (int& n : dirt_left_) n = 0;
     acc_rear_ = 0.0f;
     p_.clear();
@@ -53,7 +56,10 @@ float RaceSmoke::rnd() {
 // Flames keep the age of the curves (RaceFlame::step).
 static float curve_age(const SmokeParticle& s) { return s.type >= 20 ? s.age : std::max(0.0f, s.age - 1.0f); }
 
-float RaceSmoke::size(const SmokeParticle& s) { return curve(desc_of(s.type).size, curve_age(s)) * s.scale; }
+float RaceSmoke::size(const SmokeParticle& s) {
+    const FxDesc& d = desc_of(s.type);
+    return d.size.empty() ? s.scale : curve(d.size, curve_age(s)) * s.scale;
+}
 
 float RaceSmoke::alpha(const SmokeParticle& s) {
     const float age = curve_age(s), u = std::min(1.0f, age / std::max(1.0f, s.life));
@@ -64,6 +70,8 @@ void RaceSmoke::color(const SmokeParticle& s, uint8_t rgb[3]) {
     const FxDesc& d = desc_of(s.type);
     for (int i = 0; i < 3; ++i) rgb[i] = static_cast<uint8_t>(std::clamp(d.col[i], 0.0f, 255.0f));
 }
+
+bool RaceSmoke::opaque(const SmokeParticle& s) { return desc_of(s.type).opaque; }
 
 bool RaceSmoke::additive(const SmokeParticle& s) { return desc_of(s.type).additive; }
 
@@ -131,7 +139,11 @@ void RaceSmoke::spawn(const float pos[3], uint8_t type, float scale) {
     for (int i = 0; i < 3; ++i) s.pos[i] = pos[i];
     s.type = type;
     s.life = std::trunc(d.life + spread(d.life_var));
-    if (d.box > 0.0f) {
+    if (d.ring) {
+        const float az = rnd() * 6.2831855f - 3.1415927f;
+        s.pos[0] += 0.5f * d.box * std::cos(az);
+        s.pos[2] += 0.5f * d.box * std::sin(az);
+    } else if (d.box > 0.0f) {
         // FUN_00376DE0: on the edge of a square; one axis at +-box/2, the other one random.
         const int r = static_cast<int>(100.0f * rnd()) & 3;
         const float edge = 0.5f * d.box * ((r >> 1) ? -1.0f : 1.0f);
@@ -148,8 +160,9 @@ void RaceSmoke::spawn(const float pos[3], uint8_t type, float scale) {
     s.vel[1] = std::cos(th) * sp;
     s.vel[2] = std::sin(th) * std::cos(az) * sp;
     s.mass = d.mass + spread(d.mass_var);
-    s.scale = scale;
+    s.scale = d.size.empty() ? d.size0 + spread(d.size_var) : scale;
     s.rot = rnd() * 6.2831855f;
+    s.spin = 2.0f * std::trunc(spread(d.spin)) * 6.2831855f / 256.0f;
     p_.push_back(s);
 }
 
@@ -243,6 +256,19 @@ void RaceSmoke::step(const float contact[4][3], const float slip[4], const float
         }
     }
 
+    // Leaves on the road of the courses 2 and 3 (kind 6), petals on the one of 1 and 9 (kind 5), stirred up by the turning wheels.
+    if (fine_) {
+        const auto stir = [&](int w, uint8_t on, float& acc, float rate, float lo, float hi, uint8_t type, float scale) {
+            const float t = (std::min(std::fabs(wheel_omega[w]), hi) - lo) / (hi - lo);
+            if (t <= 0.0f || kind[w] != on) return;
+            for (int n = take(acc, rate * t); n > 0; --n) spawn(contact[w], type, scale);
+        };
+        for (int w = 0; w < 4; ++w) {
+            stir(w, 6, acc_leaf_[w], fx.leaf_rate, fx.leaf_lo, fx.leaf_hi, 3, 1.0f);
+            stir(w, 5, acc_petal_[w], fx.petal_rate, fx.petal_lo, fx.petal_hi, 4, 0.7f);   // size: immediate in FUN_003720A0
+        }
+    }
+
     // Update (FUN_003778C0 / FUN_003774E0): lift / mass and quadratic drag, position += velocity, then age + 1.
     size_t o = 0;
     for (size_t i = 0; i < p_.size(); ++i) {
@@ -255,6 +281,7 @@ void RaceSmoke::step(const float contact[4][3], const float slip[4], const float
         for (int k = 0; k < 3; ++k) s.vel[k] += d.fall[k] - s.vel[k] * drag;
         s.vel[1] += lift;
         for (int k = 0; k < 3; ++k) s.pos[k] += s.vel[k];
+        s.rot += s.spin;
         s.age += 1.0f;
         p_[o++] = s;
     }

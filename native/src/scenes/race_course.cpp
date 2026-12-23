@@ -471,6 +471,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             decode_fx(0x8780, 0x8B80, 1, smoke_tex_, "smoke");
             decode_fx(0x4C00, 0x5000, 1, dirt_tex_, "dirt");
             decode_fx(0x9880, 0x9C80, 0, spray_tex_, "spray");
+            decode_fx(0x5480, 0x5880, 0, stir_tex_[1], "road petal");   // picture 7
+            decode_fx(0x6580, 0x6980, 1, stir_tex_[0], "road leaf");    // picture 9
             decode_fx(0x2300, 0x3300, 1, mud_tex_[0], "mud 0", 64);
             decode_fx(0x3780, 0x4780, 1, mud_tex_[1], "mud 1", 64);
             decode_fx(0x0100, 0x0500, 0, flame_tex_[0], "flame 0");
@@ -1984,6 +1986,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     auto tex_for = [&](uint8_t type) -> GpuTextureObj* {
         if (type == 20 || type == 21) return flame_tex_[type - 20].tex;
         if (type == 1) return spray_tex_.tex;
+        if (type == 3 || type == 4) return stir_tex_[type - 3].tex;
         if (type == 10 || type == 11) return mud_tex_[type - 10].tex;
         if (type >= 5 && type <= 9 && dirt_tex_.tex) return dirt_tex_.tex;
         return smoke_tex_.tex;
@@ -1992,7 +1995,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         GpuTextureObj* tex;
         uint32_t first;
         uint32_t count;
-        float premul;   // ps.flags[2]: 0 = smoke, 1 / 2 = flame with ALPHA 0x44 / 0x48
+        float premul;   // ps.flags[2]: 0 = smoke, 1 / 2 = flame with ALPHA 0x44 / 0x48, -1 = opaque (leaves)
     };
     std::vector<FxRun> runs;
     std::vector<ModelVertex> verts;
@@ -2031,7 +2034,7 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
         }
         const uint32_t q[6] = {0, 1, 2, 1, 3, 2};
         for (uint32_t t : q) idx.push_back(base + t);
-        const float bl = game::RaceSmoke::additive(s) ? 2.0f : s.type < 20 ? 0.0f : 1.0f;
+        const float bl = game::RaceSmoke::opaque(s) ? -1.0f : game::RaceSmoke::additive(s) ? 2.0f : s.type < 20 ? 0.0f : 1.0f;
         if (!runs.empty() && runs.back().tex == tx && runs.back().premul == bl) {
             runs.back().count += 6;
         } else {
@@ -2072,8 +2075,11 @@ void RaceCourse::build_smoke(const garage::Garage3D::RaceView& v, const std::vec
     d.ps.flags[0] = 1.0f;
     for (const FxRun& run : runs) {
         d.tex = run.tex;
-        d.blend = run.premul > 0.0f ? ModelBlend::kPremul : ModelBlend::kNormal;
-        d.ps.flags[2] = run.premul;
+        const bool opaque = run.premul < 0.0f;
+        d.blend = opaque ? ModelBlend::kOpaque : run.premul > 0.0f ? ModelBlend::kPremul : ModelBlend::kNormal;
+        d.depth = opaque ? ModelDepth::kWrite : ModelDepth::kTestOnly;
+        d.ps.flags[1] = opaque ? 63.0f : 0.0f;
+        d.ps.flags[2] = std::max(0.0f, run.premul);
         if (v.fog_far > v.fog_near) {
             d.vs.fog[0] = v.fog_far;
             d.vs.fog[1] = 255.0f / (v.fog_far - v.fog_near);
@@ -2155,6 +2161,7 @@ void RaceCourse::unload(Renderer& r) {
     r.release_texture(env_depth_);
     r.release_texture(smoke_tex_);
     r.release_texture(dirt_tex_);
+    for (GpuTexture& t : stir_tex_) r.release_texture(t);
     r.release_texture(spray_tex_);
     for (GpuTexture& t : mud_tex_) r.release_texture(t);
     for (GpuTexture& t : flame_tex_) r.release_texture(t);

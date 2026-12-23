@@ -123,7 +123,12 @@ thunder follows 10 to 59 frames after the end: program 0x10 of bank 0 (0x11 in t
 
 ## 6. Spray, mud and snow behind the wheels (FUN_003725F0, every weather but 0 and 3)
 - Intensity = the larger of slip / 10 and wheel spin / 50. Road: type 1. Dirt: type 10 on courses 7 and 11, otherwise 11.
-- FUN_00374150 selects the emitter by weather. Types 3 / 4 on road kinds 6 / 5 in fine weather (FUN_00372350, FUN_003720A0) are not ported.
+- FUN_00374150 selects the emitter by weather.
+- Leaves and petals on the road (weather 0 only): road kind 6 (triangle types 6, 23..29; courses 2, 3) gives type 3, kind 5 (types 5, 16..22; courses 1, 9) type 4.
+  Per wheel, FUN_00372350 / FUN_003720A0: rate = +0x64 / +0x70 * how far the wheel spin (rad/s) is between +0x68..+0x6C / +0x74..+0x78. Type 3 has no size curve:
+  size = +0x0C +- +0x10. The picture turns by twice a whole number up to +0x15 (1/256 turns) per frame. +0x70 = 2: start on a circle of diameter +0x8C.
+  Draw mode 2 (leaves) = no blend with an alpha test (read from the code). Against the RAM of PCSX2_ref: number, age and speed of the leaves agree over 200 frames; the petals agree
+  in speed, but 70 instead of 81 are made on the first patch of course 1 (the wheels leave the patch a few frames sooner; cause not looked for).
 - Descriptors 0x3CC700: +0x40 * +0x4C fall if +0x9C is set, lift only with +0xA0, drag only with +0xA8, +0xC8 & 0x20 = upright.
 - VU1 program 0x38BC10: draw type 0x10 = turned quad that faces the camera, +-size; 0x20 = upright quad that stands on the particle, width and height = size.
 

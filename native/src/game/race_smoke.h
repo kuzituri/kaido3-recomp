@@ -14,10 +14,11 @@ struct SmokeParticle {
     float vel[3] = {0, 0, 0};   // m per frame
     float age = 0.0f;           // frames
     float life = 60.0f;         // frames
-    float rot = 0.0f;           // quad rotation (rad), fixed
+    float rot = 0.0f;           // quad rotation (rad)
+    float spin = 0.0f;          // rad per frame (types 3 and 4)
     float mass = 1.0f;          // particle +0x14
     float scale = 1.0f;         // particle +0x18, multiplies the size curve
-    uint8_t type = 0;           // 0 = asphalt smoke, 1 = road spray, 5 / 6 = wheel dust, 7 / 8 = rear plume, 10 / 11 = mud, 20 / 21 = exhaust flame
+    uint8_t type = 0;           // 0 = asphalt smoke, 1 = road spray, 3 = fallen leaf, 4 = fallen petal, 5 / 6 = wheel dust, 7 / 8 = rear plume, 10 / 11 = mud, 20 / 21 = exhaust flame
 };
 
 class RaceSmoke {
@@ -37,6 +38,7 @@ public:
     static float alpha(const SmokeParticle& s);
     // Descriptor base RGB colour (desc +0x18) in GS vertex colour units.
     static void color(const SmokeParticle& s, uint8_t rgb[3]);
+    static bool opaque(const SmokeParticle& s);
     static bool additive(const SmokeParticle& s);
     static bool upright(const SmokeParticle& s);
 
@@ -44,10 +46,11 @@ private:
     float rnd();   // FUN_00141480 / 32768
     void spawn(const float pos[3], uint8_t type, float scale);
     float rnd_scale(float intensity, float lo, float floor_scale);
-    bool dirt_course_ = true, wet_ = false;
+    bool dirt_course_ = true, wet_ = false, fine_ = true;
     uint32_t rng_ = 1;
     float acc_[4] = {0, 0, 0, 0};
     int dirt_left_[4] = {0, 0, 0, 0};   // effect object +0x84: dust still shed after the wheel left the dirt
+    float acc_leaf_[4] = {0, 0, 0, 0}, acc_petal_[4] = {0, 0, 0, 0};
     float acc_rear_ = 0.0f;
     std::vector<SmokeParticle> p_;
 };

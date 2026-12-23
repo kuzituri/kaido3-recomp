@@ -113,6 +113,7 @@ private:
     GpuTexture smoke_tex_;   // TOC 19740 pic[13] (asphalt tyre smoke)
     GpuTexture flame_tex_[2];   // TOC 19740 pic[0] / pic[1] (exhaust flame)
     GpuTexture spray_tex_, mud_tex_[2];   // TOC 19740 pic[15] / pic[4], pic[5] (wet road: types 1 / 10, 11)
+    GpuTexture stir_tex_[2];                    // leaf and petal from the road
     GpuTexture dirt_tex_;    // TOC 19740 pic[6] (dirt/grass billowing dust, types 5 to 9)
     GpuTexture skid_tex_;    // TOC 19740 pic[2] (tyre mark tread, black)
     GpuBufferObj* smoke_vb_ = nullptr;

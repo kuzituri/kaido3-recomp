@@ -283,7 +283,7 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 - Two particles per pipe (FUN_003874B0, table 0x3CF0E0, pictures 0 and 1 of TOC 19740), scale 1 + C+0x9BC / 3; the second one is 1.5 times larger, at least 0.7. The cone is around the up axis, then FUN_00387848 turns it to the rear. The life, size and alpha rules are those of the smoke (section 9).
 - Blend: draw mode (descriptor +0xCA) bit 4 = ALPHA 0x48 (added), bit 8 = 0x44. The alpha of these pictures goes above 128 and As reaches 255 / 128, so the pixel shader multiplies by As itself (ModelBlend::kPremul, flags z). With 0x44 and As above 1 the GS would also subtract some of the background; this part is left out.
 - Check: first gear at the limiter against PCSX2_ref: charge, frame and scale of the flame agree, and the size and colours in the picture agree. The angle and small offsets are random in the game too. The flame at a gear change follows the same code but was not compared.
-- Not ported: the sound of the flame (FUN_001CDAC4).
+- Sound of the flame (FUN_001CDAC4): `CarSound::flame`, see docs/sound.md.
 
 ## 14. Every car of the save: drive layouts, tyres, assists, brakes (2026-12-23)
 * **Checked** against PCSX2_ref with six cars and the same buttons (full throttle, right, left, brake, throttle, handbrake, steering
