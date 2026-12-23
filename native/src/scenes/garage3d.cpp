@@ -459,7 +459,7 @@ void Garage3D::append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) co
     // Reflection pass (audit 11.2): LOD1 for the lit sub-meshes (meshes 0, 11, 13, 14, 15 except the 0x100013 shell parts),
     // LOD0 for the unlit alpha / glass ones (mesh 8, the 0x100013 parts), mesh 12 and the shadow are not drawn.
     for (uint32_t mesh : mesh_order(lod0_, look_)) {
-        if (mesh == 12 || mesh == 7) continue;
+        if (mesh == 12) continue;
         const std::vector<const ModelGpu::SubDraw*> near = mesh_subs(lod0_, mesh), far = mesh_subs(lod1_, mesh);
         // Parts that are put together from several meshes can differ in the number of sub-parts.
         const bool same = near.size() == far.size();
