@@ -397,9 +397,8 @@ bool NvrhiRenderer::make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandl
     rt.destBlend = blend == GsBlend::kNormal ? nvrhi::BlendFactor::InvSrcAlpha
                  : (blend == GsBlend::kHalfAdd || blend == GsBlend::kAdd)
                      ? nvrhi::BlendFactor::One
-                 : blend == GsBlend::kSubScale ? nvrhi::BlendFactor::SrcAlpha
                                                : nvrhi::BlendFactor::Zero;
-    rt.blendOp = blend == GsBlend::kSubScale ? nvrhi::BlendOp::ReverseSubtract : nvrhi::BlendOp::Add;
+    rt.blendOp = nvrhi::BlendOp::Add;
     rt.srcBlendAlpha = nvrhi::BlendFactor::One;
     rt.destBlendAlpha = nvrhi::BlendFactor::Zero;
     rt.blendOpAlpha = nvrhi::BlendOp::Add;
@@ -471,6 +470,10 @@ bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mode
         rt.srcBlend = nvrhi::BlendFactor::DstAlpha;
         rt.destBlend = nvrhi::BlendFactor::Zero;
         break;
+    case ModelBlend::kSubScale:
+        rt.srcBlend = nvrhi::BlendFactor::One;
+        rt.destBlend = nvrhi::BlendFactor::SrcAlpha;
+        break;
     case ModelBlend::kEnvDstAlpha:
         rt.srcBlend = nvrhi::BlendFactor::DstAlpha;
         rt.destBlend = nvrhi::BlendFactor::One;
@@ -480,7 +483,7 @@ bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mode
         rt.destBlend = nvrhi::BlendFactor::Zero;
         break;
     }
-    rt.blendOp = blend == ModelBlend::kSubtract ? nvrhi::BlendOp::ReverseSubtract : nvrhi::BlendOp::Add;
+    rt.blendOp = blend == ModelBlend::kSubtract || blend == ModelBlend::kSubScale ? nvrhi::BlendOp::ReverseSubtract : nvrhi::BlendOp::Add;
     rt.srcBlendAlpha = nvrhi::BlendFactor::One;
     rt.destBlendAlpha = nvrhi::BlendFactor::Zero;
     rt.blendOpAlpha = nvrhi::BlendOp::Add;

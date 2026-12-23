@@ -6,6 +6,7 @@
 //   snow  FUN_00379CB0 / FUN_00379800 (2 and 5): flakes that wrap around the box; in weather 5 the wind carries them.
 //   mist  FUN_0037B940 / FUN_0037B5E0 (3 to 5): large faint puffs that drift with the wind.
 //   shade FUN_00386AC0 (4 and 5): the picture becomes (Cd - colour) * factor.
+//   lightning FUN_0032DD60 / 0x381E60 (4): six frames that fade from white to black, the thunder comes 10 to 59 frames later.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -87,6 +88,7 @@ public:
             std::copy(s, s + 3, shade_col_);
             shade_ = static_cast<float>(u(s, 4));
         }
+        if (weather == 4) next_flash_ = 8 + pick(0x3E0);
         return true;
     }
 
@@ -97,6 +99,17 @@ public:
             for (WeatherPuff& s : snow_) scatter(s, eye, snow_box_);
             for (WeatherPuff& s : mist_) scatter(s, eye, mist_box_);
             started_ = true;
+        }
+        flash_ = 0.0f;
+        thunder_ = 0;
+        if (next_flash_ > 0) {
+            if (next_thunder_ > 0 && --next_thunder_ == 0) thunder_ = 0x60 - pick(0x20);
+            if (--next_flash_ == 0) {
+                next_flash_ = 8 + pick(0x3E0);
+                next_thunder_ = 10 + pick(0x32);
+            } else if (next_flash_ < 7) {
+                flash_ = std::trunc(0.14f * 112.0f * static_cast<float>(next_flash_));
+            }
         }
         streaks_.clear();
         if (rain_max_ > 0) {
@@ -154,6 +167,10 @@ public:
     float shade() const { return shade_; }
     const uint8_t* shade_col() const { return shade_col_; }
 
+    // Lightning of this step, in 1/128 (0 = none), and the volume of a thunder that starts now (0 = none).
+    float flash() const { return flash_; }
+    int thunder() const { return thunder_; }
+
     // FUN_00386D70: turns `v` towards the way the camera moved, by its step per frame.
     static float follow(const float v[3], const float eye[3], const float prev[3], float out[3]) {
         const float d[3] = {eye[0] - prev[0], eye[1] - prev[1], eye[2] - prev[2]};
@@ -186,6 +203,7 @@ private:
         rng_ = rng_ * 0x41c64e6du + 0x3039u;
         return static_cast<float>((rng_ >> 16) & 0x7fff) * 3.051851e-05f;
     }
+    int pick(int n) { return static_cast<int>(rnd() * 32768.0f) % n; }
     float spread() { return 2.0f * rnd() - 1.0f; }
     void scatter(WeatherPuff& s, const float eye[3], const float box[3]) {
         for (int i = 0; i < 3; ++i) s.pos[i] = eye[i] + 0.5f * box[i] * spread();
@@ -198,6 +216,8 @@ private:
     uint8_t rain_col_[3] = {0, 0, 0}, snow_col_[3] = {0, 0, 0}, shade_col_[3] = {0, 0, 0};
     float snow_wind_[3] = {0, 0, 0}, snow_box_[3] = {0, 0, 0}, mist_box_[3] = {0, 0, 0}, mist_wind_[2] = {0, 0};
     float fall_ = 0, fall_var_ = 0, shake_ = 0, damp_ = 0, drift_ = 0, drift_var_ = 0, shade_ = 0;
+    int next_flash_ = 0, next_thunder_ = 0, thunder_ = 0;
+    float flash_ = 0;
     std::vector<WeatherStreak> streaks_;
     std::vector<WeatherPuff> snow_, mist_;
 };

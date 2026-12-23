@@ -280,6 +280,14 @@ void SoundSystem::cue(int program) {
     synth_.note_on(kCuePort, 0, kCueNote, race_ports_ ? kCueVelocity : kCueVelocity * effects15_ / 15);
 }
 
+void SoundSystem::thunder(int volume) {
+    if (!open_) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    synth_.program(kCuePort, 0, 0x10);
+    synth_.note_on(kCuePort, 0, kCueNote, volume * effects15_ / 15);
+    if (log_) log_info("sound: thunder %d", volume);
+}
+
 void SoundSystem::mix(int16_t* out, size_t frames) {
     acc_.assign(frames * AudioOut::kChannels, 0);
     bgm_.mix(acc_.data(), frames);

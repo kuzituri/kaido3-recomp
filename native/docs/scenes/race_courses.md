@@ -34,6 +34,8 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
 
 - The fog windows are groups of 0x14 bytes from +0x5C on: {draw distance, -, colour, near, far}; 0 course, 1 hills, 6 sky. FUN_0018EADC: far = the larger
   of 1.1 * draw distance and far. Group 4 is the window of the car runs in the old TEST COURSE trace, but on the other courses the car fits the course window.
+- An object is drawn when a corner of its ground area is within draw distance + 50 m (FUN_0018E100) and its box reaches into the view, whose far plane is the
+  draw distance (FUN_001AC820). The reflection map uses the draw distance of group 2.
 - Fog on added draws uses FOGCOL 0, so it only dims them.
 
 ### 3.1 Blended course objects
@@ -60,7 +62,7 @@ Counts: 0x3CB6D0, one row of 8 per weather. Which weathers create which object i
 | rain | 1, 4 | FUN_0037F790 | 0x3CB3C0, 0x3CB3E0 |
 
 - Rain is GS lines, one pixel of the 640 x 224 field. Snowflakes are quads with a picture, see 4.2. The shade makes the picture (Cd - colour) * factor.
-- Not ported (object number in FUN_00380260): 8 lens drops 0x37F6E0, 9 lightning 0x382050, the wet layer on the car FUN_00184C40.
+- Not ported (object number in FUN_00380260): 8 lens drops 0x37F6E0, the wet layer on the car FUN_00184C40.
 
 ### 4.1 Petals (object 3: courses 1, 9 and 20 in fine weather, day and night)
 Code: `src/game/race_petals.h`, `RaceCourse::draw_petals`. Parameters 0x3CB300, night 0x3CB340; trees (points in units of 10 m) 0x3CC790,
@@ -106,6 +108,14 @@ Every puff loses the fraction of its colour (whole steps of the GS); with some t
 - Native: one 64 x 56 tile per distance range instead of the small depth buffer; each tile is added at its own distance with the depth test of the frame.
   So the edge of the mist at the car and the walls is sharp, in the original it is as coarse as the small picture.
 - Checked against PCSX2_ref with the puffs of its memory (GYMKHANA, cloudy): same pattern, brightness within about 1 level of 255.
+
+### 4.4 Lightning (object 9, weather 4)
+FUN_0032DD60, not while paused. The next flash comes after 8 to 999 frames and lasts six; n = 6..1 frames before the counter ends, f = int(15.68 * n) / 128. The
+thunder follows 10 to 59 frames after the end: program 0x10 of bank 0 (0x11 in the view from the car), velocity (0x60 - 0..31) * effects option / 15.
+- FUN_00381BB0, after all other weather objects and before the gauges, three sprites: the picture becomes (Cd - 16) * f; f goes into the alpha of the pixels with Z < 0x10
+  (the sky and what lies beyond the draw distance); white is added there with that alpha. So the sky glows and everything else is a dark shape.
+- Native: `RaceCourse::draw_screen` in the 3D pass. FIT: Z runs from 0x7FFF at 1 m to 0 at the draw distance (outline of the far trees).
+- Checked against PCSX2_ref (course 1): sky and road within a few levels in all six steps, the same outline of the trees. The time of a flash is random.
 
 ## 5. Grip
 (0.8 + 0.04 * grade) * factor * weather. Grade 0x3966F0 (by weather and tyre compound), 0x3967B0 for the loose kinds 1 and 8; factor per road kind

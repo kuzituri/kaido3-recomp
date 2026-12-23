@@ -21,7 +21,7 @@
 
 #include "render/sprite_batch.h"
 
-enum class ModelBlend : uint8_t { kOpaque = 0, kNormal = 1, kAdd = 2, kEnvDstAlpha = 3, kPremul = 4, kSubtract = 5, kDstAlpha = 6, kCount = 7 };   // kSubtract: Cd - Cs; kDstAlpha: Cs * Ad (ALPHA 0x98)
+enum class ModelBlend : uint8_t { kOpaque = 0, kNormal = 1, kAdd = 2, kEnvDstAlpha = 3, kPremul = 4, kSubtract = 5, kDstAlpha = 6, kSubScale = 7, kCount = 8 };   // kSubtract: Cd - Cs; kDstAlpha: Cs * Ad (ALPHA 0x98); kSubScale: Cd * As - Cs
 enum class ModelDepth : uint8_t { kWrite = 0, kTestOnly = 1, kAlwaysWrite = 2, kCount = 3 };
 enum class ModelCull : uint8_t { kBack = 0, kFront = 1, kNone = 2, kCount = 3 };
 
@@ -45,7 +45,8 @@ struct ModelVsUniform {
 
 // Fragment uniforms (b0 space3) of model_ps.hlsl.
 struct ModelPsUniform {
-    float flags[4];         // x = textured (sample the texture), y = alpha-key AREF (0 = no test; GS alpha > AREF passes)
+    float flags[4];         // x = textured (sample the texture), y = alpha-key AREF (0 = no test; GS alpha > AREF passes),
+                            // z = kinds of kPremul, w = 1: the output is fogc
     float fogc[4];          // FOGCOL rgb (0..255)
 };
 

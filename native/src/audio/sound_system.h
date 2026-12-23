@@ -71,6 +71,8 @@ public:
 
     // One-shot of bank 0.
     void cue(int program);
+    // Thunder of a storm (FUN_001D7510): like a cue, with its own volume 0..0x60. The view from the car would take program 0x11.
+    void thunder(int volume);
 
     // A race was asked for: the menu music stops after the fade-out; the songs of the race and the banks of the car are read.
     void race_begin(const RaceSetup& setup);

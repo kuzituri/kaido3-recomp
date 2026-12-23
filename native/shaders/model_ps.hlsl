@@ -10,8 +10,8 @@
 cbuffer ModelPsParams : register(b1)
 {
     float4 flags;              // x = textured (sample the texture), y = alpha-key AREF (0 = none),
-                               // z = 1 / 2: blend kPremul for a texture with raw CLUT alpha (0..255, 128 = 1.0), w unused
-    float4 fogc;               // FOGCOL rgb (0..255)
+                               // z = 1 / 2: blend kPremul for a texture with raw CLUT alpha (0..255, 128 = 1.0), w = 1: fogc itself
+    float4 fogc;               // FOGCOL rgb (0..255); flags.w: the output, 1.0 = 255
 };
 
 Texture2D<float4> modelTex : register(t0);
@@ -39,6 +39,7 @@ float3 gs_byte(float3 c)
 
 float4 shade(PSIn i)
 {
+    if (flags.w > 0.5) return fogc;
     float4 c;
     if (flags.x > 0.5)
     {

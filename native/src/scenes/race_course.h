@@ -93,7 +93,6 @@ public:
     // Adds the course pass to `gs`.
     void emit(GsBatch& gs);
     // Heavy rain and blizzard: darkens the finished picture `fb`, before the HUD.
-    void emit_shade(GsBatch& gs, const GpuTexture& fb) const;
 
     // Statistics of the load (log).
     size_t triangle_count() const { return tri_count_; }
@@ -139,6 +138,10 @@ private:
     std::vector<GsVertex> mist_verts_;
     GpuBufferObj* weather_vb_ = nullptr;
     GpuBufferObj* weather_ib_ = nullptr;
+    GpuBufferObj* screen_vb_ = nullptr;
+    GpuBufferObj* screen_ib_ = nullptr;
+    void draw_screen();
+    float draw_distance_ = 0;
     void step_weather(const float eye[3], const float dir[3], int64_t tick);
     void draw_weather(const garage::Garage3D::RaceView& v, int64_t tick);
     game::RacePetals petals_;
@@ -160,9 +163,12 @@ private:
     // Course draws outside the view or beyond the end of the fog are left out of the passes.
     struct Box {
         float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
-        float far = 0;            // draw distance, 0 = none
+        float far = 0;            // greatest view depth, 0 = none
+        float env_far = 0;        // the same for the reflection map
+        float reach = 0;          // draw distance on the ground, 0 = none
         bool env = true;          // drawn into the reflection map as well
     };
+    static bool in_reach(const Box& b, const double eye[3]);
     static bool visible(const Box& b, const float mvp[16], float half_w, float half_h);
     std::vector<ModelDraw> all_draws_, env_all_draws_;   // sky draws first, then the course draws; the passes hold the visible ones
     std::vector<Box> boxes_;                             // one per course draw
