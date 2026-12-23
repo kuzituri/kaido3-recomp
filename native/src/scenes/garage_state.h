@@ -35,6 +35,7 @@ constexpr int kPlayersCarItem = 0;        // item 0 = PLAYER'S CAR: OK opens scr
 constexpr int kPrizeInfoItem = 6;         // item 6 = PRIZE INFO: OK opens screen 0x1B (info_screens.md)
 constexpr int kCourseInfoItem = 7;        // item 7 = COURSE INFO: OK opens screen 0x04 (info_screens.md)
 constexpr int kRivalInfoItem = 4;         // item 4 = RIVAL INFO: OK opens screen 0x24 (info_screens.md)
+constexpr int kSponsorInfoItem = 5;       // item 5 = SPONSOR INFO: OK opens screen 0x28
 constexpr int kStatePlayerItem = 3;       // item 3 = STATE PLAYER: OK opens screen 0x29 (info_screens.md)
 constexpr int kTuneUpItem = 1;            // item 1 = TUNE UP: OK opens screen 0x2C (garage.md 11.7, tune_up.md 8)
 
@@ -65,7 +66,7 @@ public:
     int64_t enter() const { return enter_; }
     // OK on PLAYER'S CAR or TUNE UP: the label of the press (-1 = none). After it the timeline takes no input.
     int64_t ok_label() const { return ok_; }
-    static bool opens_info(int item) { return item == kStatePlayerItem || item == kPrizeInfoItem || item == kCourseInfoItem || item == kRivalInfoItem; }   // fades to one of info_screens.h
+    static bool opens_info(int item) { return item == kStatePlayerItem || item == kPrizeInfoItem || item == kCourseInfoItem || item == kRivalInfoItem || item == kSponsorInfoItem; }   // fades to one of info_screens.h
     // Back from TUNE UP (CANCEL there): GARAGE takes input again, the cursor stays on TUNE UP.
     void resume() { ok_ = -1; }
 

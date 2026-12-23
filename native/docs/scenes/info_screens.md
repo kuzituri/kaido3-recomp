@@ -154,3 +154,17 @@ Both fields: list, sort menu and all the orders tried (one course and the five o
 cars 40 to 46 dB at the same time since their own appearance (the time of a load changes from run to run, by up to 23 labels). Stops at a button press
 hold two pictures at once and were not counted. D3D12 and Vulkan: the same but for 1 to 5 pixels of the car in some frames, by one step of 255.
 Not compared: a rival that is not known (the save knows all of them).
+
+## 7. SPONSOR INFO (screen 0x28, FUN_002F5C10)
+
+Code: `sponsor_info.*`. Packages 19449 (backdrop), 19451 (four logos, the frame of the sprite is the number of the sponsor), 19512 (panel).
+
+- Contracts: save sys + 0xCE54, one bit for each of the 40 sponsors, at most 16. Money: BUILD.TOC entry 3126, 0x28 bytes each, +4 in units of 1,000 CP.
+  Names: message 0x8D1 + sponsor.
+- Entry 50 labels, then texts and input. LEFT / RIGHT go around the ends when there are three contracts or more; logos move for 6 labels, names for 11,
+  and a press during that time does nothing. The money changes with the end of the names.
+- The curves of the moves need the tangents of the keys (`play_seq(..., tangents)`).
+- OK asks in the original whether to end the contract, which writes the save: not done, OK is refused. Without any contract the original shows a message
+  in a dialog; here the page stays empty (the save has 16 contracts, so there is nothing to compare with).
+
+Measured against PCSX2_ref, both fields: 40 to 48 dB, moves included; the way back to GARAGE 42 to 51 dB at the same time since its own beginning.

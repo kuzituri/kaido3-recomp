@@ -128,6 +128,7 @@ void GarageScene::tick() {
             info_.prize.open(info_.first);
             info_.course.open(info_.first, save_.usable() ? save_.u32(0x49C4) : 0x7FFFFu);
             if (info_.item == kRivalInfoItem) info_.rival.open(info_.first, &art_.info().rivals(), &save_);
+            info_.sponsor.open(info_.first, save_.usable() ? SponsorTable::contracts(save_) : 0);
             rival_car_ = false;
             info_.keep(L);
             info_pad_.reset();
@@ -474,6 +475,12 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
             ring_grown_ = entered;   // it is there with the page
         }
         if (e != RivalInfo::Event::kLeave) return;
+    } else if (info_.item == kSponsorInfoItem) {
+        const SponsorInfo::Event e = info_.sponsor.tick(L, edges);
+        info_.keep(L);
+        if (e == SponsorInfo::Event::kNone) return;
+        audio::sound().cue(e == SponsorInfo::Event::kMove ? audio::kCueMove : e == SponsorInfo::Event::kBlocked ? audio::kCueBlocked : audio::kCueCancel);
+        if (e != SponsorInfo::Event::kLeave) return;
     } else {
         if (L < info_.first + kInfoInput) return;
         const bool ok = (edges & pad::kCross) != 0;

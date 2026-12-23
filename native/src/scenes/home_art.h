@@ -90,7 +90,7 @@ private:
     };
     const UiPackage& pkg(uint32_t toc_id) const;
     double node_default(uint32_t pkid, uint32_t p, int prop) const;
-    void play_seq(Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop) const;
+    void play_seq(Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop, bool tangents = false) const;   // tangents: the exact curve of the original
     void overrides(Ctx& cx) const;
     void walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double gsx, double gsy, double galpha, bool shapes) const;
     bool frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeState& st, uint32_t& fidx) const;

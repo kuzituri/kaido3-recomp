@@ -61,12 +61,13 @@ InfoText::Glyphs InfoText::ascii(const char* s, size_t max) {
     return out;
 }
 
-InfoText::Glyphs InfoText::money(const home::HomeArt& kit, int k, int bank) {
-    if (k == 0) return message(kit, 0x320, {bank, bank}, bank);
+InfoText::Glyphs InfoText::money(const home::HomeArt& kit, int k, int bank, int unit_bank) {
+    const int u = unit_bank < 0 ? bank : unit_bank;
+    if (k == 0) return message(kit, 0x320, {bank, u}, bank);
     const int t = k / 1000, m = t / 1000;
-    if (t == 0) return message(kit, 0x322, {bank, k, 0, bank}, bank);
-    if (m == 0) return message(kit, 0x323, {bank, t, std::abs(k % 1000), 0, bank}, bank);
-    return message(kit, 0x324, {bank, m, std::abs(t % 1000), std::abs(k % 1000), 0, bank}, bank);
+    if (t == 0) return message(kit, 0x322, {bank, k, 0, u}, bank);
+    if (m == 0) return message(kit, 0x323, {bank, t, std::abs(k % 1000), 0, u}, bank);
+    return message(kit, 0x324, {bank, m, std::abs(t % 1000), std::abs(k % 1000), 0, u}, bank);
 }
 
 int InfoText::advance(const home::HomeArt& kit, uint32_t code, Font font) {

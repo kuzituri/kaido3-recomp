@@ -27,7 +27,7 @@ public:
     // FUN_002089A0: ASCII to glyph codes.
     static Glyphs ascii(const char* s, size_t max);
     // FUN_00221C80: an amount in units of 1,000 CP, written with points between the thousands.
-    static Glyphs money(const home::HomeArt& kit, int k, int bank = 0);
+    static Glyphs money(const home::HomeArt& kit, int k, int bank = 0, int unit_bank = -1);   // unit_bank: colour of CP, -1 = the same
 
     // kSmall: 19069 (16 lines); kBig: 19068 (22 lines); kLatin: digits and letters of the atlas 19072, all else as kSmall.
     enum Font { kSmall, kBig, kLatin };

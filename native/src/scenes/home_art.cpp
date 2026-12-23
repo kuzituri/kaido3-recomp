@@ -154,14 +154,14 @@ double HomeArt::node_default(uint32_t pkid, uint32_t p, int prop) const {
 }
 
 // home_scene.play: each track of the sequence sets its property to the value at counter cc.
-void HomeArt::play_seq(Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop) const {
+void HomeArt::play_seq(Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop, bool tangents) const {
     const modesel::MotionSeq& sq = seqs_.at(seq_id);
     if (loop) cc %= static_cast<int64_t>(sq.length) + 1;  // the counter restarts one step after the last
     for (const modesel::MotionTrack& tr : sq.tracks) {
         auto& node = cx.ov[{pkid, tr.obj}];
         auto it = node.find(static_cast<int>(tr.prop));
         const double cur = it != node.end() ? it->second : node_default(pkid, tr.obj, static_cast<int>(tr.prop));
-        node[static_cast<int>(tr.prop)] = sq.value(tr.obj, tr.prop, cc, cur);
+        node[static_cast<int>(tr.prop)] = tangents ? sq.value_bezier(tr.obj, tr.prop, cc, cur) : sq.value(tr.obj, tr.prop, cc, cur);
     }
 }
 

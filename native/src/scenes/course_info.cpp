@@ -34,7 +34,6 @@ constexpr uint32_t kTableVa[2] = {0x3DCEF0, 0x3DD250};
 constexpr size_t kTableRow = 18, kTableShort = kTableRow * CourseInfo::kLong + 2;   // SHORT: {downhill, hillclimb} behind the rows
 constexpr size_t kTableLen = kTableShort + 2 * (CourseInfo::kCourses - CourseInfo::kLong);
 constexpr size_t kSaveCaKnown = 0xD14, kSaveCa = 0xCE4;
-constexpr int kHelpX = 24, kHelpY = 393, kHelpFont = 1;
 
 }  // namespace
 
@@ -288,12 +287,7 @@ size_t InfoArt::course(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const C
             walk(kTocNames);
         }
     }
-    kit.help_panel(cx);
-    double pen = kHelpX;
-    for (uint32_t code : kit.msg(help)) {
-        kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, kHelpY, 128);
-        pen += code < 130 ? 11 : 22;
-    }
+    help_line(kit, cx, help);
     return 0;
 }
 

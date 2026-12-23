@@ -19,6 +19,17 @@ constexpr double kValueX = 48.0, kNameX = 332.0, kRowsY = 120.0;   // groups 34 
 
 }  // namespace
 
+void InfoArt::help_line(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t mid) {
+    constexpr int kHelpFont = 1;
+    constexpr double kHelpX = 24.0, kHelpY = 393.0;
+    kit.help_panel(cx);
+    double pen = kHelpX;
+    for (uint32_t code : kit.msg(mid)) {
+        kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, kHelpY, 128);
+        pen += code < 130 ? 11 : 22;
+    }
+}
+
 size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, const GpuTexture& fb, std::vector<GsDraw>& out,
                      const GsDraw* film) const {
     home::HomeArt::Ctx cx;
@@ -48,6 +59,10 @@ size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, con
         if ((ri.page == RivalInfo::Page::kRival && RivalTable::wins(kit.save(), id) == 0) ||
             (ri.page == RivalInfo::Page::kProfile && RivalTable::status(kit.save(), id) < 3))
             cx.ov[{kTocHelp, 1}][kPropBank] = 2.0;   // OK is off
+    }
+    if (v.item == kSponsorInfoItem) {
+        sponsor(kit, cx, v.sponsor_at(L), gone > 0);
+        help = false;
     }
     if (v.item == kCourseInfoItem) {
         const CourseInfo& ci = v.course_at(L);

@@ -1,5 +1,5 @@
 #pragma once
-// The information screens that open from the icon row of GARAGE with a black fade (info_screens.md): STATE PLAYER, PRIZE INFO, COURSE INFO and RIVAL INFO.
+// The information screens that open from the icon row of GARAGE with a black fade (info_screens.md): STATE PLAYER, PRIZE INFO, COURSE INFO, RIVAL INFO and SPONSOR INFO.
 // All labels as in garage_state.h.
 #include <algorithm>
 #include <array>
@@ -12,16 +12,17 @@
 #include "scenes/home_art.h"
 #include "scenes/prize_info.h"
 #include "scenes/rival_info.h"
+#include "scenes/sponsor_info.h"
 #include "ui/gs_draw.h"
 
 namespace garage {
 
 // Black between the fade-out and the next screen, both ways (the original reads the packages from the disc).
-inline int64_t info_open_delay(int item) { return load_waits::frames(item == kCourseInfoItem ? 33 : item == kPrizeInfoItem ? 18 : item == kRivalInfoItem ? 22 : 12, 1); }
+inline int64_t info_open_delay(int item) { return load_waits::frames(item == kCourseInfoItem ? 33 : item == kPrizeInfoItem ? 18 : item == kRivalInfoItem ? 22 : item == kSponsorInfoItem ? 16 : 12, 1); }
 inline int64_t info_close_delay() { return load_waits::frames(26, 1); }
 
 constexpr uint32_t kInfoPackages[] = {19425, 19435, 19397, 19398, 19399, 19400, 19622, 19623, 19624, 19625, 19652,
-                                      19401, 19402, 19403, 19404, 19488};
+                                      19401, 19402, 19403, 19404, 19488, 19449, 19451, 19512};
 
 struct InfoView {
     int item = -1;          // the item of the GARAGE row, -1 = no such screen
@@ -30,10 +31,12 @@ struct InfoView {
     PrizeInfo prize;
     CourseInfo course;
     RivalInfo rival;
+    SponsorInfo sponsor;
     // The picture is some labels behind the input: the states of the last labels.
     std::array<PrizeInfo, 16> log{};
     std::array<CourseInfo, 16> course_log{};
     std::array<RivalInfo, 16> rival_log{};
+    std::array<SponsorInfo, 16> sponsor_log{};
     int64_t logged = -1;
     void keep(int64_t L) {
         for (int64_t l = std::max(logged + 1, L - 15); l <= L; ++l) {
@@ -41,19 +44,21 @@ struct InfoView {
             log[i] = prize;
             course_log[i] = course;
             rival_log[i] = rival;
+            sponsor_log[i] = sponsor;
         }
         logged = L;
     }
     const PrizeInfo& prize_at(int64_t L) const { return logged < 0 ? prize : log[static_cast<size_t>(std::clamp(L, logged - 15, logged) & 15)]; }
     const CourseInfo& course_at(int64_t L) const { return logged < 0 ? course : course_log[static_cast<size_t>(std::clamp(L, logged - 15, logged) & 15)]; }
     const RivalInfo& rival_at(int64_t L) const { return logged < 0 ? rival : rival_log[static_cast<size_t>(std::clamp(L, logged - 15, logged) & 15)]; }
+    const SponsorInfo& sponsor_at(int64_t L) const { return logged < 0 ? sponsor : sponsor_log[static_cast<size_t>(std::clamp(L, logged - 15, logged) & 15)]; }
     bool active() const { return item >= 0; }
     int64_t end() const { return leave < 0 ? -1 : leave + kCancelFade + info_close_delay(); }   // first label of GARAGE
 };
 
 class InfoArt {
 public:
-    bool load(const IFileSource& game, std::string& err) { return table_.load(game, err) && rivals_.load(game, err); }
+    bool load(const IFileSource& game, std::string& err) { return table_.load(game, err) && rivals_.load(game, err) && sponsors_.load(game, err); }
     const RivalTable& rivals() const { return rivals_; }
     static int profile_lines(const home::HomeArt& kit, int id);
     // The whole screen: backdrop, contents, header, help bar and the fades.
@@ -69,9 +74,12 @@ private:
     size_t course(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CourseInfo& v, const GsDraw* film) const;
     size_t rival(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const RivalInfo& v, bool leaving) const;
     void profile(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const RivalInfo& v, int64_t t) const;
+    void sponsor(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const SponsorInfo& v, bool leaving) const;
+    static void help_line(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t mid);   // panel at the bottom with its text
     static double kit_y(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part);   // y of a part, moved or not
     CourseTable table_;
     RivalTable rivals_;
+    SponsorTable sponsors_;
     mutable game::CarStats stats_;   // of the rival whose profile was drawn last
     mutable int stats_id_ = -1;
 };
