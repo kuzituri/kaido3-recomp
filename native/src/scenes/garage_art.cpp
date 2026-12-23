@@ -47,6 +47,13 @@ bool GarageArt::load(Renderer& r, const IFileSource& game, const saveio::SaveDat
             return false;
         }
     }
+    for (uint32_t id : kInfoPackages) {
+        std::vector<uint8_t> data;
+        if (!toc.read_entry(game, id, data, err) || !kit_.pk_[id].parse(std::move(data), err)) {
+            err = "information screen package " + std::to_string(id) + ": " + err;
+            return false;
+        }
+    }
     return true;
 }
 
@@ -64,7 +71,7 @@ void GarageArt::backdrop(int64_t L, const GpuTexture& fb, std::vector<GsDraw>& o
 
 // Every element is placed from its package record (x, y of the group / part / text box) with the HOME emitters. GARAGE
 // and HOME use the same field rule (prog_dy, gs_draw.h).
-void GarageArt::ui(int64_t L, int64_t enter, bool first_entry, const GarageState& st, const GpuTexture& fb,
+void GarageArt::ui(int64_t L, int64_t enter, bool fade_in, bool stats, const GarageState& st, const GpuTexture& fb,
                    std::vector<GsDraw>& out) const {
     home::HomeArt::Ctx cx;
     cx.L = L;
@@ -98,7 +105,7 @@ void GarageArt::ui(int64_t L, int64_t enter, bool first_entry, const GarageState
         kit_.line(cx, codes, advs, kit_.box(kTocMenu, kLabelBoxPart), 32, 16, kTextDy, kLabelFont, 0);
     }
     // Stats block (UI object 4, TOC 19305); after another screen it stays on.
-    if (st.ui_visible || !first_entry) kit_.car_block(cx);
+    if (st.ui_visible || stats) kit_.car_block(cx);
 
     // Top info panel (header 19301, money) and the help bar (19241 + help text, message 2827 + n).
     kit_.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
@@ -116,7 +123,7 @@ void GarageArt::ui(int64_t L, int64_t enter, bool first_entry, const GarageState
 
     // Fade-in overlay: A = int(128 (20 - c) / 20) for c = L - E + 1 = 1..18 (oracle c = tick - ctor, garage_render.md 11.2).
     const int64_t c = L - enter + 1;
-    if (first_entry && c >= 1 && c < kFadeInLen - 1) {
+    if (fade_in && c >= 1 && c < kFadeInLen - 1) {
         kit_.emit_black(cx, static_cast<int>(128.0 * (kFadeInLen - c) / static_cast<double>(kFadeInLen)));
     }
     // CANCEL fade-out: A = floor(128 k / 40), black from k = 40 (garage_render.md 11.4).

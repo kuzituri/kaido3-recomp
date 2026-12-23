@@ -6,7 +6,6 @@
 
 | 順 | 項目 | 画面 | 内容 |
 |---|---|---|---|
-| 1 | GARAGE → STATE PLAYER | 0x29 | プレイヤーの成績（15 行） |
 | 2 | GARAGE → PRIZE INFO | 0x1B | メダルの一覧と説明 |
 | 3 | GARAGE → COURSE INFO | 0x04 | LONG / SHORT のコース情報 |
 | 4 | GARAGE → RIVAL INFO | 0x24 | ライバルの一覧、並べ替え、詳しいページ |

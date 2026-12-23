@@ -36,7 +36,7 @@ bool GarageTimeline::press(int64_t Lp, Cmd cmd) {
         cancel_ = Lp;
         return true;
     case Cmd::kOk:
-        if (cursor() != kPlayersCarItem && cursor() != kTuneUpItem) return false;   // the other items are not ported yet
+        if (cursor() != kPlayersCarItem && cursor() != kTuneUpItem && !opens_info(cursor())) return false;   // the other items are not ported yet
         ok_ = Lp;
         return true;
     case Cmd::kUp:
@@ -62,7 +62,9 @@ GarageState GarageTimeline::state(int64_t L) const {
     for (const Move& m : moves_) {
         if (m.Lp <= s.blink_L && s.ui_visible && m.Lp > s.blink_origin) s.blink_origin = m.Lp;
     }
-    s.fade_k = (cancel_ >= 0 && L >= cancel_) ? L - cancel_ : -1;
+    const int64_t fade = ok_ >= 0 && opens_info(cursor()) ? ok_ : cancel_;
+    s.fade_k = (fade >= 0 && L >= fade) ? L - fade : -1;
+    if (fade == ok_) s.ok_label = -1;   // no exit animation
     return s;
 }
 

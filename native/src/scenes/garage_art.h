@@ -17,6 +17,7 @@
 #include "scenes/car_select_art.h"
 #include "scenes/garage_state.h"
 #include "scenes/home_art.h"
+#include "scenes/info_screens.h"
 #include "scenes/test_run_art.h"
 #include "scenes/test_run_state.h"
 #include "scenes/tune_up_art.h"
@@ -33,9 +34,10 @@ public:
 
     // Backdrop of label L (package 19500, below the 3D target). Drawn first, from E on.
     void backdrop(int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out) const;
-    // 2D UI of label L with the timeline state st (E = the first draw label), then the fade overlays. first_entry: from HOME, with
-    // the fade-in; otherwise back from PLAYER'S CAR.
-    void ui(int64_t L, int64_t enter, bool first_entry, const GarageState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    // 2D UI of label L with the timeline state st (E = the first draw label), then the fade overlays. fade_in: from HOME or an
+    // information screen; stats: the stats block is there from the first label (not from HOME).
+    void ui(int64_t L, int64_t enter, bool fade_in, bool stats, const GarageState& st, const GpuTexture& fb,
+            std::vector<GsDraw>& out) const;
     // 2D UI of TUNE UP (screen 0x2C) at label L; build = its first draw label (tune_up_art.h). The backdrop and the 3D
     // layer stay GARAGE's (drawn by GarageScene before this).
     void tune_ui(int64_t L, int64_t build, const TuneUpState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
@@ -47,6 +49,7 @@ public:
     void black_overlay(int a128, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
     const CarSelectArt& car_select() const { return car_select_; }
+    const InfoArt& info() const { return info_; }
 
     home::HomeArt& kit() { return kit_; }
     const home::HomeArt& kit() const { return kit_; }
@@ -54,6 +57,7 @@ public:
 private:
     home::HomeArt kit_;  // the HOME kit: owns the TOC packages, fonts and the motion bank (friend access)
     CarSelectArt car_select_;
+    InfoArt info_;
     TuneUpArt tune_;     // TUNE UP 2D art (uses kit_; package 19556 is loaded here)
     TestRunArt test_;    // TEST RUN 2D art (uses kit_; packages 19601, 19602, 19605, 19307 are loaded here)
 };

@@ -90,6 +90,8 @@ private:
     double turntable_yaw(int64_t L) const;
     // PLAYER'S CAR (screen 0x19, car_select.md): input while it is open.
     void tick_car_select(int64_t L, const PadFrame& in);
+    // The information screens (info_screens.h): input while one is open.
+    void tick_info(int64_t L, const PadFrame& in);
     // Puts owned car `index` on the turntable: the car on show is gone from label `from` on, the ring turns until the new one is read.
     void show_car(int index, int64_t from);
     // The part of show_car() that needs the GPU, called for every drawn label. finish = wait for the car now.
@@ -115,9 +117,14 @@ private:
     CarSelectTimeline cars_;   // PLAYER'S CAR timeline
     int64_t cars_build_ = -1;  // its first draw label, -1 = not opened since HOME
     bool cars_on_ = false;     // it takes the input
-    bool from_home_ = true;    // GARAGE was entered from HOME (fade-in), not from PLAYER'S CAR
+    bool fade_in_ = true;      // GARAGE begins with the fade from black (not after PLAYER'S CAR)
+    bool stats_ = false;       // the numbers of the car are there from its first label (not from HOME)
+    InfoView info_;            // the information screen opened last
+    bool info_on_ = false;     // it takes the input
     // Car change on the turntable: labels from swap_from_ to swap_ready_ have no car (swap_ready_ = -1: still loading).
     static int64_t swap_min_len() { return load_waits::frames(37); }
+    static constexpr int64_t kInfoCarRead = 42;     // the same after an information screen, from the first label of GARAGE
+    static constexpr int64_t kInfoRingLead = 18;    // the ring turns already under the black screen
     static constexpr int64_t kSwapTurntable = -2;   // turntable reset after swap_ready_
     BuildToc toc_;
     std::future<std::shared_ptr<CarFiles>> car_load_;

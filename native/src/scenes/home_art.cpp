@@ -263,7 +263,7 @@ void HomeArt::walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double
             if (pkid == kTocBackdrop && p == kBackdropMarker) visible = false;   // flagged saves only
             if (visible) emit_sprite(cx, pkid, p, pk.sprites[idx], P, x, y, sx, sy, galpha * al, gx, gy, gsx, gsy);
         } else if (type == 2 && shapes) {
-            emit_shape(cx, pkid, pk.shapes[idx], galpha * al, x, y, get(kPropRot), gx, gy, gsx, gsy);
+            emit_shape(cx, pkid, pk.shapes[idx], galpha * al, x, y, get(kPropRot), sx, sy, gx, gy, gsx, gsy);
         }
     }
 }
@@ -365,7 +365,7 @@ const GpuTexture* HomeArt::cell_texture(int font, uint32_t code, int bank, int t
         rgba.assign(static_cast<size_t>(w) * h * 4, 0);
         const size_t o = 0x1B0 + cb * code;
         uint8_t pal[64] = {};
-        if (d.size() >= 0x30 + 64) std::memcpy(pal, &d[0x30], 64);
+        if (d.size() >= 0x30 + 64) std::memcpy(pal, &d[0x30 + 64 * static_cast<size_t>(bank)], 64);
         for (int y = 0; y < ch; ++y)
             for (int x = 0; x < gw; ++x) {
                 const size_t bi = o + size_t(y) * (cw / 2) + x / 2;
@@ -493,7 +493,7 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
 }
 
 void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double nx, double ny, double rot_deg,
-                         double gx, double gy, double gsx, double gsy) const {
+                         double sx, double sy, double gx, double gy, double gsx, double gsy) const {
     if (a128(alpha) <= 0) return;
     const auto& d = pkg(pkid).data;
     const uint32_t nverts = u32_at(d, off);
@@ -509,7 +509,7 @@ void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, doubl
     std::vector<GsVtx> vs;
     for (uint32_t i = 0; i < nverts; ++i) {
         const size_t q = off + 0x4C + 12 * size_t(i);
-        const double px = f32_at(d, q), py = f32_at(d, q + 4);
+        const double px = sx * f32_at(d, q), py = sy * f32_at(d, q + 4);
         const double rx = rot_deg != 0.0 ? (px * c - py * s) : px;
         const double ry = rot_deg != 0.0 ? (px * s + py * c) : py;
         const uint32_t col = u32_at(d, q + 8);
@@ -603,6 +603,13 @@ void HomeArt::help_panel(Ctx& cx) const {
 }
 
 // ------------------------------------------------------------------ texts
+std::vector<uint16_t> HomeArt::raw_msg(uint32_t mid) const {
+    const bool late = mid >= static_cast<uint32_t>(kMaxMsgId);
+    const UiMessages& m = late ? msgs_ : msgs0_;
+    const size_t index = late ? mid - kMaxMsgId : mid;
+    return index < m.count() ? m.message(index) : std::vector<uint16_t>{};
+}
+
 std::vector<uint32_t> HomeArt::msg(uint32_t mid) const {
     std::vector<uint32_t> out;
     const UiMessages& m = mid >= static_cast<uint32_t>(kMaxMsgId) ? msgs_ : msgs0_;
@@ -627,6 +634,12 @@ std::vector<uint32_t> HomeArt::msg(uint32_t mid) const {
 int HomeArt::adv(uint32_t code) const {
     const size_t wi = 1 + static_cast<size_t>(code);
     return wi < widths_.size() ? widths_[wi] : 22;
+}
+
+int HomeArt::glyph_adv(uint32_t code, bool big) const {
+    constexpr size_t kNarrow = 131, kSmallAt = 263, kBigAt = kSmallAt + kNarrow;   // tables of the TOC entry 19073
+    const size_t at = (big ? kBigAt : kSmallAt) + code;
+    return code < kNarrow && at < widths_.size() ? widths_[at] : big ? 22 : 16;
 }
 
 HomeArt::Box HomeArt::box(uint32_t pkid, uint32_t p) const {

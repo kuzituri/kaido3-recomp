@@ -1,0 +1,38 @@
+#pragma once
+// Messages with values in them, and the two glyph fonts that the information screens write with (info_screens.md 2).
+// The control codes are those of FUN_002064F0.
+#include <cstdint>
+#include <vector>
+
+#include "scenes/home_art.h"
+
+namespace garage {
+
+struct TextArg {
+    TextArg(int v) : value(v) {}                                   // NOLINT: a number, or the CLUT bank of a colour code
+    TextArg(double v) : value(v) {}                                // NOLINT
+    TextArg(std::vector<uint32_t> s) : text(std::move(s)) {}       // NOLINT: a name put into the message
+    double value = 0.0;
+    std::vector<uint32_t> text;
+};
+
+class InfoText {
+public:
+    // A glyph: code | CLUT bank << 16. A line break is kBreak.
+    using Glyphs = std::vector<uint32_t>;
+    static constexpr uint32_t kBreak = 0xFFFE;
+
+    // `bank` = colour until the first colour code.
+    static Glyphs message(const home::HomeArt& kit, uint32_t mid, const std::vector<TextArg>& args = {}, int bank = 0);
+    // FUN_002089A0: ASCII to glyph codes.
+    static Glyphs ascii(const char* s, size_t max);
+    // FUN_00221C80: an amount in units of 1,000 CP, written with points between the thousands.
+    static Glyphs money(const home::HomeArt& kit, int k, int bank = 0);
+
+    static int width(const home::HomeArt& kit, const Glyphs& g, bool big);
+    // Text box `part` of package pkid, whose group stands at (gx, gy). big = the 22-line font 19068, else 19069 (16 lines).
+    static void put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part, double gx, double gy,
+                    const Glyphs& g, bool big = false);
+};
+
+}  // namespace garage

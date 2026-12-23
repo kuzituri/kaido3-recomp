@@ -58,8 +58,10 @@ void GarageScene::start(int64_t enter_label) {
     tl_.reset(enter_label, 0, kMaskAll);
     update_car(enter_label, true);
     swap_from_ = swap_ready_ = old_from_ = old_ready_ = turntable_from_ = cars_build_ = -1;
-    cars_on_ = false;
-    from_home_ = true;
+    cars_on_ = info_on_ = false;
+    info_ = {};
+    fade_in_ = true;
+    stats_ = false;
     if (log_) log_info("garage: start, first draw label %lld", static_cast<long long>(enter_label));
 }
 
@@ -86,6 +88,10 @@ void GarageScene::tick() {
         tick_tune_up(L, in);
         return;
     }
+    if (info_on_) {
+        tick_info(L, in);
+        return;
+    }
     if (cars_on_ && cars_.end() >= 0 && L >= cars_.end()) cars_on_ = false;
     if (cars_on_) {
         tick_car_select(L, in);
@@ -110,6 +116,14 @@ void GarageScene::tick() {
             cars_build_ = L + kCarSelBuild;
             cars_.open(cars_build_, save_.current_index(), save_.owned_cars());
             if (log_) log_info("garage: OK tick=%llu (label %lld): PLAYER'S CAR", static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+            break;
+        }
+        if (b.cmd == GarageTimeline::Cmd::kOk && changed && GarageTimeline::opens_info(tl_.cursor())) {
+            info_on_ = true;
+            info_ = {};
+            info_.item = tl_.cursor();
+            info_.first = L + kCancelFade + info_open_delay();
+            if (log_) log_info("garage: OK tick=%llu (label %lld): item %d", static_cast<unsigned long long>(clock_), static_cast<long long>(L), info_.item);
             break;
         }
         if (b.cmd == GarageTimeline::Cmd::kOk && changed) {
@@ -410,10 +424,30 @@ void GarageScene::tick_car_select(int64_t L, const PadFrame& in) {
             // GARAGE plays its entry again; another car than the current one leaves the turntable.
             if (cars_.index() != save_.current_index()) show_car(save_.current_index(), L);
             tl_.reset(cars_.end(), kPlayersCarItem, kMaskAll);
-            from_home_ = false;
+            fade_in_ = false;
+            stats_ = true;
             return;
         }
     }
+}
+
+void GarageScene::tick_info(int64_t L, const PadFrame& in) {
+    if (L < info_.first + kInfoInput) return;
+    const bool ok = (in.triggered & pad::kCross) != 0;
+    if (!ok && (in.triggered & pad::kTriangle) == 0) return;
+    audio::sound().cue(ok ? audio::kCueOk : audio::kCueCancel);
+    info_.leave = L;
+    info_on_ = false;
+    // GARAGE is built anew, with the cursor on the item.
+    enter_ = info_.end();
+    tl_.reset(enter_, info_.item, kMaskAll);
+    // As after a car change: the ring turns while the car is read. Here it is still in memory.
+    old_from_ = old_ready_ = -1;
+    swap_from_ = enter_ - load_waits::frames(kInfoRingLead);
+    swap_ready_ = enter_ + load_waits::frames(kInfoCarRead);
+    turntable_from_ = swap_ready_ + kSwapTurntable;
+    fade_in_ = stats_ = true;
+    if (log_) log_info("garage: item %d left (label %lld)", info_.item, static_cast<long long>(L));
 }
 
 void GarageScene::show_car(int index, int64_t from) {
@@ -711,7 +745,11 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
         const int64_t L = pin_.on ? enter_ + pin_.label_after_enter
                                   : static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
         update_car(L);
-        if (L >= enter_) {
+        if (info_.active() && L >= info_.first && (info_.end() < 0 || L < info_.end())) {
+            std::vector<GsDraw> ui;
+            art_.info().draw(art_.kit(), L, info_, fb_, ui);
+            for (const GsDraw& d : ui) emit_draw(d, gs);
+        } else if (L >= enter_) {
             std::vector<GsDraw> ui;
             TestRunView tv;
             if (test_on_) tv = test_.view(L);
@@ -719,7 +757,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             const bool tdraw = test_on_ && tv.mode != TestMode::kTune;  // TEST RUN screen or black
             const bool tblack = tdraw && tv.mode == TestMode::kBlack;
             const bool draw3d = g3d_ok_ && !tblack && !tdraw && (pin_.on || L >= entry_3d() + kFirst3dAfterEnter) &&
-                                car_ok_ && !(swap_from_ >= 0 && L >= swap_from_ && swap_ready_ < 0);  // no car: only the backdrop (TEST RUN, car change)
+                                car_ok_ && !(swap_from_ >= 0 && L >= swap_from_ && (swap_ready_ < 0 || L < swap_ready_));  // no car: only the backdrop (TEST RUN, car change)
             if (draw3d) {
                 // 3D target T3: clear, backdrop, environment maps, mirrored car, floor, shadow, car (garage_render.md 8),
                 // then the composite of T3 into the frame target (the 2-tap of the oracle's field copy).
@@ -757,7 +795,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             // Veil (garage_render 11.2): a copy of the backdrop over the composite, weight w = 1 - smoothstep(u),
             // u = (L - start) / 20, vertex alpha floor(a w + 0.5); w = 1 until the start, gone after 20 vsyncs.
             // TODO(garage_render 11): the bars + logo of the veil (separate 10-vsync dip) are the UI intro items.
-            if (!pin_.on) {
+            if (!pin_.on && turntable_from_ < 0) {
                 const double u = static_cast<double>(L - entry_3d() - kVeilStartAfterEnter) / kVeilLen;
                 if (u < 1.0) {
                     const double uc = u < 0.0 ? 0.0 : u;
@@ -787,7 +825,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 if (cars_build_ >= 0 && L >= cars_build_ && (cars_.end() < 0 || L < cars_.end())) {
                     art_.car_select().ui(art_.kit(), L, cars_.view(L), fb_, ui);
                 } else {
-                    art_.ui(L, tl_.enter(), from_home_, tl_.state(L), fb_, ui);
+                    art_.ui(L, tl_.enter(), fade_in_, stats_, tl_.state(L), fb_, ui);
                 }
             }
             for (const GsDraw& d : ui) emit_draw(d, gs);

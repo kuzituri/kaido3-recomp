@@ -31,6 +31,8 @@ class GarageArt;  // reuses the HOME kit (walker, emitters, text helpers) for th
 class TuneUpArt;  // and for the TUNE UP 2D art (tune_up_art.h)
 class TestRunArt; // and for the TEST RUN 2D art (test_run_art.h)
 class CarSelectArt; // and for PLAYER'S CAR (car_select_art.h)
+class InfoArt;      // and for the information screens (info_screens.h)
+class InfoText;
 }
 
 namespace race {
@@ -51,6 +53,8 @@ class HomeArt {
     friend class garage::TuneUpArt;  // TUNE UP art (tune_up_art.h) too
     friend class garage::TestRunArt; // TEST RUN art (test_run_art.h) too
     friend class garage::CarSelectArt;
+    friend class garage::InfoArt;
+    friend class garage::InfoText;
     friend class race::RaceHud;      // race HUD (race_hud.h) too
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
@@ -92,7 +96,7 @@ private:
     bool frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeState& st, uint32_t& fidx) const;
     void emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp, const std::map<int, double>& P, double x,
                      double y, double sx, double sy, double alpha, double gx, double gy, double gsx, double gsy) const;
-    void emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double nx, double ny, double rot_deg,
+    void emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double nx, double ny, double rot_deg, double sx, double sy,
                     double gx, double gy, double gsx, double gsy) const;
     void emit_quad(Ctx& cx, bool field_stage, const GpuTexture* tex, double x0, double y0, double x1, double y1,
                    const double uv[4], const int rgba[4]) const;
@@ -109,7 +113,9 @@ private:
     void line(Ctx& cx, const std::vector<uint32_t>& codes, const std::vector<int>& advs, const Box& b, int cw, int ch,
               int ydy, int bank_kind /*0 glyph19069 1 glyph19068 2 atlas 3 small*/, int bank, int tint = -1) const;
     std::vector<uint32_t> msg(uint32_t mid) const;
+    std::vector<uint16_t> raw_msg(uint32_t mid) const;   // with its control codes and the end code
     int adv(uint32_t code) const;
+    int glyph_adv(uint32_t code, bool big) const;   // glyph fonts 19069 (16 px) and 19068 (22 px)
     void texts_19329(Ctx& cx) const;
     void texts_icons(Ctx& cx) const;
     void car_block(Ctx& cx) const;         // the stats block: badges, names and numbers
