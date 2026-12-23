@@ -38,8 +38,8 @@ The song of HOME starts 16 ticks after the first picture of TEST RUN.
   skips one frame while it loads.
 - LONG COURSE: car position and speed equal after three pauses in a row; REVERSE appears in the same frame and keeps its phase for 260 frames, also after a
   pause in between.
-  The picture as a whole has 28 to 35 dB there, with and without the menu: single pixels of trees, fences and wires. Open: counts 5553 to
-  5556 of the reversing run show two white dust pictures below the car that native does not have (30 dB).
+  The picture as a whole has 28 to 35 dB there, with and without the menu: single pixels of trees, fences and wires. Counts 5553 to
+  5556 of the reversing run show a petal close to the camera (race_courses.md 4.1).
 - In the runs to LONG COURSE the even rows of PCSX2_ref belong to the `--field-phase-odd` capture and the odd rows to the normal one, also on the
   tiles after RETIRE; in the run to TEST COURSE it is the usual way round. Try both.
 - Not compared: the menu of a real race (other rows), corner arrows under the menu (from the code), the pause ambience against a recording.

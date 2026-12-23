@@ -52,7 +52,22 @@ Counts: 0x3CB6D0, one row of 8 per weather. Which weathers create which object i
 | rain | 1, 4 | FUN_0037F790 | 0x3CB3C0, 0x3CB3E0 |
 
 - Rain and snow are GS lines and points, one pixel of the 640 x 224 field. The shade makes the picture (Cd - colour) * factor.
-- Not ported: petals and leaves (some courses in fine weather), lens drops 0x37F6E0, lightning 0x382050, the wet layer on the car FUN_00184C40.
+- Not ported (object number in FUN_00380260): 0 specks lit by the lamps (fine night, courses 0, 4, 11; FUN_0037A1D0), 2 leaves in the wind
+  (courses 2 and 3, every weather with a count; FUN_00378AA0), 4 clouds of mist (course 12, fine; FUN_003837B0), lens drops 0x37F6E0, lightning 0x382050, the wet layer on the car FUN_00184C40.
+
+### 4.1 Petals (object 3: courses 1, 9 and 20 in fine weather, day and night)
+Code: `src/game/race_petals.h`, `RaceCourse::draw_petals`. Parameters 0x3CB300, night 0x3CB340; trees (points in units of 10 m) 0x3CC790,
+0x3CCF30, 0x3CCD90 for the courses 1, 9 and 20.
+- 300 petals in groups of 20; tree i shows group i % 15, so distant trees share petals. A tree is drawn within 50 m (horizontal) and within 90 degrees of
+  the view; the two angles are compared without a wrap.
+- Petal: starts within 1.5 m of the tree, falls at its own constant speed, a random push per frame and damping move it sideways. After a fall of 15 m it
+  starts again. Two angles run at constant speeds (table of 256 steps).
+- Drawing (VU1 program 0x38BC10 at 0x2DE8, type 0x100): a diamond in the picture plane with half diagonals of 2 * size; the first angle squeezes it, the second
+  one turns it. Picture 8 of TOC 19740, opaque, alpha test >= 0x40 (TEST 0x5040B), depth written, course fog.
+- They stand still while the pause menu is open.
+- Checked against PCSX2_ref (course 1): the step against 2400 petal steps in its memory without a difference; with the petals of its memory
+  the four pictures with a petal close to the camera have 35 dB, like their neighbours (30 dB without petals). In normal runs the places are random, so
+  a close petal appears in other frames. Course 20 and night: only seen in native. Course 9: loads, no tree seen yet.
 
 ## 5. Grip
 (0.8 + 0.04 * grade) * factor * weather. Grade 0x3966F0 (by weather and tyre compound), 0x3967B0 for the loose kinds 1 and 8; factor per road kind

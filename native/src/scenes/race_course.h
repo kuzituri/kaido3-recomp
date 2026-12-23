@@ -20,6 +20,7 @@
 #include "game/course_table.h"
 #include "game/race_skid.h"
 #include "game/race_smoke.h"
+#include "game/race_petals.h"
 #include "game/race_weather.h"
 #include "render/gs_batch.h"
 #include "scenes/garage3d.h"
@@ -132,6 +133,12 @@ private:
     GpuBufferObj* weather_vb_ = nullptr;
     GpuBufferObj* weather_ib_ = nullptr;
     void draw_weather(const garage::Garage3D::RaceView& v, int64_t tick);
+    game::RacePetals petals_;
+    int64_t petal_tick_ = -1;
+    GpuTexture petal_tex_;
+    GpuBufferObj* petal_vb_ = nullptr;
+    GpuBufferObj* petal_ib_ = nullptr;
+    void draw_petals(const garage::Garage3D::RaceView& v, int64_t tick);
     GpuBufferObj* street_vb_ = nullptr;
     GpuBufferObj* street_ib_ = nullptr;
     void draw_street_lamps(const garage::Garage3D::RaceView& v);

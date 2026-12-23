@@ -434,6 +434,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         if (!game::load_race_fx(game, es)) log_info("race course: effect parameters not read (%s)", es.c_str());
         weather_tick_ = -1;
         if (!weather_.load(game, sel.weather, sel.night, es)) log_info("race course: weather parameters not read (%s)", es.c_str());
+        petal_tick_ = -1;
+        if (!petals_.load(game, sel.course, sel.weather, sel.night != 0, es)) log_info("race course: petals not read (%s)", es.c_str());
         if (weather_.any()) {
             constexpr int kSide = 64;
             std::vector<uint8_t> px(kSide * kSide * 4, 255);
@@ -473,6 +475,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             decode_fx(0x0100, 0x0500, 0, flame_tex_[0], "flame 0");
             decode_fx(0x0980, 0x0D80, 0, flame_tex_[1], "flame 1");
             decode_fx(0x1200, 0x1600, 1, skid_tex_, "skid");
+            if (petals_.any()) decode_fx(0x5D00, 0x6100, 1, petal_tex_, "petal");   // picture 8 (FUN_00378990)
         } else {
             log_info("race course: smoke texture not read (%s)", es.c_str());
         }
@@ -1339,6 +1342,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
             }
         }
     }
+    draw_petals(v, display_tick);
     if (!parts.empty() && smoke_tex_.tex) build_smoke(v, parts);
     draw_weather(v, display_tick);
 }
@@ -1605,6 +1609,77 @@ void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick)
     car_pass_.draws.push_back(d);
 }
 
+// Petals: turned diamonds in the picture plane, opaque where the picture has alpha 0x40 or more (TEST 0x5040B), with fog.
+void RaceCourse::draw_petals(const garage::Garage3D::RaceView& v, int64_t tick) {
+    if (!r_ || !petals_.any() || !petal_tex_.tex) return;
+    if (petal_tick_ < 0 || tick < petal_tick_ || tick > petal_tick_ + 8) petal_tick_ = tick - 1;
+    for (; petal_tick_ < tick; ++petal_tick_) petals_.step();
+    float eye[3];
+    for (int i = 0; i < 3; ++i) eye[i] = -(v.view.m[3][0] * v.view.m[i][0] + v.view.m[3][1] * v.view.m[i][1] + v.view.m[3][2] * v.view.m[i][2]);
+    const float right[3] = {v.view.m[0][0], v.view.m[1][0], v.view.m[2][0]}, down[3] = {v.view.m[0][1], v.view.m[1][1], v.view.m[2][1]};
+    const float dir[3] = {v.view.m[0][2], v.view.m[1][2], v.view.m[2][2]};
+    std::vector<ModelVertex> verts;
+    std::vector<uint32_t> idx;
+    petals_.visit(eye, dir, [&](const game::Petal& s, const float p[3]) {
+        if ((p[0] - eye[0]) * dir[0] + (p[1] - eye[1]) * dir[1] + (p[2] - eye[2]) * dir[2] < kNear) return;
+        float a[2], b[2];
+        game::RacePetals::axes(s, a, b);
+        const uint32_t base = static_cast<uint32_t>(verts.size());
+        for (int k = 0; k < 4; ++k) {
+            const float sa = (k & 1) ? 1.0f : -1.0f, sb = (k & 2) ? 1.0f : -1.0f;
+            const float x = sa * a[0] + sb * b[0], y = sa * a[1] + sb * b[1];
+            ModelVertex mv{};
+            for (int i = 0; i < 3; ++i) mv.pos[i] = p[i] + x * right[i] + y * down[i], mv.col[i] = petals_.col()[i];
+            mv.uv[0] = static_cast<float>(k >> 1);
+            mv.uv[1] = static_cast<float>(k & 1);
+            mv.col[3] = static_cast<uint8_t>(std::min(255, (petals_.alpha() * 255 + 127) / 128));   // the shader scales it by 128 / 255
+            mv.spare = 1.0f;
+            verts.push_back(mv);
+        }
+        for (uint32_t t : {0u, 1u, 2u, 1u, 3u, 2u}) idx.push_back(base + t);
+    });
+    r_->release_buffer(petal_vb_);
+    r_->release_buffer(petal_ib_);
+    if (idx.empty()) return;
+    std::string err;
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), BufferUsage::kVertex, petal_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), BufferUsage::kIndex, petal_ib_, err)) {
+        log_info("race course: petals: %s", err.c_str());
+        return;
+    }
+    modelxf::Mat4 proj{};
+    proj.m[0][0] = v.fx;
+    proj.m[1][1] = v.fy;
+    proj.m[2][0] = proj.m[2][1] = modelxf::kCentreGs;
+    proj.m[2][3] = 1.0f;
+    proj.m[3][2] = v.near * 1048576.0f;
+    ModelDrawSpec spec;
+    spec.screen = modelxf::mul(v.view, proj);
+    spec.mv = v.view;
+    spec.rot = modelxf::identity();
+    spec.env = false;
+    ModelDraw d;
+    d.vb = petal_vb_;
+    d.ib = petal_ib_;
+    d.index_count = static_cast<uint32_t>(idx.size());
+    d.tex = petal_tex_.tex;
+    d.blend = ModelBlend::kOpaque;
+    d.depth = ModelDepth::kWrite;
+    d.cull = ModelCull::kNone;
+    d.sampler = 1;
+    const float mat[4] = {1, 1, 1, 1};
+    fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
+    d.ps.flags[0] = 1.0f;
+    d.ps.flags[1] = 63.0f;
+    if (v.fog_far > v.fog_near) {
+        d.vs.fog[0] = v.fog_far;
+        d.vs.fog[1] = 255.0f / (v.fog_far - v.fog_near);
+        d.vs.fog[2] = 1.0f;
+        std::copy(v.fog_col, v.fog_col + 3, d.ps.fogc);
+    }
+    car_pass_.draws.push_back(d);
+}
+
 void RaceCourse::emit_shade(GsBatch& gs, const GpuTexture& fb) const {
     if (!loaded_ || weather_.shade() <= 0.0f) return;
     const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
@@ -1795,6 +1870,9 @@ void RaceCourse::unload(Renderer& r) {
     r.release_texture(skid_tex_);
     r.release_buffer(smoke_vb_);
     r.release_buffer(smoke_ib_);
+    r.release_texture(petal_tex_);
+    r.release_buffer(petal_vb_);
+    r.release_buffer(petal_ib_);
     r.release_texture(weather_tex_);
     r.release_buffer(weather_vb_);
     r.release_buffer(weather_ib_);
