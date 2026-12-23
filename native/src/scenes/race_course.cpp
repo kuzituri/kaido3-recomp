@@ -123,6 +123,9 @@ struct Rule {
     int ws = 0, wt = 0, minu = 0, maxu = 0, minv = 0, maxv = 0;
     bool road = false;               // header flag 0x01000000 (types 0..3): its texture alpha is the strength of the sun glow
     bool ate = false;
+    bool flat = false;               // PRIM without TME: vertex colours only
+    bool full = false;               // header flag 0x40 clear: the VU program does not halve the vertex colours
+    bool env = true;                 // drawn into the reflection map as well
     bool cull = false;               // header flag 0x10: the VU program drops back faces
     uint8_t blend = 0;               // PRIM ABE: low byte of ALPHA (0x44 mix, 0x48 add, 0x42 subtract), 0 = opaque
 };
@@ -217,11 +220,9 @@ std::vector<VBatch> decode_chain(const std::vector<uint8_t>& d, size_t s, size_t
 
 // One draw state of a run of triangles.
 struct Key {
-    int kind = 0;        // 0 flat vertex colour, 1 texture rule of a type, 2 legacy picture (sky / hills)
-    int id = 0;          // kind 1: type, kind 2: picture index
-    int mode = 0;        // kind 2: CLAMP mode of both axes (0 repeat, 1 clamp, 2 repeat U + clamp V = the sky headers)
-    bool ate = false;    // kind 2
-    bool operator==(const Key& o) const { return kind == o.kind && id == o.id && mode == o.mode && ate == o.ate; }
+    int kind = 0;        // 0 vertex colours without a picture, 1 texture rule of a type, 2 texture rule of the sky or the hills
+    int id = 0;          // rule; kind 0: 1 = the whole vertex colour, 0 = half of it as under a picture
+    bool operator==(const Key& o) const { return kind == o.kind && id == o.id; }
 };
 
 struct Run {
@@ -259,7 +260,7 @@ struct Builder {
             v.spare = 1.0f;
             verts.push_back(v);
         }
-        const Key k = notex ? Key{} : key;
+        const Key k = notex && key.kind != 0 ? Key{} : key;
         const uint32_t first = static_cast<uint32_t>(idx.size());
         for (size_t i = 2; i < n; ++i) {
             if (b.col[4 * i + 3] & 1) continue;
@@ -395,27 +396,24 @@ bool make_start_camera(const game::CourseInfo& ci, const std::vector<uint8_t>& p
     return true;
 }
 
-// Sub-part headers inside 14191 chunks 2 / 3 (race_start.md 16.2): chunk = {count 3, off0, off1, off2}; sub-entry 1 =
-// {count n, n x 0x10 records, n x 0xA0 headers}, header k <-> chain k. +0x45 bank (1 = the second TIM2 of 14191, first picture
-// n_a), +0x46 block, +0x60 TEST (bit 0 = ATE).
-struct SubRule {
-    int pic = -1;
-    bool ate = false;
+// Chains of the sky (chunk 2) and the hills (chunk 3) of a course package: chunk = {count 3, off0, off1, off2}; sub-entry 1 = {count n,
+// n x {program, 0, 0, 0}, n x 0xA0 sub-part headers}, sub-entry 2 = {count, 0, 0, 0, n x {number, views, -, 0}}. Chain k uses number k.
+struct ChainRule {
+    uint32_t views = 0;     // bit 0 = the picture of the player, bit 3 = the reflection map
+    size_t header = 0;
 };
-std::vector<SubRule> sub_part_rules(const std::vector<uint8_t>& c, int n_a) {
-    std::vector<SubRule> out;
+std::vector<ChainRule> chain_rules(const std::vector<uint8_t>& c) {
+    std::vector<ChainRule> out;
     if (c.size() < 16) return out;
-    const uint32_t off1 = le32(c.data() + 8);
-    if (off1 + 4 > c.size()) return out;
-    const uint32_t cnt = le32(c.data() + off1);
+    const size_t o1 = le32(c.data() + 8), o2 = le32(c.data() + 12);
+    if (o1 + 4 > c.size()) return out;
+    const uint32_t cnt = le32(c.data() + o1);
     for (uint32_t k = 0; k < cnt; ++k) {
-        const size_t h = off1 + 0x10 * (1 + static_cast<size_t>(cnt)) + 0xA0 * static_cast<size_t>(k);
-        SubRule r;
-        if (h + 0xA0 <= c.size()) {
-            const int bank = c[h + 0x45], blk = le16(c.data() + h + 0x46);
-            r.pic = bank == 1 ? n_a + blk : (bank == 0 ? blk : -1);
-            r.ate = (le32(c.data() + h + 0x60) & 1) != 0;
-        }
+        ChainRule r;
+        r.header = o1 + 0x10 * (1 + static_cast<size_t>(cnt)) + 0xA0 * static_cast<size_t>(k);
+        const size_t view = o2 + 0x14 + 0x10 * static_cast<size_t>(k);
+        if (r.header + 0xA0 > c.size() || view + 4 > c.size()) break;
+        r.views = le32(c.data() + view);
         out.push_back(r);
     }
     return out;
@@ -436,6 +434,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         if (!weather_.load(game, sel.weather, sel.night, es)) log_info("race course: weather parameters not read (%s)", es.c_str());
         petal_tick_ = -1;
         if (!petals_.load(game, sel.course, sel.weather, sel.night != 0, es)) log_info("race course: petals not read (%s)", es.c_str());
+        air_tick_ = -1;
+        if (!air_.load(game, sel.course, sel.weather, sel.night != 0, es)) log_info("race course: moths, leaves, mist not read (%s)", es.c_str());
         if (weather_.any()) {
             constexpr int kSide = 64;
             std::vector<uint8_t> px(kSide * kSide * 4, 255);
@@ -475,7 +475,14 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             decode_fx(0x0100, 0x0500, 0, flame_tex_[0], "flame 0");
             decode_fx(0x0980, 0x0D80, 0, flame_tex_[1], "flame 1");
             decode_fx(0x1200, 0x1600, 1, skid_tex_, "skid");
+            if (!weather_.snow().empty()) decode_fx(0x9000, 0x9400, 1, air_tex_[4], "snow");   // picture 14
             if (petals_.any()) decode_fx(0x5D00, 0x6100, 1, petal_tex_, "petal");   // picture 8 (FUN_00378990)
+            if (!air_.moths().empty()) decode_fx(0x1A80, 0x1E80, 1, air_tex_[0], "moth");   // picture 3 (FUN_0037AAA0)
+            if (!air_.leaves().empty()) {   // pictures 9 and 10 (FUN_00378A10)
+                decode_fx(0x6580, 0x6980, 1, air_tex_[1], "leaf 0");
+                decode_fx(0x6E00, 0x7200, 1, air_tex_[2], "leaf 1");
+            }
+            if (!air_.clouds().empty() && sd.size() >= 0xA500 + 1024) decode_fx(0xA100, 0xA500, 1, air_tex_[3], "mist");   // picture 16 (FUN_00384030)
         } else {
             log_info("race course: smoke texture not read (%s)", es.c_str());
         }
@@ -505,10 +512,17 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
 
     // Texture rule per descriptor type from the 14192 sub-part header table (race_start.md 12.1 / 13.1).
     // A class package is {4, ..., TIM2, ..., {count, records, headers}}. Rule key = class * kClassStride + type.
-    constexpr int kClassStride = 1024, kModelRules = 1000 * kClassStride, kBannerRules = kModelRules - 4;
+    constexpr int kClassStride = 1024, kModelRules = 1000 * kClassStride, kBannerRules = kModelRules - 4, kHillRules = kModelRules - 40, kSkyRules = kModelRules - 80;
     std::map<int, Rule> rules;
     // Rule `id` from a sub-part header; n_c = first picture of its section class (bank 3).
     const auto add_rule = [&](int id, const uint8_t* h, int n_c) {
+        if (!(le32(h + 0x48) & 0x10)) {
+            Rule ru;
+            ru.flat = true;
+            ru.full = (le32(h) & 0x40u) == 0;
+            rules[id] = ru;
+            return true;
+        }
         const int bank = h[0x45], blk = le16(h + 0x46);
         int gi = -1;
         if (bank == 0 && blk < n_a) gi = blk;
@@ -533,6 +547,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         rules[id] = ru;
         return true;
     };
+    const auto rule_key = [&](int kind, int id) { const Rule& ru = rules.at(id); return ru.flat ? Key{0, ru.full ? 1 : 0} : Key{kind, id}; };
     // Groups of pictures that face the camera: {count, offsets}; group {count, -, -, -, records}; record = sub-part header of 0x60 bytes
     // (+4 bank and picture, +0x30 number of places) and 0x30 bytes per place {position, size, colour, ...}. Type 0x200 = lamp glows; the
     // others are spectators, not shown in TEST RUN.
@@ -608,7 +623,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             banner_bld.split = true;
             banner_first_[k] = banner_bld.verts.size();
             for (const VBatch& b : decode_chain(m, dd + 0x30, std::min(m.size(), dd + 0x40 + 0x10 * static_cast<size_t>(le32(m.data() + dd + 8)))))
-                banner_bld.add(b, Key{1, kBannerRules + k, 0, false});
+                banner_bld.add(b, Key{1, kBannerRules + k});
             banner_first_[k + 1] = banner_bld.verts.size();
         }
         const uint32_t n = banner_runs.size() == 4 && places.size() >= 16 ? le32(places.data()) : 0;
@@ -684,21 +699,18 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
     {   // sky / mountains: picture / ATE per chain from the 0xA0 sub-part headers of 14191 chunk 2 (race_start.md 16.2)
         const std::vector<uint8_t> c2 = part(d1, 2);
         const auto chains = find_chains(c2);
-        const auto sky_rules = sub_part_rules(c2, n_a);
-        bld.runs = &sky_runs;
-        for (size_t oi = 0; oi < chains.size() && show_sky; ++oi) {
-            if (oi >= sky_rules.size() || sky_rules[oi].pic < 0 || oi == 5) continue;   // chain 5: not drawn in the oracle frame
-            const Key key{2, sky_rules[oi].pic, 2, sky_rules[oi].ate};
-            for (const VBatch& b : decode_chain(c2, chains[oi].first, chains[oi].second)) bld.add(b, key);
-        }
-        // Chain 5 = the sky of the rear-view picture (oracle E draws 60..237: 178 strips, picture 14191:52, 64 x 64 PSMT8, repeat U / clamp V;
-        // race_start.md 20.1): drawn only into the reflection map.
-        bld.runs = &rv_sky_runs;
-        if (chains.size() > 5 && sky_rules.size() > 5) {
-            const Key key{2, sky_rules[5].pic, 2, sky_rules[5].ate};
-            log_info("race rear-view sky: chain 5 picture %d ate %d", sky_rules[5].pic, (int)sky_rules[5].ate);
-            for (const VBatch& b : decode_chain(c2, chains[5].first, chains[5].second)) bld.add(b, key);
-        }
+        const auto sky_rules = chain_rules(c2);
+        const auto add_sky = [&](std::vector<Run>& runs, uint32_t view) {
+            bld.runs = &runs;
+            for (size_t oi = 0; oi < chains.size() && oi < sky_rules.size(); ++oi) {
+                if (!(sky_rules[oi].views & view)) continue;
+                const int id = kSkyRules + static_cast<int>(oi);
+                if (!add_rule(id, c2.data() + sky_rules[oi].header, 0)) continue;
+                for (const VBatch& b : decode_chain(c2, chains[oi].first, chains[oi].second)) bld.add(b, rule_key(2, id));
+            }
+        };
+        if (show_sky) add_sky(sky_runs, 1);
+        add_sky(rv_sky_runs, 8);   // most courses have a small sky of its own for the reflection map
     }
     bld.runs = &course_runs;
     int sections = 0;
@@ -714,7 +726,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             for (size_t k = 0; k < cnt; ++k) {
                 const uint32_t ty = 16 * (k + 1) + 4 <= d.size() ? le32(d.data() + 16 * (k + 1)) : 0xFFFF;
                 const int id = static_cast<int>(ic) * kClassStride + static_cast<int>(ty & 0xFFFF);
-                const Key key = rules.count(id) ? Key{1, id, 0, false} : Key{};
+                const Key key = rules.count(id) ? rule_key(1, id) : Key{};
                 for (const VBatch& b : decode_chain(d, chains[k].first, chains[k].second)) bld.add(b, key);
             }
             ++sections;
@@ -738,8 +750,8 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 const size_t chain = dd + 0x30, end = chain + 0x10 * (static_cast<size_t>(le32(d.data() + dd + 8)) + 1);
                 if (end > d.size()) return;
                 bld.split = true;
-                const Key key = add_rule(model_rule, d.data() + q, 0) ? Key{1, model_rule, 0, false} : Key{};
-                ++model_rule;
+                const Key key = add_rule(model_rule, d.data() + q, 0) ? rule_key(1, model_rule) : Key{};
+                rules[model_rule++].road = false;   // the gate and its line on the road come after the sun glow
                 for (const VBatch& b : decode_chain(d, chain, end)) bld.add(b, key);
                 q = end;
             }
@@ -753,16 +765,16 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
     }
     // Part 7 of the texture package holds one line model per corner; TEST RUN does not show them.
     bld.split = true;
-    {   // hills: c3 chain 0 = picture 1024 (24, alpha test), wrap sampling, drawn with the course matrix and fog
+    {   // hills: drawn with the course matrix and a fog of their own
         const std::vector<uint8_t> c3 = part(d1, 3);
         const auto chains = find_chains(c3);
-        const auto hr = sub_part_rules(c3, n_a);
-        const SubRule hill_rule = hr.empty() ? SubRule{} : hr[0];
+        const auto hill_rules = chain_rules(c3);
         // Courses with a draw distance of 10 m for the hills show none.
-        for (size_t oi = 0; oi < chains.size() && show_hills && fog_hill.farv > 20.0f; ++oi) {
-            if (oi != 0) continue;   // c3 holds one chain; its header (bank 0 block 24, ATE) = picture 24
-            const Key key{2, hill_rule.pic >= 0 ? hill_rule.pic : 24, 0, hill_rule.pic >= 0 ? hill_rule.ate : true};
-            for (const VBatch& b : decode_chain(c3, chains[oi].first, chains[oi].second)) bld.add(b, key);
+        for (size_t oi = 0; oi < chains.size() && oi < hill_rules.size() && show_hills && fog_hill.farv > 20.0f; ++oi) {
+            const int id = kHillRules + static_cast<int>(oi);
+            if (!(hill_rules[oi].views & 1) || !add_rule(id, c3.data() + hill_rules[oi].header, 0)) continue;
+            rules[id].env = (hill_rules[oi].views & 8) != 0;
+            for (const VBatch& b : decode_chain(c3, chains[oi].first, chains[oi].second)) bld.add(b, rule_key(2, id));
         }
     }
     tri_count_ = bld.idx.size() / 3;
@@ -879,7 +891,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             d.first_index = run.first;
             d.index_count = run.count;
             d.program = 1;
-            d.cull = run.key.kind == 1 && rules.at(run.key.id).cull ? ModelCull::kBack : ModelCull::kNone;
+            d.cull = run.key.kind != 0 && rules.at(run.key.id).cull ? ModelCull::kBack : ModelCull::kNone;
             d.depth = sky ? ModelDepth::kAlwaysWrite : ModelDepth::kWrite;
             d.sampler = 0;
             d.cvs.scr[0] = static_cast<float>(Renderer::kTargetW);
@@ -899,10 +911,11 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
             d.cvs.fog[0] = fw.farv;
             d.cvs.fog[1] = static_cast<float>(255.0 / (static_cast<double>(fw.farv) - fw.nearv));   // k = float32(255 / (far - near))
             d.cvs.fog[2] = 1.0f;
+            d.cvs.fog[3] = run.key.kind == 0 && run.key.id == 1 ? 1.0f : 0.0f;
             for (int i = 0; i < 3; ++i) ps.fogc[i] = (sky ? sky_col : run.key.kind == 2 ? hill_col : fog_col)[i];
             if (blend && blend != 0x44) std::fill(ps.fogc, ps.fogc + 3, 0.0f);   // the fog only dims what is added or taken away
             int gi = -1;
-            if (run.key.kind == 1) {
+            if (run.key.kind != 0) {
                 const Rule& ru = rules.at(run.key.id);
                 gi = ru.pic;
                 ps.flags[0] = 1.0f;
@@ -917,14 +930,6 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 ps.clmp[1] = static_cast<float>(ru.maxu);
                 ps.clmp[2] = static_cast<float>(ru.minv);
                 ps.clmp[3] = static_cast<float>(ru.maxv);
-            } else if (run.key.kind == 2) {
-                gi = run.key.id;
-                ps.flags[0] = 1.0f;
-                ps.flags[1] = run.key.ate ? 128.0f : 0.0f;
-                ps.pic[0] = static_cast<float>(texs[gi].w);
-                ps.pic[1] = static_cast<float>(texs[gi].h);
-                ps.wrap[0] = run.key.mode == 2 ? 0.0f : static_cast<float>(run.key.mode);   // 2: repeat U, clamp V
-                ps.wrap[1] = run.key.mode == 2 ? 1.0f : static_cast<float>(run.key.mode);
             }
             if (gi >= 0) {
                 ps.pic[2] = static_cast<float>(texs[gi].w);
@@ -948,6 +953,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 std::copy(run.lo, run.lo + 3, b.lo);
                 std::copy(run.hi, run.hi + 3, b.hi);
                 b.far = run.key.kind == 2 ? 0.0f : fog_course.farv;
+                b.env = run.key.kind == 0 || rules.at(run.key.id).env;
                 boxes_.push_back(b);
             }
         }
@@ -1133,7 +1139,10 @@ void RaceCourse::update_env(const RaceCamera& cam) {
     env_pass_.draws.clear();
     for (size_t i = 0; i < env_all_draws_.size(); ++i) {
         const bool is_sky = i < rv_sky_.size();
-        if (!is_sky && !visible(boxes_[i - rv_sky_.size()], course, kEnvSize * 0.5f + 1.0f, kEnvSize * 0.5f + 1.0f)) continue;
+        if (!is_sky) {
+            const Box& b = boxes_[i - rv_sky_.size()];
+            if (!b.env || !visible(b, course, kEnvSize * 0.5f + 1.0f, kEnvSize * 0.5f + 1.0f)) continue;
+        }
         env_pass_.draws.push_back(env_all_draws_[i]);
         std::memcpy(env_pass_.draws.back().cvs.mvp, is_sky ? sky : course, sizeof course);
     }
@@ -1200,8 +1209,10 @@ void RaceCourse::attach_car(Renderer& r, garage::Garage3D& g, GsBatch& gs) {
     env_pass_ = pass_;
     env_pass_.color = &env_color_;
     env_pass_.depth = &env_depth_;
+    std::fill(env_pass_.clear_rgba, env_pass_.clear_rgba + 3, 0.0f);   // seen on the course without a sky for the map (16)
     env_all_draws_ = rv_sky_;
     env_all_draws_.insert(env_all_draws_.end(), all_draws_.begin() + static_cast<std::ptrdiff_t>(sky_draws_), all_draws_.end());
+    for (size_t i = 0; i < rv_sky_.size(); ++i) env_all_draws_[i].cull = ModelCull::kNone;
     for (ModelDraw& d : env_all_draws_) {
         d.cvs.scr[0] = d.cvs.scr[1] = static_cast<float>(kEnvSize);
         d.cvs.scr[2] = 0.0f;
@@ -1344,6 +1355,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     }
     draw_petals(v, display_tick);
     if (!parts.empty() && smoke_tex_.tex) build_smoke(v, parts);
+    draw_air(v, display_tick);
     draw_weather(v, display_tick);
 }
 
@@ -1516,7 +1528,12 @@ void RaceCourse::draw_street_lamps(const garage::Garage3D::RaceView& v) {
     car_pass_.draws.push_back(d);
 }
 
-// Rain streaks and snowflakes are GS lines and points (one pixel of the 640 x 224 field), the mist puffs are discs without a picture that
+void RaceCourse::step_weather(const float eye[3], const float dir[3], int64_t tick) {
+    if (weather_tick_ < 0 || tick < weather_tick_ || tick > weather_tick_ + 8) weather_tick_ = tick - 1;
+    for (; weather_tick_ < tick; ++weather_tick_) weather_.step(eye, dir);
+}
+
+// Rain streaks are GS lines (one pixel of the 640 x 224 field), the mist puffs are discs without a picture that
 // fade out to the edge.
 void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick) {
     if (!r_ || !weather_.any() || !weather_tex_.tex) return;
@@ -1524,8 +1541,7 @@ void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick)
     for (int i = 0; i < 3; ++i) eye[i] = -(v.view.m[3][0] * v.view.m[i][0] + v.view.m[3][1] * v.view.m[i][1] + v.view.m[3][2] * v.view.m[i][2]);
     const float right[3] = {v.view.m[0][0], v.view.m[1][0], v.view.m[2][0]}, down[3] = {v.view.m[0][1], v.view.m[1][1], v.view.m[2][1]};
     const float dir[3] = {v.view.m[0][2], v.view.m[1][2], v.view.m[2][2]};
-    if (weather_tick_ < 0 || tick < weather_tick_ || tick > weather_tick_ + 8) weather_tick_ = tick - 1;
-    for (; weather_tick_ < tick; ++weather_tick_) weather_.step(eye, dir);
+    step_weather(eye, dir, tick);
     const auto depth = [&](const float p[3]) { return (p[0] - eye[0]) * dir[0] + (p[1] - eye[1]) * dir[1] + (p[2] - eye[2]) * dir[2]; };
     std::vector<ModelVertex> verts;
     std::vector<uint32_t> idx;
@@ -1552,15 +1568,6 @@ void RaceCourse::draw_weather(const garage::Garage3D::RaceView& v, int64_t tick)
         for (int k = 0; k < 4; ++k)
             for (int i = 0; i < 3; ++i) p[k][i] = s->pos[i] + 0.5f * s->size * (((k & 1) ? right[i] : -right[i]) + ((k & 2) ? down[i] : -down[i]));
         quad(p, kWhite, s->alpha, true);
-    }
-    for (const game::WeatherPuff& s : weather_.snow()) {
-        const float d = depth(s.pos);
-        if (d < kNear) continue;
-        const float hx = 0.5f * d / v.fx, hy = d / std::fabs(v.fy);
-        float p[4][3];
-        for (int k = 0; k < 4; ++k)
-            for (int i = 0; i < 3; ++i) p[k][i] = s.pos[i] + ((k & 1) ? hx : -hx) * right[i] + ((k & 2) ? hy : -hy) * down[i];
-        quad(p, weather_.snow_col(), s.alpha, false);
     }
     for (const game::WeatherStreak& s : weather_.streaks()) {
         const float da = depth(s.a), db = depth(s.b);
@@ -1678,6 +1685,135 @@ void RaceCourse::draw_petals(const garage::Garage3D::RaceView& v, int64_t tick) 
         std::copy(v.fog_col, v.fog_col + 3, d.ps.fogc);
     }
     car_pass_.draws.push_back(d);
+}
+
+// Moths and leaves: opaque where the alpha is 0x40 or more (TEST 0x5040B), so the lamps cut the moths off sharply. Clouds of mist: normal
+// blending without depth writes, in the order of the game. All of them have the course fog.
+void RaceCourse::draw_air(const garage::Garage3D::RaceView& v, int64_t tick) {
+    if (!r_ || (!air_.any() && weather_.snow().empty())) return;
+    constexpr float kGuardX = 2000.0f, kGuardY = 1400.0f;   // clip matrix of the VU program: 1.921 / 6.25 and 2.504 / 6.25 in view units
+    float eye[3];
+    for (int i = 0; i < 3; ++i) eye[i] = -(v.view.m[3][0] * v.view.m[i][0] + v.view.m[3][1] * v.view.m[i][1] + v.view.m[3][2] * v.view.m[i][2]);
+    const float right[3] = {v.view.m[0][0], v.view.m[1][0], v.view.m[2][0]}, down[3] = {v.view.m[0][1], v.view.m[1][1], v.view.m[2][1]};
+    const float dir[3] = {v.view.m[0][2], v.view.m[1][2], v.view.m[2][2]};
+    if (air_tick_ < 0 || tick < air_tick_ || tick > air_tick_ + 8) air_tick_ = tick - 1;
+    for (; air_tick_ < tick; ++air_tick_) air_.step(eye, v.car.m);
+    if (weather_.any()) step_weather(eye, dir, tick);
+    std::vector<game::AirSprite> snow(weather_.snow().size());
+    for (size_t n = 0; n < snow.size(); ++n) {
+        const game::WeatherPuff& s = weather_.snow()[n];
+        std::copy(s.pos, s.pos + 3, snow[n].pos);
+        for (int i = 0; i < 3; ++i) snow[n].col[i] = weather_.snow_col()[i];
+        snow[n].size = s.size;
+        snow[n].alpha = s.alpha;
+        snow[n].cs = 1.0f;
+        snow[n].sn = s.sn;
+    }
+    std::vector<ModelVertex> verts;
+    std::vector<uint32_t> idx;
+    uint32_t first[6] = {};
+    const auto add = [&](const std::vector<game::AirSprite>& list, size_t from, size_t to, bool leaf) {
+        for (size_t n = from; n < to; ++n) {
+            const game::AirSprite& s = list[n];
+            float d = 0.0f;
+            for (int i = 0; i < 3; ++i) d += (s.pos[i] - eye[i]) * dir[i];
+            const float va = std::ceil(s.alpha * 255.0f / 128.0f);   // the shader scales it by 128 / 255
+            if (d < kNear || va < 1.0f) continue;
+            // The first row of the picture is on the left (VU program 0x2860).
+            float a[2] = {s.size * s.cs, s.size * s.sn}, b[2] = {-s.size * s.sn, s.size * s.cs};
+            if (leaf) {
+                game::Petal t{};
+                t.size = s.size;
+                for (int k = 0; k < 2; ++k) t.angle[k] = s.angle[k];
+                game::RacePetals::axes(t, a, b);
+            }
+            const uint32_t base = static_cast<uint32_t>(verts.size());
+            for (int k = 0; k < 4; ++k) {
+                const float sa = (k & 1) ? 1.0f : -1.0f, sb = (k & 2) ? 1.0f : -1.0f;
+                const float x = sa * a[0] + sb * b[0], y = sa * a[1] + sb * b[1];
+                ModelVertex mv{};
+                for (int i = 0; i < 3; ++i) {
+                    mv.pos[i] = s.pos[i] + x * right[i] + y * down[i];
+                    mv.col[i] = static_cast<uint8_t>(std::clamp(s.col[i], 0.0f, 255.0f));
+                }
+                mv.uv[0] = static_cast<float>(k >> 1);
+                mv.uv[1] = static_cast<float>(k & 1);
+                mv.col[3] = static_cast<uint8_t>(std::min(255.0f, va));
+                mv.spare = 1.0f;
+                verts.push_back(mv);
+            }
+            // The VU program leaves out a triangle with a corner outside of its guard band (mist close to the camera).
+            bool out[4];
+            for (int k = 0; k < 4; ++k) {
+                float x = 0.0f, y = 0.0f;
+                for (int i = 0; i < 3; ++i) {
+                    x += (verts[base + k].pos[i] - eye[i]) * right[i];
+                    y += (verts[base + k].pos[i] - eye[i]) * down[i];
+                }
+                out[k] = std::fabs(x * v.fx) > kGuardX * d || std::fabs(y * v.fy) > kGuardY * d;
+            }
+            if (!out[0] && !out[1] && !out[2])
+                for (uint32_t t : {0u, 1u, 2u}) idx.push_back(base + t);
+            if (!out[1] && !out[2] && !out[3])
+                for (uint32_t t : {1u, 3u, 2u}) idx.push_back(base + t);
+        }
+    };
+    const size_t half = air_.leaves().size() / 2;
+    add(air_.moths(), 0, air_.moths().size(), false);
+    first[1] = static_cast<uint32_t>(idx.size());
+    add(air_.leaves(), 0, half, true);
+    first[2] = static_cast<uint32_t>(idx.size());
+    add(air_.leaves(), half, air_.leaves().size(), true);
+    first[3] = static_cast<uint32_t>(idx.size());
+    add(air_.clouds(), 0, air_.clouds().size(), false);
+    first[4] = static_cast<uint32_t>(idx.size());
+    add(snow, 0, snow.size(), false);
+    first[5] = static_cast<uint32_t>(idx.size());
+    r_->release_buffer(air_vb_);
+    r_->release_buffer(air_ib_);
+    if (idx.empty()) return;
+    std::string err;
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), BufferUsage::kVertex, air_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), BufferUsage::kIndex, air_ib_, err)) {
+        log_info("race course: moths, leaves, mist: %s", err.c_str());
+        return;
+    }
+    modelxf::Mat4 proj{};
+    proj.m[0][0] = v.fx;
+    proj.m[1][1] = v.fy;
+    proj.m[2][0] = proj.m[2][1] = modelxf::kCentreGs;
+    proj.m[2][3] = 1.0f;
+    proj.m[3][2] = v.near * 1048576.0f;
+    ModelDrawSpec spec;
+    spec.screen = modelxf::mul(v.view, proj);
+    spec.mv = v.view;
+    spec.rot = modelxf::identity();
+    spec.env = false;
+    for (int k = 0; k < 5; ++k) {
+        if (first[k + 1] == first[k] || !air_tex_[k].tex) continue;
+        const bool mist = k == 3;
+        ModelDraw d;
+        d.vb = air_vb_;
+        d.ib = air_ib_;
+        d.first_index = first[k];
+        d.index_count = first[k + 1] - first[k];
+        d.tex = air_tex_[k].tex;
+        d.blend = mist ? ModelBlend::kNormal : ModelBlend::kOpaque;
+        d.depth = mist ? ModelDepth::kTestOnly : ModelDepth::kWrite;
+        d.cull = ModelCull::kNone;
+        d.sampler = 1;
+        const float mat[4] = {1, 1, 1, 1};
+        fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
+        d.ps.flags[0] = 1.0f;
+        if (!mist) d.ps.flags[1] = 63.0f;
+        if (v.fog_far > v.fog_near) {
+            d.vs.fog[0] = v.fog_far;
+            d.vs.fog[1] = 255.0f / (v.fog_far - v.fog_near);
+            d.vs.fog[2] = 1.0f;
+            std::copy(v.fog_col, v.fog_col + 3, d.ps.fogc);
+        }
+        car_pass_.draws.push_back(d);
+    }
 }
 
 void RaceCourse::emit_shade(GsBatch& gs, const GpuTexture& fb) const {
@@ -1880,6 +2016,9 @@ void RaceCourse::unload(Renderer& r) {
     r.release_texture(petal_tex_);
     r.release_buffer(petal_vb_);
     r.release_buffer(petal_ib_);
+    for (GpuTexture& t : air_tex_) r.release_texture(t);
+    r.release_buffer(air_vb_);
+    r.release_buffer(air_ib_);
     r.release_texture(weather_tex_);
     r.release_buffer(weather_vb_);
     r.release_buffer(weather_ib_);

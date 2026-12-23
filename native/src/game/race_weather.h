@@ -24,9 +24,10 @@ struct WeatherStreak {
 };
 struct WeatherPuff {
     float pos[3];
-    float size;    // mist: m; snow: one pixel, not used
+    float size;    // m (mist: side, snow: half of the side)
     float alpha;   // GS alpha, 128 = 1
     float vx = 0, vz = 0;
+    float sn = 0;  // snow: turn of the picture
 };
 
 class RaceWeather {
@@ -60,7 +61,11 @@ public:
             shake_ = f(p, 0x20);
             damp_ = f(p, 0x24);
             std::copy(p + 0x29, p + 0x2C, snow_col_);
-            for (WeatherPuff& s : snow_) s.alpha = p[0x28] + p[0x2C] * rnd();
+            for (WeatherPuff& s : snow_) {
+                s.size = f(p, 0x10) + f(p, 0x14) * rnd();
+                s.alpha = p[0x28] + p[0x2C] * rnd();
+                s.sn = rnd() < 0.5f ? -0.0245412f : 0.0f;   // FUN_001414F0 with a whole angle of -3..3: one step of its table or none
+            }
         }
         if (weather >= 3) {
             if (!cardb::elf_read(game, (weather == 3 ? 0x3CB410u : 0x3CB440u) + (night ? 0x60u : 0u), p, 0x24, err)) return false;
@@ -96,7 +101,7 @@ public:
         streaks_.clear();
         if (rain_max_ > 0) {
             float c[3];
-            const float w = follow(rain_vec_, eye, c);
+            const float w = follow(rain_vec_, eye, prev_, c);
             const float n0 = std::trunc(static_cast<float>(rain_max_) * rain_min_);
             const int n = static_cast<int>(n0 + w * (static_cast<float>(rain_max_) - n0));
             const float k = 1.0f - 0.4f * (1.0f - w);
@@ -116,7 +121,7 @@ public:
         }
         if (!snow_.empty()) {
             float c[3] = {};
-            if (windy_) follow(snow_wind_, eye, c);
+            if (windy_) follow(snow_wind_, eye, prev_, c);
             for (WeatherPuff& s : snow_) {
                 if (windy_) {
                     s.vx = c[0] * (1.0f + 2.5f * rnd()) / 6.0f;
@@ -128,13 +133,13 @@ public:
                 s.pos[0] += s.vx;
                 s.pos[1] -= fall_ + fall_var_ * rnd();
                 s.pos[2] += s.vz;
-                wrap(s, eye, snow_box_);
+                wrap(s.pos, eye, snow_box_);
             }
         }
         for (WeatherPuff& s : mist_) {
             s.pos[0] += mist_wind_[0] * (drift_ + drift_var_ * rnd());
             s.pos[2] += mist_wind_[1] * (drift_ + drift_var_ * rnd());
-            wrap(s, eye, mist_box_);
+            wrap(s.pos, eye, mist_box_);
         }
         std::copy(eye, eye + 3, prev_);
     }
@@ -148,6 +153,22 @@ public:
     // Factor of the shade in 1/128 (0 = none) and its colour.
     float shade() const { return shade_; }
     const uint8_t* shade_col() const { return shade_col_; }
+
+    // FUN_00386D70: turns `v` towards the way the camera moved, by its step per frame.
+    static float follow(const float v[3], const float eye[3], const float prev[3], float out[3]) {
+        const float d[3] = {eye[0] - prev[0], eye[1] - prev[1], eye[2] - prev[2]};
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        const float t = (std::clamp(len, 0.1f, 0.7f) - 0.1f) / (0.7f - 0.1f), w = 0.85f * t * t;
+        for (int i = 0; i < 3; ++i) out[i] = v[i] * (1.0f - w) + (len > 0.0f ? d[i] / len : 0.0f) * w;
+        return w;
+    }
+    static void wrap(float pos[3], const float eye[3], const float box[3]) {
+        for (int i = 0; i < 3; ++i) {
+            const float d = pos[i] - eye[i];
+            if (d > 0.5f * box[i]) pos[i] -= box[i];
+            if (d < -0.5f * box[i]) pos[i] += box[i];
+        }
+    }
 
 private:
     static constexpr uint32_t kMax = 4096;
@@ -166,25 +187,9 @@ private:
         return static_cast<float>((rng_ >> 16) & 0x7fff) * 3.051851e-05f;
     }
     float spread() { return 2.0f * rnd() - 1.0f; }
-    // FUN_00386D70: turns `v` towards the way the camera moved, by its step per frame.
-    float follow(const float v[3], const float eye[3], float out[3]) const {
-        const float d[3] = {eye[0] - prev_[0], eye[1] - prev_[1], eye[2] - prev_[2]};
-        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        const float t = (std::clamp(len, 0.1f, 0.7f) - 0.1f) / (0.7f - 0.1f), w = 0.85f * t * t;
-        for (int i = 0; i < 3; ++i) out[i] = v[i] * (1.0f - w) + (len > 0.0f ? d[i] / len : 0.0f) * w;
-        return w;
-    }
     void scatter(WeatherPuff& s, const float eye[3], const float box[3]) {
         for (int i = 0; i < 3; ++i) s.pos[i] = eye[i] + 0.5f * box[i] * spread();
     }
-    static void wrap(WeatherPuff& s, const float eye[3], const float box[3]) {
-        for (int i = 0; i < 3; ++i) {
-            const float d = s.pos[i] - eye[i];
-            if (d > 0.5f * box[i]) s.pos[i] -= box[i];
-            if (d < -0.5f * box[i]) s.pos[i] += box[i];
-        }
-    }
-
     uint32_t rng_ = 0x3456789u;
     bool started_ = false, windy_ = false;
     float prev_[3] = {0, 0, 0};

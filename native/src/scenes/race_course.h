@@ -18,6 +18,7 @@
 
 #include "formats/toc.h"
 #include "game/course_table.h"
+#include "game/race_air.h"
 #include "game/race_skid.h"
 #include "game/race_smoke.h"
 #include "game/race_petals.h"
@@ -132,6 +133,7 @@ private:
     GpuTexture weather_tex_;                    // white, alpha falls from the centre to the edge
     GpuBufferObj* weather_vb_ = nullptr;
     GpuBufferObj* weather_ib_ = nullptr;
+    void step_weather(const float eye[3], const float dir[3], int64_t tick);
     void draw_weather(const garage::Garage3D::RaceView& v, int64_t tick);
     game::RacePetals petals_;
     int64_t petal_tick_ = -1;
@@ -139,6 +141,12 @@ private:
     GpuBufferObj* petal_vb_ = nullptr;
     GpuBufferObj* petal_ib_ = nullptr;
     void draw_petals(const garage::Garage3D::RaceView& v, int64_t tick);
+    game::RaceAir air_;                         // moths, leaves, clouds of mist
+    int64_t air_tick_ = -1;
+    GpuTexture air_tex_[5];                     // moth, leaf, maple leaf, mist, snowflake
+    GpuBufferObj* air_vb_ = nullptr;
+    GpuBufferObj* air_ib_ = nullptr;
+    void draw_air(const garage::Garage3D::RaceView& v, int64_t tick);
     GpuBufferObj* street_vb_ = nullptr;
     GpuBufferObj* street_ib_ = nullptr;
     void draw_street_lamps(const garage::Garage3D::RaceView& v);
@@ -147,6 +155,7 @@ private:
     struct Box {
         float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
         float far = 0;            // draw distance, 0 = none
+        bool env = true;          // drawn into the reflection map as well
     };
     static bool visible(const Box& b, const float mvp[16], float half_w, float half_h);
     std::vector<ModelDraw> all_draws_, env_all_draws_;   // sky draws first, then the course draws; the passes hold the visible ones

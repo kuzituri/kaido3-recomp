@@ -42,6 +42,14 @@ surfaces of course 11), 0x42 subtract (stains; courses 0, 4, 10, 12, 18), 0x48 a
 no depth is written. Native draws them after the opaque objects, without writing depth. Before 2026-12-23 they were opaque: a pale strip across the road.
 GUESS: the fog of 0x42 and 0x48 uses FOGCOL 0.
 
+### 3.2 Sky and hills
+Parts 2 (sky, drawn around the camera) and 3 (hills, course coordinates) of the texture package = {3, off0, off1, off2}. Sub-entry 1 = {n, n x {..}, n x sub-part
+header}, sub-entry 2 = {n, 0, 0, 0, n x {number, views, -, 0}}. Views: bit 0 = picture of the player, bit 3 = reflection map.
+- The headers work like those of the course types: picture, CLAMP inside the TEX0 size (the mountains of course 2 use the lower half of a 128 x 128 texture).
+- PRIM without bit 0x10: vertex colours without a picture (sky of course 12). Header flag 0x40 clear: the VU program does not halve the vertex colours.
+- The reflection map is cleared to black (seen on course 16, which has no sky for it).
+- The gates come after the sun glow of the road, the painted start line gets none.
+
 ## 4. Weather objects (FUN_00380250)
 Counts: 0x3CB6D0, one row of 8 per weather. Which weathers create which object is in the code, not only in the counts.
 | object | weather | code | parameters |
@@ -51,9 +59,8 @@ Counts: 0x3CB6D0, one row of 8 per weather. Which weathers create which object i
 | shade of the whole picture | 4, 5 | FUN_00386AC0 | 0x3CB3F8, night 0x3CB400 |
 | rain | 1, 4 | FUN_0037F790 | 0x3CB3C0, 0x3CB3E0 |
 
-- Rain and snow are GS lines and points, one pixel of the 640 x 224 field. The shade makes the picture (Cd - colour) * factor.
-- Not ported (object number in FUN_00380260): 0 specks lit by the lamps (fine night, courses 0, 4, 11; FUN_0037A1D0), 2 leaves in the wind
-  (courses 2 and 3, every weather with a count; FUN_00378AA0), 4 clouds of mist (course 12, fine; FUN_003837B0), lens drops 0x37F6E0, lightning 0x382050, the wet layer on the car FUN_00184C40.
+- Rain is GS lines, one pixel of the 640 x 224 field. Snowflakes are quads with a picture, see 4.2. The shade makes the picture (Cd - colour) * factor.
+- Not ported (object number in FUN_00380260): 8 lens drops 0x37F6E0, 9 lightning 0x382050, the wet layer on the car FUN_00184C40.
 
 ### 4.1 Petals (object 3: courses 1, 9 and 20 in fine weather, day and night)
 Code: `src/game/race_petals.h`, `RaceCourse::draw_petals`. Parameters 0x3CB300, night 0x3CB340; trees (points in units of 10 m) 0x3CC790,
@@ -69,6 +76,25 @@ Code: `src/game/race_petals.h`, `RaceCourse::draw_petals`. Parameters 0x3CB300, 
   the four pictures with a petal close to the camera have 35 dB, like their neighbours (30 dB without petals). In normal runs the places are random, so
   a close petal appears in other frames. Course 20 and night: only seen in native. Course 9: loads; all 543 trees of the table lie within 50 m
   of the centre line (course 1: 128 of 128, course 20: 34 of 34), but no petal was seen in a run yet.
+
+### 4.2 Moths, leaves, mist clouds, snowflakes (objects 0, 2, 4, 1)
+Code: `src/game/race_air.h`, `RaceCourse::draw_air`; the snow moves in `race_weather.h`.
+| object | where | code | parameters | picture of TOC 19740 |
+|---|---|---|---|---|
+| moths | fine nights, courses 0, 4, 11 | FUN_0037A630 / FUN_0037A1D0 | 0x3CB1C0 | 3 |
+| snow | weather 2, 5 | FUN_00379CB0 / FUN_00379800 | 0x3CB1F0, 0x3CB220 | 14 |
+| leaves | courses 2, 3, every weather | FUN_00379090 / FUN_00378AA0 | 0x3CB280, weather 4 and 5 0x3CB2C0 | first half 9, second half 10 |
+| mist clouds | course 12, fine | FUN_00383B80 / FUN_003837B0 | 0x3CB4D0, night 0x3CB510; places 0x3CE8B0 in units of 10 m | 16 |
+
+- Moths and, unless it is a fine day, leaves are lit by the lamps of the car: 128 * cos^3 / max(1, distance / 10 m)^2. For the moths this is the alpha, so
+  the alpha test (> 63) shows them only close to the car and straight ahead.
+- Moths, snow and clouds: VU1 program 0x38BC10 at 0x2860 (type 0x10). Half axes size * (cs, sn) and size * (-sn, cs) in the picture plane, right and down;
+  v runs along the first one, u along the second. The clouds have cs = sn = size parameter, so they are turned by 45 degrees and larger. Moths, snow
+  and leaves are opaque with an alpha test and write depth; clouds are blended and only test it. Course fog on all.
+- The program drops a triangle with a corner more than 2000 (x) or 1400 (y) pixels from the centre: a cloud close to the camera is not drawn.
+- Checked against PCSX2_ref with the particles of its memory put into native: leaves, enlarged moths and enlarged flakes have the same places, shapes and
+  colours. The clouds (places moved to the start for the test) cover the same area; about ten layers are up to 5 levels brighter because the GS rounds
+  every layer down.
 
 ## 5. Grip
 (0.8 + 0.04 * grade) * factor * weather. Grade 0x3966F0 (by weather and tyre compound), 0x3967B0 for the loose kinds 1 and 8; factor per road kind
