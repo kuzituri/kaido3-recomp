@@ -6,7 +6,7 @@
 
 | 順 | 項目 | 画面 | 内容 |
 |---|---|---|---|
-| 6 | PLAYER'S CAR の STATE CAR のページと R1 の一覧 | 0x19 | 車の詳しい情報 |
+| 6 | PLAYER'S CAR の STATE CAR のページ | 0x19 | 車の詳しい情報 |
 | 7 | TUNE UP → PARTS LIBRARY | 0x17 | パーツの一覧 |
 | 8 | HOME → KAIDO THEATER | 0x0E | 見たイベントの再生（中身は未調査） |
 

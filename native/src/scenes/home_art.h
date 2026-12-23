@@ -33,6 +33,7 @@ class TestRunArt; // and for the TEST RUN 2D art (test_run_art.h)
 class CarSelectArt; // and for PLAYER'S CAR (car_select_art.h)
 class InfoArt;      // and for the information screens (info_screens.h)
 class InfoText;
+class CarPagesArt;  // and for the pages of PLAYER'S CAR (car_pages_art.h)
 }
 
 namespace race {
@@ -54,6 +55,7 @@ class HomeArt {
     friend class garage::TestRunArt; // TEST RUN art (test_run_art.h) too
     friend class garage::CarSelectArt;
     friend class garage::InfoArt;
+    friend class garage::CarPagesArt;
     friend class garage::InfoText;
     friend class race::RaceHud;      // race HUD (race_hud.h) too
 public:
@@ -69,6 +71,7 @@ public:
     bool eight_icons() const { return n8_; }
     const saveio::SaveData& save() const { return save_; }
     void select_car(int index) { save_.select_car(index); }   // in memory only, as the original
+    void take_cars(const saveio::SaveData& from) { save_.take_cars(from); cars_.clear(); }   // their order and the current one
     void set_options(int music15, int effects15, bool vibration) { save_.set_options(music15, effects15, vibration); }
 
 private:
@@ -85,6 +88,7 @@ private:
         int car_index = INT_MIN;               // owned car of the stats block, INT_MIN = the current one
         std::map<std::pair<uint32_t, uint32_t>, std::map<int, double>> ov;
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> frame_ov;
+        std::map<std::pair<uint32_t, uint32_t>, uint32_t> colour_ov;   // 0xBBGGRR
         const GpuTexture* fb = nullptr;
         std::vector<GsDraw>* out = nullptr;
     };

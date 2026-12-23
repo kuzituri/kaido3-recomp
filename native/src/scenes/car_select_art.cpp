@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 
+#include "scenes/garage_state.h"
 #include "scenes/test_run_art.h"
 
 namespace garage {
@@ -26,7 +27,7 @@ constexpr int kDots = 20;
 constexpr uint32_t kMenuIcon0 = 6, kMenuLight0 = 4, kMenuBox = 8;
 constexpr uint32_t kMsgMenu = 0xE15, kMsgYes = 0x2C7, kMsgNo = 0x2C8, kMsgAsk = 0xE3D;
 constexpr double kDisabledAlpha = 0.3;
-constexpr int64_t kBlinkPeriod = 31;
+constexpr int64_t kBlinkLabels = 31;
 constexpr int64_t kPopupTexts = 26;       // the texts of the popup, from its first label
 constexpr int kLatin = 2, kKanji = 1;
 
@@ -43,7 +44,7 @@ void CarSelectArt::ui(const home::HomeArt& kit, int64_t L, const CarSelectView& 
     cx.out = &out;
     const auto alpha = [&](uint32_t pk, uint32_t p, double a) { cx.ov[{pk, p}][kPropAlpha] = a; };
     const auto show = [&](uint32_t pk) { kit.walk(cx, pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true); };
-    const double blink = kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, L >= v.blink ? (L - v.blink) % kBlinkPeriod : 0, 1.0);
+    const double blink = kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, L >= v.blink ? (L - v.blink) % kBlinkLabels : 0, 1.0);
     const auto latin = [&](uint32_t pk, uint32_t part, const std::vector<uint32_t>& codes) {
         std::vector<int> advs;
         for (uint32_t c : codes) advs.push_back(kit.adv(c));
@@ -128,6 +129,8 @@ void CarSelectArt::ui(const home::HomeArt& kit, int64_t L, const CarSelectView& 
         kit.emit_glyph(cx, kit.cell_texture(kKanji, code, 0), pen, 393, 128);
         pen += code < 130 ? 11 : 22;
     }
+    if (v.fade_in >= 0 && L - v.fade_in + 1 < kFadeInLen - 1) kit.emit_black(cx, static_cast<int>(128 * (kFadeInLen - (L - v.fade_in) - 1) / kFadeInLen));
+    if (v.fade_out >= 0 && L > v.fade_out) kit.emit_black(cx, static_cast<int>(128 * std::min(L - v.fade_out, kCancelFade) / kCancelFade));
 }
 
 void CarSelectArt::loading(const home::HomeArt& kit, int64_t L, int64_t from, int64_t ready, const GpuTexture& fb,

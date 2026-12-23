@@ -17,6 +17,9 @@ constexpr size_t kRecBytes = 0x1C00;
 constexpr size_t kFrontTyre = 0xBD4;    // tyre records inside a car record (FUN_00185e90)
 constexpr size_t kRearTyre = 0x1360;
 
+// A stored colour as r, g, b (FUN_001CB1F0): hue in 1/6 degrees, saturation and value 0..255.
+void hsv_rgb(uint16_t hue, uint8_t sat, uint8_t val, uint8_t rgb[3]);
+
 // P of FUN_0017d2b0: (rim in, width m, rim width in, aspect).
 struct TyreParams {
     float rim_in = 0, width_m = 0, rim_width_in = 0, aspect = 0;

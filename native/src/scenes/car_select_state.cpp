@@ -19,6 +19,13 @@ void CarSelectTimeline::open(int64_t build, int current, int count) {
     show_cars(build, v);
 }
 
+void CarSelectTimeline::resume(int64_t from, int index) {
+    CarSelectView v;
+    v.index = index;
+    v.logo = v.fade_in = from;
+    show_cars(from, v);
+}
+
 void CarSelectTimeline::show_cars(int64_t from, CarSelectView v) {
     v.cars = from;
     v.cars_out = v.menu = v.menu_out = v.popup = v.popup_out = -1;
@@ -103,6 +110,12 @@ CarSelectTimeline::Outcome CarSelectTimeline::press(int64_t Lp, Cmd cmd) {
         v.logo = v.blink = Lp;
         put(Lp, v);
         return Outcome::kCar;
+    }
+    if (cmd == Cmd::kList) {
+        v.fade_out = Lp;
+        v.input = INT64_MAX;
+        put(Lp, v);
+        return Outcome::kList;
     }
     if (cmd != Cmd::kOk && cmd != Cmd::kCancel) return Outcome::kNone;
     if (cmd == Cmd::kCancel) {

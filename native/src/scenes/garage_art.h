@@ -14,6 +14,7 @@
 #include "formats/save_data.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
+#include "scenes/car_pages_art.h"
 #include "scenes/car_select_art.h"
 #include "scenes/garage_state.h"
 #include "scenes/home_art.h"
@@ -50,6 +51,7 @@ public:
 
     const CarSelectArt& car_select() const { return car_select_; }
     const InfoArt& info() const { return info_; }
+    const CarPagesArt& car_pages() const { return car_pages_; }
 
     home::HomeArt& kit() { return kit_; }
     const home::HomeArt& kit() const { return kit_; }
@@ -58,6 +60,7 @@ private:
     home::HomeArt kit_;  // the HOME kit: owns the TOC packages, fonts and the motion bank (friend access)
     CarSelectArt car_select_;
     InfoArt info_;
+    CarPagesArt car_pages_;
     TuneUpArt tune_;     // TUNE UP 2D art (uses kit_; package 19556 is loaded here)
     TestRunArt test_;    // TEST RUN 2D art (uses kit_; packages 19601, 19602, 19605, 19307 are loaded here)
 };

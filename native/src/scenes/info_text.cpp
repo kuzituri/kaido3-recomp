@@ -7,7 +7,7 @@
 namespace garage {
 namespace {
 
-constexpr int kFontSmall = 0, kFontBig = 1, kFontAtlas = 2;   // HomeArt::cell_texture: 19069, 19068, 19072
+constexpr int kFontSmall = 0, kFontBig = 1, kFontAtlas = 2, kFontNarrow = 3;   // HomeArt::cell_texture: 19069, 19068, 19072
 constexpr uint32_t kAtlasCells = 128;
 constexpr uint32_t kMinus = 22, kPoint = 23;
 
@@ -70,7 +70,15 @@ InfoText::Glyphs InfoText::money(const home::HomeArt& kit, int k, int bank, int 
     return message(kit, 0x324, {bank, m, std::abs(t % 1000), std::abs(k % 1000), 0, u}, bank);
 }
 
+InfoText::Glyphs InfoText::thousands(const home::HomeArt& kit, uint32_t v, int bank) {
+    if (v < 1000) return message(kit, 0x326, {static_cast<int>(v)}, bank);
+    Glyphs out = thousands(kit, v / 1000, bank);
+    for (const Glyphs& g : {message(kit, 0x402), message(kit, 0x3F1, {static_cast<int>(v % 1000)}, bank)}) out.insert(out.end(), g.begin(), g.end());
+    return out;
+}
+
 int InfoText::advance(const home::HomeArt& kit, uint32_t code, Font font) {
+    if (font == kNarrow) return code < 100 ? 10 : 24;
     return font == kLatin && code < kAtlasCells ? kit.adv(code) : kit.glyph_adv(code, font == kBig);
 }
 
@@ -86,7 +94,7 @@ InfoText::Font InfoText::font_of(const home::HomeArt& kit, uint32_t pkid, uint32
     uint32_t idx = 0;
     pk.part(part, type, idx);
     const uint32_t font = pk.data[pk.others[idx]];
-    return font == 0 ? kLatin : font == 3 ? kBig : kSmall;   // 1 = the narrow font, which only the car blocks use
+    return font == 0 ? kLatin : font == 3 ? kBig : kSmall;   // 1 = the narrow font, asked for by name
 }
 
 void InfoText::put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part, double gx, double gy,
@@ -104,7 +112,7 @@ void InfoText::put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk
         double pen = gx + b.x + (b.kind == kRight ? b.w - w : b.kind == kCentre ? std::floor((b.w - w) / 2.0) : 0.0);
         for (uint32_t c : line) {
             const uint32_t code = c & 0xFFFF;
-            if (code != 0) kit.emit_glyph(cx, kit.cell_texture(font == kBig ? kFontBig : font == kLatin && code < kAtlasCells ? kFontAtlas : kFontSmall, code, static_cast<int>(c >> 16)), pen, y, alpha);
+            if (code != 0) kit.emit_glyph(cx, kit.cell_texture(font == kBig ? kFontBig : font == kNarrow ? kFontNarrow : font == kLatin && code < kAtlasCells ? kFontAtlas : kFontSmall, code, static_cast<int>(c >> 16)), pen, y, alpha);
             pen += advance(kit, code, font);
         }
         y += line_height;

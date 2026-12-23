@@ -47,31 +47,6 @@ int32_t floordiv(int32_t a, int32_t b) {
     return q;
 }
 
-// FUN_001CB1F0 (byte exact, port of model_material.py hsv_rgb): hue in 1/6 degrees as stored, sat / val 0..255.
-void hsv_rgb(uint16_t hue, uint8_t sat, uint8_t val, uint8_t rgb[3]) {
-    if (sat == 0) {
-        rgb[0] = rgb[1] = rgb[2] = val;
-        return;
-    }
-    const int32_t h6 = static_cast<int32_t>(static_cast<uint16_t>(hue * 6 + 0x8000)) - 0x8000;   // ((x) & 0xFFFF) - 0x8000
-    const int32_t sec = h6 / 360;                                                              // C truncation
-    const int32_t r = h6 - 360 * sec;
-    const int32_t v = val, sa = sat;
-    const int32_t b4 = floordiv(v * (255 - sa), 255);
-    const int32_t b5 = floordiv(v * (255 - floordiv(sa * r, 360)), 255);
-    const int32_t b1 = floordiv(v * (255 - floordiv(sa * (360 - r), 360)), 255);
-    int32_t out[3];
-    switch (sec) {
-        case 4: out[0] = b1; out[1] = b4; out[2] = v; break;
-        case 3: out[0] = b4; out[1] = b5; out[2] = v; break;
-        case 2: out[0] = b4; out[1] = v; out[2] = b1; break;
-        case 1: out[0] = b5; out[1] = v; out[2] = b4; break;
-        case 0: out[0] = v; out[1] = b1; out[2] = b4; break;
-        default: out[0] = v; out[1] = b4; out[2] = b5; break;
-    }
-    for (int k = 0; k < 3; ++k) rgb[k] = static_cast<uint8_t>(out[k]);
-}
-
 // Paint records of the save's car (FUN_00185EB0, port of model_material.py build_paint). `rec` = car DB record of the car.
 // Records 4..8 are code constants; records 0..3 come from the DB (c = save s16 +0) or are the reset value (c == -1), and
 // c == -2 takes the DB row of s16 +2 and replaces records 0 and 2 with the custom colour (hue s16 +4, sat +6, value +7).
@@ -132,6 +107,31 @@ bool game_sincos(const IFileSource& game, double angle_rad, float& s, float& c, 
 }
 
 }  // namespace
+
+// FUN_001CB1F0 (byte exact, port of model_material.py hsv_rgb): hue in 1/6 degrees as stored, sat / val 0..255.
+void hsv_rgb(uint16_t hue, uint8_t sat, uint8_t val, uint8_t rgb[3]) {
+    if (sat == 0) {
+        rgb[0] = rgb[1] = rgb[2] = val;
+        return;
+    }
+    const int32_t h6 = static_cast<int32_t>(static_cast<uint16_t>(hue * 6 + 0x8000)) - 0x8000;   // ((x) & 0xFFFF) - 0x8000
+    const int32_t sec = h6 / 360;                                                              // C truncation
+    const int32_t r = h6 - 360 * sec;
+    const int32_t v = val, sa = sat;
+    const int32_t b4 = floordiv(v * (255 - sa), 255);
+    const int32_t b5 = floordiv(v * (255 - floordiv(sa * r, 360)), 255);
+    const int32_t b1 = floordiv(v * (255 - floordiv(sa * (360 - r), 360)), 255);
+    int32_t out[3];
+    switch (sec) {
+        case 4: out[0] = b1; out[1] = b4; out[2] = v; break;
+        case 3: out[0] = b4; out[1] = b5; out[2] = v; break;
+        case 2: out[0] = b4; out[1] = v; out[2] = b1; break;
+        case 1: out[0] = b5; out[1] = v; out[2] = b4; break;
+        case 0: out[0] = v; out[1] = b1; out[2] = b4; break;
+        default: out[0] = v; out[1] = b4; out[2] = b5; break;
+    }
+    for (int k = 0; k < 3; ++k) rgb[k] = static_cast<uint8_t>(out[k]);
+}
 
 bool load_car_setup(const IFileSource& game, uint32_t car_id, const saveio::SaveData& save, CarSetup& out,
                     std::string& err) {

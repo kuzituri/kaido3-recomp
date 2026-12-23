@@ -27,17 +27,22 @@ struct CarSelectView {
     bool can_change = true;    // false on the current car
     bool is_current = false;
     uint32_t help = 0;         // message of the help bar
+    int64_t fade_out = -1;     // the press that opened a page behind this screen (car_pages.h)
+    int64_t fade_in = -1;      // the first label after such a page
 };
 
 class CarSelectTimeline {
 public:
-    enum class Cmd { kLeft, kRight, kUp, kDown, kOk, kCancel };
-    enum class Outcome { kNone, kMove, kCar, kOk, kCancel, kChange, kLeave };
+    enum class Cmd { kLeft, kRight, kUp, kDown, kOk, kCancel, kList };
+    enum class Outcome { kNone, kMove, kCar, kOk, kCancel, kChange, kLeave, kList };
 
     // `current` = the car in use, `count` = owned cars.
     void open(int64_t build, int current, int count);
-    // kCar = another car is on show, kChange = the car on show becomes the current one, kLeave = back to GARAGE at end().
+    // kCar = another car is on show, kChange = the car on show becomes the current one, kLeave = back to GARAGE at end(),
+    // kList = the car list opens with a black fade: resume() brings this screen back.
     Outcome press(int64_t Lp, Cmd cmd);
+    void resume(int64_t from, int index);
+    void set_current(int index) { current_ = index; }   // the cars have been sorted
     CarSelectView view(int64_t L) const;
     int index() const { return steps_.back().v.index; }
     int64_t end() const { return end_; }

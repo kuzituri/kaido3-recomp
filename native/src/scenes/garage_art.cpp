@@ -30,7 +30,7 @@ constexpr int kTextDy = 0;  // glyph cell top = text box y
 }  // namespace
 
 bool GarageArt::load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err) {
-    if (!kit_.load(r, game, save, err) || !info_.load(game, err)) return false;
+    if (!kit_.load(r, game, save, err) || !info_.load(game, err) || !car_pages_.load(game, err)) return false;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
     for (uint32_t id : {kTocBackdrop, kTocMenu, kTocCar, kTocTuneUp, 19601u, 19602u, 19603u, 19604u, 19605u, 19606u, 19307u, 19386u, 19388u}) {
@@ -44,6 +44,13 @@ bool GarageArt::load(Renderer& r, const IFileSource& game, const saveio::SaveDat
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !kit_.pk_[id].parse(std::move(data), err)) {
             err = "PLAYER'S CAR package " + std::to_string(id) + ": " + err;
+            return false;
+        }
+    }
+    for (uint32_t id : kCarPagesPackages) {
+        std::vector<uint8_t> data;
+        if (!toc.read_entry(game, id, data, err) || !kit_.pk_[id].parse(std::move(data), err)) {
+            err = "car list package " + std::to_string(id) + ": " + err;
             return false;
         }
     }

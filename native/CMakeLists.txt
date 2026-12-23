@@ -111,6 +111,8 @@ add_executable(kaido_native
     src/scenes/home_state.cpp
     src/scenes/garage_scene.cpp
     src/scenes/garage_state.cpp
+    src/scenes/car_pages.cpp
+    src/scenes/car_pages_art.cpp
     src/scenes/car_select_art.cpp
     src/scenes/car_select_state.cpp
     src/scenes/garage_art.cpp

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -60,7 +61,8 @@ void GarageScene::start(int64_t enter_label) {
     tl_.reset(enter_label, 0, kMaskAll);
     update_car(enter_label, true);
     swap_from_ = swap_ready_ = old_from_ = old_ready_ = turntable_from_ = cars_build_ = -1;
-    cars_on_ = info_on_ = false;
+    cars_on_ = info_on_ = pages_on_ = false;
+    pages_ = {};
     info_ = {};
     fade_in_ = true;
     stats_ = false;
@@ -92,6 +94,10 @@ void GarageScene::tick() {
     }
     if (info_on_) {
         tick_info(L, in);
+        return;
+    }
+    if (pages_on_) {
+        tick_car_pages(L, in);
         return;
     }
     if (cars_on_ && cars_.end() >= 0 && L >= cars_.end()) cars_on_ = false;
@@ -417,13 +423,17 @@ void GarageScene::tick_car_select(int64_t L, const PadFrame& in) {
     using Cmd = CarSelectTimeline::Cmd;
     using Outcome = CarSelectTimeline::Outcome;
     static constexpr std::pair<uint16_t, Cmd> kButtons[] = {{pad::kLeft, Cmd::kLeft}, {pad::kRight, Cmd::kRight}, {pad::kUp, Cmd::kUp},
-                                                            {pad::kDown, Cmd::kDown}, {pad::kCross, Cmd::kOk}, {pad::kTriangle, Cmd::kCancel}};
+                                                            {pad::kDown, Cmd::kDown}, {pad::kCross, Cmd::kOk}, {pad::kTriangle, Cmd::kCancel}, {pad::kR1, Cmd::kList}};
     for (const auto& [bit, cmd] : kButtons) {
         if ((in.triggered & bit) == 0) continue;
         const Outcome o = cars_.press(L, cmd);
         if (o == Outcome::kNone) continue;
-        audio::sound().cue(cmd == Cmd::kOk ? audio::kCueOk : cmd == Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
+        audio::sound().cue(cmd == Cmd::kOk || cmd == Cmd::kList ? audio::kCueOk : cmd == Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
         if (o == Outcome::kCar) show_car(cars_.index(), L);
+        if (o == Outcome::kList) {
+            open_car_pages(L);
+            return;
+        }
         if (o == Outcome::kChange) {
             save_.select_car(cars_.index());
             art_.kit().select_car(cars_.index());
@@ -438,6 +448,55 @@ void GarageScene::tick_car_select(int64_t L, const PadFrame& in) {
             return;
         }
     }
+}
+
+void GarageScene::open_car_pages(int64_t L) {
+    pages_ = {};
+    pages_.now.open_list(L + kCancelFade + car_pages_open_delay(), std::make_shared<const OwnedCars>(art_.car_pages().catalog().owned(save_)),
+                         save_.current_index(), cars_.index());
+    pages_.keep(L);
+    pages_on_ = true;
+    cars_sorted_ = false;
+    info_pad_.reset();
+    if (log_) log_info("garage: car list (label %lld)", static_cast<long long>(L));
+}
+
+void GarageScene::tick_car_pages(int64_t L, const PadFrame& in) {
+    using Event = CarPages::Event;
+    CarPages& p = pages_.now;
+    if (p.update(L)) {
+        const CarCatalog& catalog = art_.car_pages().catalog();
+        save_.reorder_cars(catalog.sorted(*p.cars, p.sorts.cursor));
+        art_.kit().take_cars(save_);
+        cars_.set_current(save_.current_index());
+        p.resorted(std::make_shared<const OwnedCars>(catalog.owned(save_)), save_.current_index());
+        cars_sorted_ = true;
+        if (car_load_.valid()) load_index_ = INT_MIN;   // what is being read is a car of the old order
+    }
+    const Event e = p.tick(L, info_pad_.edges(in));
+    pages_.keep(L);
+    if (e == Event::kNone) return;
+    audio::sound().cue(e == Event::kMove ? audio::kCueMove : e == Event::kBlocked ? audio::kCueBlocked : e == Event::kOk || e == Event::kChosen ? audio::kCueOk : audio::kCueCancel);
+    if (e != Event::kLeave && e != Event::kChosen) return;
+    // After sorting the first car is on show, or the rival car while that one is in use.
+    const int index = e == Event::kChosen ? p.list.cursor : cars_sorted_ ? std::min(save_.current_index(), 0) : cars_.index();
+    if (cars_sorted_ || index != cars_.index()) bring_back_car(p.end(), index, true);
+    else turntable_from_ = turntable_start() + p.end() - p.first + 1;   // it stood still behind the page
+    cars_.resume(p.end(), index);
+    pages_on_ = false;
+}
+
+void GarageScene::bring_back_car(int64_t first, int index, bool reload) {
+    if (reload) {
+        swap_from_ = swap_ready_ = -1;
+        show_car(index, first - load_waits::frames(kInfoRingLead));
+        swap_earliest_ = first + load_waits::frames(kInfoCarRead, 1);
+    } else {
+        swap_from_ = first - load_waits::frames(kInfoRingLead);
+        swap_ready_ = first + load_waits::frames(kInfoCarRead);
+        turntable_from_ = swap_ready_ + kSwapTurntable;
+    }
+    old_from_ = old_ready_ = -1;
 }
 
 void GarageScene::tick_info(int64_t L, const PadFrame& in) {
@@ -492,18 +551,8 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
     // GARAGE is built anew, with the cursor on the item.
     enter_ = info_.end();
     tl_.reset(enter_, info_.item, kMaskAll);
-    // As after a car change: the ring turns while the car is read. Here it is still in memory.
-    if (rival_car_) {
-        rival_car_ = false;
-        swap_from_ = swap_ready_ = -1;
-        show_car(save_.current_index(), enter_ - load_waits::frames(kInfoRingLead));
-        swap_earliest_ = enter_ + load_waits::frames(kInfoCarRead, 1);
-    } else {
-        swap_from_ = enter_ - load_waits::frames(kInfoRingLead);
-        swap_ready_ = enter_ + load_waits::frames(kInfoCarRead);
-        turntable_from_ = swap_ready_ + kSwapTurntable;
-    }
-    old_from_ = old_ready_ = -1;
+    bring_back_car(enter_, save_.current_index(), rival_car_);
+    rival_car_ = false;
     fade_in_ = stats_ = true;
     if (log_) log_info("garage: item %d left (label %lld)", info_.item, static_cast<long long>(L));
 }
@@ -846,7 +895,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
 
 double GarageScene::turntable_yaw(int64_t L) const {
     if (pin_.on) return modelxf::turntable_yaw_deg(pin_.turntable_n);
-    return modelxf::turntable_yaw_deg(static_cast<int>(L - (turntable_from_ >= 0 ? turntable_from_ : entry_3d() + kTurntableResetAfterEnter)));
+    return modelxf::turntable_yaw_deg(static_cast<int>(L - turntable_start()));
 }
 
 void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
@@ -934,6 +983,10 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             else if (under > 0 && info_.item == kRivalInfoItem) draw_rival(L, gs, ui, under);
             else if (under > 0) draw_prize(L, gs);
             for (size_t i = under; i < ui.size(); ++i) emit_draw(ui[i], gs);
+        } else if (pages_.now.active(L)) {
+            std::vector<GsDraw> ui;
+            art_.car_pages().draw(art_.kit(), L, pages_.at(L), fb_, ui);
+            for (const GsDraw& d : ui) emit_draw(d, gs);
         } else if (L >= enter_) {
             std::vector<GsDraw> ui;
             TestRunView tv;

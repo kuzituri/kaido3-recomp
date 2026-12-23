@@ -1,5 +1,6 @@
 #include "formats/save_data.h"
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -59,6 +60,30 @@ size_t SaveData::car_record_offset() const {
 void SaveData::select_car(int index) {
     if (sys.size() < 0x3880) return;
     for (int i = 0; i < 4; ++i) sys[0x387C + i] = static_cast<uint8_t>(static_cast<uint32_t>(index) >> (8 * i));
+}
+
+void SaveData::reorder_cars(const std::vector<int>& from) {
+    if (sys.size() < 0x3880 || from.size() != static_cast<size_t>(owned_cars())) return;
+    std::vector<size_t> at;       // of the record numbers, in the order of the list
+    std::vector<int16_t> record;
+    for (int node = s16(0xE40); node >= 0 && at.size() < from.size(); node = s16(0xD74 + 4 * static_cast<size_t>(node))) {
+        at.push_back(0xD76 + 4 * static_cast<size_t>(node));
+        record.push_back(s16(at.back()));
+    }
+    if (at.size() != from.size()) return;
+    const int current = current_index();
+    for (size_t i = 0; i < at.size(); ++i) {
+        const int16_t r = record[static_cast<size_t>(from[i])];
+        sys[at[i]] = static_cast<uint8_t>(r);
+        sys[at[i] + 1] = static_cast<uint8_t>(r >> 8);
+        if (from[i] == current) select_car(static_cast<int>(i));
+    }
+}
+
+void SaveData::take_cars(const SaveData& from) {
+    if (sys.size() < 0x3880 || from.sys.size() < 0x3880) return;
+    std::copy(from.sys.begin() + 0xD74, from.sys.begin() + 0xE46, sys.begin() + 0xD74);
+    select_car(from.current_index());
 }
 
 void SaveData::set_options(int music15, int effects15, bool vibration) {

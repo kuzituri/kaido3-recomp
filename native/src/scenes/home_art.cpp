@@ -459,8 +459,9 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     if (w <= 0 || h <= 0) return;
     const double uv[4] = {fr.u0 * pp.width, fr.v0 * pp.height, fr.u1 * pp.width, fr.v1 * pp.height};
     const bool field = sp.layer < kLayerFb0Min;
-    const int rgba[4] = {static_cast<int>(sp.color & 0xFF), static_cast<int>((sp.color >> 8) & 0xFF),
-                         static_cast<int>((sp.color >> 16) & 0xFF), a128(alpha)};
+    const auto col = cx.colour_ov.find({pkid, p});
+    const uint32_t color = col != cx.colour_ov.end() ? col->second : sp.color;
+    const int rgba[4] = {static_cast<int>(color & 0xFF), static_cast<int>((color >> 8) & 0xFF), static_cast<int>((color >> 16) & 0xFF), a128(alpha)};
     // A frame wider than its picture repeats it (REPEAT wrap in the game, e.g. the "+" pattern of 19603): one quad per copy.
     const int copies = fr.u0 == 0.0f && fr.u1 > 1.0f ? static_cast<int>(std::ceil(fr.u1)) : 1;
     if (copies > 1) {

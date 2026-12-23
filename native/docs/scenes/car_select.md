@@ -25,7 +25,8 @@ Reference: PCSX2_ref recordings of the whole flow, even and odd fields measured 
 - On the current car CHANGE CAR is off (alpha 0.3) and the cursor starts on STATE CAR.
 - GARAGE -> this screen: OK label + 20. The label of the GARAGE item disappears with the press.
 - Leaving on another car than the current one puts the current one back on the turntable.
-- Not ported: the car list (R1) and the pages of STATE CAR. OK on STATE CAR does nothing.
+- R1 on the cars opens the car list (section 7).
+- Not ported: the pages of STATE CAR. OK on STATE CAR does nothing.
 
 ## 3. Pictures
 
@@ -70,3 +71,26 @@ The body paints go only to the slots that FUN_00178500 lists (meshes 0, 4..6, 0x
 other meshes keep their own colour even when a sub-part carries a paint mask, for example the tail lamps of the RS6.
 The kind of reflection of a body sub follows its paint mask alone (FUN_00178C60): mask & 0x3C0 = 0 reflects with the destination alpha, also
 without a texture (the canards of the FC3S); the other masks reflect with the strength of the paint record.
+
+## 7. Car list and sort menu (`car_pages.*`)
+
+R1 on the cars fades to black (40 labels) and opens the list, whose first label is Lp + 41. No 3D layer is drawn.
+OK goes back to the cars with the car under the cursor, CANCEL with the car that was on show; both with the same fade. The
+turntable stands still behind the list; another car than before is read again, under the ring.
+
+| Package | Content | Sequences |
+| --- | --- | --- |
+| 19425 | backdrop | 0xF8 in |
+| 19433 | list: 7 lines of 40 from (40,104), cut to y 104..384; line `i`: texts 7+5i, icons 55+5i, highlight 152+i | 0xFC in (30), 0xFE / 0xFF scroll (6), 0x100 blinking of the R1 plate |
+| 19434 | sort menu: texts 0..6, highlights 28..34 | 0x101 in (32), 0x102 out (24) |
+
+- Texts, narrow font 19067: maker, type (blue), name, mileage of the record (+0xCC, with commas), price of the record (+0xD4).
+- Icons: +0 the car in use, +1 "no paint" (paint -1), +2 / +3 the two paints (colour property 0x19; from the DB rows at +0x1AF4, or the own
+  colour of the record for paint -2), +4 drive (picture 0 = 4WD, else DB+0x2F6 + 1). The two sequences run one label ahead of the fade.
+- The list opens with the car on show at the top, or lower when the list would end too early.
+- Sort (FUN_00325D30, a Shell sort of the links at `sys+0xD74`): FF, FR, MR, 4WD first; mileage or price, highest first; DEFAULT. Equal
+  cars go by maker (ranks at 0x3DDB00), car id, paint. The car in use stays the same one, and CANCEL now shows the first car (the rival car while that is
+  in use). The order is kept in memory only, as the current car.
+
+Compared with PCSX2_ref, both fields: list, scrolling, pages, sort menu, results of FR, 4WD and RANGE SORT 41 to 61 dB; the way
+in and out 35.5 dB or more. The time that the original needs to read a car varies between runs.

@@ -29,8 +29,12 @@ public:
     // FUN_00221C80: an amount in units of 1,000 CP, written with points between the thousands.
     static Glyphs money(const home::HomeArt& kit, int k, int bank = 0, int unit_bank = -1);   // unit_bank: colour of CP, -1 = the same
 
+    // FUN_00221930: a number with commas between the thousands.
+    static Glyphs thousands(const home::HomeArt& kit, uint32_t v, int bank = 0);
+
     // kSmall: 19069 (16 lines); kBig: 19068 (22 lines); kLatin: digits and letters of the atlas 19072, all else as kSmall.
-    enum Font { kSmall, kBig, kLatin };
+    // kNarrow: 19067, the font of the car blocks and of the lists of cars.
+    enum Font { kSmall, kBig, kLatin, kNarrow };
     static Font font_of(const home::HomeArt& kit, uint32_t pkid, uint32_t part);   // the font that a text box of a package asks for
     static int width(const home::HomeArt& kit, const Glyphs& g, Font font);
     // Text box `part` of package pkid, whose group stands at (gx, gy).

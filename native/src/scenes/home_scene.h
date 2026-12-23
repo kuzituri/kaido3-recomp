@@ -32,7 +32,7 @@ public:
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);
 
-    void select_car(int index) { save_.select_car(index); art_.select_car(index); }   // the car chosen in GARAGE
+    void take_cars(const saveio::SaveData& from) { save_.take_cars(from); art_.take_cars(from); }   // as they are in GARAGE
     // The options changed in the pause menu of a race.
     void set_options(int music15, int effects15, bool vibration) {
         save_.set_options(music15, effects15, vibration);

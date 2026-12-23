@@ -60,7 +60,6 @@ public:
     int64_t exit_label() const { return tl_.exit_label(); }
     bool started() const { return started_; }
     // The car in use (SaveData::current_index()); PLAYER'S CAR changes it in memory only, like the original.
-    int current_car() const { return save_.current_index(); }
     // The save with the options of the pause menu of a race, for HOME.
     const saveio::SaveData& save() const { return save_; }
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
@@ -92,6 +91,12 @@ private:
     double turntable_yaw(int64_t L) const;
     // PLAYER'S CAR (screen 0x19, car_select.md): input while it is open.
     void tick_car_select(int64_t L, const PadFrame& in);
+    int64_t turntable_start() const { return turntable_from_ >= 0 ? turntable_from_ : entry_3d() + kTurntableResetAfterEnter; }
+    void open_car_pages(int64_t L);
+    void tick_car_pages(int64_t L, const PadFrame& in);
+    // The turntable after a screen without it, seen from label `first` on. As after a car change the ring turns while the car is read;
+    // with `reload` = false it is still in memory.
+    void bring_back_car(int64_t first, int index, bool reload);
     // The information screens (info_screens.h): input while one is open.
     void tick_info(int64_t L, const PadFrame& in);
     // Puts owned car `index` on the turntable: the car on show is gone from label `from` on, the ring turns until the new one is read.
@@ -127,6 +132,9 @@ private:
     bool info_on_ = false;     // it takes the input
     bool ring_grown_ = false;  // the ring of RIVAL INFO is there without its entry animation
     bool rival_car_ = false;   // the turntable has the car of a rival
+    CarPagesView pages_;       // the page behind PLAYER'S CAR opened last
+    bool pages_on_ = false;    // it takes the input
+    bool cars_sorted_ = false; // the car on the turntable may have another number now
     PadRepeat info_pad_;
     // Car change on the turntable: labels from swap_from_ to swap_ready_ have no car (swap_ready_ = -1: still loading).
     static int64_t swap_min_len() { return load_waits::frames(37); }
