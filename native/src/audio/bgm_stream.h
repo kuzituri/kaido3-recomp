@@ -1,5 +1,6 @@
 #pragma once
 // Music: headerless stereo ADPCM streams of BUILD.DAT, read in pieces while they play. See native/docs/sound.md.
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
@@ -27,6 +28,7 @@ public:
     void play(int song, bool loop);  // from the start; replaces the song that plays
     void stop();                     // key-off: the short release of the game's voices, then silence
     bool playing() const;            // false once a song that does not loop has ended, or after stop()
+    void set_paused(bool on) { paused_ = on; }   // silent, goes on where it stopped; play() and stop() end it
     void set_volume(uint16_t vol) { vol_ = vol; }  // volume register value, 0x3998 = full
     size_t songs() const { return songs_.size(); }
 
@@ -47,6 +49,7 @@ private:
     int next_song_ = -1;
     bool next_loop_ = false;
     uint16_t vol_ = 0x3998;
+    std::atomic<bool> paused_{false};
     bool threaded_ = false;
     bool quit_ = false;
     std::thread thread_;

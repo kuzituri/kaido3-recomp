@@ -14,6 +14,7 @@
 #include "formats/toc.h"
 #include "game/car_physics.h"
 #include "game/course_collision.h"
+#include "game/race_pause.h"
 #include "game/race_skid.h"
 #include "game/race_vibration.h"
 #include "render/gs_batch.h"
@@ -57,6 +58,8 @@ public:
     bool started() const { return started_; }
     // The car in use (SaveData::current_index()); PLAYER'S CAR changes it in memory only, like the original.
     int current_car() const { return save_.current_index(); }
+    // The save with the options of the pause menu of a race, for HOME.
+    const saveio::SaveData& save() const { return save_; }
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);
 
@@ -96,6 +99,12 @@ private:
     void tick_test_run(int64_t L, const PadFrame& in);
     // Loads the race that was asked for; its first draw label is `first`.
     void start_race(int64_t L, int64_t first);
+    // One tick of a race: the menu of the START button, the car, and the way out by RETIRE (race_pause.md).
+    void tick_race(int64_t L, const PadFrame& in);
+    void step_race(int64_t n, const PadFrame& in);
+    void tick_pause(const PadFrame& in);
+    void leave_race(int64_t L);
+    void use_options(const game::RacePause::Values& v);   // heard and felt at once
 
     bool log_;
     const IFileSource* game_;
@@ -140,6 +149,8 @@ private:
     // F + 11), like every other scene (label = frame - kDisplayLag + kLabelOfTick).
     struct RaceSnap {
         int64_t tick = 0;
+        int64_t n = 0;   // race time: ticks since the first label without those of the menu
+        game::PauseView pause;
         game::CarPhysicsState st;
         race::HudState hud;
         garage::Garage3D::CarLamps lamps;
@@ -150,13 +161,20 @@ private:
     game::RaceFlame flame_;
     game::RaceSkidMarks skids_;
     std::deque<RaceSnap> hist_;
-    void push_history();
+    void push_history(int64_t n);
     void step_smoke();
     const RaceSnap* snap_at(int64_t tick) const;
     uint16_t shift_edges_prev_ = 0;  // pad edges of the previous tick (shift buttons act one tick late)
     bool race_ready_ = false;
     bool hud_ready_ = false;
     int64_t race_first_ = -1;
+    game::RacePause pause_;
+    game::WrongWay wrong_way_;
+    bool has_wrong_way_ = false;
+    int64_t held_ticks_ = 0;     // ticks of this race that stood still
+    int64_t retire_at_ = -1;     // label of RETIRE, -1 = driving
+    // After RETIRE the race stands still for this long, then fades out (PCSX2_ref: picture 5823 to 5890, black at 5910).
+    static constexpr int64_t kRetireHold = 67, kRetireFade = 20;
     game::CarPhysics car_phys_;
     game::RaceVibration race_vibration_;
     bool vibration_on_ = true;   // OPTION setting in the system save

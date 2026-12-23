@@ -264,6 +264,7 @@ void BgmStream::play(int song, bool loop) {
         }
         next_.reset();
         pcm_ = std::move(next);
+        paused_ = false;
     }
     if (threaded_) {
         cv_.notify_one();
@@ -272,6 +273,8 @@ void BgmStream::play(int song, bool loop) {
 
 void BgmStream::stop() {
     std::lock_guard<std::mutex> lock(mu_);
+    if (paused_) pcm_.reset();   // nothing is heard that could fade
+    paused_ = false;
     if (pcm_) {
         pcm_->released = true;
     }
@@ -416,7 +419,7 @@ void BgmStream::worker() {
 }
 
 void BgmStream::mix(int32_t* out, size_t frames) {
-    if (out == nullptr || frames == 0u) {
+    if (out == nullptr || frames == 0u || paused_) {
         return;
     }
 

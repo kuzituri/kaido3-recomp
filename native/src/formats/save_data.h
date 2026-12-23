@@ -33,6 +33,9 @@ public:
     int current_index() const { return s32(0x387C); }
     // Makes car `index` the current one, in memory only: the memory card is never written.
     void select_car(int index);
+    // Options of the system save (+0x21D6C, +0x21D6D, +0x21D64), in memory only as well.
+    void set_options(int music15, int effects15, bool vibration);
+    bool vibration() const { return u32(0x21D64) != 0; }
     const uint8_t* car_record() const;                      // the current car record (0xD8 bytes), null without a save
     int16_t car_model() const;                              // car record +8 (247 in the reference save)
     int8_t car_s8(size_t off) const;                        // signed byte of the current car record (ride / camber / toe steps)

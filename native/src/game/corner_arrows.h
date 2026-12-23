@@ -55,27 +55,38 @@ public:
         return true;
     }
 
-    // One frame: position of the car body and its speed.
-    void step(double x, double z, float kmh) {
-        if (list_.empty() || pts_.size() < 2) return;
+    // Direction of the course at the position of the last step (not normalised).
+    std::array<float, 3> direction() const {
+        if (pts_.size() < 2) return {};
+        const auto &a = pts_[static_cast<size_t>(at_)], &b = pts_[static_cast<size_t>(at_) + 1];
+        const float s = up_ ? 1.0f : -1.0f;
+        return {s * (b[0] - a[0]), s * (b[1] - a[1]), s * (b[2] - a[2])};
+    }
+
+    // One frame: position of the car body and its speed. wrong_way: the corners are those of the other direction and none is shown.
+    void step(double x, double z, float kmh, bool wrong_way = false) {
+        if (pts_.size() < 2) return;
         const int pos = position(x, z);
+        if (list_.empty()) return;
+        const bool up = up_ != wrong_way;
         // The corners ahead: at most two, a corner stays from the moment the look-ahead touches it until its end.
         const float v = std::min(kmh, 100.0f);
         const int reach = static_cast<int>(0.004f * (v * v) / 0.078125f);
-        const int far = up_ ? pos + reach : pos - reach;
-        const auto inside = [&](const Corner& c, int p) { return up_ ? (p >= c.first && p < c.last) : (p <= c.first && p > c.last); };
+        const int far = up ? pos + reach : pos - reach;
+        const auto inside = [&](const Corner& c, int p) { return up ? (p >= c.first && p < c.last) : (p <= c.first && p > c.last); };
         std::vector<Ahead> now;
         for (size_t i = 0; i < list_.size() && now.size() < 2; ++i) {
             const Corner& c = list_[i];
             const int id = static_cast<int>(i);
             const bool in = inside(c, pos);
             const bool kept = std::any_of(ahead_.begin(), ahead_.end(), [&](const Ahead& a) { return a.id == id; }) &&
-                              (up_ ? pos < c.last : pos > c.last);
+                              (up ? pos < c.last : pos > c.last);
             if (!in && !kept && !inside(c, far)) continue;
             now.push_back({c.kind, in ? static_cast<float>(pos - c.first) / static_cast<float>(c.last - c.first) : 0.01f, id});
         }
         ahead_ = now;
-        track();
+        if (wrong_way) on_.fill(CornerArrow{0xB, 1.0f, -1});
+        else track();
     }
 
     // The arrows on screen: the nearest corner and the one behind it (FUN_001F6B6C draws two).
@@ -135,6 +146,34 @@ private:
     std::array<CornerArrow, 4> on_{};
     int at_ = 0;
     bool up_ = false;
+};
+
+// The wrong-way flag (FUN_00171430, bit 0x20 of car +0x18F0) and the counter of its sign (FUN_001DAFB0). The test course and the gymkhana have none.
+class WrongWay {
+public:
+    void reset() { *this = WrongWay{}; }
+    // velocity of the body, direction of the course.
+    void step(float kmh, const float vel[3], const std::array<float, 3>& dir) {
+        const double v = std::sqrt(double(vel[0]) * vel[0] + double(vel[1]) * vel[1] + double(vel[2]) * vel[2]);
+        const double d = std::sqrt(double(dir[0]) * dir[0] + double(dir[1]) * dir[1] + double(dir[2]) * dir[2]);
+        double deg = 90.0;
+        if (v > 0.0 && d > 0.0)
+            deg = std::acos(std::clamp((vel[0] * dir[0] + vel[1] * dir[1] + vel[2] * dir[2]) / (v * d), -1.0, 1.0)) * 57.29577951308232;
+        const bool wrong = kmh > 4.0f && deg > (on_ ? 90.0 : 125.0);
+        if (wrong != on_ && ++count_ > 29) {   // the count stands still while both agree
+            count_ = 0;
+            on_ = wrong;
+        }
+        age_ = on_ ? age_ + 1 : -1;
+    }
+    bool on() const { return on_; }
+    int age() const { return age_; }                  // ticks since the sign appeared, -1 = no sign
+    bool beep() const { return age_ >= 0 && age_ % 40 == 1; }
+
+private:
+    bool on_ = false;
+    int count_ = 0;
+    int age_ = -1;
 };
 
 }  // namespace game

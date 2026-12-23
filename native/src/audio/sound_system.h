@@ -30,7 +30,7 @@ enum Song : int { kSongNone = -1, kSongTitle = 0, kSongHomeDay = 1, kSongHomeNig
 constexpr int kRaceFadeOut = 42;   // ticks from the OK that leaves a screen to the stop of its music
 
 // Menu sounds (program numbers of bank 0), as the game's FUN_0020CFD0 numbers them.
-enum Cue : int { kCueCount = 1, kCueGo = 2, kCueBack = 4, kCueOk = 5, kCueCancel = 6, kCueMove = 7, kCueBlocked = 8 };
+enum Cue : int { kCueCount = 1, kCueGo = 2, kCueWrongWay = 3, kCueBack = 4, kCueOk = 5, kCueCancel = 6, kCueMove = 7, kCueBlocked = 8, kCuePause = 9 };
 
 // What a race needs to know once.
 struct RaceSetup {
@@ -76,12 +76,16 @@ public:
     void race_begin(const RaceSetup& setup);
     // One tick of the race, n = ticks since its first frame: countdown, music and the sounds of the car.
     void race_tick(int64_t n, const game::CarPhysicsState& st, const game::CarSpec& spec, const Listener& cam);
+    // The menu of the START button: the music waits, the car is silent and the course has its ambience for this time.
+    void race_pause(bool on);
+    // The race is left: everything that belongs to it stops.
+    void race_end();
 
 private:
     void mix(int16_t* out, size_t frames);  // from the device's thread or from tick()
 
     int race_song(const RaceSetup& s) const;
-    int race_ambience(const RaceSetup& s) const;
+    int race_ambience(const RaceSetup& s, bool paused) const;
     void set_ports(uint16_t volume);
     void stop_music();
     void start_music();
@@ -96,7 +100,8 @@ private:
     BgmStream ambience_;       // wind, rain, insects of a course
     CarSound car_;
     bool car_ready_ = false;
-    int race_song_ = kSongNone, race_ambience_ = kSongNone;
+    int race_song_ = kSongNone, race_ambience_ = kSongNone, pause_ambience_ = kSongNone;
+    bool race_ports_ = false;  // since the first race the port volumes hold the effects option
     SoundBank bank0_;
     int wanted_ = kSongNone;
     int last_song_ = kSongNone;   // the last wanted_ that was a stream

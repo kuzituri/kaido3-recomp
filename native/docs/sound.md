@@ -26,7 +26,7 @@ A failure to open the sound is logged and the game runs without it.
 | HOME, GARAGE, TUNE UP, TEST RUN menus | 1 by day, 2 by night (save +0xD14) | old song stops 42 after OK, new one heard at 78 = 15 after the first visible picture |
 | race | table in the ELF (`FUN_001E0D50`): by weather and night, else one of three | menu music stops 42 after OK; asked for on the first race frame, heard 16 .. 21 later (190 before GO) |
 | course lists of LONG / SHORT COURSE and their option pages | sequenced: 0x47 by day, 0x48 by night (`FUN_0020C640`) | old song stops 41 after OK, this one starts one frame later; cut 42 after CANCEL or the OK of the race; song 1 / 2 from its beginning 66 after CANCEL |
-| race ambience (second stream) | table in the ELF (`FUN_001E0C40`): course, night, weather; none on the test course | heard 30 after the first race frame |
+| race ambience (second stream) | table in the ELF (`FUN_001E0C40`): course, night, weather, and a second song for the pause menu (scenes/race_pause.md); none on the test course | heard 30 after the first race frame |
 
 Volume: `0x3998 * option / 15` on the left, `63/64` of that on the right. Ambience: a further `int(option * 0.4 * m)`; `m` is
 0.90..0.98 by exhaust part, the native build uses 0.95 for all. The options are save +0x21D6C (music) and +0x21D6D (effects).
@@ -89,9 +89,6 @@ velocity, in the voice velocity and in the channel volume; pan and doppler follo
 - Live runs: when the queue of the movie sound stays longer than its lead for a second (after a stall), the surplus is dropped.
 
 ## 6. Open points
-- There is no way out of a race yet. Who adds one must also stop the race music, the ambience and the car (`SoundSystem` has no
-  `race_end`).
-- The ambience table has two songs per entry; the game switches between them at course events that are not traced. The first is used.
 - HOME song 3 (a rival waits) and the sound of skipping the opening movie.
 - Reverb in tunnels, sounds of other cars, the in-car camera banks.
 - The random choice among three race songs follows the tick of the request, so a scripted run always gets the same song.

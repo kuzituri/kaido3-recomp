@@ -61,6 +61,13 @@ void SaveData::select_car(int index) {
     for (int i = 0; i < 4; ++i) sys[0x387C + i] = static_cast<uint8_t>(static_cast<uint32_t>(index) >> (8 * i));
 }
 
+void SaveData::set_options(int music15, int effects15, bool vibration) {
+    if (sys.size() < 0x21D70) return;
+    sys[0x21D6C] = static_cast<uint8_t>(music15);
+    sys[0x21D6D] = static_cast<uint8_t>(effects15);
+    for (size_t i = 0; i < 4; ++i) sys[0x21D64 + i] = i == 0 && vibration ? 1 : 0;
+}
+
 const uint8_t* SaveData::car_record() const {
     const size_t o = car_record_offset();
     return usable() && o + 0xD8 <= sys.size() ? &sys[o] : nullptr;

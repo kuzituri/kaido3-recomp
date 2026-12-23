@@ -8,6 +8,7 @@
 #include "formats/tim2.h"
 #include "formats/toc.h"
 #include "scenes/mode_select_art.h"
+#include "scenes/test_run_art.h"
 
 namespace race {
 namespace {
@@ -17,9 +18,11 @@ constexpr uint32_t kTocCountdown = 19191;
 constexpr uint32_t kTocLabel = 19272;
 constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
+constexpr uint32_t kTocWrongWay = 19192, kTocPause = 19243;
 constexpr uint32_t kTocTachFace = 19111, kTocTachFaceLow = 19123;   // type 4..15; type 1..3
 constexpr uint32_t kTocBoostFace = 19101;
 constexpr int kSeqCountdown = 27;
+constexpr int kSeqWrongWay = 0x1C, kSeqPauseIn = 0x1F, kSeqPauseOut = 0x20, kSeqSquareMusic = 0x21, kSeqSquareEffects = 0x24, kSeqMark = 0x29;
 
 constexpr int kPropX = 2;
 constexpr int kPropY = 3;
@@ -75,7 +78,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocArrow}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocArrow, kTocWrongWay, kTocPause}) {
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
             if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
@@ -191,6 +194,7 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     draw_label(2, kit.msg(0x142u + car_model_));
 
     draw_arrows(kit, st.arrows, fb, out);
+    if (st.wrong_way >= 0) draw_wrong_way(kit, st.wrong_way, fb, out);
 }
 
 // FUN_001F6B6C (one player). Part 0 is the place of the arrow, part 1 gives the slide distances and the smallest scale. The second
@@ -232,6 +236,98 @@ void RaceHud::draw_arrows(const home::HomeArt& kit, const std::array<game::Corne
         any = true;
     }
     if (any) kit.walk(cx, kTocArrow, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+}
+
+void RaceHud::draw_wrong_way(const home::HomeArt& kit, int age, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    const modesel::MotionSeq& sq = hud_seqs_.at(kSeqWrongWay);
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    cx.ov[{kTocWrongWay, 0}][kPropAlpha] = std::clamp(sq.value_bezier(0, kPropAlpha, age % (static_cast<int64_t>(sq.length) + 1), 1.0), 0.0, 1.0);
+    kit.walk(cx, kTocWrongWay, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+}
+
+// FUN_001EBBA0 .. FUN_001EC650, menu type 0. Parts of the package: 90 labels, 91 numbers and ON / OFF, 92 marks of the rows (0x5C),
+// 93 bars, squares and buttons, 94 plates, 95 the dark layer.
+void RaceHud::draw_pause(const home::HomeArt& kit, const game::PauseView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    if (!loaded_ || v.state == game::PauseView::kClosed) return;
+    using Pause = game::RacePause;
+    constexpr uint32_t kMark0 = 23, kChoiceMark0 = 18, kMusicBar = 58, kEffectsBar = 60, kMusicSquare0 = 28, kEffectsSquare0 = 43;
+    constexpr uint32_t kSquares = 15;
+    // The table 0x3D5FA0 names these texts by numbers of its own message file; these are the same texts in the common one.
+    constexpr uint32_t kMsgContinue = 0x36C, kMsgMusic = 0x366, kMsgEffects = 0x39D, kMsgVolume = 0x3A8, kMsgVibration = 0x3A7, kMsgRetire = 2718;
+    constexpr uint32_t kMsgOn = 0x31E, kMsgOff = 0x31F;
+    constexpr int kLatin = 2, kBlack = 0, kRed = 3;
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    const auto alpha = [&](uint32_t part, double a) { cx.ov[{kTocPause, part}][kPropAlpha] = std::clamp(a, 0.0, 1.0); };
+    const auto blink = [&](int seq, uint32_t obj, int64_t c) {
+        const modesel::MotionSeq& sq = hud_seqs_.at(seq);
+        return sq.value_bezier(obj, kPropAlpha, c % (static_cast<int64_t>(sq.length) + 1), 1.0);
+    };
+    const bool open = v.state == game::PauseView::kOpen;
+    {
+        const modesel::MotionSeq& sq = hud_seqs_.at(v.state == game::PauseView::kClosing ? kSeqPauseOut : kSeqPauseIn);
+        const int64_t c = open ? static_cast<int64_t>(sq.length) : std::clamp<int64_t>(v.c, 0, sq.length);
+        for (const modesel::MotionTrack& tr : sq.tracks) {
+            const int prop = static_cast<int>(tr.prop);
+            cx.ov[{kTocPause, tr.obj}][prop] = std::clamp(sq.value_bezier(tr.obj, tr.prop, c, kit.node_default(kTocPause, tr.obj, prop)), 0.0, 1.0);
+        }
+    }
+    // Marks: of the row, or of the chosen button in the row VIBRATION.
+    for (uint32_t i = 0; i < Pause::kRows; ++i) {
+        const bool here = open && static_cast<int>(i) == v.row;
+        alpha(kMark0 + i, !here ? 0.0 : i == Pause::kVibration ? 1.0 : blink(kSeqMark, 0, v.row_c));
+    }
+    for (uint32_t i = 0; i < 2; ++i) alpha(kChoiceMark0 + i, (i == 0) == v.vibration ? blink(kSeqMark, 0, v.row_c) : 0.0);
+    // Volumes: the bar has all colours of its value, white squares cover what is not lit. The last lit one blinks in the active row.
+    const auto volume = [&](uint32_t bar, uint32_t square0, int row, int value, int seq, uint32_t obj) {
+        cx.ov[{kTocPause, bar}][kPropBank] = value;
+        for (uint32_t i = 0; i < kSquares; ++i) {
+            const int last = value - 1, n = static_cast<int>(i);
+            alpha(square0 + i, n > last ? 1.0 : n == last && v.row == row ? blink(seq, obj, v.bar_c) : 0.0);
+        }
+    };
+    volume(kMusicBar, kMusicSquare0, Pause::kMusic, open ? v.music : 0, kSeqSquareMusic, 64);
+    volume(kEffectsBar, kEffectsSquare0, Pause::kEffects, open ? v.effects : 0, kSeqSquareEffects, 69);
+    kit.walk(cx, kTocPause, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!open) return;
+
+    garage::TestRunArt::Boxes boxes;
+    garage::TestRunArt::collect_boxes(kit, kTocPause, -1, 0.0, 0.0, boxes);
+    const auto text = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank) {
+        const auto it = boxes.find(part);
+        if (it == boxes.end()) return;
+        home::HomeArt::Box b = kit.box(kTocPause, part);
+        b.x = static_cast<int>(it->second.first);
+        b.y = static_cast<int>(it->second.second);
+        std::vector<int> advs;
+        for (uint32_t c : codes) advs.push_back(kit.adv(c));
+        kit.line(cx, codes, advs, b, 32, 16, 0, kLatin, bank);
+    };
+    const auto two = [&](uint32_t a, uint32_t b) {
+        std::vector<uint32_t> s = kit.msg(a);
+        const std::vector<uint32_t> t = kit.msg(b);
+        s.push_back(0);
+        s.insert(s.end(), t.begin(), t.end());
+        return s;
+    };
+    const auto number = [](int n) {
+        std::vector<uint32_t> s;
+        if (n >= 10) s.push_back(1u + static_cast<uint32_t>(n / 10));
+        s.push_back(1u + static_cast<uint32_t>(n % 10));
+        return s;
+    };
+    text(0, kit.msg(kMsgContinue), kBlack);
+    text(1, two(kMsgMusic, kMsgVolume), kBlack);
+    text(2, two(kMsgEffects, kMsgVolume), kBlack);
+    text(3, kit.msg(kMsgVibration), kBlack);
+    text(4, kit.msg(kMsgRetire), kBlack);
+    text(5, number(v.music), kBlack);
+    text(6, number(v.effects), kBlack);
+    text(7, kit.msg(kMsgOn), v.vibration ? kRed : kBlack);
+    text(8, kit.msg(kMsgOff), v.vibration ? kBlack : kRed);
 }
 
 void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, const GpuTexture& fb,

@@ -65,6 +65,7 @@ public:
     bool eight_icons() const { return n8_; }
     const saveio::SaveData& save() const { return save_; }
     void select_car(int index) { save_.select_car(index); }   // in memory only, as the original
+    void set_options(int music15, int effects15, bool vibration) { save_.set_options(music15, effects15, vibration); }
 
 private:
     // Draw context of one label: the timeline values, the overrides of the object properties and the output list.

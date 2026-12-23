@@ -93,6 +93,8 @@ public:
 
     // OK on TUNE UP row 4 (TEST RUN) at press label Lp: 40-frame fade out of TUNE UP, then state 0.
     void enter(int64_t Lp);
+    // Back from a race at label Lp, when the screen is already black: state 0 as on a first visit, drawn from label `first` on.
+    void after_race(int64_t Lp, int64_t first);
     // Applies a press with label Lp. Presses inside a transition or before the input opens are refused.
     Outcome press(int64_t Lp, Cmd cmd);
     TestRunView view(int64_t L) const;

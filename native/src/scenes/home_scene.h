@@ -33,6 +33,11 @@ public:
     void draw_gs(GsBatch& gs, uint64_t frame);
 
     void select_car(int index) { save_.select_car(index); art_.select_car(index); }   // the car chosen in GARAGE
+    // The options changed in the pause menu of a race.
+    void set_options(int music15, int effects15, bool vibration) {
+        save_.set_options(music15, effects15, vibration);
+        art_.set_options(music15, effects15, vibration);
+    }
 
     bool input_open(int64_t L) const { return started_ && L >= first_ + kInputUnlockC + 1; }
     int64_t first() const { return first_; }

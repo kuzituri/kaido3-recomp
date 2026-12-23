@@ -145,6 +145,8 @@ void MainScene::flow_tick(uint64_t t) {
             if (ex >= 0 && L >= ex) {
                 leave(Phase::kHome, t);
                 home_->select_car(garage_->current_car());
+                const saveio::SaveData& gs = garage_->save();
+                if (gs.usable()) home_->set_options(gs.u8(0x21D6C), gs.u8(0x21D6D), gs.vibration());
                 home_->start(ex);
                 if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
             }

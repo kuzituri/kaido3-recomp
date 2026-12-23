@@ -18,7 +18,7 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
 - Banners (FUN_0013A3D0): places by course 0x3B1510, models by weather and night 0x3B1570, pictures by race event 0x3B15A0. FUN_0018A7B0 moves the cloth;
   its two ends stay in place.
 - Corner arrows: lists 0x3D6710 per course and direction, FUN_002007F0 / FUN_00200AD0 find the corners ahead (the look-ahead grows with the square of
-  the speed), FUN_001F61A0 keeps at most two on screen. The wrong-way flag (0x18F0 & 0x20) is not handled.
+  the speed), FUN_001F61A0 keeps at most two on screen. Wrong way: race_pause.md.
 
 ## 3. Scene record (address from the course table)
 | offset | meaning |

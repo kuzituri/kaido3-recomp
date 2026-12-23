@@ -171,6 +171,7 @@ void SoundSystem::set_levels(int music15, int effects15) {
     // FUN_001E0930: 0.4 x a factor of the exhaust part (0.9 .. 1), cut to a whole step of the option; 0.95 stands for all of them.
     ambience_.set_volume(static_cast<uint16_t>(kFullMusicVolume * static_cast<int>(static_cast<float>(m) * 0.4f * 0.95f) / 15));
     effects15_ = std::clamp(effects15, 0, 15);
+    if (race_ports_) set_ports(static_cast<uint16_t>(kFullPortVolume * effects15_ / 15));
 }
 
 void SoundSystem::set_ports(uint16_t volume) {
@@ -192,12 +193,12 @@ int SoundSystem::race_song(const RaceSetup& s) const {
     return b == 0xFF ? kSongNone : b;
 }
 
-// FUN_001E0C40: table of 0x40 bytes per course, 0x20 per time of day, 8 per kind of weather. The game switches between
-// the two words of an entry at course events (not traced); the first one is the state at the start.
-int SoundSystem::race_ambience(const RaceSetup& s) const {
+// FUN_001E0C40: table of 0x40 bytes per course, 0x20 per time of day, 8 per kind of weather. The first word of an entry is heard
+// while driving, the second one while the menu of the START button is open (FUN_001E06B0).
+int SoundSystem::race_ambience(const RaceSetup& s, bool paused) const {
     static constexpr int kWeather[6] = {0, 1, 1, 2, 3, 3};
     const int c = s.course == 7 || s.course == 8 ? 12 : s.course <= 6 ? std::max(s.course, 0) : std::min(s.course - 2, 11);   // 12: silent
-    const uint32_t va = 0x3D5760u + static_cast<uint32_t>(0x40 * c + (s.night ? 0x20 : 0) + 8 * kWeather[std::clamp(s.car.weather, 0, 5)]);
+    const uint32_t va = 0x3D5760u + static_cast<uint32_t>(0x40 * c + (s.night ? 0x20 : 0) + 8 * kWeather[std::clamp(s.car.weather, 0, 5)] + (paused ? 4 : 0));
     uint8_t b = 0xFF;
     std::string err;
     if (!cardb::elf_read(*game_, va, &b, 1, err)) return kSongNone;
@@ -209,7 +210,8 @@ void SoundSystem::race_begin(const RaceSetup& setup) {
     music(kSongNone, kRaceFadeOut);
     ambience_.stop();
     race_song_ = race_song(setup);
-    race_ambience_ = race_ambience(setup);
+    race_ambience_ = race_ambience(setup, false);
+    pause_ambience_ = race_ambience(setup, true);
     bgm_.prepare(race_song_, true);
     ambience_.prepare(race_ambience_, true);
     {
@@ -231,7 +233,10 @@ void SoundSystem::race_begin(const RaceSetup& setup) {
 
 void SoundSystem::race_tick(int64_t n, const game::CarPhysicsState& st, const game::CarSpec& spec, const Listener& cam) {
     if (!open_) return;
-    if (n == 0) set_ports(static_cast<uint16_t>(kFullPortVolume * effects15_ / 15));
+    if (n == 0) {
+        race_ports_ = true;
+        set_ports(static_cast<uint16_t>(kFullPortVolume * effects15_ / 15));
+    }
     if (n == 32 || n == 92 || n == 152) cue(kCueCount);   // 3, 2, 1 (FUN_001F8800)
     if (n == 210) cue(kCueGo);
     if (n == 0) music(race_song_, 0, kRaceMusicStart);
@@ -244,11 +249,35 @@ void SoundSystem::race_tick(int64_t n, const game::CarPhysicsState& st, const ga
     car_.step(synth_, st, spec, cam);
 }
 
+void SoundSystem::race_pause(bool on) {
+    if (!open_) return;
+    bgm_.set_paused(on);
+    const int song = on ? pause_ambience_ : race_ambience_;
+    if (song != kSongNone) ambience_.play(song, true);
+    else ambience_.stop();
+    if (log_) log_info("sound: race %s, ambience %d", on ? "stands still" : "goes on", song);
+    if (!car_ready_) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    if (on) car_.detach(synth_);
+    else car_.attach(synth_);   // from silence
+}
+
+void SoundSystem::race_end() {
+    if (!open_) return;
+    music(kSongNone);
+    stop_in_ = -1;
+    stop_music();
+    ambience_.stop();
+    std::lock_guard<std::mutex> lock(mu_);
+    car_.detach(synth_);
+    car_ready_ = false;
+}
+
 void SoundSystem::cue(int program) {
     if (!open_) return;
     std::lock_guard<std::mutex> lock(mu_);
     synth_.program(kCuePort, 0, program);
-    synth_.note_on(kCuePort, 0, kCueNote, kCueVelocity * effects15_ / 15);
+    synth_.note_on(kCuePort, 0, kCueNote, race_ports_ ? kCueVelocity : kCueVelocity * effects15_ / 15);
 }
 
 void SoundSystem::mix(int16_t* out, size_t frames) {

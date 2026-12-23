@@ -17,6 +17,11 @@ void TestRunTimeline::enter(int64_t Lp) {
     ev_.push_back(e);
 }
 
+void TestRunTimeline::after_race(int64_t Lp, int64_t first) {
+    enter(Lp - 2 * kTestFadeLen);   // its fade-out is over also in the pictures that come late
+    ev_.back().first = first;
+}
+
 int TestRunTimeline::current_screen() const { return ev_.empty() ? kScreenTune : ev_.back().to; }
 
 int64_t TestRunTimeline::accept_from() const {

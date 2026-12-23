@@ -8,6 +8,7 @@
 // - 19122: tachometer dial face (112x112 TIM2)
 // - 19101: boost dial face (64x64 TIM2)
 // - 19193: arrows of the corners ahead (race_courses.md)
+// - 19192: the sign for the wrong way, 19243: the menu of the START button (race_pause.md)
 #include <array>
 #include <cstdint>
 #include <map>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "game/corner_arrows.h"
+#include "game/race_pause.h"
 #include "render/renderer.h"
 #include "scenes/home_art.h"
 #include "scenes/mode_select_art.h"
@@ -36,6 +38,7 @@ struct HudState {
     double tire_frac = 0.0;    // 0..1 consumption overlay fraction (0 = no wear, hidden)
     double brake_frac = 0.0;   // 0..1 consumption overlay fraction (0 = no fade, hidden)
     std::array<game::CornerArrow, 2> arrows;   // corners ahead
+    int wrong_way = -1;        // ticks since the sign for the wrong way appeared, -1 = none
 };
 
 // FUN_001DAFB0 meter formula: linear map [lo, hi] -> [min_deg, max_deg], slew-limited to +-step_deg, clamped.
@@ -54,7 +57,11 @@ public:
     // Race-start countdown overlay (package 19191, motion bank 19077 seq 27 at c_seq = n - 2).
     void draw_countdown(const home::HomeArt& kit, int64_t n, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
+    // The menu of the START button over everything else.
+    void draw_pause(const home::HomeArt& kit, const game::PauseView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+
 private:
+    void draw_wrong_way(const home::HomeArt& kit, int age, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_arrows(const home::HomeArt& kit, const std::array<game::CornerArrow, 2>& arrows, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     bool loaded_ = false;
     uint32_t car_model_ = 0;
