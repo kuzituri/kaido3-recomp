@@ -120,6 +120,7 @@ private:
     bool tune_on_ = false;     // OK on TUNE UP was accepted and TUNE UP has not been left by CANCEL
     TestRunTimeline test_;     // TEST RUN timeline (entered by OK on TUNE UP row 4)
     CoursePreview preview_;    // film of the course lists
+    int course_song_ = 0;      // music of the course lists
     bool test_on_ = false;     // TEST RUN is shown or fading (the view of test_ decides what is drawn)
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request

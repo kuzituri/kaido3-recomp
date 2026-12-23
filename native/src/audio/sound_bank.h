@@ -20,6 +20,7 @@ struct BankSample {
     uint32_t offset = 0;   // first ADPCM block in the body
     uint32_t rate = 0;
     bool loops = false;
+    bool effect_l = false, effect_r = false;   // also goes to the effect unit
 };
 
 struct BankSplit {

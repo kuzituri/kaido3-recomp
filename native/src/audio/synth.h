@@ -10,6 +10,8 @@
 
 namespace audio {
 
+class Sequence;
+
 class Synth {
 public:
     static constexpr int kPorts = 16;
@@ -34,7 +36,9 @@ public:
 
     void all_off(int port);                             // immediately
     int active(int port) const;
-    void mix(int32_t* out, size_t frames);              // adds interleaved stereo frames
+    // Adds interleaved stereo frames; effect (nullptr = not wanted) gets those of the voices that go to the effect unit.
+    // A sequence that plays is stepped before every synth tick.
+    void mix(int32_t* out, int32_t* effect, size_t frames, Sequence* sequence);
 
 private:
     struct Channel {
@@ -60,7 +64,7 @@ private:
         SpuVoice spu;
     };
 
-    void tick();
+    void tick(Sequence* sequence);
     void update(Voice& v);
     uint16_t pitch_of(const Voice& v) const;
     void volume_of(const Voice& v, uint16_t& l, uint16_t& r) const;

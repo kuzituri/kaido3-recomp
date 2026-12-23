@@ -8,6 +8,7 @@
 #include <list>
 #include <utility>
 
+#include "audio/sequence.h"
 #include "platform/log.h"
 
 namespace {
@@ -273,11 +274,11 @@ int Synth::active(int port) const {
     return count;
 }
 
-void Synth::mix(int32_t* out, size_t frames) {
+void Synth::mix(int32_t* out, int32_t* effect, size_t frames, Sequence* sequence) {
     size_t pos = 0;
     while (pos < frames) {
         if (until_tick_ == 0) {
-            tick();
+            tick(sequence);
             until_tick_ = kTickFrames;
         }
         const size_t chunk = std::min(frames - pos, static_cast<size_t>(until_tick_));
@@ -285,7 +286,14 @@ void Synth::mix(int32_t* out, size_t frames) {
             if (v.pending) continue;
             for (size_t i = 0; i < chunk; ++i) {
                 const size_t idx = (pos + i) * 2u;
-                v.spu.mix(out[idx], out[idx + 1u]);
+                int32_t l = 0, r = 0;
+                v.spu.mix(l, r);
+                out[idx] += l;
+                out[idx + 1u] += r;
+                if (effect) {
+                    if (v.sample->effect_l) effect[idx] += l;
+                    if (v.sample->effect_r) effect[idx + 1u] += r;
+                }
             }
         }
         pos += chunk;
@@ -293,7 +301,8 @@ void Synth::mix(int32_t* out, size_t frames) {
     }
 }
 
-void Synth::tick() {
+void Synth::tick(Sequence* sequence) {
+    if (sequence) sequence->step(*this);
     for (auto it = voices_.begin(); it != voices_.end(); ) {
         Voice& v = *it;
         if (v.pending) {
@@ -316,8 +325,9 @@ void Synth::tick() {
             v.pending = false;
             v.dirty = false;
             if (log_) {
-                log_info("sound: voice port %d ch %d prog %d note %d: offset 0x%X pitch %u vol %04X %04X adsr %04X %04X", v.port, v.ch,
-                         static_cast<int>(v.prog - bank->programs.data()), v.note, v.sample->offset, pitch, l, r, v.sample->adsr1, v.sample->adsr2);
+                log_info("sound: voice port %d ch %d prog %d note %d: offset 0x%X pitch %u vol %04X %04X adsr %04X %04X at %u (%zu)", v.port, v.ch,
+                         static_cast<int>(v.prog - bank->programs.data()), v.note, v.sample->offset, pitch, l, r, v.sample->adsr1, v.sample->adsr2,
+                         sequence && sequence->playing() ? sequence->position() : 0u, voices_.size());
             }
         } else if (v.dirty) {
             update(v);

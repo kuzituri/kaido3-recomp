@@ -8,7 +8,9 @@ Evidence: EE code of the game (Ghidra), and EE RAM plus SPU2 registers from save
 |---|---|
 | `spu_voice` | one SPU2 voice: PS-ADPCM, gaussian interpolation (constants of the hardware), ADSR, 15-bit volume |
 | `sound_bank` | "IECSsreV" bank: header entry `0xB38 + n`, sample body entry `0xB7F + n` |
-| `synth` | 16 ports x 16 channels, 240 message ticks per second (200 frames at 48 kHz), 48 voices, at most 8 per port |
+| `synth` | 16 ports x 16 channels, 240 message ticks per second (200 frames at 48 kHz), 48 voices, at most 8 per port (24 on the port of a sequenced song) |
+| `sequence` | sequenced songs: MIDI-like events played on the synth, stepped on its message ticks |
+| `reverb` | the effect unit of the sound chip, "studio large"; heard only while a sequenced song plays |
 | `bgm_stream` | stereo PS-ADPCM songs: index entry `0xBD2`, data entry `0xBD3`, looped, read by a worker thread |
 | `car_sound` | the player's car, one step per logic tick |
 | `sound_system` | the facade the scenes use: `audio::sound()` |
@@ -23,11 +25,23 @@ A failure to open the sound is logged and the game runs without it.
 | title / mode select | 0 | heard 47 after the select screen is requested = 16 after its first visible picture |
 | HOME, GARAGE, TUNE UP, TEST RUN menus | 1 by day, 2 by night (save +0xD14) | old song stops 42 after OK, new one heard at 78 = 15 after the first visible picture |
 | race | table in the ELF (`FUN_001E0D50`): by weather and night, else one of three | menu music stops 42 after OK; asked for on the first race frame, heard 16 .. 21 later (190 before GO) |
-| course lists of LONG / SHORT COURSE and their option pages | none | off 41 after OK, song 1 / 2 from its beginning 66 after CANCEL |
+| course lists of LONG / SHORT COURSE and their option pages | sequenced: 0x47 by day, 0x48 by night (`FUN_0020C640`) | old song stops 41 after OK, this one starts one frame later; cut 42 after CANCEL or the OK of the race; song 1 / 2 from its beginning 66 after CANCEL |
 | race ambience (second stream) | table in the ELF (`FUN_001E0C40`): course, night, weather; none on the test course | heard 30 after the first race frame |
 
 Volume: `0x3998 * option / 15` on the left, `63/64` of that on the right. Ambience: a further `int(option * 0.4 * m)`; `m` is
 0.90..0.98 by exhaust part, the native build uses 0.95 for all. The options are save +0x21D6C (music) and +0x21D6D (effects).
+
+### Sequenced songs
+Songs from 0x47 on are not streams (the film needs the disc): table 0x3BEA80, song 0x47 + n = bank header `0xBC6 + n`, bank body `0xBCA + n`,
+sequence `0xBCE + n`; 0x49 and 0x4A belong to other screens. They play on port 10 with 24 voices and port volume `0x100 * option / 15`; the
+effect volume is 0xFFF while they play, else 0.
+
+File: "Vers", "Sequ" and "Midi" blocks; offset of song 0 at Midi +0x10; the song has u32 offset of its events, u16 ticks per quarter note.
+Events are MIDI with running status and these rules (module MODMIDI): 0x8n has only the note; when bit 7 of the last data byte is set, no
+time follows (0); tempo is FF 51; controller 99 = 0 with controller 6 = id marks a loop start, 99 = 1 with 6 = id and 38 = rounds (0 = for
+ever) its end.
+
+PCSX2_ref starts the song about 130 frames after OK, during its black loading screen; native has the data at once.
 
 ## 3. Menu sounds
 Bank 0 on port 0, program = sound: 1 countdown, 2 GO, 4 back, 5 OK, 6 cancel, 7 cursor, 8 blocked. The port volume is 0x100 until the
@@ -56,6 +70,11 @@ velocity, in the voice velocity and in the channel volume; pan and doppler follo
 - Off-road rumble: in 25 save states the register divided by the channel volume of the formula is constant (104.1) in 20; the others
   are 1 % or, right after wheels touched or left the ground, up to 15 % off (the register is one frame behind the state). Loud wall hits depend on the
   impulse of the crash, which differs between the two runs, so only the sample and the pitch were compared.
+- Song 0x48, four save states at ticks 3661 .. 32169 of the sequence: offset, pitch, both volumes and ADSR of all 176 voices of the song equal; never
+  more than 21 voices. Effect unit: its registers equal the preset; the level in its work area is within 8 % of the sum of both cores and
+  correlates 0.76 .. 0.93 (notes start up to a few ms apart). The original has one unit per core, and that of core 1 has the two crossed
+  reflections swapped; native has one unit for all voices.
+- Song 0x47 (day) was only played, not compared: the reference save is at night.
 - Not compared, only taken from the game's code: landing, bumps, rain banks, ambience, races on other courses.
 - `cut()` in `car_sound.cpp`: the game's float unit cuts products toward zero, which changes some volumes by one step.
 

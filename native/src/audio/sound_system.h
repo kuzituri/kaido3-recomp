@@ -9,6 +9,8 @@
 
 #include "audio/bgm_stream.h"
 #include "audio/car_sound.h"
+#include "audio/reverb.h"
+#include "audio/sequence.h"
 #include "audio/sound_bank.h"
 #include "audio/synth.h"
 #include "platform/audio_out.h"
@@ -22,10 +24,10 @@ struct SoundOptions {
     std::string dump;         // WAV file of everything that was mixed (empty = none)
 };
 
-// Songs (index of the stream table, BUILD.TOC 0xBD2).
-enum Song : int { kSongNone = -1, kSongTitle = 0, kSongHomeDay = 1, kSongHomeNight = 2 };
+// Songs: 0..70 are streams (index of the table, BUILD.TOC 0xBD2), from kSongSequenced on they are sequences for the synthesizer.
+enum Song : int { kSongNone = -1, kSongTitle = 0, kSongHomeDay = 1, kSongHomeNight = 2, kSongSequenced = 0x47, kSongCourseDay = 0x47, kSongCourseNight = 0x48 };
 
-constexpr int kRaceFadeOut = 42;   // ticks from the request of a race to the stop of the menu music
+constexpr int kRaceFadeOut = 42;   // ticks from the OK that leaves a screen to the stop of its music
 
 // Menu sounds (program numbers of bank 0), as the game's FUN_0020CFD0 numbers them.
 enum Cue : int { kCueCount = 1, kCueGo = 2, kCueBack = 4, kCueOk = 5, kCueCancel = 6, kCueMove = 7, kCueBlocked = 8 };
@@ -58,12 +60,11 @@ public:
     // ticks and the new one starts after `start_in` ticks (kSongNone: only the stop).
     void music(int song, int stop_in = 0, int start_in = 0);
 
-    // Reads the start of a song that will be asked for soon.
-    void prepare_music(int song) { if (open_) bgm_.prepare(song, true); }
+    // Reads the start of a stream that will be asked for soon, or a whole sequence (then before it is asked for).
+    void prepare_music(int song);
 
-    // The menu music pauses on the course lists of the TEST RUN; it starts again from its beginning.
-    void music_off(int stop_in) { music(kSongNone, stop_in); }
-    void music_again(int start_in) { music(last_song_, 0, start_in); }
+    // Back to the last stream, from its beginning.
+    void music_again(int stop_in, int start_in) { music(last_song_, stop_in, start_in); }
 
     // The save's volume options, 0..15.
     void set_levels(int music15, int effects15);
@@ -82,6 +83,8 @@ private:
     int race_song(const RaceSetup& s) const;
     int race_ambience(const RaceSetup& s) const;
     void set_ports(uint16_t volume);
+    void stop_music();
+    void start_music();
 
     bool open_ = false;
     const IFileSource* game_ = nullptr;
@@ -96,13 +99,18 @@ private:
     int race_song_ = kSongNone, race_ambience_ = kSongNone;
     SoundBank bank0_;
     int wanted_ = kSongNone;
-    int last_song_ = kSongNone;   // the last wanted_ that was a song
+    int last_song_ = kSongNone;   // the last wanted_ that was a stream
     int stop_in_ = -1;         // ticks until the song before wanted_ stops, -1 = nothing to do
     int start_in_ = -1;        // ticks until wanted_ starts, -1 = nothing to do
-    int effects15_ = 15;
+    int music15_ = 15, effects15_ = 15;
 
-    std::mutex mu_;            // synth_, movie_
+    std::mutex mu_;            // synth_, sequence_, movie_ and what belongs to them
     Synth synth_;
+    Sequence sequence_;
+    SoundBank sequence_bank_;
+    int sequence_song_ = kSongNone;   // the song in sequence_
+    Reverb reverb_;            // heard while a sequence plays
+    std::vector<int32_t> effect_;
     std::vector<int16_t> movie_;
     size_t movie_read_ = 0;    // samples of movie_ already mixed
     size_t movie_low_ = SIZE_MAX;  // least number of samples left in movie_ since the last check

@@ -232,7 +232,7 @@ bool SoundBank::load(const IFileSource& game, const BuildToc& toc, size_t header
                     }
 
                     const size_t sm_base = static_cast<size_t>(smpl_table.offsets[smpl_idx]);
-                    if (!r.check(sm_base, 0x16u)) {
+                    if (!r.check(sm_base, 0x2Au)) {
                         err = "SoundBank: truncated sample entry";
                         return false;
                     }
@@ -240,6 +240,7 @@ bool SoundBank::load(const IFileSource& game, const BuildToc& toc, size_t header
                     uint16_t vagi_idx = 0;
                     uint8_t vel_low = 0;
                     uint8_t vel_high = 0;
+                    uint8_t route = 0;
                     BankSample sample;
                     if (!r.u16(sm_base + 0x00u, vagi_idx) ||
                         !r.u8(sm_base + 0x02u, vel_low) ||
@@ -250,10 +251,13 @@ bool SoundBank::load(const IFileSource& game, const BuildToc& toc, size_t header
                         !r.u8(sm_base + 0x0Fu, sample.priority) ||
                         !r.u8(sm_base + 0x10u, sample.volume) ||
                         !r.u16(sm_base + 0x12u, sample.adsr1) ||
-                        !r.u16(sm_base + 0x14u, sample.adsr2)) {
+                        !r.u16(sm_base + 0x14u, sample.adsr2) ||
+                        !r.u8(sm_base + 0x29u, route)) {
                         err = "SoundBank: failed reading sample entry";
                         return false;
                     }
+                    sample.effect_l = (route & 0x04u) != 0u;
+                    sample.effect_r = (route & 0x08u) != 0u;
                     sample.vel_low = static_cast<uint8_t>(vel_low & 0x7Fu);
                     sample.vel_high = static_cast<uint8_t>(vel_high & 0x7Fu);
 

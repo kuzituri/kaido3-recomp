@@ -34,6 +34,8 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     if (!g3d_ok_) log_info("garage: 3D layer not loaded: %s", e3.c_str());
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
     out_ = r.output_target();
+    course_song_ = save_.usable() && save_.u8(0xD14) == 0 ? audio::kSongCourseDay : audio::kSongCourseNight;
+    audio::sound().prepare_music(course_song_);
     return true;
 }
 
@@ -383,9 +385,10 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
         const int screen_before = test_.view(L).screen;
         const TestRunTimeline::Outcome o = test_.press(L, b.cmd);
         if (o != TestRunTimeline::Outcome::kNone) audio::sound().cue(b.cmd == TestRunTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == TestRunTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
-        // The course lists are silent (PCSX2_ref): off 41 frames after OK, heard again 16 after the first picture of the tiles.
-        if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenTiles && test_.opens_list()) audio::sound().music_off(41);
-        if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenList && b.cmd == TestRunTimeline::Cmd::kCancel) audio::sound().music_again(static_cast<int>(kTestFadeLen + test_black()) + 16);
+        // The course lists and their option pages have their own song (FUN_0020C640), by the day / night byte of the save. PCSX2_ref starts it
+        // while the screen is black: as soon as its data is there. The song of the tiles is heard again 16 frames after their first picture.
+        if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenTiles && test_.opens_list()) audio::sound().music(course_song_, 41, 42);
+        if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenList && b.cmd == TestRunTimeline::Cmd::kCancel) audio::sound().music_again(42, static_cast<int>(kTestFadeLen + test_black()) + 16);
         if (o == TestRunTimeline::Outcome::kBackToTune) {
             // CANCEL on state 0: TUNE UP is rebuilt at the fade-in label with its cursor on TEST RUN (row 4).
             tune_.reset(test_.back_first(), kTuneItems - 1);

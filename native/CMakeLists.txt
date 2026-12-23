@@ -83,6 +83,8 @@ add_executable(kaido_native
     src/audio/bgm_stream.cpp
     src/audio/sound_bank.cpp
     src/audio/synth.cpp
+    src/audio/sequence.cpp
+    src/audio/reverb.cpp
     src/audio/car_sound.cpp
     src/audio/sound_system.cpp
     src/input/pad_state.cpp

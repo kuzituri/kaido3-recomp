@@ -14,6 +14,12 @@ constexpr int kCuePort = 0;
 constexpr int kCueVelocity = 0x60;
 constexpr int kCueNote = 0x3C;
 constexpr int kMaxPortVoices = 8;
+// Sequenced songs (table 0x3BEA80): bank header, bank body and sequence of song kSongSequenced; four of each.
+constexpr size_t kSequenceHeader = 0xBC6, kSequenceBody = 0xBCA, kSequenceNotes = 0xBCE;
+constexpr int kSequencePort = 10;
+constexpr int kSequenceVoices = 24;
+constexpr int kSequenceVolume = 0x100;        // times the music option
+constexpr int32_t kEffectVolume = 0xFFF;      // set for the time of a sequence (FUN_001D5D30)
 constexpr uint16_t kMenuPortVolume = 0x100;   // of every port until the first race
 constexpr int kFullPortVolume = 384;          // in a race, times the volume option
 constexpr int kRaceMusicStart = 20;           // PCSX2_ref: asked for on the first frame of a race, heard 16 .. 21 frames later
@@ -83,9 +89,9 @@ void SoundSystem::close() {
 
 void SoundSystem::tick() {
     if (!open_) return;
-    if (stop_in_ >= 0 && stop_in_-- == 0) bgm_.stop();
+    if (stop_in_ >= 0 && stop_in_-- == 0) stop_music();
     if (start_in_ >= 0 && start_in_-- == 0) {
-        bgm_.play(wanted_, true);
+        start_music();
         if (log_) log_info("sound: song %d starts", wanted_);
     }
     if (!fixed_step_) return;
@@ -109,13 +115,58 @@ void SoundSystem::music(int song, int stop_in, int start_in) {
     wanted_ = song;
     stop_in_ = std::max(stop_in, 0);
     start_in_ = song == kSongNone ? -1 : std::max(start_in, stop_in_);
-    if (song == kSongNone) return;
+    if (song == kSongNone || song >= kSongSequenced) return;
     last_song_ = song;
     bgm_.prepare(song, true);
 }
 
+void SoundSystem::prepare_music(int song) {
+    if (!open_ || song == kSongNone) return;
+    if (song < kSongSequenced) {
+        bgm_.prepare(song, true);
+        return;
+    }
+    const size_t n = static_cast<size_t>(song - kSongSequenced);
+    if (n >= kSequenceBody - kSequenceHeader || song == sequence_song_) return;
+    SoundBank bank;
+    Sequence notes;
+    std::string err;
+    if (!bank.load(*game_, toc_, kSequenceHeader + n, kSequenceBody + n, err) || !notes.load(*game_, toc_, kSequenceNotes + n, err)) {
+        log_error("sound: song %d: %s", song, err.c_str());
+        return;
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    synth_.set_bank(kSequencePort, nullptr);
+    sequence_bank_ = std::move(bank);
+    sequence_ = std::move(notes);
+    sequence_song_ = song;
+}
+
+void SoundSystem::start_music() {
+    if (wanted_ < kSongSequenced) {
+        bgm_.play(wanted_, true);
+        return;
+    }
+    prepare_music(wanted_);
+    if (wanted_ != sequence_song_) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    synth_.set_bank(kSequencePort, &sequence_bank_);   // also sets the channels back
+    synth_.set_port(kSequencePort, static_cast<uint16_t>(kSequenceVolume * (kFullMusicVolume * music15_ / 15) / kFullMusicVolume), kSequenceVoices);
+    reverb_.clear();
+    sequence_.start(kSequencePort);
+}
+
+// A sequence ends at once: its voices are cut and the effect volume goes to 0.
+void SoundSystem::stop_music() {
+    bgm_.stop();
+    std::lock_guard<std::mutex> lock(mu_);
+    sequence_.stop();
+    synth_.all_off(kSequencePort);
+}
+
 void SoundSystem::set_levels(int music15, int effects15) {
     const int m = std::clamp(music15, 0, 15);
+    music15_ = m;
     bgm_.set_volume(static_cast<uint16_t>(kFullMusicVolume * m / 15));
     // FUN_001E0930: 0.4 x a factor of the exhaust part (0.9 .. 1), cut to a whole step of the option; 0.95 stands for all of them.
     ambience_.set_volume(static_cast<uint16_t>(kFullMusicVolume * static_cast<int>(static_cast<float>(m) * 0.4f * 0.95f) / 15));
@@ -124,7 +175,9 @@ void SoundSystem::set_levels(int music15, int effects15) {
 
 void SoundSystem::set_ports(uint16_t volume) {
     std::lock_guard<std::mutex> lock(mu_);
-    for (int p = 0; p < Synth::kPorts; ++p) synth_.set_port(p, volume, kMaxPortVoices);
+    for (int p = 0; p < Synth::kPorts; ++p) {
+        if (p != kSequencePort) synth_.set_port(p, volume, kMaxPortVoices);
+    }
 }
 
 // FUN_001E0D50: rain and the second bad weather have their own song, otherwise one of three; day and night differ.
@@ -203,7 +256,17 @@ void SoundSystem::mix(int16_t* out, size_t frames) {
     bgm_.mix(acc_.data(), frames);
     ambience_.mix(acc_.data(), frames);
     std::lock_guard<std::mutex> lock(mu_);
-    synth_.mix(acc_.data(), frames);
+    const bool effect = sequence_.playing();
+    if (effect) effect_.assign(frames * AudioOut::kChannels, 0);
+    synth_.mix(acc_.data(), effect ? effect_.data() : nullptr, frames, &sequence_);
+    if (effect) {
+        for (size_t i = 0; i < effect_.size(); i += 2) {
+            int32_t l = 0, r = 0;
+            reverb_.step(effect_[i], effect_[i + 1], l, r);
+            acc_[i] += (l * kEffectVolume) >> 15;
+            acc_[i + 1] += (r * kEffectVolume) >> 15;
+        }
+    }
     const size_t n = std::min(acc_.size(), movie_.size() - movie_read_);
     for (size_t i = 0; i < acc_.size(); ++i) {
         // The movie's PCM does not pass the voices' volumes: it is added as it is.
