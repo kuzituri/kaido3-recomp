@@ -35,6 +35,7 @@ constexpr int kSeqBackLoop = 0x26B;      // 19601 slot 1 (140 f): looping sweep
 constexpr int kSeqTilesExit = 0x26D;     // 19602 slot 1 (17 f): exit of the tiles (alpha 0), used when leaving state 0
 constexpr int kSeqCourseIn = 0x272;      // 19605 slot 0 (35 f): state 1 entry
 constexpr int kSeqListBackIn = 0x26E, kSeqListBackLoop = 0x26F;   // 19603
+constexpr uint32_t kListBackPlate0 = 7, kListBackBase = 15;        // 19603: plates (draw layer 10), base (layer 15)
 constexpr int kSeqOptionIn = 0x270;                               // 19604
 constexpr int kSeqNamesIn = 0x90, kSeqNamesOut = 0x91, kSeqNamesRight = 0x92, kSeqNamesLeft = 0x93;   // 19386
 constexpr int kSeqMapIn = 0x96, kSeqMapOut = 0x97, kSeqMapMark = 0x98;                                // 19388
@@ -97,7 +98,7 @@ void TestRunArt::text_at(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint3
 }
 
 void TestRunArt::backdrop(const home::HomeArt& kit, int64_t L, const TestRunView& v, const GpuTexture& fb,
-                          std::vector<GsDraw>& out) const {
+                          std::vector<GsDraw>& out, const GsDraw* film) const {
     (void)L;
     if (v.mode != TestMode::kTest) return;
     home::HomeArt::Ctx cx;
@@ -109,6 +110,13 @@ void TestRunArt::backdrop(const home::HomeArt& kit, int64_t L, const TestRunView
         const int64_t c = std::max<int64_t>(L - v.list_first, 0);
         kit.play_seq(cx, kTocListBack, kSeqListBackIn, c, false);
         kit.play_seq(cx, kTocListBack, kSeqListBackLoop, c, true);
+        if (film != nullptr) {   // base, film, plates
+            home::HomeArt::Ctx base = cx;
+            for (uint32_t p = kListBackPlate0; p < kListBackBase; ++p) base.ov[{kTocListBack, p}][kPropAlpha] = 0.0;
+            kit.walk(base, kTocListBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+            out.push_back(*film);
+            cx.ov[{kTocListBack, kListBackBase}][kPropAlpha] = 0.0;
+        }
         kit.walk(cx, kTocListBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         return;
     }

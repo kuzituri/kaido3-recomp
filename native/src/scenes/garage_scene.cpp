@@ -44,6 +44,7 @@ void GarageScene::unload(Renderer& r) {
     if (g3d_ok_) g3d_.unload(r);
     if (hud_ready_) race_hud_.unload(r);
     if (course_.loaded()) course_.unload(r);
+    preview_.close(r);
     art_.unload(r);
     r.release_texture(fb_);
 }
@@ -467,6 +468,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
         }
     }
     if (race_shown) {
+        if (r_) preview_.close(*r_);
     } else if (started_) {
         // Frame F shows the reference label F - kDisplayLag + kLabelOfTick (progressive, one state per frame).
         const int64_t L = pin_.on ? enter_ + pin_.label_after_enter
@@ -475,6 +477,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             std::vector<GsDraw> ui;
             TestRunView tv;
             if (test_on_) tv = test_.view(L);
+            if (r_) preview_.update(*r_, *game_, tv, L);
             const bool tdraw = test_on_ && tv.mode != TestMode::kTune;  // TEST RUN screen or black
             const bool tblack = tdraw && tv.mode == TestMode::kBlack;
             const bool draw3d = g3d_ok_ && !tblack && !tdraw && (pin_.on || L >= enter_ + kFirst3dAfterEnter);  // TEST RUN: no car (oracle)
@@ -505,7 +508,9 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 clear.target = &fb_;
                 ui.push_back(clear);
                 if (tdraw) {
-                    if (!tblack) art_.test_backdrop(L, tv, fb_, ui);
+                    GsDraw film;
+                    const bool has_film = !tblack && preview_.picture(fb_, film);
+                    if (!tblack) art_.test_backdrop(L, tv, fb_, ui, has_film ? &film : nullptr);
                 } else {
                     art_.backdrop(L, fb_, ui);
                 }

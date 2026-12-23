@@ -133,8 +133,9 @@ void GarageArt::tune_ui(int64_t L, int64_t build, const TuneUpState& st, const G
     tune_.ui(kit_, L, build, st, fb, out);
 }
 
-void GarageArt::test_backdrop(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
-    test_.backdrop(kit_, L, v, fb, out);
+void GarageArt::test_backdrop(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out,
+                              const GsDraw* film) const {
+    test_.backdrop(kit_, L, v, fb, out, film);
 }
 
 void GarageArt::test_ui(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {

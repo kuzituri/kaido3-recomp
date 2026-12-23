@@ -15,6 +15,7 @@
 #include "game/race_vibration.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
+#include "scenes/course_preview.h"
 #include "scenes/garage3d.h"
 #include "scenes/garage_art.h"
 #include "scenes/garage_state.h"
@@ -88,6 +89,7 @@ private:
     TuneUpTimeline tune_;      // TUNE UP timeline (active while tune_on_)
     bool tune_on_ = false;     // OK on TUNE UP was accepted and TUNE UP has not been left by CANCEL
     TestRunTimeline test_;     // TEST RUN timeline (entered by OK on TUNE UP row 4)
+    CoursePreview preview_;    // film of the course lists
     bool test_on_ = false;     // TEST RUN is shown or fading (the view of test_ decides what is drawn)
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request

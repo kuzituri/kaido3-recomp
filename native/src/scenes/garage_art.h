@@ -39,7 +39,8 @@ public:
     void tune_ui(int64_t L, int64_t build, const TuneUpState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     // TEST RUN (screen 0x2A, tune_up.md 9): backdrop (19601, below the 3D target), 2D UI with its fades, and a black overlay
     // (over the TUNE UP path while it fades). The 3D car layer is GARAGE's (kind 2).
-    void test_backdrop(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void test_backdrop(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out,
+                       const GsDraw* film = nullptr) const;
     void test_ui(int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void black_overlay(int a128, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 

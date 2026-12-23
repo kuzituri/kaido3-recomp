@@ -16,9 +16,10 @@ namespace garage {
 
 class TestRunArt {
 public:
-    // Backdrop of the TEST RUN screens (package 19601), drawn below the 3D target. Nothing in black mode.
+    // Backdrop of the TEST RUN screens (package 19601; 19603 for the course lists), drawn below the 3D target. Nothing in
+    // black mode. film: the preview picture of the course lists.
     void backdrop(const home::HomeArt& kit, int64_t L, const TestRunView& v, const GpuTexture& fb,
-                  std::vector<GsDraw>& out) const;
+                  std::vector<GsDraw>& out, const GsDraw* film = nullptr) const;
     // 2D UI of the TEST RUN screen of label L, with the fade overlay of v.a128 on top (black mode: full black).
     void ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 

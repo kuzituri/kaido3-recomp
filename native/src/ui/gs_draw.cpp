@@ -24,7 +24,8 @@ void emit_draw(const GsDraw& d, GsBatch& out) {
         half = true;
     }
     const GpuTexture* tex = d.tme ? d.tex : nullptr;
-    const float flags = (d.tme ? 1.0f : 0.0f) + (d.ate ? 2.0f : 0.0f) + (half ? 4.0f : 0.0f);
+    const float flags = d.field_copy ? (field_phase_odd() ? 192.0f : 64.0f)
+                                     : (d.tme ? 1.0f : 0.0f) + (d.ate ? 2.0f : 0.0f) + (half ? 4.0f : 0.0f);
     // texel coordinates (already divided by 16) -> normalised for the op's texture
     auto texel_u = [&](double u) { return d.tme ? static_cast<float>(u / tex->w) : 0.0f; };
     auto texel_v = [&](double v) { return d.tme ? static_cast<float>(v / tex->h) : 0.0f; };

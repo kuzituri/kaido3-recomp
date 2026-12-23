@@ -27,6 +27,7 @@ struct GsDraw {
     int64_t alpha = 0x44;     // ALPHA register: 0x44 = ALPHA_BLEND, see gs_draw.cpp for ALPHA_HALF / ALPHA_ADD
     bool iip = false;         // Gouraud shading
     bool ate = false;         // alpha test (ATST GREATER, AREF 0): drops A == 0
+    bool field_copy = false;  // sprite of the full-height stage: vertical filter of the field copy, texel fetch at the pixel (tex = 640 x 448)
     bool clear = false;       // clears the whole target (the Python CLEAR0 / FCLEAR strips)
     int32_t ofx = 0, ofy = 0; // XYOFFSET, 1/16 pixel
     const GpuTexture* target = nullptr;
