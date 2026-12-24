@@ -29,6 +29,7 @@ struct PadInput {
     uint16_t pressed = 0;
     uint16_t dpad = 0;
     uint8_t lx = 0x7F;      // left stick X, 0 = left, 0x7F = centre, 0xFF = right
+    uint8_t ry = 0x7F, rx = 0x7F; // right stick, 0 = left/up, 0x7F = centre, 0xFF = right/down
     uint8_t l2 = 0, r2 = 0; // button pressure, 0xFF = fully pressed
 };
 

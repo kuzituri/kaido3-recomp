@@ -101,6 +101,8 @@ public:
     void enter(int64_t Lp);
     // Courses the player has opened (save +0x49C4): bits 0..10 LONG COURSE, 11..18 SHORT COURSE.
     void set_courses(uint32_t mask) { courses_ = mask; }
+    // OPTION, MISSION = AT: the shift assist question opens on YES.
+    void set_assist(bool on) { popup_default_ = on ? 0 : 1; }
     // Back from a race at label Lp, when the screen is already black: state 0 as on a first visit, drawn from label `first` on.
     void after_race(int64_t Lp, int64_t first);
     // Applies a press with label Lp. Presses inside a transition or before the input opens are refused.
@@ -148,6 +150,7 @@ private:
     std::vector<Ev> ev_;
     std::vector<Move> mv_;
     TestRaceRequest race_;
+    int popup_default_ = 1;    // cursor of the shift assist question: 0 = YES, 1 = NO
 };
 
 }  // namespace garage

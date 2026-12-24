@@ -230,7 +230,7 @@ void GarageScene::tick_pause(const PadFrame& in) {
     }
     if (held && !pause_.holds()) {
         // The race goes on while the menu closes.
-        shift_edges_prev_ = 0;
+        shift_up_edge_prev_ = shift_down_edge_prev_ = shift_hold_prev_ = false;
         audio::sound().race_pause(false);
         if (log_) log_info("race: menu closed tick=%llu", static_cast<unsigned long long>(clock_));
     }
@@ -274,15 +274,22 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
                            static_cast<long long>(n));
     }
     if (phys_ready_) {
-        game::CarInput cin = game::drive_input(in);
+        game::CarInput cin = game::drive_input(in, drive_setup_);
+        cin.automatic = !race_hud_state_.mt;
         // Shift buttons reach the car one frame later than the analogue axes (oracle: shift step = press vsync + 2,
-        // throttle 0.07 one step after the R2 press), so the edge of the previous tick is used.
-        cin.cross_up = (shift_edges_prev_ & pad::kCross) != 0;
-        cin.square_down = (shift_edges_prev_ & pad::kSquare) != 0;
-        shift_edges_prev_ = in.triggered;
+        // throttle 0.07 one step after the R2 press), so the state of the previous tick is used.
+        if (cin.automatic) {
+            cin.shift_hold = shift_hold_prev_;
+        } else {
+            cin.cross_up = shift_up_edge_prev_;
+            cin.square_down = shift_down_edge_prev_;
+        }
+        shift_up_edge_prev_ = game::edge(in, drive_setup_, 11);
+        shift_down_edge_prev_ = game::edge(in, drive_setup_, 10);
+        shift_hold_prev_ = game::held(in, drive_setup_, 11) || game::held(in, drive_setup_, 10);
         const bool hold = car_phys_.state().idle_frames >= 60;   // brake hold of the previous step
         car_phys_.step(cin, go);
-        driver_view_.step(in, car_phys_);
+        driver_view_.step(game::held(in, drive_setup_, 15), game::edge(in, drive_setup_, 6), car_phys_);
         {
             const game::CarPhysicsState& s = car_phys_.state();
             const auto along = [&s](int row) { return s.vel[0] * s.rot[row] + s.vel[1] * s.rot[row + 1] + s.vel[2] * s.rot[row + 2]; };
@@ -314,7 +321,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         audio::sound().race_tick(n, st, car_phys_.spec(), ear);
         // phys+0x40 (length of the displacement velocity), truncated to km/h.
         race_hud_state_.speed_kmh = static_cast<int>(st.speed_ms * 3.6f);
-        race_hud_state_.gear = st.gear;
+        race_hud_state_.gear = st.gear > 0 && car_phys_.spec().gear_count == 1 ? 9 : st.gear;
         race_hud_state_.throttle = st.throttle;
         if (course_.cones().any()) {
             race_hud_state_.plan = true;
@@ -742,6 +749,7 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
             // OK on TEST RUN (row 4): 40-frame fade out of TUNE UP, then TEST RUN state 0 (tune_up.md 9.2).
             test_on_ = true;
             if (save_->usable()) test_.set_courses(save_->u32(0x49C4));
+            test_.set_assist(save_->usable() && save_->u32(0x21D40) == 1);
             test_.enter(L);
             if (log_) log_info("tune_up: OK on TEST RUN tick=%llu (label %lld): fade out",
                                static_cast<unsigned long long>(clock_), static_cast<long long>(L));
@@ -834,6 +842,30 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     {   // FUN_00313B20(0) + 0x21D44, a 32-bit value: the mirror of the view from the seat
         const saveio::SaveData& save = art_.kit().save();
         course_.set_mirror(!save.usable() || (save.u8(0x21D44) | save.u8(0x21D45) | save.u8(0x21D46) | save.u8(0x21D47)) != 0);
+        race_hud_state_.meter = !save.usable() || save.u32(0x21D60) != 0;
+        race_hud_state_.caution = !save.usable() || save.u32(0x21D4C) != 0;
+        race_hud_state_.corner_arrows = !save.usable() || save.u32(0x21D58) != 0;
+        if (save.usable()) {
+            drive_setup_.map = keymap::load(save, 0, 0);
+            drive_setup_.right_stick = save.u32(0x21DC8) != 0;
+            drive_setup_.ramp = save.u32(0x21DC4) != 0;
+        } else {
+            drive_setup_ = game::DriveSetup{};
+            drive_setup_.map = keymap::defaults(0);
+            drive_setup_.map.slot[6] = 6;   // TRIANGLE: view change
+            drive_setup_.map.slot[7] = 13;  // CIRCLE: side brake
+            drive_setup_.map.slot[8] = 11;  // CROSS: shift up
+            drive_setup_.map.slot[9] = 10;  // SQUARE: shift down
+            drive_setup_.map.slot[10] = 7;  // L1: reverse
+            drive_setup_.map.slot[11] = 12; // R1: passing
+            drive_setup_.map.slot[12] = 9;  // L2: brake
+            drive_setup_.map.slot[13] = 8;  // R2: accel
+            drive_setup_.map.slot[14] = 14; // L3: light
+            drive_setup_.map.slot[15] = 15; // R3: back view
+        }
+        driver_view_.reset(save.usable() && save.u8(0x21D68) == 0);
+        race_hud_state_.seat = driver_view_.view().seat();
+        race_hud_state_.mirror = course_.mirror_on() && driver_view_.view().driver && !driver_view_.view().back;
     }
     // Lamps switched on for the whole race: the headlights at night, the tail and licence-plate lamps also in rain and snow.
     lamps_ = {};
@@ -845,13 +877,12 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     phys_go_logged_ = false;
     hist_.clear();
     pause_.reset();
-    driver_view_.reset();
     lens_.reset(sel.weather);
     wrong_way_.reset();
     has_wrong_way_ = sel.course != 7 && sel.course != 8;
     held_ticks_ = 0;
     retire_at_ = -1;
-    shift_edges_prev_ = 0;
+    shift_up_edge_prev_ = shift_down_edge_prev_ = shift_hold_prev_ = false;
     if (race_ready_) {
         std::string ep;
         const saveio::SaveData& save = art_.kit().save();

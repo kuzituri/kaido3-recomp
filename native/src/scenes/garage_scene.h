@@ -13,6 +13,7 @@
 #include "formats/save_data.h"
 #include "formats/toc.h"
 #include "game/car_physics.h"
+#include "game/drive_input.h"
 #include "game/driver_view.h"
 #include "game/course_collision.h"
 #include "game/race_pause.h"
@@ -194,7 +195,9 @@ private:
     void push_history(int64_t n);
     void step_smoke();
     const RaceSnap* snap_at(int64_t tick) const;
-    uint16_t shift_edges_prev_ = 0;  // pad edges of the previous tick (shift buttons act one tick late)
+    game::DriveSetup drive_setup_;
+    bool shift_up_edge_prev_ = false, shift_down_edge_prev_ = false;  // shift button edges of the previous tick (one tick late)
+    bool shift_hold_prev_ = false;  // either shift button held on the previous tick (AT lock / clutch)
     bool race_ready_ = false;
     bool hud_ready_ = false;
     int64_t race_first_ = -1;

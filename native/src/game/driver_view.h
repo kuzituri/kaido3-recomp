@@ -37,19 +37,22 @@ inline void seat_camera(const SeatPoint& p, const ViewState& v, const double pos
 
 class DriverView {
 public:
-    void reset() { *this = DriverView{}; }
+    void reset(bool driver_seat = false) {
+        *this = DriverView{};
+        v_.driver = driver_seat;
+    }
 
-    // One tick after the physics step.
-    void step(const PadFrame& in, CarPhysics& car) {
-        const bool back = (in.pressed & pad::kR3) != 0;
+    // One tick after the physics step. back = function 15 held, toggle = function 6 edge.
+    void step(bool back, bool toggle, CarPhysics& car) {
         const bool was_seat = v_.seat(), was_back = v_.back;
-        if (!back && (in.triggered & pad::kTriangle) != 0) v_.driver = !v_.driver;
+        if (!back && toggle) v_.driver = !v_.driver;
         v_.back = back;
         const float* rot = car.state().rot;
-        if (v_.seat() && (!was_seat || was_back != back)) {   // every change of the view starts the filters anew
+        if (v_.seat() && (!was_seat || !filters_valid_ || was_back != back)) {   // every change of the view starts the filters anew
             quat_from_rot(rot, q_);
             ring_.fill(0.0f);
             at_ = 0;
+            filters_valid_ = true;
         }
         if (!v_.seat()) {
             if (was_seat) car.reset_camera_filter();
@@ -74,6 +77,7 @@ public:
 
 private:
     ViewState v_;
+    bool filters_valid_ = false;
     float q_[4] = {0, 0, 0, 1};
     std::array<float, 30> ring_{};
     size_t at_ = 0;

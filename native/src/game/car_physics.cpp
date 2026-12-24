@@ -267,6 +267,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
     spec_.gear_count = std::min<uint32_t>(le32(rec + 0x170), 8u);
 
     for (int i = 0; i < 9; ++i) spec_.gear_ratios[i] = std::fabs(lef(rec + 0x180 + i * 4));
+    for (int i = 0; i < 9; ++i) spec_.gear_eff[i] = lef(rec + 0x1C8 + i * 4);
     spec_.final_drive = lef(rec + 0x174);
 
     spec_.max_rpm = lef(rec + 0x31C);
@@ -349,6 +350,35 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
         if (!cardb::elf_read(game, 0x396AA0 + 4 * le32(rec + 0x168), ptr, sizeof ptr, err) || !cardb::elf_read(game, le32(ptr) + 8, gain, sizeof gain, err))
             return false;
         spec_.split_gain = lef(gain);
+    }
+
+    // Automatic upshift thresholds (FUN_00168970): driven wheel speed (rad/s) above which gear g shifts up.
+    {
+        const F r = spec_.drive_layout == 0 ? spec_.wheel_radius_f : spec_.wheel_radius_r;
+        spec_.auto_up[0] = 0.0f;
+        if (r > F(0.0f) && spec_.max_rpm > 1.0f) {
+            spec_.auto_up[spec_.gear_count] = (F(103.0f) / r).v;
+            for (uint32_t g = 1; g < spec_.gear_count; ++g) {
+                const F k0 = F(spec_.gear_ratios[g]) * F(spec_.final_drive);
+                const F k1 = F(spec_.gear_ratios[g + 1]) * F(spec_.final_drive);
+                const F lim = F(0.95f) * F(spec_.redline_frac);
+                for (F v = 0.0f; v < F(103.0f); v = v + F(0.02777778f)) {
+                    const F w = v / r;
+                    const F rpm_frac = ((w * F(kRadToRpm)) / F(spec_.max_rpm)) * k0;
+                    if (rpm_frac > lim) {
+                        spec_.auto_up[g] = w.v;
+                        break;
+                    }
+                    const F lhs = F(spec_.gear_eff[g]) * k0 * eval_torque_curve(spec_, rpm_frac);
+                    const F f1 = ((w * F(kRadToRpm)) / F(spec_.max_rpm)) * k1;
+                    const F rhs = (F(spec_.gear_eff[g + 1]) * k1 * eval_torque_curve(spec_, f1)) * F(0.9f);
+                    if (lhs < rhs) {
+                        spec_.auto_up[g] = w.v;
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     log_info("car_physics: loaded car %u (mass=%.0f/%.0f, layout=%u, gears=%u, max_rpm=%.0f, peak_tq=%.1f)",
@@ -1107,7 +1137,7 @@ void CarPhysics::wall_step(F inv_mass) {
     ee::store3(st_.ang_mom, L);
 }
 
-// Gearbox and clutch (FUN_00167C90, manual mode). v_fwd: speed along the road's forward axis (C+0x190).
+// Gearbox and clutch (FUN_00167C90). v_fwd: speed along the road's forward axis (C+0x190).
 void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
     const F one = 1.0f, step = 0.05f, frac = st_.rpm_frac;
     st_.shifted = false;
@@ -1146,8 +1176,29 @@ void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
         st_.clutch = 1.0f;
     }
 
-    // Braking in 2nd or higher at low revs opens the clutch.
-    if (st_.brake != 0.0f && st_.gear >= 2 && frac <= F(2.0f) * F(spec_.idle_frac)) st_.clutch = 0.0f;
+    // Automatic shifts use the clutch state from before this frame's close step.
+    bool up = false, down = false;
+    if (in.automatic && st_.gear > 0 && !in.shift_hold && st_.clutch == 1.0f) {
+        const int w0 = spec_.drive_layout == 1 ? 2 : 0;
+        const int w1 = spec_.drive_layout == 0 ? 2 : 4;
+        const int count = w1 - w0;
+        F w_sum = 0.0f, s_sum = 0.0f;
+        int s_cnt = 0;
+        for (int i = w0; i < w1; ++i) {
+            w_sum = w_sum + F(st_.wheel_omega[i]);
+            if (st_.wheel_slip_x[i] != -1.0f) {
+                s_sum = s_sum + F(st_.wheel_slip_x[i]);
+                ++s_cnt;
+            }
+        }
+        const F w = w_sum / F(static_cast<float>(count));
+        const F slip = s_cnt > 0 ? s_sum / F(static_cast<float>(s_cnt)) : F(1.0f);
+        up = w > F(spec_.auto_up[st_.gear]) && slip < F(0.1f);
+        down = w < F(0.8f) * F(spec_.auto_up[st_.gear - 1]);
+    }
+
+    // Braking in 2nd or higher at low revs opens the clutch (in AT only while a shift button is held).
+    if (st_.brake != 0.0f && st_.gear >= 2 && frac <= F(2.0f) * F(spec_.idle_frac) && (!in.automatic || in.shift_hold)) st_.clutch = 0.0f;
     else close_clutch();
 
     const auto shift = [&](int gear) {
@@ -1158,9 +1209,9 @@ void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
         if (gear != 0) st_.shift_inv = 1.0f / st_.shift_timer;
         st_.shifted = true;
     };
-    if (in.cross_up && st_.gear > 0) {
+    if (up || (in.cross_up && st_.gear > 0)) {
         if (st_.gear < static_cast<int>(spec_.gear_count)) return shift(st_.gear + 1);
-    } else if (in.square_down && st_.gear > 1) {
+    } else if (down || (in.square_down && st_.gear > 1)) {
         return shift(st_.gear - 1);
     } else if (st_.gear == 0 && st_.throttle != 0.0f) {
         // Launch: 0.3 s from low revs, the shift time of the record above half the redline. The clutch keeps its value.
@@ -1312,14 +1363,14 @@ void CarPhysics::pad_filter(const CarInput& in, bool force_brake) {
     st_.thr_idx = (st_.thr_idx + 1) % 15;
     float thr_sum = 0.0f;
     for (float v : st_.thr_hist) thr_sum += v;
-    st_.throttle = static_cast<float>(cvt_w((thr_sum / 15.0f) * 255.0f)) / 255.0f;
+    st_.throttle = in.no_ramp ? in.throttle : static_cast<float>(cvt_w((thr_sum / 15.0f) * 255.0f)) / 255.0f;
 
     st_.brk_hist[st_.brk_idx] = in.brake;
     st_.brk_idx = (st_.brk_idx + 1) % 4;
     float brk_sum = 0.0f;
     for (float v : st_.brk_hist) brk_sum += v;
-    st_.brake = static_cast<float>(cvt_w((brk_sum / 4.0f) * 255.0f)) / 255.0f;
-    st_.handbrake = static_cast<float>(cvt_w(in.handbrake * 255.0f)) / 255.0f;
+    st_.brake = in.no_ramp ? in.brake : static_cast<float>(cvt_w((brk_sum / 4.0f) * 255.0f)) / 255.0f;
+    st_.handbrake = in.no_ramp ? in.handbrake : static_cast<float>(cvt_w(in.handbrake * 255.0f)) / 255.0f;
     st_.rev_throttle = in.reverse ? ee::fmin(F(st_.rev_throttle) + F(spec_.rev_ramp) * F(kDt), 1.0f).v : 0.0f;
     if (force_brake) st_.idle_frames = 60;
     else if (in.throttle > 0.0f || in.reverse || !(st_.speed_ms * 3.6f < 3.0f)) st_.idle_frames = 0;

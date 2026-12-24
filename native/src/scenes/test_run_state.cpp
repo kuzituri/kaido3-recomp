@@ -77,8 +77,8 @@ int64_t TestRunTimeline::entry_first(size_t i) const {
 }
 
 int TestRunTimeline::field(Field f, int64_t L) const {
-    // Defaults: tile 0, CLOCK WISE, START POSITION row, popup NO (default with shift assist off).
-    int v = f == kFieldPopup ? 1 : f == kFieldLong || f == kFieldShort ? step_course(f == kFieldShort, 0, 0) : 0;
+    // Defaults: tile 0, CLOCK WISE, START POSITION row, popup by the MISSION setting.
+    int v = f == kFieldPopup ? popup_default_ : f == kFieldLong || f == kFieldShort ? step_course(f == kFieldShort, 0, 0) : 0;
     for (const Move& m : mv_) {
         if (m.Lp <= L && m.f == f) v = m.v;
     }
@@ -144,7 +144,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             e.to = kScreenPopup;
             e.first = Lp + kTestPopupDelay;
             ev_.push_back(e);
-            mv_.push_back(Move{Lp, kFieldPopup, 1});  // the popup opens on NO
+            mv_.push_back(Move{Lp, kFieldPopup, popup_default_});
             return Outcome::kScreen;
         }
         if (cmd == Cmd::kCancel) {
@@ -186,7 +186,7 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             return Outcome::kMoved;
         }
         if (cmd == Cmd::kOk) {
-            mv_.push_back(Move{Lp, kFieldPopup, 1});
+            mv_.push_back(Move{Lp, kFieldPopup, popup_default_});
             return open(Lp, kScreenPopup, Lp + kTestPopupDelay, false, 0);
         }
         if (cmd == Cmd::kCancel) return back(Lp, kScreenList, kTestPageExit);
@@ -205,14 +205,14 @@ TestRunTimeline::Outcome TestRunTimeline::press(int64_t Lp, Cmd cmd) {
             return Outcome::kMoved;
         }
         if (cmd == Cmd::kOk) {
-            mv_.push_back(Move{Lp, kFieldPopup, 1});
+            mv_.push_back(Move{Lp, kFieldPopup, popup_default_});
             return open(Lp, kScreenPopup, Lp + kTestPopupDelay, false, 0);
         }
         if (cmd == Cmd::kCancel) return back(Lp, kScreenTiles, kTestPageExit);
         return Outcome::kNone;
     }
     case kScreenPopup:
-        if (cmd == Cmd::kLeft || cmd == Cmd::kRight || cmd == Cmd::kUp || cmd == Cmd::kDown) {
+        if (cmd == Cmd::kUp || cmd == Cmd::kDown) {
             mv_.push_back(Move{Lp, kFieldPopup, 1 - field(kFieldPopup, L)});
             return Outcome::kMoved;
         }

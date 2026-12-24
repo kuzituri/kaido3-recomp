@@ -148,6 +148,8 @@ PadInput LiveInput::sample() const {
         if (btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT)) out.dpad |= pad::kLeft;
         if (btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) out.dpad |= pad::kRight;
         out.lx = stick_byte(axis(SDL_GAMEPAD_AXIS_LEFTX));
+        out.rx = stick_byte(axis(SDL_GAMEPAD_AXIS_RIGHTX));
+        out.ry = stick_byte(axis(SDL_GAMEPAD_AXIS_RIGHTY));
         out.l2 = std::max(out.l2, trigger_byte(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER)));
         out.r2 = std::max(out.r2, trigger_byte(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)));
     }

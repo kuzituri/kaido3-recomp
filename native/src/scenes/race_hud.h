@@ -37,6 +37,9 @@ struct HudState {
     double tach_deg = -96.45;  // prop 14 deg (0 up, +clockwise): idle -96.45 at start
     bool seat = false;         // view from the seat: the dials stand in the middle, with a speedometer
     bool mirror = false;       // the frame of the mirror
+    bool meter = true;         // METER option (sys+0x21D60)
+    bool caution = true;       // CAUTION BAR option (sys+0x21D4C)
+    bool corner_arrows = true; // COURSE PICT option (sys+0x21D58)
     bool handbrake = false;
     double speed_deg = -181.0;
     double boost_deg = -126.0; // prop 14 deg (0 up, +clockwise): idle -126 at start

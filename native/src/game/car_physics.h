@@ -29,6 +29,8 @@ struct CarSpec {
     float rev_ramp = 0.0f;         // spec+0x4F0 = 1 / DB+0x53C: ramp of the reverse throttle (/s)
     uint32_t gear_count = 6;       // spec+0x4F4 (DB+0x480)
     float gear_ratios[9] = {};     // spec+0x61C.. (DB+0x490..): 0=R, 1=N(dup), 2..=1..6 (or idx=gear)
+    float gear_eff[9] = {};        // spec+0x5DC.. (DB+0x1C8..): per-gear factor for automatic upshifts
+    float auto_up[9] = {};         // phys+0xA38..: driven wheel speed (rad/s) for automatic upshift from gear g
     float final_drive = 4.756f;    // spec+0x640 (DB+0x484)
 
     float max_rpm = 12800.0f;      // spec+0x4F8 (DB+0x59C)
@@ -150,6 +152,9 @@ struct CarInput {
     bool reverse = false;      // L1 held (button word 0x200)
     bool cross_up = false;     // CROSS edge-triggered (shift up)
     bool square_down = false;  // SQUARE edge-triggered (shift down)
+    bool automatic = false;    // AT gearbox (shift assist)
+    bool shift_hold = false;   // shift up/down held (locks AT gear and opens low-rev braking clutch)
+    bool no_ramp = false;      // D/A SET UP OFF: skip throttle/brake FIR filters
 };
 
 // One wall contact that pushed the car (contact node of FUN_001574B0).
