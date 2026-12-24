@@ -156,7 +156,7 @@ Fixed numbers on other packages:
 
 - Stats block with compare: `FUN_00222AF0(rec, 0, hovered part id)` for every list except tyres and wheels (what it compares: OPEN).
 - No money or price anywhere.
-- **3D preview** (FUN_0029EC00 / 0029E8F0 / 0029E070): the car from the save with the hovered part and option installed (never written), for dress-up (n=7), cat 0x15, muffler (cat 9, different call set: GUESS exhaust view/sound), state 0xA and wheels 0xD-0xF. Calls FUN_0020F230(1, rec), (2, day), (3, cam), (4, view), (5, snap on change). Views: 0x15:5, 0x1E:6, 0x1F:7, 0x20:8, 0x21:10, 0x24:0xD, 0x25:0xE, 0x1D:0xB, 0x22:9, 0x23:0, 0x26:0xC, wheels 0x0F..0x11. Other lists have no 3D.
+- **3D preview** (FUN_0029EC00 / 0029E8F0 / 0029E070): the car from the save with the hovered part and option installed (never written), for dress-up (n=7), cat 0x15, muffler (cat 9, its own layer), state 0xA and wheels 0xD-0xF. Calls FUN_0020F230(1, rec), (2, day), (3, cam), (4, view), (5, snap on change). Full account in section 8. Views: 0x15:5, 0x1E:6, 0x1F:7, 0x20:8, 0x21:10, 0x24:0xD, 0x25:0xE, 0x1D:0xB, 0x22:9, 0x23:0, 0x26:0xC, wheels 0x0F..0x11. Other lists draw no 3D.
 - **Full car reload** (FUN_0020F230(0, car)): entering state 0 after 0xC in n=6 (wheels), state 1 after 0xC in n=5 (tyres). TUNE UP also reloads on return from 0x17. Other fits show at that return.
 
 ## 6. Packages and animation
@@ -184,8 +184,143 @@ Start: TUNE UP's 40-frame fade, then the entry sequences; input is accepted when
 Leaving: TAKE OFF ALL and the last scrap ask for the 40-frame fade (FUN_0020B7D0 a2 = 1). Root CANCEL: fade flag OPEN.
 
 ## 7. Open
-1. 3D preview: the layer kind per state (FUN_0020F690), load waits of FUN_0020F230 and the camera data of views 0..0x11 were not studied.
+1. 3D preview: see section 8 (open points in 8.8).
    Nothing seen running: check layout, draw order, slot numbers and the Japanese popup texts against captures.
 2. Msg ids 0xDE4 / 0xE0C meanings, state 0x1A text, names of categories 0xF, 0x15..0x17, 0x21, 0x25.
-3. Muffler preview calls of FUN_0020F230 (9, 0xE, 0xF are also toggled for cats 0x25 / 0x26).
+3. Commands 9, 0xE, 0xF of FUN_0020F230 are lamp switches for cats 0x25 / 0x26, not muffler calls (8.3).
 4. The 0x1F entry mode (`scr+0xC4 == 0`): states 4/5 (bolt-on turbo install/removal, msgs 0xD5F..0xD62), 0xD67.
+
+## 8. 3D preview
+
+Static only. `layer` = the object at `mgr+0x88` (`mgr` = *0x4FEB98), `mgr+0x8D` its kind. Reference pictures: `build/native_ref/pcsx2/menu/lf/p_04560` (bonnet), `ld/p_04800` (muffler under the confirm popup).
+
+### 8.1 Layer kind per state (FACT: FUN_0020F690, screen 0x17 branch)
+| State | Kind | `mgr+0xAC` (loading-cover UI instance, 8.5) |
+| --- | --- | --- |
+| 0 | 2 | -1 (none) |
+| 6-9 | 2 | 0x1A |
+| 0xA | 2 | 0x1C |
+| 0xD-0xF | 2 | 0x1D |
+| 0x10-0x13 | **6** (muffler) | 0x1A |
+| every other state | 2 | 0x1C |
+
+- **Kind is not the same as "3D visible".** The draw hook FUN_0020F0E0 is called only by FUN_0029EC00 (states 6-9, 0x10, 0x11; only if category icon n = 7, cat 9 or cat 0x15), FUN_0029E8F0 (0xA) and FUN_0029E070 (0xD-0xF). The confirm / kit popups FUN_0029D8E0 (0xB, 0xC, 0x12, 0x13, 0x14) call the drawer of the page they came from (`scr+0x108`), so the 3D stays behind the popup. States 0-5 and 0x15-0x1D draw no 3D (in state 1 the kind-2 object exists but gets no message). (FACT)
+- Kind 2 is the GARAGE layer (vtable 0x3E31B0, 0xA40 bytes): mirrored car, floor sheet (TOC 19614), shadow, car, the same lights and composite as GARAGE (garage_render.md). Differences: camera (8.2), screen shift, view orbit, lamp bits. The picture behind the car is 2D art (8.7); the room picture of cmd 2 is the environment (reflection) map. (FACT for the object)
+- Kind 6 (vtable 0x3E3120, 0xB0 bytes): one muffler mesh, with **room 6 = TOC 0xB28+6 = 2862** loaded as its environment picture (draw flags 2|4; flag 4 feeds the env map, flag 1 is not set, so no visible room: GUESS for flag 2). No car, floor, reflection or shadow. Light block 0x3CA9C0 (the GARAGE one). (FACT)
+- A kind change (2 <-> 6, i.e. entering / leaving the muffler lists) destroys the old object after the fade counter `mgr+0x4C` is 0 and builds the new one (FUN_0020F280), so coming back reloads the whole car. (FACT)
+
+### 8.2 Kind 2: messages, camera, views
+Messages per redraw (FUN_0029EC00 / E8F0 / E070), handler FUN_00366520:
+
+| cmd | Argument | Effect |
+| --- | --- | --- |
+| 1 | preview record (8.3) | update car; reload only if needed (8.4) |
+| 2 | 4 in entry mode 0x1F; else `scr+0x8EC == 0` = 1 at night (`sys[0xD14] == 1`), as GARAGE | environment (table 0x3CAAC0, 12-byte records {env id, 0.5, 1.0}) |
+| 3 | list states 6-9: 1; states 0xA, 0xD-0xF: 0 | camera preset; **takes effect at the next cmd 5 or load** |
+| 4 | view number | turntable / view row |
+| 5 | 1 = snap, 0 = ease | apply preset + row; **zeroes the turntable angle** |
+
+Presets (0x30 bytes at 0x3CAB00 + 0x30*n: eye vec4, target vec4, horizontal fov, int x, int y):
+| n | eye | target | fov | x, y shift (px) |
+| --- | --- | --- | --- | --- |
+| 0 (A, GARAGE) | (0, 1.65, 10) | (0, 0.53, 0) | 33 | 0, 0 |
+| 1 (B, list pages) | (0, 1.65, 10) | (0, 0.45, 0) | 40 | 120, 0 |
+
+The shift moves the picture **right** by x (stored as `layer+0x20 = -16*x`, used as a screen offset of the 3D draws). Projection law as GARAGE: fx = 320 / tan(fov/2), fy = 0.9125 fx (B: 879.2 / 802.3).
+
+Views of screen 0x17 (FACT: FUN_0029EC00 / E8F0 / E070): cat 0x15 brakes 5, 0x1E 6, 0x1F 7, 0x20 8, 0x21 10, 0x22 9, 0x23 0, 0x24 0xD, 0x25 0xE, 0x1D 0xB, 0x26 0xC, wheels 0x0F + `scr+0x148` (R1 cycles 0..2).
+
+Row table: 8 floats at **0x3CAB60 + 0x20*view** = {pitch0, yaw0, dolly0, spin0, pitch1, yaw1, dolly1, spin1} (radians; spin in the GARAGE unit, step = spin * 0.25 deg per update).
+- snap (cmd 5 arg != 0, and at build): pan = 0, pitch/yaw = (pitch0, yaw0), dolly = dolly0.
+- always: targets = pan 0, (pitch1, yaw1), dolly1; spin = spin0 at once, spin target spin1.
+
+| view | pitch0, yaw0, dolly0, spin0 | pitch1, yaw1, dolly1, spin1 |
+| --- | --- | --- |
+| 0 | 0, 0, 0, 2 | 0, 0, 0, 1 |
+| 5 | 0, -3.14159, 0, 0 | 0, -3.14159, 0, 0 |
+| 6 | 0.4, -1, 0, 0 | 0.15, -2, 2, 0 |
+| 7 | 0.4, 1, 0, 0 | 0.15, 2, 2, 0 |
+| 8 | 0, 1, -1, 0 | 0, 2, 2, 0 |
+| 9 | 0.4, -1.5708, 0, 0 | 0.05, -2, 2.5, 0 |
+| 0xA | 0.4, -1, 0, 0 | 0.15, -2, 3, 0 |
+| 0xB | 0, 0, 8, 30 | 0.2, 0, 0, 1 |
+| 0xC | 0, -2.2, 0, 0 | 0, -2.2, 0, 0 |
+| 0xD | 0.2, 0, 1, 0 | 0.2, -0.785398, 6, 0 |
+| 0xE | 0.4, -1.5708, 0, 0 | 0, -1.5708, 3.5, 0 |
+| 0xF | all 0 | all 0 |
+| 0x10 | 0.1, -0.523599, 0, 0 | 0.1, -0.523599, 0, 0 |
+| 0x11 | 0.1, 0.523599, 0, 0 | 0.1, 0.523599, 0, 0 |
+
+(Rows 1-4 belong to other screens.)
+
+Per-update overrides of the targets, taken from the **current** view number (cmd 4) once the car is loaded (FACT: FUN_003662E0; pan = (x, y)):
+| view | override | constants |
+| --- | --- | --- |
+| 9 | pan.x = 0.5 | 0x3CADA0 |
+| 0xC | pan.x = 1.0, dolly = 4.0 | 0x3CADD8, 0x3CADE0 |
+| 0xD | pan = (f[0x5C0] - 0.15, f[0x5C4] - 0.4) | 0x3CADA8, 0x3CADB0; f = car model object fields (wing position; OPEN which) |
+| 0xF | pan = 0, dolly = 0 | |
+| 0x10 | pan = (f[0x420] - 0.4, -0.38), dolly = 5 | 0x3CADB8, 0x3CADC8, 0x3CADD0; f[0x420] / f[0x440]: per-car axle position, GUESS |
+| 0x11 | pan = (f[0x440] + 0.4, -0.38), dolly = 5 | 0x3CADC0 |
+
+Motion (FACT: FUN_00367300, once per 3D update, one update per redraw):
+`pan += (panT - pan) / 10; angle += wrap_pi(angleT - angle) / 10; dolly += (dollyT - dolly) / 10; spin += (spinT - spin) / 20;` (divisors 0x3CAAA0 / A8 / B0 / B8). Turntable (FUN_003658D0, after that): if spin != 0, `theta -= spin * 0.25 deg`. So view 0 is exactly the GARAGE turntable (2 -> 1), view 0xB a fast spin-in; **all other views leave the car still** and only move the camera.
+
+Camera composition (FACT: FUN_00153B80): R = rotation yaw (about Y), then X (pitch), then Z = 0, then translation by pan; the target is moved by pan, `eye - target` is rotated by R, then the eye is moved `dolly` units toward the target. Positive dolly = closer (start/end of view 6 in the captures agree: GUESS). Yaw / pitch signs: **OPEN**. With the nose at -X (car_setup.cpp) a plain right-handed RotY of the eye by yaw -2 would put the nose to screen right, but p_04560 shows it lower left; render view 6 both ways and compare.
+
+**When cmd 5 is sent** (FACT): (a) by the screen, when `scr+0x29C` is set (armed on state entry from the fade flag) and FUN_0020F020 reports that a load it has seen as busy is now ready; wheels then use the argument `scr+0x2A0 == 0`, lists and 0xA use 1. (b) Wheels only, outside that test: whenever `scr+0x2A0 != 0`, cmd 5(0). That flag is set by **R1** in 0xE / 0xF (FUN_0029AF60: `scr+0x148` = 0..2 cycling, `+0x2A0 = 1`) and on entering 0xD from 0xE. So R1 sends cmd 4 (new view) and cmd 5(0): pose and pan **ease** to the new row, so views 0x10 / 0x11 get their yaw. (c) By the loading cover FUN_0020A910 when it ends (kind 2 only; snap argument is a left-over register, OPEN). Cmd 5 also zeroes the turntable angle.
+
+Observed (menu/lf frames 05420 and 06140, about 60 vsyncs after entering the bonnet list again): the camera is again near the start pose of view 6 and still moving (interlace combing), while 04560 (100 vsyncs after the first entry) shows the end pose. So the port should restart the row from its start pose on **each** entry. Which call does this when nothing is reloaded is OPEN.
+
+### 8.3 How the hovered part gets onto the car (FACT)
+Each redraw builds a **copy** of the current car record (0xD8 bytes; the save is never written) and sends it with cmd 1:
+- Lists (FUN_0029EC00): FUN_00186710(copy, hovered part id `scr+0x102`), then FUN_00297530 applies the option cursors (`scr+0x118`, `+0x128`, `+0x134`), section 4.2.5.
+- State 0xA (FUN_0029E8F0): installs the first candidate id only, no options.
+- Wheels (FUN_0029E070): FUN_001864F0 puts the hovered wheel on the front and/or rear (side `scr+0x128`), offset = `min(scr+0x134, trunc(20 - tyre f))` into `rec+0x2C` / `+0x30`; state 0xD shows the unmodified record.
+
+Lamp switches (FUN_002A3100, state entry; cmd 9 / 0xE / 0xF set car draw bits, not muffler calls): in option states and 0xA cmd 9 = (cat == 0x25), cmd 0xE and 0xF = (cat == 0x26); wheel states clear all three. GUESS: 0x25 head-lamp colour, 0x26 a second lamp part. GARAGE clears them every vsync.
+
+### 8.4 Reload, load waits, partial change (FACT: FUN_00365CA0, FUN_003617C0)
+The record is turned into a description; compared with the loaded one:
+- **Full reload:** model id (car, wide body 0x23), carbon bonnet (`+0x32`), carbon boot (`+0x33`), the extra-resource list, description byte 0xC (from `rec+0xBC`), the 6 bytes `rec+0xBD..`; always on the first cmd 1.
+- **Partial, no wait:** exhaust, wing, mud flap, roof, cats 0x21 / 0x22, stickers, paint. Cat 0x25 bytes are copied without a compare.
+- Wheels / tyres have their own two resource slots, rebuilt when their part records differ; the ready test used here (FUN_00366D10 mode 2) does not wait for them.
+- While kind 2 is not ready the draw hook does not run the 3D update: **no car and no 3D backdrop**, only the loading cover (8.5). The native port does not need to reproduce the disc wait (only for `--load-waits`).
+
+### 8.5 Loading cover (FACT for the mechanism)
+`mgr+0x94` is a small state machine (FUN_0020A910: in -> loop while not ready -> out; after the first time a hold of 9+1 updates before the out) on the UI instance `mgr+0xAC`: 0x1A = TOC 19706, 0x1C = 19708, 0x1D = 19709 (sequences in / loop / out: 0x35A / 0x35B / 0x35C for 0x1A, 0x360 / 0x361 / 0x362 for 0x1C, 0x363 / 0x364 / 0x365 for 0x1D). The pictures were not looked at (OPEN).
+
+### 8.6 Muffler viewer, kind 6 (FACT unless marked)
+Messages per redraw (FUN_0029EC00, cat 9), handler FUN_00362C10. **Command numbers differ from kind 2:**
+| cmd | Argument | Effect |
+| --- | --- | --- |
+| 1 | `scr+0x118` = tip cursor 0..8 | tip |
+| 2 | 1 if the hovered part's level is 4 or 5 | mesh variant |
+| 0 | FUN_0031B300(car id) != 0 | class 0 / 1: camera preset and shift |
+| 3 | 1 | mesh visible |
+| 4 | 1, once when ready | apply the view row (snap) |
+
+In state 0x10 the tip is whatever `+0x118` holds (0 after entry). Class 1 car ids: 6, 0xC, 0x15, 0x16, 0x17, 0x1B, 0x1C, 0x24, 0x26, 0x29, 0x5D, 0x64-0x66, 0x7F, 0x80, 0x86, 0xA0-0xA3, 0xB3, 0xB5, 0xB9, 0x27.
+
+Model: **TOC 2871** (1043344 bytes, loader FUN_00176250 / FUN_001760C0): container of 3 chunks = model package class 0, model package class 1, one TIM2 (both use it). Each model package has **18 meshes; mesh = tip*2 + (level 4/5 ? 1 : 0)**. Class 0 meshes are long in X (about 1.1-1.3 units), class 1 long in Z. (checked by parsing the file)
+
+Camera tables (0x30 bytes at 0x3CAE10 + 0x30*class, layout as 8.2 presets): both classes eye (0, 0.6, 2.9), target (0, -0.05, 0), fov 35, shift x 120, y 0. View rows (0x3CAE70 + 0x20*class, layout as 8.2): class 0 pitch 0.1, yaw 1.0, dolly 1.1; class 1 pitch 0.1, yaw 0.7, dolly 0.2; spin 0 (no rotation, no easing). Pan, written every update (FUN_00362DF0): class 0 = (-0.25, -0.05) from 0x3CAEB0 / 0x3CAEB8; class 1 = words 0x501AF8 / 0x501B00 (BSS, no writer found: GUESS 0, 0). No turntable.
+
+### 8.7 Draw order and native status
+Order on screen: the UI packages' **layer-15 parts are behind the 3D**, the other layers above it. Screen 0x17 packages with layer-15 parts include the frames 19352 (3 parts), 19368 (1) and 19584 (4) (instances 0x86, 0x95, 0x163) (FACT from the package data); the arc / grid art seen behind the car and the muffler is of this kind (GUESS; GARAGE does the same with 19500, `garage_scene.cpp` draws the first `under` UI draws into the 3D target before the car). Titles, lists, stats and popups are above the car (captures). The floor sheet is drawn full width at x 0..640, y 224..416 (FUN_00365790) and is **not** moved by the camera's x shift. No 3D clip rectangle was seen.
+
+Native code that already covers parts of it:
+- `scenes/garage3d.*`: `Garage3D::read_car(toc, game, save)` / `use_car` / `emit(gs, yaw, stages, backdrop)`: car, wheels (`append_wheels`, tyre / rim from `carsetup`), mirror, floor (`floor_quad`), shadow, env maps (room picture day / night).
+- `formats/car_parts.*`: `look_of`, `add_wing`, `add_exhaust`, `set_mud_flaps`, `fill_pictures` (bytes 0x31-0x3C: cats 0x1D-0x24, wide body, carbon, stickers); `formats/car_setup.*`: wheel kinds, paint, caliper colour (0x25 / 0x26 of the record).
+- `render/model_xform.h`: preset A view / projection only; `turntable_yaw_deg` = view 0.
+- A preview record can reuse these by fitting the part (`game/part_change.*` `fit_part`) into a **copy** of `SaveData` and calling `read_car` on it.
+
+Missing: preset B and the x shift (car, mirror, shadow; not the floor sheet); free view matrix (orbit / pan / dolly) with the rows, overrides and easing above; lamp switches for cats 0x25 / 0x26 (record `+0x3D..+0x3F` is not read by `look_of`); muffler viewer (TOC 2871 + room 2862); loading cover.
+
+### 8.8 OPEN
+1. Yaw / pitch signs of the view rows (8.2).
+2. Which call restarts the pose on a re-entry without reload; snap argument of the loading cover's cmd 5.
+3. Car-object fields used by views 0xD, 0x10, 0x11.
+4. Loading-cover pictures; look of the cat 0x25 / 0x26 lamp bits.
+5. Class 1 muffler pan (BSS words); what draw flag 2 of the room picture draws.
+6. Which layer-15 parts are visible in each state (not compared part by part).

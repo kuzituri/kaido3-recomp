@@ -30,6 +30,7 @@
 #include "scenes/course_map.h"
 #include "scenes/race_course.h"
 #include "scenes/race_hud.h"
+#include "scenes/parts_state.h"
 #include "scenes/rom_state.h"
 #include "scenes/scene.h"
 #include "scenes/setting_state.h"
@@ -118,6 +119,8 @@ private:
     void tick_setting(int64_t L, const PadFrame& in);
     // ROM SETTING (screen 0x25, rom_setting.md): input while it is open.
     void tick_rom(int64_t L, const PadFrame& in);
+    // PARTS LIBRARY (screen 0x17, parts_library.md): input while it is open.
+    void tick_parts(int64_t L, const PadFrame& in);
     // Loads the race that was asked for; its first draw label is `first`.
     void start_race(int64_t L, int64_t first);
     // One tick of a race: the menu of the START button, the car, and the way out by RETIRE (race_pause.md).
@@ -150,6 +153,7 @@ private:
     static int64_t swap_min_len() { return load_waits::frames(37); }
     static constexpr int64_t kRivalCarRead = 35;    // the same for the car of a rival
     static constexpr int64_t kSettingCarRead = 67;  // the same when SETTING goes back to TUNE UP
+    static constexpr int64_t kPartsCarRead = 12;    // the same when PARTS LIBRARY goes back to its sub menu
     static constexpr int64_t kInfoCarRead = 42;     // the same after an information screen, from the first label of GARAGE
     static constexpr int64_t kInfoRingLead = 18;    // the ring turns already under the black screen
     static constexpr int64_t kSwapTurntable = -2;   // turntable reset after swap_ready_
@@ -176,6 +180,12 @@ private:
     PadRepeat rom_pad_;
     bool rom_on_ = false;
     int64_t rom_fade_ = -1;
+    partslib::PartsData parts_data_; // PARTS LIBRARY screen (entered from TUNE UP sub menu)
+    partslib::Parts parts_;
+    partslib::PartsLog parts_log_;
+    PadRepeat parts_pad_;
+    bool parts_on_ = false;
+    int64_t parts_fade_ = -1;
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request
     // (OK on the popup, T0 = oracle F4067, press label L = 4081) and shown from L + kRaceShowAfterPress (black until

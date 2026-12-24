@@ -93,8 +93,30 @@ void PartList::fit(uint8_t* r, const Part& p) const {
         r[0x19] = static_cast<uint8_t>(p.type);
         r[0x1A] = static_cast<uint8_t>(c == 10 ? 0 : c == 11 ? 1 : p.a);
         r[0x1B] = static_cast<uint8_t>(p.level);
-    } else if (c == 12) {
-        r[0x1E] = static_cast<uint8_t>(p.level);
+    } else if (c >= kLsd && c <= 19) {
+        r[0x22] = static_cast<uint8_t>(p.type);
+        r[0x23] = static_cast<uint8_t>(p.level);
+    } else if (c >= kTyre && c <= 28) {
+        r[0x29] = static_cast<uint8_t>(p.type);
+        r[0x2A] = static_cast<uint8_t>(p.level);
+        r[0x2D] = static_cast<uint8_t>(p.type);
+        r[0x2E] = static_cast<uint8_t>(p.level);
+    } else if (c == kWheel) {
+        r[0x2B] = static_cast<uint8_t>(p.level);
+        r[0x2F] = static_cast<uint8_t>(p.level);
+    } else {
+        static constexpr struct { int cat; uint8_t at; } kPlain[] = {
+            {12, 0x1E}, {13, 0x1F}, {14, 0x20}, {15, 0x21},
+            {20, 0x24}, {21, 0x25}, {22, 0x27}, {23, 0x28},
+            {29, 0x31}, {30, 0x32}, {31, 0x33}, {32, 0x34}, {33, 0x35},
+            {34, 0x37}, {35, 0x38}, {36, 0x39}, {37, 0x3D}, {38, 0x3F},
+        };
+        for (const auto& q : kPlain) {
+            if (q.cat == c) {
+                r[q.at] = static_cast<uint8_t>(p.level);
+                return;
+            }
+        }
     }
 }
 

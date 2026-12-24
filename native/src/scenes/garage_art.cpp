@@ -33,7 +33,7 @@ bool GarageArt::load(Renderer& r, const IFileSource& game, std::shared_ptr<const
     if (!kit_.load(r, game, std::move(save), err) || !info_.load(game, err) || !car_pages_.load(game, err)) return false;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocBackdrop, kTocMenu, kTocCar, kTocTuneUp, 19601u, 19602u, 19603u, 19604u, 19605u, 19606u, 19307u, 19386u, 19388u}) {
+    for (uint32_t id : {kTocBackdrop, kTocMenu, kTocCar, kTocTuneUp, 19568u, 19601u, 19602u, 19603u, 19604u, 19605u, 19606u, 19307u, 19386u, 19388u}) {
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !kit_.pk_[id].parse(std::move(data), err)) {
             err = "GARAGE package " + std::to_string(id) + ": " + err;

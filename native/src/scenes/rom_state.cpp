@@ -4,41 +4,14 @@
 
 #include "formats/car_db.h"
 #include "formats/toc.h"
+#include "game/part_change.h"
 #include "input/pad_state.h"
 
 namespace romset {
 namespace {
 
-constexpr size_t kOwnedCounts = 0x4650;
-constexpr size_t kOwnedBits = 0x4960;
+constexpr size_t kOwnedBits = game::kOwnedBitsOffset;
 constexpr int kVisibleRows = 5;
-
-// Always-listed stock (level 0) part ids (rom_setting.md 3.1, FUN_0035D910).
-constexpr int kAlwaysIds[] = {
-    0x000, 0x01E, 0x03C, 0x05A, 0x078, 0x096, 0x0B4, 0x0D2, 0x0F0, 0x10E, 0x12C, 0x14A,
-    0x16A, 0x170, 0x18E, 0x1AC, 0x1CA, 0x1D0, 0x1D6, 0x1DC, 0x1FA, 0x200, 0x206, 0x20C,
-    0x212, 0x21E, 0x224, 0x22A, 0x230, 0x236, 0x265, 0x26B,
-};
-
-// Tracked part bitset 0x5004E0 words 0..19 (rom_setting.md 4.2, FUN_0035D910).
-constexpr uint32_t kTrackedWords[20] = {
-    0xFEFBEFBFu, 0xFFBEFBEFu, 0xFFEFBEFBu, 0xBFFBEFBEu, 0xEFFEFBEFu,
-    0xFBFFBEFBu, 0xBEFFEFBEu, 0xEFBFFBEFu, 0xFBEFFEFBu, 0xBEFBFFBEu,
-    0xEFBEFFEFu, 0xEFBFFBEFu, 0xFBEFFEFBu, 0xBEFBFFBEu, 0xFFFFFFEFu,
-    0xFFEFBEFBu, 0xFBBFFFFFu, 0xEFFFFFFFu, 0xABB6BEFBu, 0xFFFFFDFE,
-};
-
-bool is_always_id(int id) {
-    for (int a : kAlwaysIds) {
-        if (a == id) return true;
-    }
-    return false;
-}
-
-bool is_tracked(int id) {
-    if (id < 0 || id >= 20 * 32 || is_always_id(id)) return false;
-    return ((kTrackedWords[id / 32] >> (id % 32)) & 1u) != 0;
-}
 
 int rom_limit(int lv) {
     switch (lv) {
@@ -277,7 +250,7 @@ void Rom::build_part_list(const saveio::SaveData* save, const RomData& data, int
         if (needs_engine_match(cat) && p.type != eng_kind) continue;
         const bool in_stock = save && save->usable() && ((save->u32(kOwnedBits + static_cast<size_t>(id) / 32 * 4) >> (id % 32)) & 1u) != 0;
         const bool on_real = data.parts.installed(fitted.data(), p);
-        if (!in_stock && !is_always_id(id) && !on_real) continue;
+        if (!in_stock && !game::is_always_id(id) && !on_real) continue;
         list_ids.push_back(id);
     }
     for (size_t i = 0; i < list_ids.size(); ++i) {
@@ -352,22 +325,8 @@ void Rom::apply_adjust(saveio::SaveData* save, const RomData& data) {
             const int id_now = installed_cat_id(data.parts, now.data(), cat);
             const int id_e = installed_cat_id(data.parts, e.data(), cat);
             if (id_now == id_e) continue;
-            if (is_tracked(id_now)) {
-                const size_t u = static_cast<size_t>(id_now);
-                const uint8_t cnt = static_cast<uint8_t>(std::min(99, static_cast<int>(save->u8(kOwnedCounts + u)) + 1));
-                save->set_u8(kOwnedCounts + u, cnt);
-                const size_t bo = kOwnedBits + u / 8;
-                save->set_u8(bo, static_cast<uint8_t>(save->u8(bo) | (1u << (u % 8))));
-            }
-            if (is_tracked(id_e)) {
-                const size_t u = static_cast<size_t>(id_e);
-                const int cnt = std::max(0, static_cast<int>(save->u8(kOwnedCounts + u)) - 1);
-                save->set_u8(kOwnedCounts + u, static_cast<uint8_t>(cnt));
-                if (cnt == 0) {
-                    const size_t bo = kOwnedBits + u / 8;
-                    save->set_u8(bo, static_cast<uint8_t>(save->u8(bo) & ~(1u << (u % 8))));
-                }
-            }
+            game::store_add(*save, id_now);
+            game::store_remove(*save, id_e);
             if (cat == 9) {
                 e[0x1C] = 0;
                 e[0x1D] = 0;

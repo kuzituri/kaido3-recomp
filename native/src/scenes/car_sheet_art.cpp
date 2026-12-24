@@ -17,7 +17,7 @@ constexpr int kSeqBlink = 0, kSeqArrows = 0x2B, kSeqSpareArrows = 0x14A;
 constexpr int kSeqSpecIn = 0xDD, kSeqSpecOutLeft = 0xDF, kSeqSpecFromLeft = 0xE0, kSeqTabsIn = 0xE1;
 constexpr int kSeqEquipFromRight = 0xE3, kSeqEquipOutLeft = 0xE4, kSeqEquipFromLeft = 0xE5, kSeqEquipOutRight = 0xE6;
 constexpr int kSeqDown = 0xE8, kSeqUp = 0xEB;          // of the first two pages; the other pairs follow
-constexpr int kSeqTitleIn = 0xEE, kSeqTitleOut = 0xEF, kSeqSpareIn = 0x20E, kSeqSpareOut = 0x20F, kSeqSpareDown = 0x210, kSeqSpareUp = 0x211;
+constexpr int kSeqTitleIn = 0xEE, kSeqTitleOut = 0xEF, kSeqSpareOut = 0x20F, kSeqSpareDown = 0x210, kSeqSpareUp = 0x211;
 constexpr int kPropX = 2, kPropY = 3, kPropSy = 13, kPropAlpha = 15, kPropBank = 23;
 constexpr int kBlue = 4, kGrey = 5;
 constexpr int64_t kOver = 1000;
@@ -231,11 +231,17 @@ void CarPagesArt::equipment(const home::HomeArt& kit, home::HomeArt::Ctx& cx, co
     InfoText::cut(*cx.out, from, kSheetTop, kSheetBottom);
 }
 
-// FUN_002193C0.
-void CarPagesArt::spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CarPages& v) const {
+// Display name of a part row: name + space + maker/level.
+InfoText::Glyphs CarPagesArt::part_name(const home::HomeArt& kit, const game::PartList& parts, const game::Part& p) {
+    const PartText text{kit, parts, 0};
+    return text.name(p) + text.msg(kMsgSpace) + text.value(p);
+}
+
+// Shared drawing of package 19580 (FUN_002193C0): used by CAR PARTS and SCRAP PARTS.
+void CarPagesArt::draw_spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const SparesDraw& s) {
     const int64_t L = cx.L;
-    const ListView& l = v.spare;
-    const auto& list = v.sheet->spares;
+    const ListView& l = *s.view;
+    const auto& list = *s.list;
     const auto alpha = [&](uint32_t part, double a) { cx.ov[{kTocSpare, part}][kPropAlpha] = a; };
     const auto show = [&](uint32_t part, bool on) {
         if (!on) alpha(part, 0.0);
@@ -248,16 +254,16 @@ void CarPagesArt::spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
         const modesel::MotionSeq& sq = kit.seqs_.at(seq);
         return sq.value(obj, kPropAlpha, std::max<int64_t>(L - from, 0) % (static_cast<int64_t>(sq.length) + 1), 1.0);
     };
-    kit.play_seq(cx, kTocPartsTitle, kSeqTitleIn, L - v.page_from + 1, false, true);
-    kit.play_seq(cx, kTocSpare, kSeqSpareIn, L - v.page_from + 1, false, true);
-    if (v.page_out >= 0) {
-        kit.play_seq(cx, kTocPartsTitle, kSeqTitleOut, L - v.page_out, false, true);
-        kit.play_seq(cx, kTocSpare, kSeqSpareOut, L - v.page_out, false, true);
+    if (s.show_title) kit.play_seq(cx, kTocPartsTitle, kSeqTitleIn, L - s.page_from, false, true);
+    kit.play_seq(cx, kTocSpare, s.seq_in, L - s.page_from, false, true);
+    if (s.page_out >= 0) {
+        if (s.show_title) kit.play_seq(cx, kTocPartsTitle, kSeqTitleOut, L - s.page_out, false, true);
+        kit.play_seq(cx, kTocSpare, kSeqSpareOut, L - s.page_out, false, true);
     }
-    kit.walk(cx, kTocPartsTitle, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (s.show_title) kit.walk(cx, kTocPartsTitle, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     const int moving = l.scrolled(L);
     if (moving >= 0) kit.play_seq(cx, kTocSpare, l.dir > 0 ? kSeqSpareDown : kSeqSpareUp, moving, false, true);
-    const bool steady = L > v.steady_from() && v.page_out < 0 && v.leave < 0;
+    const bool steady = s.active && L > s.steady_from && s.page_out < 0;
     show(kDownMark, steady && l.cursor < l.total - 1);
     show(kUpMark, steady && l.cursor > 0);
     const int top = l.first() - (moving >= 0 ? l.dir : 0);
@@ -265,7 +271,7 @@ void CarPagesArt::spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
     show(0, top > 0);
     show(1, top + l.lines < l.total);
     for (uint32_t k = 0; k < 2; ++k) {
-        show(kSpareThumb + k, L > v.steady_from());   // not before the page has come in
+        show(kSpareThumb + k, L > s.steady_from);   // not before the page has come in
         cx.ov[{kTocSpare, kSpareThumb + k}][kPropSy] = kTrackLen / kThumbLen * std::min(1.0, static_cast<double>(l.lines) / std::max(l.total, 1));
         cx.ov[{kTocSpare, kSpareThumb + k}][kPropY] = kTrackY + kTrackLen / std::max(l.total, 1) * l.bar(L);
     }
@@ -278,7 +284,7 @@ void CarPagesArt::spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
         const uint32_t u = static_cast<uint32_t>(i);
         const auto* e = entry(i);
         show(kIcon + u, e != nullptr);
-        show(kInstalled + u, e != nullptr && e->installed && v.current >= 0);
+        show(kInstalled + u, e != nullptr && e->installed && s.show_fitted && L >= s.texts_from);
         if (e != nullptr) cx.frame_ov[{kTocSpare, kIcon + u}] = icon_of(e->part.cat);
     }
     const auto group = [&](uint32_t part, int gid) {
@@ -289,10 +295,10 @@ void CarPagesArt::spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
     const size_t from = cx.out->size();
     group(kPlates, 38);
     group(kLights, 26);
-    const PartText text{kit, catalog_.parts(), 0};
+    const PartText text{kit, *s.parts, 0};
     for (int i = 0; i <= l.lines; ++i) {
         const auto* e = entry(i);
-        if (e == nullptr) continue;
+        if (e == nullptr || L < s.texts_from) continue;
         const uint32_t u = static_cast<uint32_t>(i), part = kFirstText + 3 * u;
         const double row = y + of(kRowTexts + u, kPropY);
         const auto put = [&](uint32_t p, const Glyphs& g) { InfoText::put(kit, cx, kTocSpare, part + p, x, row, g, InfoText::font_of(kit, kTocSpare, part + p)); };
@@ -304,6 +310,21 @@ void CarPagesArt::spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
     group(kColumn, 2);
     InfoText::cut(*cx.out, from, kListTop, kListBottom);
     kit.walk(cx, kTocSpare, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+}
+
+// FUN_002193C0.
+void CarPagesArt::spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CarPages& v) const {
+    SparesDraw s;
+    s.list = &v.sheet->spares;
+    s.parts = &catalog_.parts();
+    s.view = &v.spare;
+    s.page_from = v.page_from - 1;
+    s.page_out = v.page_out;
+    s.steady_from = v.steady_from();
+    s.active = v.leave < 0;
+    s.show_fitted = v.current >= 0;
+    s.show_title = true;
+    draw_spares(kit, cx, s);
 }
 
 }  // namespace garage
