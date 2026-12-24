@@ -25,7 +25,7 @@ struct SoundOptions {
 };
 
 // Songs: 0..70 are streams (index of the table, BUILD.TOC 0xBD2), from kSongSequenced on they are sequences for the synthesizer.
-enum Song : int { kSongNone = -1, kSongTitle = 0, kSongHomeDay = 1, kSongHomeNight = 2, kSongSequenced = 0x47, kSongCourseDay = 0x47, kSongCourseNight = 0x48 };
+enum Song : int { kSongNone = -1, kSongTitle = 0, kSongHomeDay = 1, kSongHomeNight = 2, kSongRivalWaits = 3, kSongSequenced = 0x47, kSongCourseDay = 0x47, kSongCourseNight = 0x48 };
 
 constexpr int kRaceFadeOut = 42;   // ticks from the OK that leaves a screen to the stop of its music
 
@@ -82,6 +82,8 @@ public:
     void race_begin(const RaceSetup& setup);
     // One tick of the race, n = ticks since its first frame: countdown, music and the sounds of the car.
     void race_tick(int64_t n, const game::CarPhysicsState& st, const game::CarSpec& spec, const Listener& cam);
+    // One tick of a course with tunnels: the effect unit comes up inside and goes down outside (FUN_001CD720).
+    void tunnel(bool inside);
     // The menu of the START button: the music waits, the car is silent and the course has its ambience for this time.
     void race_pause(bool on);
     // The race is left: everything that belongs to it stops.
@@ -121,8 +123,9 @@ private:
     Sequence sequence_;
     SoundBank sequence_bank_;
     int sequence_song_ = kSongNone;   // the song in sequence_
-    Reverb reverb_;            // heard while a sequence plays
+    Reverb reverb_;            // heard while a sequence plays and in tunnels
     std::vector<int32_t> effect_;
+    int tunnel_ = -1;          // effect volume of the race, -1 = no tunnel on the course
     std::vector<int16_t> movie_;
     size_t movie_read_ = 0;    // samples of movie_ already mixed
     size_t movie_low_ = SIZE_MAX;  // least number of samples left in movie_ since the last check

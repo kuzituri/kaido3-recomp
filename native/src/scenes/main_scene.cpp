@@ -36,7 +36,7 @@ bool MainScene::load(Renderer& r, std::string& err) {
         save = saveio::SaveData::zeroed();
     }
     if (flow_.dev_car >= -1) save.select_car(flow_.dev_car);
-    // FUN_0020CBD0: the day / night byte of the save selects the music of HOME. The third song (a rival waits) is not used yet.
+    // FUN_0020CBD0: the day / night byte of the save selects the music of HOME, unless a rival waits.
     home_song_ = save.usable() && save.u8(0xD14) == 0 ? audio::kSongHomeDay : audio::kSongHomeNight;
     if (save.usable()) audio::sound().set_levels(save.u8(0x21D6C), save.u8(0x21D6D));
     garage_ = std::make_unique<garage::GarageScene>(flow_.log_events, *game_, save, flow_.input_vsync_offset,
@@ -44,7 +44,9 @@ bool MainScene::load(Renderer& r, std::string& err) {
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, std::move(save));
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
-    return theater_->load(r, err) && garage_->load(r, err);
+    if (!theater_->load(r, err) || !garage_->load(r, err)) return false;
+    if (garage_->rival_waits()) home_song_ = audio::kSongRivalWaits;
+    return true;
 }
 
 void MainScene::unload(Renderer& r) {
@@ -95,6 +97,7 @@ void MainScene::flow_tick(uint64_t t) {
         skip_tick_ = t;
         audio::sound().prepare_music(audio::kSongTitle);
         skip_title_ = MovieScene::is_title_frame(static_cast<int>(t));
+        if (skip_title_) audio::sound().cue(audio::kCueBack);   // FUN_00328720: only film 1 has a sound
         phase_ = Phase::kSkipFade;
         if (flow_.log_events) {
             log_info("flow: skip tick=%llu clip=%s buttons=%s", static_cast<unsigned long long>(t),

@@ -48,6 +48,8 @@ public:
     static int losses(const saveio::SaveData& s, int id) { return s.s16(row(id)); }
     static int wins(const saveio::SaveData& s, int id) { return s.s16(row(id) + 2); }
     static int status(const saveio::SaveData& s, int id) { return s.u8(row(id) + 4); }
+    // FUN_0020CBD0: a rival of the marks 9 .. 11 can be met now and is not beaten yet; HOME then plays another song.
+    bool rival_waits(const saveio::SaveData& s) const;
     static bool known(const saveio::SaveData& s, int id) { return status(s, id) >= 2; }
 
 private:

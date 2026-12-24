@@ -53,6 +53,8 @@ public:
 
     // Clock of the tick being run (the input clock: the pad tick). Called before tick().
     void set_clock(uint64_t t) { clock_ = t; }
+    bool rival_waits() const { return save_.usable() && art_.info().rivals().rival_waits(save_); }   // for the music of HOME
+
     // First GARAGE draw label E (HOME OK label + 53, or HOME's next_label()). Starts the timeline with the cursor
     // on item 0 (coming from HOME, garage.md 11.2).
     void start(int64_t enter_label);

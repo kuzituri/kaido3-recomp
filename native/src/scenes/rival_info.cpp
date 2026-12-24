@@ -117,6 +117,24 @@ bool RivalTable::load(const IFileSource& game, std::string& err) {
     return true;
 }
 
+bool RivalTable::rival_waits(const saveio::SaveData& s) const {
+    // FUN_00327FB0: stage of a course.
+    const auto stage = [](int course) {
+        static constexpr uint8_t kStage[19] = {1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 1, 2, 2, 3, 3, 4, 5, 5};
+        return course >= 0 && course < 19 ? static_cast<int>(kStage[course]) : 1;
+    };
+    // FUN_0023B8D0: the stage of the last open LONG COURSE.
+    int last = -1;
+    for (int i = 0; i < kSortCourses; ++i)
+        if ((s.u32(0x49C4) >> i & 1) != 0) last = i;
+    const int now = stage(last);
+    for (int id = 0; id < kCount; ++id) {
+        const Rival& r = rival(id);
+        if (r.mark >= 9 && r.mark <= 11 && now <= stage(r.course) && status(s, id) != 0 && wins(s, id) == 0) return true;
+    }
+    return false;
+}
+
 std::array<uint8_t, game::kSaveCarBytes> RivalTable::record(int id) const {
     std::array<uint8_t, game::kSaveCarBytes> r{};
     const uint8_t* b = &rows_[static_cast<size_t>(id) * kRowBytes + kSetup];

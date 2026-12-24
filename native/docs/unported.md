@@ -11,7 +11,7 @@
 - 本物のレース（HOME → GO PASS、0x0B）: 相手の車の走り、勝敗、レース中のメニューの残り、他の車の音
 - KAIDO THEATER の RIVAL BATTLE（0x24、レース）
 - モード選択の RECORD CHALLENGE、RECORD TOUR、REPLAY THEATER、VS BATTLE
-- 社外のホイールとマフラー、ハンドル型コントローラー、HOME の曲 3、オープニングを飛ばす音、トンネルの残響
+- 社外のホイールとマフラー、ハンドル型コントローラー
 
 ## C. ユーザーの判断待ち（セーブの内容が変わるもの）
 

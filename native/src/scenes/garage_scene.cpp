@@ -257,7 +257,7 @@ void GarageScene::leave_race(int64_t L) {
     const int64_t first = L + load_waits::frames(107, modesel::kDisplayLag + 2) - modesel::kDisplayLag - 1;
     test_.after_race(L, first);
     const bool day = save_.usable() && save_.u8(0xD14) == 0;
-    audio::sound().music(day ? audio::kSongHomeDay : audio::kSongHomeNight, 0, static_cast<int>(first - L) + 16);
+    audio::sound().music(rival_waits() ? audio::kSongRivalWaits : day ? audio::kSongHomeDay : audio::kSongHomeNight, 0, static_cast<int>(first - L) + 16);
     if (log_) log_info("race: left tick=%llu, TEST RUN from label %lld", static_cast<unsigned long long>(clock_), static_cast<long long>(first));
 }
 
@@ -322,6 +322,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         if (wrong_way_.beep()) audio::sound().cue(audio::kCueWrongWay);
         race_hud_state_.wrong_way = wrong_way_.age();
         arrows_.step(org.x.v, org.z.v, st.speed_ms * 3.6f, wrong_way_.on(), wrong_way_.age() >= 0);
+        if (arrows_.has_tunnel()) audio::sound().tunnel(arrows_.in_tunnel());
         race_hud_state_.arrows = arrows_.shown();
         race_hud_state_.tach_deg = race::step_meter(race_hud_state_.tach_deg, st.rpm, 0.0, race::tach_max_rpm(car_phys_.spec().tach_type), -114.0, 127.0, 10.0);
         race_hud_state_.speed_deg = race::step_meter(race_hud_state_.speed_deg, st.speed_ms * 3.6, 0.0, race::speed_dial_max(car_phys_.spec().speed_dial), -181.0, 40.0, 5.0);

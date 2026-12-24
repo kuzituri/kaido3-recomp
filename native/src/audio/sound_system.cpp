@@ -20,6 +20,7 @@ constexpr int kSequencePort = 10;
 constexpr int kSequenceVoices = 24;
 constexpr int kSequenceVolume = 0x100;        // times the music option
 constexpr int32_t kEffectVolume = 0xFFF;      // set for the time of a sequence (FUN_001D5D30)
+constexpr int kTunnelVolume = 0x3FFF, kTunnelStep = 511;   // a tick
 constexpr uint16_t kMenuPortVolume = 0x100;   // of every port until the first race
 constexpr int kFullPortVolume = 384;          // in a race, times the volume option
 constexpr int kRaceMusicStart = 20;           // PCSX2_ref: asked for on the first frame of a race, heard 16 .. 21 frames later
@@ -250,6 +251,18 @@ void SoundSystem::race_tick(int64_t n, const game::CarPhysicsState& st, const ga
     car_.step(synth_, st, spec, cam);
 }
 
+void SoundSystem::tunnel(bool inside) {
+    if (!open_) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    if (tunnel_ < 0) {
+        reverb_.clear();
+        tunnel_ = 0;
+    }
+    const int before = tunnel_;
+    tunnel_ = std::clamp(tunnel_ + (inside ? kTunnelStep : -kTunnelStep), 0, kTunnelVolume);
+    if (log_ && (before == 0) != (tunnel_ == 0)) log_info("sound: tunnel %s", tunnel_ == 0 ? "left" : "entered");
+}
+
 void SoundSystem::race_pause(bool on) {
     if (!open_) return;
     bgm_.set_paused(on);
@@ -272,6 +285,7 @@ void SoundSystem::race_end() {
     std::lock_guard<std::mutex> lock(mu_);
     car_.detach(synth_);
     car_ready_ = false;
+    tunnel_ = -1;
 }
 
 void SoundSystem::cue(int program) { effect(program, kCueNote); }
@@ -306,15 +320,17 @@ void SoundSystem::mix(int16_t* out, size_t frames) {
     bgm_.mix(acc_.data(), frames);
     ambience_.mix(acc_.data(), frames);
     std::lock_guard<std::mutex> lock(mu_);
-    const bool effect = sequence_.playing();
+    // The unit runs all the time on a course with tunnels, so that its echoes are there at the first step of the volume.
+    const bool effect = sequence_.playing() || tunnel_ >= 0;
+    const int volume = sequence_.playing() ? kEffectVolume : std::max(tunnel_, 0);
     if (effect) effect_.assign(frames * AudioOut::kChannels, 0);
     synth_.mix(acc_.data(), effect ? effect_.data() : nullptr, frames, &sequence_);
     if (effect) {
         for (size_t i = 0; i < effect_.size(); i += 2) {
             int32_t l = 0, r = 0;
             reverb_.step(effect_[i], effect_[i + 1], l, r);
-            acc_[i] += (l * kEffectVolume) >> 15;
-            acc_[i + 1] += (r * kEffectVolume) >> 15;
+            acc_[i] += (l * volume) >> 15;
+            acc_[i + 1] += (r * volume) >> 15;
         }
     }
     const size_t n = std::min(acc_.size(), movie_.size() - movie_read_);

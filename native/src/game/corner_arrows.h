@@ -33,7 +33,9 @@ public:
         std::vector<uint8_t> d;
         if (!toc.load(game, err) || !toc.read_entry(game, ci.line, d, err)) return false;
         const CourseLine line(d);
+        std::vector<int> starts;
         for (int s = 0; s < line.sections(); ++s) {
+            starts.push_back(static_cast<int>(pts_.size()));
             if (s == ci.start_section) at_ = static_cast<int>(pts_.size()) + ci.start_point;
             for (int i = 0; i < line.count(s); ++i) {
                 std::array<float, 3> p{};
@@ -52,8 +54,22 @@ public:
             list_.push_back({static_cast<int>(a), static_cast<int>(b), static_cast<int>(k & 0xFF)});
         }
         up_ = ci.sel.dir != 0;
+        // FUN_001CD910: two courses have tunnels, pairs of {section, point} closed by zeros.
+        const uint32_t tunnels = ci.sel.course == 3 ? 0x3BE920u : ci.sel.course == 15 ? 0x3BE930u : 0u;
+        for (uint32_t at = tunnels; at != 0 && tunnels_.size() < 8; at += 8) {
+            uint32_t a = 0, b = 0;
+            if (!word(game, at, a, err) || !word(game, at + 4, b, err)) return false;
+            if ((a == 0 && b == 0) || (a & 0xFFFF) >= starts.size() || (b & 0xFFFF) >= starts.size()) break;
+            tunnels_.push_back({starts[a & 0xFFFF] + static_cast<int>(a >> 16), starts[b & 0xFFFF] + static_cast<int>(b >> 16)});
+        }
         return true;
     }
+
+    // The position of the last step lies in a tunnel (FUN_001CD720).
+    bool in_tunnel() const {
+        return std::any_of(tunnels_.begin(), tunnels_.end(), [&](const std::array<int, 2>& t) { return at_ >= t[0] && at_ <= t[1]; });
+    }
+    bool has_tunnel() const { return !tunnels_.empty(); }
 
     // Direction of the course at the position of the last step (not normalised).
     std::array<float, 3> direction() const {
@@ -143,6 +159,7 @@ private:
 
     std::vector<std::array<float, 3>> pts_;
     std::vector<Corner> list_;
+    std::vector<std::array<int, 2>> tunnels_;   // first and last point
     std::vector<Ahead> ahead_;
     std::array<CornerArrow, 4> on_{};
     int at_ = 0;

@@ -10,7 +10,7 @@ Evidence: EE code of the game (Ghidra), and EE RAM plus SPU2 registers from save
 | `sound_bank` | "IECSsreV" bank: header entry `0xB38 + n`, sample body entry `0xB7F + n` |
 | `synth` | 16 ports x 16 channels, 240 message ticks per second (200 frames at 48 kHz), 48 voices, at most 8 per port (24 on the port of a sequenced song) |
 | `sequence` | sequenced songs: MIDI-like events played on the synth, stepped on its message ticks |
-| `reverb` | the effect unit of the sound chip, "studio large"; heard only while a sequenced song plays |
+| `reverb` | the effect unit of the sound chip, "studio large"; heard while a sequenced song plays and in tunnels |
 | `bgm_stream` | stereo PS-ADPCM songs: index entry `0xBD2`, data entry `0xBD3`, looped, read by a worker thread |
 | `car_sound` | the player's car, one step per logic tick |
 | `sound_system` | the facade the scenes use: `audio::sound()` |
@@ -23,7 +23,7 @@ A failure to open the sound is logged and the game runs without it.
 | When | Song | Timing (60 Hz frames) |
 |---|---|---|
 | title / mode select | 0 | heard 47 after the select screen is requested = 16 after its first visible picture |
-| HOME, GARAGE, TUNE UP, TEST RUN menus | 1 by day, 2 by night (save +0xD14) | old song stops 42 after OK, new one heard at 78 = 15 after the first visible picture |
+| HOME, GARAGE, TUNE UP, TEST RUN menus | 1 by day, 2 by night (save +0xD14), 3 while a rival waits (below) | old song stops 42 after OK, new one heard at 78 = 15 after the first visible picture |
 | race | table in the ELF (`FUN_001E0D50`): by weather and night, else one of three | menu music stops 42 after OK; asked for on the first race frame, heard 16 .. 21 later (190 before GO) |
 | course lists of LONG / SHORT COURSE and their option pages | sequenced: 0x47 by day, 0x48 by night (`FUN_0020C640`) | old song stops 41 after OK, this one starts one frame later; cut 42 after CANCEL or the OK of the race; song 1 / 2 from its beginning 66 after CANCEL |
 | race ambience (second stream) | table in the ELF (`FUN_001E0C40`): course, night, weather, and a second song for the pause menu (scenes/race_pause.md); none on the test course | heard 30 after the first race frame |
@@ -44,7 +44,19 @@ ever) its end.
 
 PCSX2_ref starts the song about 130 frames after OK, during its black loading screen; native has the data at once.
 
+### Song 3
+FUN_0020CBD0: a rival with mark 9 .. 11 (rival table +0x17D) whose status in the save is not 0, who is not beaten yet, and whose course is of
+the stage of the last open LONG COURSE or a later one (stages FUN_00327FB0). `RivalTable::rival_waits`. With the reference save PCSX2_ref
+chooses song 2 and native too; a save where a rival waits was not at hand.
+
+### Tunnels
+FUN_001CD910 / 001CD720: course 3 (section 0, points 48..57) and course 15 (section 1, points 12..37) have a tunnel, pairs of {section, point}
+at 0x3BE920 / 0x3BE930. Inside, the effect volume goes up by 511 a frame to 0x3FFF, outside down to 0. Only voices whose sample has the
+effect bits are heard through the unit. Taken from the code and tried in native (outside the tunnel the output is identical to that
+without the effect); not compared with the registers of PCSX2_ref.
+
 ## 3. Menu sounds
+START, cross or circle on the title give sound 4 at once (FUN_00328720, film 1 of the list); in the opening film there is no sound.
 Bank 0 on port 0, program = sound: 1 countdown, 2 GO, 4 back, 5 OK, 6 cancel, 7 cursor, 8 blocked. The port volume is 0x100 until the
 first race, then `0x180 * option / 15`. Countdown at race frames 32, 92, 152; GO at 210.
 
@@ -99,6 +111,5 @@ velocity, in the voice velocity and in the channel volume; pan and doppler follo
 - Live runs: when the queue of the movie sound stays longer than its lead for a second (after a stall), the surplus is dropped.
 
 ## 6. Open points
-- HOME song 3 (a rival waits) and the sound of skipping the opening movie.
-- Reverb in tunnels, sounds of other cars.
+- Sounds of other cars.
 - The random choice among three race songs follows the tick of the request, so a scripted run always gets the same song.
