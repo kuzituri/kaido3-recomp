@@ -13,6 +13,7 @@
 #include "scenes/home_art.h"
 #include "scenes/home_state.h"
 #include "scenes/scene.h"
+#include "scenes/shop_state.h"
 
 namespace home {
 
@@ -38,7 +39,8 @@ public:
     bool input_open(int64_t L) const { return started_ && L >= first_ + kInputUnlockC + 1; }
     int64_t first() const { return first_; }
     // First label of the screen that OK opens (OK label + 53), or -1 while no OK-fade is running.
-    int64_t next_label() const { return tl_.next_label(); }
+    // MYSTERIOUS SHOP is run inside HomeScene so HOME's music keeps playing.
+    int64_t next_label() const { return tl_.shop() ? -1 : tl_.next_label(); }
     bool theater() const { return tl_.theater(); }   // that screen is KAIDO THEATER, otherwise GARAGE
     bool option() const { return tl_.option(); }     // that screen is OPTION
     HomeArt& kit() { return art_; }
@@ -50,7 +52,12 @@ private:
     HomeArt art_;
     bool started_ = false;
     bool unlock_logged_ = false;
+    bool shop_open_ = false;
+    bool shop_returning_ = false;
     HomeTimeline tl_;  // cursor / art / blink / OK-fade timeline (home_state.h)
+    shop::Shop shop_;
+    shop::ShopLog shop_log_;
+    shop::SeqLens shop_lens_;
     int64_t first_ = 0;
     uint64_t clock_ = 0;
     GpuTexture fb_;   // 640x448 frame target of the label draws

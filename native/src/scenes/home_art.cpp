@@ -19,7 +19,7 @@ constexpr uint32_t kTocIcons8 = 19673, kTocIcons7 = 19328;
 constexpr uint32_t kTocMotion = 19297, kTocWidths = 19073, kTocMessages = 19075, kTocMessages0 = 19074;
 constexpr uint32_t kTocAtlas = 19072, kTocGlyph68 = 19068, kTocGlyph69 = 19069, kTocSmall = 19067;
 constexpr int kSeqBlink = 0, kSeqBuild = 55, kSeqIdle = 56, kSeqIcons8 = 773, kSeqIcons7 = 57;
-constexpr int kPropX = 2, kPropY = 3, kPropSx = 12, kPropSy = 13, kPropRot = 14, kPropAlpha = 15, kPropBank = 23;
+constexpr int kPropX = 2, kPropY = 3, kPropWipe = 7, kPropSx = 12, kPropSy = 13, kPropRot = 14, kPropAlpha = 15, kPropBank = 23;
 constexpr uint32_t kBackdropCursorA = 48, kBackdropCursorB = 49;   // art cross-fade parts (frame = cursor art)
 constexpr uint32_t kBackdropCurtainA = 43, kBackdropCurtainB = 44; // FUN_002461C0: CLUT bank 1
 constexpr uint32_t kBackdropMarker = 28;                           // marker sprite: hidden for the reference save
@@ -464,9 +464,16 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     const double left = gx + gsx * (x + sp.anchor_x * sx);
     const double top = gy + gsy * (y + sp.anchor_y * sy);
     const double w = sp.w * sx * gsx;
-    const double h = sp.h * sy * gsy;
+    double h = sp.h * sy * gsy;
     if (w <= 0 || h <= 0) return;
-    const double uv[4] = {fr.u0 * pp.width, fr.v0 * pp.height, fr.u1 * pp.width, fr.v1 * pp.height};
+    double uv[4] = {fr.u0 * pp.width, fr.v0 * pp.height, fr.u1 * pp.width, fr.v1 * pp.height};
+    // The lower edge of a wipe, a line of the screen (sequence 0x214 of the shop).
+    const auto wipe = P.find(kPropWipe);
+    if (wipe != P.end() && top + h > wipe->second) {
+        if (wipe->second <= top) return;
+        uv[3] = uv[1] + (uv[3] - uv[1]) * (wipe->second - top) / h;
+        h = wipe->second - top;
+    }
     const bool field = sp.layer < kLayerFb0Min;
     const auto col = cx.colour_ov.find({pkid, p});
     const uint32_t color = col != cx.colour_ov.end() ? col->second : sp.color;
@@ -730,10 +737,16 @@ void HomeArt::small_row(Ctx& cx, uint32_t part, const std::vector<uint32_t>& cod
 
 const HomeArt::CarInfo& HomeArt::car(int index) const {
     const auto it = cars_.find(index);
-    if (it != cars_.end()) return it->second;
+    if (it != cars_.end()) {
+        // The current car may have been changed by a menu (TUNE UP, the car of a rival): its record tells.
+        const uint8_t* now = index == save().current_index() ? save().car_record() : nullptr;
+        if (now == nullptr || std::equal(it->second.record.begin(), it->second.record.end(), now)) return it->second;
+    }
     saveio::SaveData sv = save();
     sv.select_car(index);
     CarInfo& c = cars_[index];
+    c = {};
+    if (const uint8_t* rec = sv.car_record()) c.record.assign(rec, rec + 0xD8);
     c.car_id = static_cast<uint32_t>(static_cast<uint16_t>(sv.car_model()));
     std::string err;
     if (game_ && !game::car_stats(*game_, c.car_id, sv.car_record(), c.stats, err)) log_error("car %u: no numbers: %s", c.car_id, err.c_str());

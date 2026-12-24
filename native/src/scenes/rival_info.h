@@ -64,17 +64,18 @@ private:
 };
 
 struct RivalInfo {
-    enum class Page { kList, kSort, kRival, kProfile };
+    enum class Page { kList, kSort, kRival, kProfile, kQuestion, kDone };
     enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kLeave };
     static constexpr int kLines = 9, kSortLines = 7;
     static constexpr int64_t kListIn = 36, kListOut = 14, kSortIn = 32, kSortOut = 24, kRivalIn = 20, kRivalOut = 10, kProfileIn = 20,
                              kProfileOut = 24, kTurn = 20;
+    static constexpr int64_t kAskIn = 26, kAskOut = 24, kNoticeIn = 17, kNoticeOut = 15;   // 19307 seq 0xA/0xB, 19306 seq 0x8/0x9
     static constexpr int64_t kGap = 2;     // labels between the end of one page and the first of the next
     static constexpr int64_t kSwap = 10;   // of a turn: the texts change, the next car is asked for
     static constexpr int64_t kProfileDelay = 2;   // labels between OK and the first of the profile
     static constexpr int kTextLines = 4;   // of the profile
 
-    void open(int64_t first, const RivalTable* rivals, const saveio::SaveData* save);
+    void open(int64_t first, const RivalTable* rivals, saveio::SaveData* save);
     // `edges` as from PadRepeat; `text_lines(id)` = lines of the profile of a rival.
     template <class Lines>
     Event tick(int64_t L, uint16_t edges, Lines&& text_lines) {
@@ -86,19 +87,24 @@ struct RivalInfo {
     // The page change that is due at label L (call before drawing and before the input).
     void update(int64_t L);
 
+    bool popup() const { return page == Page::kQuestion || page == Page::kDone; }
     int64_t length_in() const { return still ? 0 : page == Page::kList ? kListIn : page == Page::kSort ? kSortIn : page == Page::kRival ? kRivalIn : kProfileIn; }
     int64_t length_out() const;
     int64_t next_from() const { return page_out + length_out() + (fading() ? 1 : kGap); }
-    bool open_at(int64_t L) const { return page_out < 0 && L > page_from + length_in(); }
+    bool open_at(int64_t L) const {
+        if (page == Page::kQuestion) return dlg_out < 0 && L >= dlg_from + kAskIn;
+        if (page == Page::kDone) return dlg_out < 0 && L >= dlg_from + kNoticeIn;
+        return page_out < 0 && L > page_from + length_in();
+    }
     bool turning(int64_t L) const { return turn >= 0 && L <= turn + kTurn + 1; }
     bool fading() const { return page == Page::kSort && page_out >= 0 && next == Page::kList && sorted; }
 
     int id() const { return (*order)[static_cast<size_t>(list.cursor)]; }
     // The rival whose texts are shown.
     int shown(int64_t L) const { return turn >= 0 && L < turn + kSwap ? before : id(); }
-    bool car_page() const { return page == Page::kRival || page == Page::kProfile; }
+    bool car_page() const { return page == Page::kRival || page == Page::kProfile || popup(); }
 
-    Page page = Page::kList, next = Page::kList;
+    Page page = Page::kList, next = Page::kList, dlg_next = Page::kDone;
     int64_t page_from = 0;     // first label of the page
     int64_t page_out = -1;     // press that leaves it for `next`
     int64_t fade_from = 0;     // start of the last fade from black
@@ -114,12 +120,14 @@ struct RivalInfo {
     int turn_dir = 0;
     int before = 0;            // the rival before the turn
     int text = 0, steps = 0;   // first line of the profile that is shown, and the number of such positions
+    int ask = 0;               // 0 = YES, 1 = NO
+    int64_t dlg_from = -1, dlg_out = -1, blink_from = 0;
 
 private:
     Event act(int64_t L, uint16_t edges);
     void go(int64_t L, Page to);
     const RivalTable* rivals_ = nullptr;
-    const saveio::SaveData* save_ = nullptr;
+    saveio::SaveData* save_ = nullptr;
 };
 
 }  // namespace garage

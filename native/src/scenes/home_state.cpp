@@ -30,8 +30,8 @@ bool HomeTimeline::press(int64_t Lp, Cmd cmd) {
     case Cmd::kRight: next = step(cur, +1); break;
     case Cmd::kCancel: next = n8_ ? 7 : 6; break;  // jumps to END GAME
     case Cmd::kOk:
-        if (cur == 0 || theater() || option()) {
-            fade_ = Lp;  // GARAGE, OPTION, KAIDO THEATER: 40-frame fade-out, then their screen (other items: nothing)
+        if (cur == 0 || shop() || theater() || option()) {
+            fade_ = Lp;  // GARAGE, MYSTERIOUS SHOP, OPTION, KAIDO THEATER: 40-frame fade-out, then their screen (other items: nothing)
             return true;
         }
         return false;

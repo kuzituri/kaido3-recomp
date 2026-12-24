@@ -126,7 +126,7 @@ ALL DEFAULT (OK in state 10) writes all of the above into `sys` for both players
 This screen has no screen-position row and none of the functions read touches `sys+0xCE0` (manual rank).
 
 ## 5. LOAD and SAVE
-OK on item 4 / 5 calls screen 1 with `scr+0x1F9` = 4 (load request) / 5 (save request, FUN_00369180). **Not to be built: SAVE.** Both keep state 0 on the stack. Where `FUN_0020DAB0()+0x204/+0x208` are filled was not read (GUESS: the screen switch).
+OK on item 4 / 5 calls screen 1 with `scr+0x1F9` = 4 (load request) / 5 (save request, FUN_00369180). **Not to be built: SAVE.** Both keep state 0 on the stack. `FUN_0020DAB0()+0x204/+0x208` are read by the screen 1 constructor (section 11.1); where OPTION fills them was not read (GUESS: the screen switch).
 
 ## 6. Packages, draw order, sequences
 
@@ -216,3 +216,49 @@ All texts are messages; the key tables are code (section 4.5).
 - From the mode select (GAME OPTION): first picture 57 frames after OK, back 40 + 12 frames after CANCEL, with the cursor on GAME OPTION.
 
 Not in the native version: state 7 (calibration, needs a wheel), LOAD, SAVE. GT FORCE pages are built from the packages and not compared with a picture.
+
+## 11. LOAD (screen 0x01, read only)
+
+Static analysis (no emulator run). FACT / GUESS / OPEN as marked.
+
+### 11.1 Entry (FACT)
+OPTION item 4 -> screen 0x01 with `scr+0x1F9` = 4. Ctor FUN_00369180: previous screen 0x16 -> job `{op = 1 (read), file 0 = BISLPM-66022-SYS.00, destination = sys (FUN_00313B20(0)), size 0x21E28}`, started by FUN_0033F380. (Other previous screens: -1 = boot, op 0; 0x2F = car data; the rest take op and file from `*0x500220+0x19` = FUN_0031CE30.) The constructor stores `FUN_0020DAB0()+0x1F9` / `+0x260` into its own `+0x204` / `+0x208`.
+The state byte is read with FUN_00313D60(job); each new state is shown at least 1 frame, state 5 at least 60 (FUN_00313C60).
+
+### 11.2 States and messages on this path (FACT: FUN_003694B0, 0x33D580, 0x33E110, 0x33DB20, 0x33DA00)
+
+| State | Msg | Text | Buttons | Next |
+|---|---|---|---|---|
+| 2 | 0x40F (empty) | card being detected | | 5; no card -> 9 |
+| 5, 6, 7 | 0x413, 0x414, 0x415 | checking the card, do not remove | | 0x0D, or an error |
+| 8 | 0x416 | LOAD failed (failure while in state 7) | OK | leave |
+| 9 | 0x417 | no card in slot 1 | OK | leave |
+| 0x0A / 0x0B | 0x418 | the file does not exist | OK | leave |
+| 0x1A | 0x428 | the file is broken (slot marked broken) | OK | leave |
+| 0x24 | 0x43E | the file is broken (card status 3) | OK | leave |
+| 0x0D | 0x41A | LOAD <file> from the card? | YES / NO, cursor **NO** | YES -> 0x12; NO -> leave |
+| 0x12 | 0x420 | loading, do not remove | | 0x13, 0x1B or 0x14 |
+| 0x13 | 0x421 | LOAD finished | OK | leave |
+| 0x1B | 0x429 | LOAD failed, the file is broken: **size or CRC mismatch** (FUN_0033CE40 sets no success flag, FUN_0033DB20) | OK | leave |
+| 0x14 | 0x422 | LOAD failed: card read error (FUN_0033DA00) | OK | leave |
+
+- Messages are 16 px font text (TOC 19069 GUESS; the port's boot screen uses 19068), with `<fffb>` = file name text and `<fffa>` = slot number; per-message argument code at PTR_003DEF00[msg-0x411].
+- "Leave" = state 4 -> state 1: the screen calls FUN_0033EFC0 with its auto-exit argument set, so the question 0x411 (end LOAD?) is skipped (FACT: FUN_0036A4F0 passes 1 as the fifth argument; FUN_0033EFC0 then turns state 4 into 1).
+- Confirm mask of the job: 0x1000180 (translated pad bits). The YES/NO cursor (job+0x6C, 1 = YES) moves with the masks 0x400004 / 0x800008 / 0x2000240 (GUESS: the d-pad). Cues in the screen: OK 0, cancel 2 / 4, move 3.
+
+### 11.3 What is replaced in RAM (FACT: FUN_0033CE40)
+1. The file is read into a temporary buffer of 0x21E28 bytes (138,792 = the whole payload).
+2. The size in the file header must match; CRC16 (table 0x3C79C0, init 0xFFFF, MSB first) over the payload must equal the header word +0xC, 0x2000 bytes per frame.
+3. Only then the buffer is copied over `sys`, 0x2000 bytes per frame.
+
+So all of `sys` is replaced (profile, cars, day, mail, options at +0x21D40, ...); a failed load leaves it untouched. GUESS: no fix-up pass afterwards (none seen; the lists use indices).
+
+### 11.4 Return
+State 1 and the job closed -> FUN_0020B7D0(menu, 0x16, 0) (no fade-out) with cue 0. OPTION restores its cursor from the saved values, applies both volumes from the new `sys` (section 5 / entry), and keeps its own way back (`FUN_0020DAB0()+0x208`). GUESS: the HOME reached on leaving OPTION is the one OPTION was opened from, even if the loaded day/night differs.
+
+### 11.5 Screen resources
+List of screen 1: common instances + 0x186..0x190 (TOC 19654..19663, 19735) and 0x196 (TOC 19669, the dialog panel; text object 0x40, YES 0x2C7, NO 0x2C8, OK 0x318; button frames 0x18 / 0x19 / 0x1A).
+
+### 11.6 Port and captures
+The port has the boot form of this screen only (load_scene.*: TOC 19654 / 19669, font 19068). Missing: the dialog states, YES/NO, reading the card file on request with CRC check, replacing the profile in memory, the return to OPTION.
+Captures (PCSX2_ref; LOAD only reads): OPTION, cursor on LOAD (item 4), OK -> wait for 0x0D; NO first (check the highlight), then again with YES -> 0x12 / 0x13. Never choose item 5 (SAVE). OPEN: layout and timing of the dialog, the exact cue of each step.

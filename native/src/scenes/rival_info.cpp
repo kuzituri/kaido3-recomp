@@ -234,7 +234,7 @@ void RivalTable::sort(Order& o, int by, const saveio::SaveData& s) const {
     }
 }
 
-void RivalInfo::open(int64_t first, const RivalTable* rivals, const saveio::SaveData* save) {
+void RivalInfo::open(int64_t first, const RivalTable* rivals, saveio::SaveData* save) {
     *this = RivalInfo{};
     rivals_ = rivals;
     save_ = save;
@@ -250,6 +250,8 @@ int64_t RivalInfo::length_out() const {
         case Page::kSort: return fading() ? kCancelFade : kSortOut;
         case Page::kRival: return kRivalOut;
         case Page::kProfile: return kProfileOut;
+        case Page::kQuestion: return kAskOut;
+        case Page::kDone: return kNoticeOut;
     }
     return 0;
 }
@@ -260,6 +262,38 @@ void RivalInfo::go(int64_t L, Page to) {
 }
 
 void RivalInfo::update(int64_t L) {
+    if (page == Page::kQuestion && dlg_out >= 0 && L > dlg_out + kAskOut) {
+        dlg_out = -1;
+        if (dlg_next == Page::kDone) {
+            page = Page::kDone;
+            page_from = dlg_from = L;
+            still = true;
+        } else {
+            page = Page::kProfile;
+            page_from = L;
+            still = false;
+            dlg_from = -1;
+            text = 0;
+            arrows = L + kProfileIn;
+        }
+        return;
+    }
+    if (page == Page::kDone && dlg_out >= 0 && L > dlg_out + kNoticeOut) {
+        // FUN_00238F50: copy rival setup into sys+0x3880 with kind 3 and select the special record.
+        if (save_ && save_->usable() && rivals_) {
+            auto rec = rivals_->record(id());
+            rec[0xC4] = 3;
+            if (save_->sys.size() >= 0x3880 + rec.size()) std::copy(rec.begin(), rec.end(), save_->sys.begin() + 0x3880);
+            save_->select_car(-1);
+        }
+        dlg_out = dlg_from = -1;
+        page = Page::kRival;
+        still = true;
+        page_from = L;
+        page_out = turn = -1;
+        arrows = L;
+        return;
+    }
     if (page_out < 0 || L < next_from()) return;
     const int64_t at = next_from();
     const bool faded = fading();
@@ -267,6 +301,13 @@ void RivalInfo::update(int64_t L) {
     page = next;
     page_from = at;
     page_out = turn = -1;
+    if (page == Page::kQuestion) {
+        ask = 0;
+        dlg_from = at;
+        dlg_out = -1;
+        blink_from = at + kAskIn;
+        return;
+    }
     if (faded) {
         fade_from = at;
         by = by_next;
@@ -285,6 +326,30 @@ RivalInfo::Event RivalInfo::act(int64_t L, uint16_t edges) {
     const auto pressed = [&](uint16_t b) { return (edges & b) != 0; };
     const bool ok = pressed(pad::kCross), cancel = pressed(pad::kTriangle);
     const int step = pressed(pad::kDown) ? 1 : pressed(pad::kUp) ? -1 : 0;
+    if (page == Page::kQuestion) {
+        if (cancel) {
+            ask = 1;
+            blink_from = L;
+            return Event::kCancel;
+        }
+        if (ok) {
+            dlg_out = L;
+            dlg_next = ask == 0 ? Page::kDone : Page::kProfile;
+            return Event::kOk;
+        }
+        if (step != 0) {
+            ask = 1 - ask;
+            blink_from = L;
+            return Event::kMove;
+        }
+        return Event::kNone;
+    }
+    if (page == Page::kDone) {
+        if (!ok && !cancel) return Event::kNone;
+        dlg_out = L;
+        dlg_next = Page::kRival;
+        return ok ? Event::kOk : Event::kCancel;
+    }
     if (page == Page::kList) {
         if (cancel) return Event::kLeave;
         if (ok) {
@@ -328,7 +393,11 @@ RivalInfo::Event RivalInfo::act(int64_t L, uint16_t edges) {
             go(L, Page::kRival);
             return Event::kCancel;
         }
-        if (ok) return Event::kBlocked;   // of a rival of honor the original asks here to take the car, which writes the save
+        if (ok) {
+            if (RivalTable::status(*save_, id()) < 3) return Event::kBlocked;
+            go(L, Page::kQuestion);
+            return Event::kOk;
+        }
         if (step == 0 || steps < 2) return step == 0 ? Event::kNone : Event::kBlocked;
         if (text + step < 0 || text + step >= steps) return Event::kBlocked;
         text += step;
@@ -536,7 +605,7 @@ size_t InfoArt::rival(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Ri
         InfoText::put(kit, cx, kTocRival, 6, 120.0, 364.0, message(known ? kMsgNick + u : kMsgUnknown, kBlue), InfoText::kSmall);
         if (!known) InfoText::put(kit, cx, kTocNone, 1, 0.0, 0.0, message(kMsgNotKnown), InfoText::kBig);
     }
-    if (!on_rival && t >= 0) profile(kit, cx, v, t);
+    if (v.page == Page::kProfile && t >= 0) profile(kit, cx, v, t);
     return under;
 }
 

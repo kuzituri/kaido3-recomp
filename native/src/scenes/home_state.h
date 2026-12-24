@@ -29,6 +29,7 @@ public:
     static constexpr int64_t kFadeLen = 40;    // overlay A = floor(128 k / 40), black from k = 40
     static int64_t theater_at() { return load_waits::frames(68, kFadeLen + 1); }  // the same of KAIDO THEATER
     static int64_t option_at() { return load_waits::frames(62, kFadeLen + 1); }   // the same of OPTION
+    static int64_t shop_at() { return kFadeLen + load_waits::frames(10, 1); }     // the same of MYSTERIOUS SHOP
     static int64_t garage_at() { return load_waits::frames(53, kFadeLen + 1); }   // first GARAGE draw, from Lp
 
     enum class Cmd { kLeft, kRight, kCancel, kOk };
@@ -41,7 +42,8 @@ public:
 
     bool fading() const { return fade_ >= 0; }
     int64_t fade_label() const { return fade_; }                                     // -1 = no fade
-    int64_t next_label() const { return fade_ >= 0 ? fade_ + (theater() ? theater_at() : option() ? option_at() : garage_at()) : -1; }   // first label of the item's screen, -1 = no fade
+    int64_t next_label() const { return fade_ >= 0 ? fade_ + (theater() ? theater_at() : option() ? option_at() : shop() ? shop_at() : garage_at()) : -1; }   // first label of the item's screen, -1 = no fade
+    bool shop() const { return cursor() == 1; }                                        // MYSTERIOUS SHOP
     bool theater() const { return n8_ && cursor() == 6; }                              // KAIDO THEATER
     bool option() const { return cursor() == 5; }                                      // OPTION
     int cursor() const { return moves_.empty() ? cur0_ : moves_.back().to; }

@@ -6,12 +6,15 @@
 #include "input/pad_state.h"
 #include "platform/log.h"
 #include "scenes/mode_select_scene.h"
+#include "scenes/shop_art.h"
 #include "ui/gs_draw.h"
 
 namespace home {
 
 bool HomeScene::load(Renderer& r, std::string& err) {
     if (!art_.load(r, *game_, save_, err)) return false;
+    if (!shop::ShopArt::load(art_, *game_, err)) return false;
+    shop::ShopArt::fill_lengths(art_, shop_lens_);
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
     out_ = r.output_target();
     return true;
@@ -32,6 +35,25 @@ void HomeScene::start(int64_t first_label, int cursor) {
 void HomeScene::tick() {
     if (!started_) return;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
+    if (shop_open_) {
+        using Event = shop::Shop::Event;
+        shop_.update(L, save_.get(), shop_lens_);
+        const Event e = shop_.tick(L, pad().triggered, save_.get(), shop_lens_);
+        shop_log_.keep(L, shop_);
+        if (e == Event::kMove) audio::sound().cue(audio::kCueMove);
+        else if (e == Event::kBlocked) audio::sound().cue(audio::kCueBlocked);
+        else if (e == Event::kOk) audio::sound().cue(audio::kCueOk);
+        else if (e == Event::kCancel || e == Event::kLeave) audio::sound().cue(audio::kCueCancel);
+        const int64_t ex = shop_.exit_label();
+        if (ex >= 0 && L >= ex) {
+            shop_open_ = false;
+            shop_returning_ = true;
+            start(ex, 1);   // return to HOME with cursor on icon 1 (MYSTERIOUS SHOP)
+            if (log_) log_info("home: shop exit -> HOME tick=%llu (label %lld)", static_cast<unsigned long long>(clock_),
+                               static_cast<long long>(ex));
+        }
+        return;
+    }
     if (!unlock_logged_ && input_open(L)) {
         unlock_logged_ = true;
         if (log_) log_info("home: input unlocked tick=%llu (label %lld)", static_cast<unsigned long long>(clock_),
@@ -68,6 +90,18 @@ void HomeScene::tick() {
             }
         }
     }
+    if (tl_.shop()) {
+        const int64_t sl = tl_.next_label();
+        if (sl >= 0 && L >= sl) {
+            shop_open_ = true;
+            shop_returning_ = false;
+            shop_.open(sl, save_.get(), shop_lens_);
+            shop_log_ = {};
+            shop_log_.keep(sl - 1, shop_);
+            if (log_) log_info("home: MYSTERIOUS SHOP open tick=%llu (first draw label %lld)",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(sl));
+        }
+    }
 }
 
 void HomeScene::draw_gs(GsBatch& gs, uint64_t frame) {
@@ -79,7 +113,12 @@ void HomeScene::draw_gs(GsBatch& gs, uint64_t frame) {
     list.push_back(clear);
     if (started_) {
         const int64_t L = static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
-        art_.label_draws(L, first_, tl_.state(L), fb_, list);
+        if ((shop_open_ && L >= shop_.first) || (shop_returning_ && L < first_)) {
+            shop::ShopArt::draw(art_, L, shop_log_.at(L), shop_lens_, fb_, list);
+        } else {
+            if (shop_returning_ && L >= first_) shop_returning_ = false;
+            art_.label_draws(L, first_, tl_.state(L), fb_, list);
+        }
     }
     for (const GsDraw& d : list) emit_draw(d, gs);
 

@@ -65,6 +65,10 @@ namespace doll {
 class DollArt;
 }
 
+namespace shop {
+class ShopArt;
+}
+
 namespace plateedit {
 class PlateArt;
 }
@@ -93,6 +97,7 @@ class HomeArt {
     friend class romset::RomArt;
     friend class partslib::PartsArt;
     friend class doll::DollArt;
+    friend class shop::ShopArt;
     friend class plateedit::PlateArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
@@ -167,6 +172,7 @@ private:
     struct CarInfo {
         uint32_t car_id = 0;
         game::CarStats stats;
+        std::vector<uint8_t> record;   // the car record these numbers were made from
     };
     const CarInfo& car(int index) const;   // index as in SaveData::current_index()
     void small_row(Ctx& cx, uint32_t part, const std::vector<uint32_t>& codes, int bank) const;

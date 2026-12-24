@@ -121,6 +121,8 @@ add_executable(kaido_native
     src/scenes/parts_preview.cpp
     src/scenes/doll_state.cpp
     src/scenes/doll_art.cpp
+    src/scenes/shop_state.cpp
+    src/scenes/shop_art.cpp
     src/scenes/plate_state.cpp
     src/scenes/plate_art.cpp
     src/scenes/boot_timeline.cpp

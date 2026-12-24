@@ -1,17 +1,26 @@
 #include "scenes/info_screens.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "scenes/info_text.h"
+#include "scenes/test_run_art.h"
 
 namespace garage {
 namespace {
 
 constexpr uint32_t kTocHeader = 19301, kTocHelp = 19241;
+constexpr uint32_t kTocNotice = 19306, kTocAsk = 19307;
 constexpr uint32_t kTocBack = 19425, kTocPlayer = 19435;
+constexpr int kSeqBlink = 0;
+constexpr int kSeqNoticeIn = 0x8, kSeqNoticeOut = 0x9, kSeqAskIn = 0xA, kSeqAskOut = 0xB;
 constexpr int kSeqBackIn = 0xF8, kSeqPlayerIn = 0x132;
-constexpr int kPropBank = 23;
+constexpr int kPropAlpha = 15, kPropBank = 23;
+constexpr uint32_t kNoticeText = 17, kAskText = 35;
+constexpr uint32_t kMsgYes = 0x2C7, kMsgNo = 0x2C8;
+constexpr uint32_t kMsgSponsorAsk = 0xE65, kMsgSponsorDone = 0xE64, kMsgSponsorEmpty = 0xE67;
+constexpr uint32_t kMsgRivalAsk = 0xE55, kMsgRivalDone = 0xE56;
 constexpr int64_t kTextsFrom = 31;                       // the values are written when the entry animation has ended
 constexpr uint32_t kPlayerNames = 0xE3F;                 // names of the 15 rows
 constexpr int kNameBank = 4;                             // blue
@@ -28,6 +37,71 @@ void InfoArt::help_line(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32
         kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, kHelpY, 128);
         pen += code < 130 ? 11 : 22;
     }
+}
+
+bool InfoArt::origin(const home::HomeArt& kit, uint32_t pkid, uint32_t part, int gid, double& x, double& y) {
+    const UiPackage& pk = kit.pkg(pkid);
+    const UiComp* row = pk.comp_of(gid);
+    if (row == nullptr) return false;
+    for (uint32_t p = row->first; p < row->first + row->n; ++p) {
+        if (p == part) return true;
+        int type = 0;
+        uint32_t idx = 0;
+        pk.part(p, type, idx);
+        if (type != 1 || !origin(kit, pkid, part, static_cast<int>(pk.groups[idx].id), x, y)) continue;
+        x += pk.groups[idx].x;
+        y += pk.groups[idx].y;
+        return true;
+    }
+    return false;
+}
+
+void InfoArt::centered_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid) {
+    constexpr int kLine = 22;
+    double x = 0.0, y = 0.0;
+    origin(kit, pk, part, -1, x, y);
+    const home::HomeArt::Box b = kit.box(pk, part);
+    std::vector<InfoText::Glyphs> lines(1);
+    for (uint32_t c : InfoText::message(kit, mid)) {
+        if (c == InfoText::kBreak) lines.emplace_back();
+        else lines.back().push_back(c);
+    }
+    y += (b.h - kLine * static_cast<int>(lines.size())) / 2;
+    for (const InfoText::Glyphs& line : lines) {
+        InfoText::put(kit, cx, pk, part, x + std::floor((b.w - InfoText::width(kit, line, InfoText::kBig)) / 2.0), y, line, InfoText::kBig);
+        y += kLine;
+    }
+}
+
+void InfoArt::popup_ok(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, uint32_t mid) {
+    const bool closing = out >= 0;
+    const int64_t c = cx.L - (closing ? out : from);
+    const auto it = kit.seqs_.find(kSeqNoticeIn);
+    const int64_t in_len = it != kit.seqs_.end() ? static_cast<int64_t>(it->second.length) : 17;
+    kit.play_seq(cx, kTocNotice, closing ? kSeqNoticeOut : kSeqNoticeIn, c, false);
+    kit.walk(cx, kTocNotice, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!closing && c >= in_len) centered_msg(kit, cx, kTocNotice, kNoticeText, mid);
+}
+
+void InfoArt::popup_yes_no(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, int ask, int64_t blink_from, uint32_t mid) {
+    const bool closing = out >= 0;
+    const int64_t c = cx.L - (closing ? out : from);
+    const auto it = kit.seqs_.find(kSeqAskIn);
+    const int64_t in_len = it != kit.seqs_.end() ? static_cast<int64_t>(it->second.length) : 26;
+    kit.play_seq(cx, kTocAsk, closing ? kSeqAskOut : kSeqAskIn, c, false);
+    const bool texts = !closing && c >= in_len;
+    const modesel::MotionSeq& sq = kit.seqs_.at(kSeqBlink);
+    const double bl = sq.value(0, kPropAlpha, std::max<int64_t>(cx.L - blink_from, 0) % (static_cast<int64_t>(sq.length) + 1), 1.0);
+    for (int i = 0; i < 2; ++i) {
+        cx.ov[{kTocAsk, 8u + static_cast<uint32_t>(i)}][kPropAlpha] = (texts && ask == i) ? bl : 0.0;
+    }
+    kit.walk(cx, kTocAsk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!texts) return;
+    TestRunArt::Boxes boxes;
+    TestRunArt::collect_boxes(kit, kTocAsk, -1, 0.0, 0.0, boxes);
+    TestRunArt::text_at(kit, cx, kTocAsk, boxes, 0, kMsgYes, InfoText::kLatin);
+    TestRunArt::text_at(kit, cx, kTocAsk, boxes, 1, kMsgNo, InfoText::kLatin);
+    centered_msg(kit, cx, kTocAsk, kAskText, mid);
 }
 
 size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, const GpuTexture& fb, std::vector<GsDraw>& out,
@@ -61,7 +135,10 @@ size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, con
             cx.ov[{kTocHelp, 1}][kPropBank] = 2.0;   // OK is off
     }
     if (v.item == kSponsorInfoItem) {
-        sponsor(kit, cx, v.sponsor_at(L), gone > 0);
+        const SponsorInfo& si = v.sponsor_at(L);
+        sponsor(kit, cx, si, gone > 0);
+        in = L - si.fade_in_from;
+        if (si.fade_out >= 0) gone = std::max<int64_t>(gone, L - si.fade_out);
         help = false;
     }
     if (v.item == kCourseInfoItem) {
@@ -80,8 +157,20 @@ size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, con
     }
     cx.ov[{kTocHelp, 0}][kPropBank] = 2.0;   // SELECT / SHORT CUT MENU is off, as in GARAGE
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, help);
+    // Popups lie above everything on the screen, below the fades.
+    if (v.item == kRivalInfoItem) {
+        const RivalInfo& ri = v.rival_at(L);
+        if (ri.page == RivalInfo::Page::kQuestion) popup_yes_no(kit, cx, ri.dlg_from, ri.dlg_out, ri.ask, ri.blink_from, kMsgRivalAsk);
+        else if (ri.page == RivalInfo::Page::kDone) popup_ok(kit, cx, ri.dlg_from, ri.dlg_out, kMsgRivalDone);
+    }
+    if (v.item == kSponsorInfoItem) {
+        const SponsorInfo& si = v.sponsor_at(L);
+        if (si.state == SponsorInfo::State::kAsk) popup_yes_no(kit, cx, si.dlg_from, si.dlg_out, si.ask, si.blink_from, kMsgSponsorAsk);
+        else if (si.state == SponsorInfo::State::kDone) popup_ok(kit, cx, si.dlg_from, si.dlg_out, kMsgSponsorDone);
+        else if (si.state == SponsorInfo::State::kEmpty) popup_ok(kit, cx, si.dlg_from, si.dlg_out, kMsgSponsorEmpty);
+    }
     if (in + 1 < kFadeInLen - 1) kit.emit_black(cx, static_cast<int>(128 * (kFadeInLen - in - 1) / kFadeInLen));
-    if (gone > 0) kit.emit_black(cx, static_cast<int>(128 * gone / kCancelFade));
+    if (gone > 0) kit.emit_black(cx, static_cast<int>(128 * std::min<int64_t>(gone, kCancelFade) / kCancelFade));
     return under;
 }
 

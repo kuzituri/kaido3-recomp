@@ -605,10 +605,13 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
         }
         if (e != RivalInfo::Event::kLeave) return;
     } else if (info_.item == kSponsorInfoItem) {
+        info_.sponsor.update(L, save_.get());
         const SponsorInfo::Event e = info_.sponsor.tick(L, edges);
         info_.keep(L);
         if (e == SponsorInfo::Event::kNone) return;
-        audio::sound().cue(e == SponsorInfo::Event::kMove ? audio::kCueMove : e == SponsorInfo::Event::kBlocked ? audio::kCueBlocked : audio::kCueCancel);
+        const bool ok_cue = e == SponsorInfo::Event::kOk || (e == SponsorInfo::Event::kLeave && info_.sponsor.leave_ok);
+        audio::sound().cue(e == SponsorInfo::Event::kMove ? audio::kCueMove : e == SponsorInfo::Event::kBlocked ? audio::kCueBlocked
+                           : ok_cue ? audio::kCueOk : audio::kCueCancel);
         if (e != SponsorInfo::Event::kLeave) return;
     } else {
         if (L < info_.first + kInfoInput) return;
@@ -621,7 +624,7 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
     // GARAGE is built anew, with the cursor on the item.
     enter_ = info_.end();
     tl_.reset(enter_, info_.item, garage_mask());
-    bring_back_car(enter_, save_->current_index(), rival_car_);
+    bring_back_car(enter_, save_->current_index(), rival_car_ || (info_.item == kSponsorInfoItem && info_.sponsor.written > 0));
     rival_car_ = false;
     fade_in_ = stats_ = true;
     if (log_) log_info("garage: item %d left (label %lld)", info_.item, static_cast<long long>(L));
