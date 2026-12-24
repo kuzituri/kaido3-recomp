@@ -35,8 +35,6 @@ public:
     void select_car(int index);
     // The owned cars in a new order, in memory only: car `i` is the one that was `from[i]`. The current car stays the current one.
     void reorder_cars(const std::vector<int>& from);
-    // The order of the owned cars and the current one of another copy of the same save.
-    void take_cars(const SaveData& from);
     // Options of the system save (+0x21D6C, +0x21D6D, +0x21D64), in memory only as well.
     void set_options(int music15, int effects15, bool vibration);
     bool vibration() const { return u32(0x21D64) != 0; }

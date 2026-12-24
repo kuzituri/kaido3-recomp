@@ -31,13 +31,17 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     if (!art_.load(r, *game_, save_, err)) return false;
     // The 3D layer: when it cannot load (no car data) the GARAGE still shows the 2D screen.
     std::string e3;
-    g3d_ok_ = toc_.load(*game_, e3) && g3d_.load(r, *game_, save_, e3);
+    g3d_ok_ = toc_.load(*game_, e3) && g3d_.load(r, *game_, *save_, e3);
     if (!g3d_ok_) log_info("garage: 3D layer not loaded: %s", e3.c_str());
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
     out_ = r.output_target();
-    course_song_ = save_.usable() && save_.u8(0xD14) == 0 ? audio::kSongCourseDay : audio::kSongCourseNight;
-    audio::sound().prepare_music(course_song_);
+    audio::sound().prepare_music(course_song());
     return true;
+}
+
+// The course lists and their option pages have their own song (FUN_0020C640), by the day / night byte of the save.
+int GarageScene::course_song() const {
+    return save_->usable() && save_->u8(0xD14) == 0 ? audio::kSongCourseDay : audio::kSongCourseNight;
 }
 
 void GarageScene::unload(Renderer& r) {
@@ -122,7 +126,7 @@ void GarageScene::tick() {
         if (b.cmd == GarageTimeline::Cmd::kOk && changed && tl_.cursor() == kPlayersCarItem) {
             cars_on_ = true;
             cars_build_ = L + kCarSelBuild;
-            cars_.open(cars_build_, save_.current_index(), save_.owned_cars());
+            cars_.open(cars_build_, save_->current_index(), save_->owned_cars());
             if (log_) log_info("garage: OK tick=%llu (label %lld): PLAYER'S CAR", static_cast<unsigned long long>(clock_), static_cast<long long>(L));
             break;
         }
@@ -132,9 +136,9 @@ void GarageScene::tick() {
             info_.item = tl_.cursor();
             info_.first = L + kCancelFade + info_open_delay(info_.item);
             info_.prize.open(info_.first);
-            info_.course.open(info_.first, save_.usable() ? save_.u32(0x49C4) : 0x7FFFFu);
-            if (info_.item == kRivalInfoItem) info_.rival.open(info_.first, &art_.info().rivals(), &save_);
-            info_.sponsor.open(info_.first, save_.usable() ? SponsorTable::contracts(save_) : 0);
+            info_.course.open(info_.first, save_->usable() ? save_->u32(0x49C4) : 0x7FFFFu);
+            if (info_.item == kRivalInfoItem) info_.rival.open(info_.first, &art_.info().rivals(), save_.get());
+            info_.sponsor.open(info_.first, save_->usable() ? SponsorTable::contracts(*save_) : 0);
             rival_car_ = false;
             info_.keep(L);
             info_pad_.reset();
@@ -235,8 +239,7 @@ void GarageScene::tick_pause(const PadFrame& in) {
 void GarageScene::use_options(const game::RacePause::Values& v) {
     vibration_on_ = v.vibration;
     audio::sound().set_levels(v.music, v.effects);
-    save_.set_options(v.music, v.effects, v.vibration);
-    art_.kit().set_options(v.music, v.effects, v.vibration);
+    save_->set_options(v.music, v.effects, v.vibration);
 }
 
 void GarageScene::leave_race(int64_t L) {
@@ -256,7 +259,7 @@ void GarageScene::leave_race(int64_t L) {
     // Black until the tiles of TEST RUN; one label is enough without the loading time of the original.
     const int64_t first = L + load_waits::frames(107, modesel::kDisplayLag + 2) - modesel::kDisplayLag - 1;
     test_.after_race(L, first);
-    const bool day = save_.usable() && save_.u8(0xD14) == 0;
+    const bool day = save_->usable() && save_->u8(0xD14) == 0;
     audio::sound().music(rival_waits() ? audio::kSongRivalWaits : day ? audio::kSongHomeDay : audio::kSongHomeNight, 0, static_cast<int>(first - L) + 16);
     if (log_) log_info("race: left tick=%llu, TEST RUN from label %lld", static_cast<unsigned long long>(clock_), static_cast<long long>(first));
 }
@@ -436,13 +439,12 @@ void GarageScene::tick_car_select(int64_t L, const PadFrame& in) {
             return;
         }
         if (o == Outcome::kChange) {
-            save_.select_car(cars_.index());
-            art_.kit().select_car(cars_.index());
+            save_->select_car(cars_.index());
             if (log_) log_info("garage: car %d is the current one (label %lld)", cars_.index(), static_cast<long long>(L));
         }
         if (o == Outcome::kLeave) {
             // GARAGE plays its entry again; another car than the current one leaves the turntable.
-            if (cars_.index() != save_.current_index()) show_car(save_.current_index(), L);
+            if (cars_.index() != save_->current_index()) show_car(save_->current_index(), L);
             tl_.reset(cars_.end(), kPlayersCarItem, kMaskAll);
             fade_in_ = false;
             stats_ = true;
@@ -455,8 +457,8 @@ void GarageScene::open_car_pages(int64_t L, bool state_car) {
     pages_ = {};
     const int64_t from = L + kCancelFade + car_pages_open_delay();
     const CarCatalog& catalog = art_.car_pages().catalog();
-    if (state_car) pages_.now.open_sheet(from, std::make_shared<const CarSheet>(catalog.sheet(save_, cars_.index())), save_.current_index());
-    else pages_.now.open_list(from, std::make_shared<const OwnedCars>(catalog.owned(save_)), save_.current_index(), cars_.index());
+    if (state_car) pages_.now.open_sheet(from, std::make_shared<const CarSheet>(catalog.sheet(*save_, cars_.index())), save_->current_index());
+    else pages_.now.open_list(from, std::make_shared<const OwnedCars>(catalog.owned(*save_)), save_->current_index(), cars_.index());
     pages_.keep(L);
     pages_on_ = true;
     cars_sorted_ = false;
@@ -469,10 +471,10 @@ void GarageScene::tick_car_pages(int64_t L, const PadFrame& in) {
     CarPages& p = pages_.now;
     if (p.update(L)) {
         const CarCatalog& catalog = art_.car_pages().catalog();
-        save_.reorder_cars(catalog.sorted(*p.cars, p.sorts.cursor));
-        art_.kit().take_cars(save_);
-        cars_.set_current(save_.current_index());
-        p.resorted(std::make_shared<const OwnedCars>(catalog.owned(save_)), save_.current_index());
+        save_->reorder_cars(catalog.sorted(*p.cars, p.sorts.cursor));
+        art_.kit().cars_changed();
+        cars_.set_current(save_->current_index());
+        p.resorted(std::make_shared<const OwnedCars>(catalog.owned(*save_)), save_->current_index());
         cars_sorted_ = true;
         if (car_load_.valid()) load_index_ = INT_MIN;   // what is being read is a car of the old order
     }
@@ -489,7 +491,7 @@ void GarageScene::tick_car_pages(int64_t L, const PadFrame& in) {
         return;
     }
     // After sorting the first car is on show, or the rival car while that one is in use.
-    const int index = e == Event::kChosen ? p.list.cursor : cars_sorted_ ? std::min(save_.current_index(), 0) : cars_.index();
+    const int index = e == Event::kChosen ? p.list.cursor : cars_sorted_ ? std::min(save_->current_index(), 0) : cars_.index();
     if (cars_sorted_ || index != cars_.index()) bring_back_car(p.end(), index, true);
     else turntable_from_ = turntable_start() + still;
     cars_.resume(p.end(), index);
@@ -537,7 +539,7 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
         audio::sound().cue(e == RivalInfo::Event::kMove ? audio::kCueMove : e == RivalInfo::Event::kBlocked ? audio::kCueBlocked
                            : e == RivalInfo::Event::kOk ? audio::kCueOk : audio::kCueCancel);
         const bool entered = ri.page_out != left && ri.next == RivalInfo::Page::kRival && ri.page == RivalInfo::Page::kList;
-        if ((entered || (ri.turn != turned && ri.turn >= 0)) && RivalTable::known(save_, ri.id())) {
+        if ((entered || (ri.turn != turned && ri.turn >= 0)) && RivalTable::known(*save_, ri.id())) {
             rival_car_ = true;
             show_car(kRivalCar + ri.id(), entered ? ri.next_from() : ri.turn + RivalInfo::kSwap);
             ring_grown_ = entered;   // it is there with the page
@@ -560,7 +562,7 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
     // GARAGE is built anew, with the cursor on the item.
     enter_ = info_.end();
     tl_.reset(enter_, info_.item, kMaskAll);
-    bring_back_car(enter_, save_.current_index(), rival_car_);
+    bring_back_car(enter_, save_->current_index(), rival_car_);
     rival_car_ = false;
     fade_in_ = stats_ = true;
     if (log_) log_info("garage: item %d left (label %lld)", info_.item, static_cast<long long>(L));
@@ -578,7 +580,7 @@ void GarageScene::draw_prize(int64_t L, GsBatch& gs) {
         gs.add_triangle(to, &from, GsBlend::kNormal, t1);
         gs.add_triangle(to, &from, GsBlend::kNormal, t2);
     };
-    const bool shown = v.model(L) && PrizeInfo::owned(save_, v.list.cursor);
+    const bool shown = v.model(L) && PrizeInfo::owned(*save_, v.list.cursor);
     copy(g3d_.target(), fb_, 32);
     const double cover = art_.car_select().cover_alpha(art_.kit(), L - v.fade_from());
     if (shown && L >= v.path_from() && cover < 1.0) {
@@ -609,7 +611,7 @@ void GarageScene::draw_course(int64_t L, GsBatch& gs) {
         m.start = v.start();
         m.goal = v.goal();
         m.ca = v.page == CourseInfo::Page::kCaMap;
-        m.ca_open = save_.usable() && save_.u8(0xD14) != 0 ? save_.u32(0xCE4 + 4 * static_cast<size_t>(v.course)) : 0;
+        m.ca_open = save_->usable() && save_->u8(0xD14) != 0 ? save_->u32(0xCE4 + 4 * static_cast<size_t>(v.course)) : 0;
         m.moves = v.camera;
         course_map_.emit(gs, g3d_.target(), g3d_.depth(), m, L);
         const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH), f = field_phase_odd() ? 192.0f : 64.0f;
@@ -628,7 +630,7 @@ void GarageScene::draw_course(int64_t L, GsBatch& gs) {
 void GarageScene::draw_rival(int64_t L, GsBatch& gs, const std::vector<GsDraw>& ui, size_t under) {
     if (!g3d_ok_ || !r_) return;
     const RivalInfo& v = info_.rival_at(L);
-    if (!v.car_page() || !RivalTable::known(save_, v.shown(L))) return;
+    if (!v.car_page() || !RivalTable::known(*save_, v.shown(L))) return;
     if (car_ok_ && !(swap_from_ >= 0 && L >= swap_from_ && (swap_ready_ < 0 || L < swap_ready_))) {
         g3d_.emit(gs, turntable_yaw(L), kStageAll, [&]() {
             for (size_t i = 0; i < under; ++i) {
@@ -664,7 +666,7 @@ void GarageScene::composite_3d(GsBatch& gs) {
 }
 
 saveio::SaveData GarageScene::save_with_car(int index) const {
-    saveio::SaveData sv = save_;
+    saveio::SaveData sv = *save_;
     if (index < kRivalCar) {
         sv.select_car(index);
         return sv;
@@ -739,7 +741,7 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
         if (b.cmd == TuneUpTimeline::Cmd::kOk && changed) {
             // OK on TEST RUN (row 4): 40-frame fade out of TUNE UP, then TEST RUN state 0 (tune_up.md 9.2).
             test_on_ = true;
-            if (save_.usable()) test_.set_courses(save_.u32(0x49C4));
+            if (save_->usable()) test_.set_courses(save_->u32(0x49C4));
             test_.enter(L);
             if (log_) log_info("tune_up: OK on TEST RUN tick=%llu (label %lld): fade out",
                                static_cast<unsigned long long>(clock_), static_cast<long long>(L));
@@ -780,7 +782,7 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
         if (o != TestRunTimeline::Outcome::kNone) audio::sound().cue(b.cmd == TestRunTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == TestRunTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
         // The course lists and their option pages have their own song (FUN_0020C640), by the day / night byte of the save. PCSX2_ref starts it
         // while the screen is black: as soon as its data is there. The song of the tiles is heard again 16 frames after their first picture.
-        if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenTiles && test_.opens_list()) audio::sound().music(course_song_, 41, 42);
+        if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenTiles && test_.opens_list()) audio::sound().music(course_song(), 41, 42);
         if (o == TestRunTimeline::Outcome::kScreen && screen_before == kScreenList && b.cmd == TestRunTimeline::Cmd::kCancel) audio::sound().music_again(42, static_cast<int>(kTestFadeLen + test_black()) + 16);
         if (o == TestRunTimeline::Outcome::kBackToTune) {
             // CANCEL on state 0: TUNE UP is rebuilt at the fade-in label with its cursor on TEST RUN (row 4).

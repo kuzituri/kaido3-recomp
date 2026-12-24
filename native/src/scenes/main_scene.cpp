@@ -29,24 +29,27 @@ bool MainScene::load(Renderer& r, std::string& err) {
     select_ = std::make_unique<ModeSelectScene>(flow_.log_events, *game_);
     if (!select_->load(r, err)) return false;
     // HOME: the save is read once here (read-only); without a save HOME shows zeroed values.
-    saveio::SaveData save;
+    save_ = std::make_shared<saveio::SaveData>();
     std::string save_err;
-    if (!saveio::load_save(flow_.memcard, flow_.game_dir, save, save_err)) {
+    if (!saveio::load_save(flow_.memcard, flow_.game_dir, *save_, save_err)) {
         log_info("home: warning: %s, HOME shows zeroed save values", save_err.c_str());
-        save = saveio::SaveData::zeroed();
+        *save_ = saveio::SaveData::zeroed();
     }
-    if (flow_.dev_car >= -1) save.select_car(flow_.dev_car);
-    // FUN_0020CBD0: the day / night byte of the save selects the music of HOME, unless a rival waits.
-    home_song_ = save.usable() && save.u8(0xD14) == 0 ? audio::kSongHomeDay : audio::kSongHomeNight;
-    if (save.usable()) audio::sound().set_levels(save.u8(0x21D6C), save.u8(0x21D6D));
-    garage_ = std::make_unique<garage::GarageScene>(flow_.log_events, *game_, save, flow_.input_vsync_offset,
+    if (flow_.dev_car >= -1) save_->select_car(flow_.dev_car);
+    if (save_->usable()) audio::sound().set_levels(save_->u8(0x21D6C), save_->u8(0x21D6D));
+    garage_ = std::make_unique<garage::GarageScene>(flow_.log_events, *game_, save_, flow_.input_vsync_offset,
                                                     flow_.log_phys);
-    home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, std::move(save));
+    home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, save_);
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
     if (!theater_->load(r, err) || !garage_->load(r, err)) return false;
-    if (garage_->rival_waits()) home_song_ = audio::kSongRivalWaits;
     return true;
+}
+
+// FUN_0020CBD0: the day / night byte of the save selects the music of HOME, unless a rival waits.
+int MainScene::home_song() const {
+    if (garage_ && garage_->rival_waits()) return audio::kSongRivalWaits;
+    return save_ && save_->usable() && save_->u8(0xD14) == 0 ? audio::kSongHomeDay : audio::kSongHomeNight;
 }
 
 void MainScene::unload(Renderer& r) {
@@ -123,7 +126,7 @@ void MainScene::flow_tick(uint64_t t) {
             // Before that label HOME draws black, as the select screen does after its 40-frame fade.
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const modesel::SubView v = select_->submenu().view(L);
-            if (v.selected) audio::sound().music(home_song_, kHomeMusicStop, static_cast<int>(home::first_delay_from_select()) + kMenuMusicDelay);
+            if (v.selected) audio::sound().music(home_song(), kHomeMusicStop, static_cast<int>(home::first_delay_from_select()) + kMenuMusicDelay);
             if (v.selected && L >= v.sel_L + home::first_delay_from_select()) {
                 leave(Phase::kHome, t);
                 home_->start(v.sel_L + home::first_delay_from_select());
@@ -157,9 +160,7 @@ void MainScene::flow_tick(uint64_t t) {
             const int64_t ex = garage_->exit_label();
             if (ex >= 0 && L >= ex) {
                 leave(Phase::kHome, t);
-                const saveio::SaveData& gs = garage_->save();
-                home_->take_cars(gs);
-                if (gs.usable()) home_->set_options(gs.u8(0x21D6C), gs.u8(0x21D6D), gs.vibration());
+                home_->cars_changed();
                 home_->start(ex);
                 if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
             }
@@ -172,7 +173,7 @@ void MainScene::flow_tick(uint64_t t) {
             if (ex >= 0 && L >= ex) {
                 leave(Phase::kHome, t);
                 home_->start(ex, kTheaterItem);
-                audio::sound().music(home_song_, 0, kMenuMusicDelay);
+                audio::sound().music(home_song(), 0, kMenuMusicDelay);
                 if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
             }
         }

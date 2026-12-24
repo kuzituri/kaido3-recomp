@@ -8,12 +8,12 @@ DevGarage3DScene::DevGarage3DScene(const IFileSource& game, std::string memcard,
     : game_(game), memcard_(std::move(memcard)), game_dir_(std::move(game_dir)) {}
 
 bool DevGarage3DScene::load(Renderer& r, std::string& err) {
-    saveio::SaveData save;
-    if (!saveio::load_save(memcard_, game_dir_, save, err)) {
+    auto save = std::make_shared<saveio::SaveData>();
+    if (!saveio::load_save(memcard_, game_dir_, *save, err)) {
         err = "dev-garage3d needs the save (--memcard): " + err;
         return false;
     }
-    if (car_ >= -1) save.select_car(car_);
+    if (car_ >= -1) save->select_car(car_);
     scene_ = std::make_unique<garage::GarageScene>(false, game_, std::move(save));
     if (!scene_->load(r, err)) return false;
     if (!scene_->layer3d().loaded()) {

@@ -3,6 +3,7 @@
 // sections 3 and 8.6). The draw list of one label comes from HomeArt; this class holds the timeline (first draw label),
 // the input lock and the frame presentation. Spec: home.md; C++ port: home_cpp_port.md.
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -17,7 +18,7 @@ namespace home {
 
 class HomeScene : public Scene {
 public:
-    HomeScene(bool log_events, const IFileSource& game, saveio::SaveData save)
+    HomeScene(bool log_events, const IFileSource& game, std::shared_ptr<saveio::SaveData> save)
         : log_(log_events), game_(&game), save_(std::move(save)) {}
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
@@ -32,12 +33,7 @@ public:
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);
 
-    void take_cars(const saveio::SaveData& from) { save_.take_cars(from); art_.take_cars(from); }   // as they are in GARAGE
-    // The options changed in the pause menu of a race.
-    void set_options(int music15, int effects15, bool vibration) {
-        save_.set_options(music15, effects15, vibration);
-        art_.set_options(music15, effects15, vibration);
-    }
+    void cars_changed() { art_.cars_changed(); }   // drop cached car data after the owned cars are reordered
 
     bool input_open(int64_t L) const { return started_ && L >= first_ + kInputUnlockC + 1; }
     int64_t first() const { return first_; }
@@ -49,7 +45,7 @@ public:
 private:
     bool log_;
     const IFileSource* game_;
-    saveio::SaveData save_;
+    std::shared_ptr<saveio::SaveData> save_;
     HomeArt art_;
     bool started_ = false;
     bool unlock_logged_ = false;

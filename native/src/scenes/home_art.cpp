@@ -193,7 +193,7 @@ void HomeArt::overrides(Ctx& cx) const {
 // ------------------------------------------------------------------ object walk (home_scene._walk)
 bool HomeArt::frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeState& st, uint32_t& fidx) const {
     fidx = sp_id;
-    const bool night = save_.night();
+    const bool night = save().night();
     if (pkid == kTocBackdrop && (p == kBackdropCursorA || p == kBackdropCursorB)) {
         // cmd 49 = picture of the cursor item; cmd 48 = the picture before the last move (cross-fade old layer)
         const int item = (p == kBackdropCursorA && st.art_from >= 0) ? st.art_from : st.cursor;
@@ -201,7 +201,7 @@ bool HomeArt::frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeStat
         return true;
     }
     if (pkid == kTocHeader) {
-        const saveio::HeaderStrip h = save_.header_strip();
+        const saveio::HeaderStrip h = save().header_strip();
         if (p == 12) { fidx = 18 + (night ? 1u : 0u); return true; }
         if (p == 13) { fidx = kWeekdayFrame[h.weekday]; return true; }
         if (p == 20) { fidx = 22 + (night ? 1u : 0u); return true; }
@@ -249,7 +249,7 @@ void HomeArt::walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double
             // digit slots of the header: a value with fewer digits hides the higher slots
             bool visible = true;
             if (pkid == kTocHeader) {
-                const saveio::HeaderStrip h = save_.header_strip();
+                const saveio::HeaderStrip h = save().header_strip();
                 int64_t value = 0;
                 int k = -1;
                 if (p <= 3) { value = h.days; k = static_cast<int>(p); }
@@ -270,9 +270,9 @@ void HomeArt::walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double
 }
 
 // ------------------------------------------------------------------ assets
-bool HomeArt::load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err) {
-    save_ = save;
-    n8_ = save_.eight_icons();
+bool HomeArt::load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err) {
+    save_ = std::move(save);
+    n8_ = this->save().eight_icons();
     icons_pkg_ = n8_ ? kTocIcons8 : kTocIcons7;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
@@ -449,7 +449,7 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     auto bank_it = P.find(kPropBank);
     const double bank_v = bank_it != P.end() ? bank_it->second : static_cast<double>(sp.clut_sel);
     int bank = static_cast<int>(bank_v);   // truncated like the game (the icon frames of 0x271 step through their banks)
-    if (pkid == kTocHeader && p == 18) bank = save_.night() ? 1 : 0;
+    if (pkid == kTocHeader && p == 18) bank = save().night() ? 1 : 0;
     const GpuTexture* tex = picture_texture(pkid, fr.image, bank);
     const UiPicture& pp = pk.pictures[fr.image];
     const double left = gx + gsx * (x + sp.anchor_x * sx);
@@ -677,7 +677,7 @@ void HomeArt::line(Ctx& cx, const std::vector<uint32_t>& codes, const std::vecto
 
 void HomeArt::texts_19329(Ctx& cx) const {
     // nickname plate (cmd 29): two words, glyph font 19069 (advance 16); FAN number (cmd 30): digits 1 + d, advance 8
-    const saveio::SaveData& sv = save_;
+    const saveio::SaveData& sv = save();
     std::vector<uint32_t> codes = msg(0x650 + sv.nick_word(0));
     const std::vector<uint32_t> w2 = msg(0x688 + sv.nick_word(1));
     codes.insert(codes.end(), w2.begin(), w2.end());
@@ -707,7 +707,7 @@ void HomeArt::small_row(Ctx& cx, uint32_t part, const std::vector<uint32_t>& cod
 const HomeArt::CarInfo& HomeArt::car(int index) const {
     const auto it = cars_.find(index);
     if (it != cars_.end()) return it->second;
-    saveio::SaveData sv = save_;
+    saveio::SaveData sv = save();
     sv.select_car(index);
     CarInfo& c = cars_[index];
     c.car_id = static_cast<uint32_t>(static_cast<uint16_t>(sv.car_model()));
@@ -718,7 +718,7 @@ const HomeArt::CarInfo& HomeArt::car(int index) const {
 
 // FUN_00222AF0.
 void HomeArt::car_block(Ctx& cx) const {
-    const CarInfo& c = car(cx.car_index == INT_MIN ? save_.current_index() : cx.car_index);
+    const CarInfo& c = car(cx.car_index == INT_MIN ? save().current_index() : cx.car_index);
     const game::CarStats& s = c.stats;
     cx.frame_ov[{cx.car_pkid, 0}] = static_cast<uint32_t>(s.drive_icon);
     cx.frame_ov[{cx.car_pkid, 1}] = s.turbo ? 7u : 6u;
@@ -760,7 +760,7 @@ void HomeArt::help_text(Ctx& cx) const {
 
 void HomeArt::cp_text(Ctx& cx) const {
     // "{:,}".format(cp) + ",000": digits as 1 + d, comma = atlas cell 21, "CP" ligature = cell 33 (bank 4)
-    const int64_t cp = save_.cp_k();
+    const int64_t cp = save().cp_k();
     std::string s = std::to_string(cp < 0 ? -cp : cp);
     std::string grouped;
     for (size_t i = 0; i < s.size(); ++i) {

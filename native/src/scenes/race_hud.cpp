@@ -125,7 +125,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
             return false;
         }
     }
-    car_model_ = static_cast<uint32_t>(kit.save_.car_model());
+    car_model_ = static_cast<uint32_t>(kit.save().car_model());
     if (!cardb::maker_id_of_car(game, car_model_, maker_id_, err)) {
         drop();
         return false;

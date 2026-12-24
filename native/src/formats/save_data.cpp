@@ -80,12 +80,6 @@ void SaveData::reorder_cars(const std::vector<int>& from) {
     }
 }
 
-void SaveData::take_cars(const SaveData& from) {
-    if (sys.size() < 0x3880 || from.sys.size() < 0x3880) return;
-    std::copy(from.sys.begin() + 0xD74, from.sys.begin() + 0xE46, sys.begin() + 0xD74);
-    select_car(from.current_index());
-}
-
 void SaveData::set_options(int music15, int effects15, bool vibration) {
     if (sys.size() < 0x21D70) return;
     sys[0x21D6C] = static_cast<uint8_t>(music15);

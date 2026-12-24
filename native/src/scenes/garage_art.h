@@ -8,6 +8,7 @@
 // icons and 9 highlight frames, label text box), 19305 (stats block = UI object 4). The header 19301, help bar 19241,
 // fonts and the motion bank 19297 are shared with HOME (home_art.cpp). Placement is from the packages only (garage_render.md 11).
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,7 @@ namespace garage {
 
 class GarageArt {
 public:
-    bool load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err);
+    bool load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err);
     void unload(Renderer& r);
 
     // Backdrop of label L (package 19500, below the 3D target). Drawn first, from E on.

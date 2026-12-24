@@ -10,6 +10,7 @@
 #include <climits>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -65,7 +66,7 @@ class HomeArt {
     friend class theater::TheaterArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
-    bool load(Renderer& r, const IFileSource& game, const saveio::SaveData& save, std::string& err);
+    bool load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err);
     void unload(Renderer& r);
 
     // GS draws of reference label L for the progressive candidate, `st` = HomeTimeline state of L (cursor, art,
@@ -74,10 +75,11 @@ public:
     void label_draws(int64_t L, int64_t first, const HomeState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
     bool eight_icons() const { return n8_; }
-    const saveio::SaveData& save() const { return save_; }
-    void select_car(int index) { save_.select_car(index); }   // in memory only, as the original
-    void take_cars(const saveio::SaveData& from) { save_.take_cars(from); cars_.clear(); }   // their order and the current one
-    void set_options(int music15, int effects15, bool vibration) { save_.set_options(music15, effects15, vibration); }
+    const saveio::SaveData& save() const {
+        static const saveio::SaveData kZero = saveio::SaveData::zeroed();
+        return save_ ? *save_ : kZero;
+    }
+    void cars_changed() { cars_.clear(); }   // drop cached car data after the owned cars are reordered
 
 private:
     // Draw context of one label: the timeline values, the overrides of the object properties and the output list.
@@ -140,7 +142,7 @@ private:
     const GpuTexture* picture_texture(uint32_t pkid, uint32_t pic, int bank) const;
     const GpuTexture* cell_texture(int font, uint32_t code, int bank, int tint = -1) const;  // tint 0xRRGGBB: atlas font only
 
-    saveio::SaveData save_;
+    std::shared_ptr<const saveio::SaveData> save_;
     bool n8_ = true;
     uint32_t icons_pkg_ = 19673;
     std::map<uint32_t, UiPackage> pk_;      // by TOC id: 19329, icons, 19304, 19301, 19241

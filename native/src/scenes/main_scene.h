@@ -50,6 +50,7 @@ private:
     // kGarage: GARAGE placeholder (black, home.md 10.7): entered from HOME at OK label + 53, after the OK-fade.
     enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kTheater };
 
+    int home_song() const;    // music of HOME and GARAGE
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame
     void leave(Phase to, uint64_t t);   // another screen takes the input at tick t
     void flow_tick(uint64_t t);  // t = global tick index
@@ -66,7 +67,7 @@ private:
     bool skip_seen_ = false;  // the game's skip flag: once set, further presses do nothing
     uint64_t skip_tick_ = 0;  // P, the skip tick
     bool skip_title_ = false; // the skip was pressed on the title (01_TITLE), not on 00_OP
-    int home_song_ = 0;       // music of HOME and GARAGE
+    std::shared_ptr<saveio::SaveData> save_;
     std::unique_ptr<ModeSelectScene> select_;
     std::unique_ptr<home::HomeScene> home_;
     std::unique_ptr<garage::GarageScene> garage_;

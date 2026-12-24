@@ -37,7 +37,7 @@ namespace garage {
 
 class GarageScene : public Scene {
 public:
-    GarageScene(bool log_events, const IFileSource& game, saveio::SaveData save, int input_vsync_offset = 16,
+    GarageScene(bool log_events, const IFileSource& game, std::shared_ptr<saveio::SaveData> save, int input_vsync_offset = 16,
                 std::string log_phys_path = {})
         : log_(log_events),
           game_(&game),
@@ -53,7 +53,7 @@ public:
 
     // Clock of the tick being run (the input clock: the pad tick). Called before tick().
     void set_clock(uint64_t t) { clock_ = t; }
-    bool rival_waits() const { return save_.usable() && art_.info().rivals().rival_waits(save_); }   // for the music of HOME
+    bool rival_waits() const { return save_->usable() && art_.info().rivals().rival_waits(*save_); }   // for the music of HOME
 
     // First GARAGE draw label E (HOME OK label + 53, or HOME's next_label()). Starts the timeline with the cursor
     // on item 0 (coming from HOME, garage.md 11.2).
@@ -63,7 +63,7 @@ public:
     bool started() const { return started_; }
     // The car in use (SaveData::current_index()); PLAYER'S CAR changes it in memory only, like the original.
     // The save with the options of the pause menu of a race, for HOME.
-    const saveio::SaveData& save() const { return save_; }
+    const saveio::SaveData& save() const { return *save_; }
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);
 
@@ -119,10 +119,11 @@ private:
     void tick_pause(const PadFrame& in);
     void leave_race(int64_t L);
     void use_options(const game::RacePause::Values& v);   // heard and felt at once
+    int course_song() const;                               // music of the course lists
 
     bool log_;
     const IFileSource* game_;
-    saveio::SaveData save_;
+    std::shared_ptr<saveio::SaveData> save_;
     GarageArt art_;
     GarageTimeline tl_;
     CarSelectTimeline cars_;   // PLAYER'S CAR timeline
@@ -155,7 +156,6 @@ private:
     bool tune_on_ = false;     // OK on TUNE UP was accepted and TUNE UP has not been left by CANCEL
     TestRunTimeline test_;     // TEST RUN timeline (entered by OK on TUNE UP row 4)
     CoursePreview preview_;    // film of the course lists
-    int course_song_ = 0;      // music of the course lists
     bool test_on_ = false;     // TEST RUN is shown or fading (the view of test_ decides what is drawn)
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request
