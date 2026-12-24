@@ -13,11 +13,27 @@
 - モード選択の RECORD CHALLENGE、RECORD TOUR、REPLAY THEATER、VS BATTLE
 - 社外のホイールとマフラー、ハンドル型コントローラー
 
-## C. ユーザーの判断待ち（セーブの内容が変わるもの）
+## C. 持ち物や設定が変わるもの（元のゲームと同じく、変更はメモリー上に持つ）
 
-- TUNE UP の PARTS LIBRARY（0x17。中の EQUIPMENT、SCRAP PARTS、TAKE OFF PARTS がどれも持ち物を変える）、SETTING、ROM SETTING、NUMBER PLATE、GARAGE の DOLL、SPONSOR INFO の契約の解除、RIVAL INFO のプロフィールでの決定（車をもらう）
-- HOME の MYSTERIOUS SHOP（買い物）、GO DAY TIME、OPTION、END GAME（セーブの確認を含む）、モード選択の GAME OPTION
-- NEW GAME と ADVANCE NEW GAME（名前の登録からセーブの作成まで）
-- GARAGE の CONNECTION NET（元のサービスの状態を含めて未調査）
+ゲームがメモリーカードに書くのは次の場面だけ（2026-12-24 にコードで確認、下の「セーブの書き込み」）。ほかのメニューはメモリー上の
+セーブデータ（sys）を変えるだけなので、保存先を決めなくても作れる。アプリを閉じると変更は消える。作る順:
 
-決めてほしいこと: 変更をアプリの中だけに持つか（搭乗車の変更と同じ）、元のセーブに書くか、別のファイルに書くか。
+1. HOME の GO DAY TIME
+2. HOME の OPTION、モード選択の GAME OPTION（中の SAVE は作らない）
+3. TUNE UP の SETTING、ROM SETTING
+4. TUNE UP の PARTS LIBRARY（0x17。EQUIPMENT、SCRAP PARTS、TAKE OFF PARTS）
+5. NUMBER PLATE、GARAGE の DOLL
+6. SPONSOR INFO の契約の解除、RIVAL INFO のプロフィールでの決定（車をもらう）
+7. HOME の MYSTERIOUS SHOP（買い物）
+8. HOME の END GAME（セーブの質問に NO と答える道だけ）
+9. NEW GAME と ADVANCE NEW GAME
+
+GARAGE の CONNECTION NET は元のサービスの状態を含めて未調査。
+
+### セーブの書き込み
+libmc の書き込みの関数を呼ぶのは FUN_0014D3C0 だけで、そこへ届くのは FUN_0033F380（引数の先頭のバイト: 0 = 起動時の読み込み、
+1 = 読み込み、2 = 書き込み）から。書き込みで開くのは次の 2 つ。
+- 画面 0x01（FUN_00369180）。書き込みになるのは依頼が 1 のとき: OPTION（0x16）の SAVE、HOME（0x0C / 0x0D）の END GAME でセーブの質問に YES、
+  画面 0x1B と 0x1E（モード選択の別のモード）の終了でセーブの質問に YES。
+- レースのあとのリプレイの保存（FUN_001D8770）。セーブとは別のファイル（RCQ、RTA、RCA、REC、T、C）に書く。
+どちらも保存先が決まるまで作らない。NEW GAME にはセーブを書く道がない。
