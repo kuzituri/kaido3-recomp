@@ -1,5 +1,6 @@
 #include "scenes/option_state.h"
 
+#include "formats/key_map.h"
 #include "input/pad_state.h"
 
 namespace option {
@@ -12,10 +13,58 @@ constexpr size_t kOffView = 0x21D68, kOffViewPoint = 0x21D69;
 constexpr size_t kOffBgm = 0x21D6C, kOffSe = 0x21D6D, kOffWindow = 0x21D70;
 constexpr size_t kOffRightStick = 0x21DC8, kOffDaSetup = 0x21DC4, kPlayerStride = 0x58;
 
+// Function ids of the button assignment rows (option.md 4.5).
+constexpr int kPadFuncs[Option::kButtonRows] = {8, 9, 13, 11, 10, 7, 6, 15, 12, 14};
+constexpr int kWheelFuncs[9] = {13, 11, 10, 7, 6, 15, 12, 14, 1};
+
+int step_code(int device, int row, int code, int dir) {
+    if (device == 1) {
+        // GT FORCE: 10..16 (10 = none).
+        return 10 + (code - 10 + dir + 7) % 7;
+    }
+    if (device == 2) {
+        // GT FORCE PRO: 0..6.
+        return (code + dir + 7) % 7;
+    }
+    // Controller: 0..9; ACCEL (0) and BRAKE (1) skip 6 and 9.
+    int c = code;
+    for (int i = 0; i < 10; ++i) {
+        c = (c + dir + 10) % 10;
+        if (row <= 1 && (c == 6 || c == 9)) continue;
+        return c;
+    }
+    return code;
+}
+
 }  // namespace
 
-bool later(Option::Page page, int device) {
-    return page == Option::Page::kController || (page == Option::Page::kDevice && device > 0);
+int Option::button_rows(int device) {
+    if (device == 1) return 9;
+    if (device == 2) return 8;
+    return kButtonRows;
+}
+
+int Option::button_func(int device, int row) {
+    return device == 0 ? kPadFuncs[row] : kWheelFuncs[row];
+}
+
+bool Option::is_duplicate(int player, int row) const {
+    const int rows = button_rows(device);
+    if (row < 0 || row >= rows) return false;
+    const int c = btn_code[static_cast<size_t>(player)][static_cast<size_t>(row)];
+    if (c == keymap::kNoCode) return false;
+    for (int r = 0; r < rows; ++r) {
+        if (r != row && btn_code[static_cast<size_t>(player)][static_cast<size_t>(r)] == c) return true;
+    }
+    return false;
+}
+
+bool Option::has_duplicate(int player) const {
+    const int rows = button_rows(device);
+    for (int r = 0; r < rows; ++r) {
+        if (is_duplicate(player, r)) return true;
+    }
+    return false;
 }
 
 int64_t Option::length_in() const {
@@ -26,6 +75,8 @@ int64_t Option::length_in() const {
     case Page::kView: return 22;
     case Page::kDevice: return 20;
     case Page::kController: return 20;
+    case Page::kWheel: return 14;
+    case Page::kButtons: return 20;
     case Page::kAsk: return kDlgIn;
     case Page::kDone: return kNoticeIn;
     }
@@ -40,6 +91,8 @@ int64_t Option::length_out() const {
     case Page::kView: return 14;
     case Page::kDevice: return 14;
     case Page::kController: return 14;
+    case Page::kWheel: return 14;
+    case Page::kButtons: return 16;
     case Page::kAsk: return kDlgOut;
     case Page::kDone: return kNoticeOut;
     }
@@ -56,8 +109,50 @@ void Option::reset_defaults() {
     view_point = 2;
 }
 
-void Option::load_page(Page p, const saveio::SaveData* save) {
+void Option::load_buttons(const saveio::SaveData* save) {
+    const int rows = button_rows(device);
+    for (int p = 0; p < kPlayers; ++p) {
+        const keymap::Map m = (save && save->usable()) ? keymap::load(*save, device, p) : keymap::defaults(device);
+        btn_code[static_cast<size_t>(p)].fill(keymap::kNoCode);
+        for (int r = 0; r < rows; ++r) {
+            btn_code[static_cast<size_t>(p)][static_cast<size_t>(r)] = keymap::code_of(m, device, button_func(device, r));
+        }
+    }
+}
+
+void Option::reset_buttons_p1() {
+    const int rows = button_rows(device);
+    const keymap::Map m = keymap::defaults(device);
+    for (int r = 0; r < rows; ++r) {
+        btn_code[0][static_cast<size_t>(r)] = keymap::code_of(m, device, button_func(device, r));
+    }
+}
+
+void Option::write_buttons(saveio::SaveData* save) const {
     if (!save || !save->usable()) return;
+    const int rows = button_rows(device);
+    for (int p = 0; p < kPlayers; ++p) {
+        keymap::Map m = keymap::load(*save, device, p);
+        for (int r = 0; r < rows; ++r) {
+            keymap::assign(m, device, button_func(device, r), btn_code[static_cast<size_t>(p)][static_cast<size_t>(r)]);
+        }
+        keymap::store(*save, device, p, m);
+    }
+}
+
+void Option::write_ctrl(saveio::SaveData* save) const {
+    if (!save || !save->usable()) return;
+    for (size_t p = 0; p < kPlayers; ++p) {
+        save->set_s32(kOffRightStick + p * kPlayerStride, ctrl[0] == 0 ? 1 : 0);
+        save->set_s32(kOffDaSetup + p * kPlayerStride, ctrl[1] == 0 ? 1 : 0);
+    }
+}
+
+void Option::load_page(Page p, const saveio::SaveData* save) {
+    if (!save || !save->usable()) {
+        if (p == Page::kButtons) load_buttons(save);
+        return;
+    }
     switch (p) {
     case Page::kGame:
         for (int r = 0; r < 9; ++r) game[static_cast<size_t>(r)] = save->s32(kGameS32[r]) != 0 ? 0 : 1;
@@ -73,6 +168,9 @@ void Option::load_page(Page p, const saveio::SaveData* save) {
     case Page::kController:
         ctrl[0] = save->s32(kOffRightStick) != 0 ? 0 : 1;
         ctrl[1] = save->s32(kOffDaSetup) != 0 ? 0 : 1;
+        break;
+    case Page::kButtons:
+        load_buttons(save);
         break;
     case Page::kView:
         view = save->u8(kOffView) != 0 ? 1 : 0;
@@ -113,13 +211,14 @@ void Option::apply_all_defaults(saveio::SaveData* save) {
     write_game(save);
     write_view(save);
     write_sound(save);
-    for (size_t p = 0; p < 2; ++p) {
-        save->set_s32(kOffRightStick + p * kPlayerStride, 0);
-        save->set_s32(kOffDaSetup + p * kPlayerStride, 1);
+    write_ctrl(save);
+    for (int d = 0; d < keymap::kDevices; ++d) {
+        const keymap::Map def = keymap::defaults(d);
+        for (int p = 0; p < kPlayers; ++p) keymap::store(*save, d, p, def);
     }
 }
 
-void Option::enter(int64_t from, const saveio::SaveData* save) {
+void Option::enter(int64_t from, Page from_page, const saveio::SaveData* save) {
     page_from = from;
     page_out = -1;
     dlg_out = -1;
@@ -136,10 +235,20 @@ void Option::enter(int64_t from, const saveio::SaveData* save) {
         load_page(page, save);
         break;
     case Page::kDevice:
-        device = 0;
+        if (from_page == Page::kMenu) device = 0;
         break;
     case Page::kController:
-        ctrl_row = 0;
+        if (from_page == Page::kDevice) {
+            ctrl_row = 0;
+            load_page(page, save);
+        }
+        break;
+    case Page::kWheel:
+        wheel_row = 0;
+        break;
+    case Page::kButtons:
+        btn_from = from_page;
+        btn_row = {0, 0};
         load_page(page, save);
         break;
     case Page::kView:
@@ -157,7 +266,7 @@ void Option::open(int64_t from, const saveio::SaveData* save) {
     first = back_from = from;
     reset_defaults();
     page = Page::kMenu;
-    enter(from, save);
+    enter(from, Page::kMenu, save);
 }
 
 void Option::turn(int64_t L, Page to) {
@@ -181,8 +290,9 @@ void Option::update(int64_t L, const saveio::SaveData* save) {
     }
     if (page_out < 0 || L < next_from()) return;
     const int64_t at = next_from();
+    const Page from_page = page;
     page = next;
-    enter(at, save);
+    enter(at, from_page, save);
 }
 
 Option::Event Option::tick(int64_t L, uint16_t edges, saveio::SaveData* save) {
@@ -295,8 +405,7 @@ Option::Event Option::tick(int64_t L, uint16_t edges, saveio::SaveData* save) {
             return Event::kCancel;
         }
         if (ok) {
-            if (later(page, device)) return Event::kBlocked;
-            turn(L, Page::kController);
+            turn(L, device == 0 ? Page::kController : device == 1 ? Page::kWheel : Page::kButtons);
             return Event::kOk;
         }
         if (ud != 0) {
@@ -312,8 +421,8 @@ Option::Event Option::tick(int64_t L, uint16_t edges, saveio::SaveData* save) {
             return Event::kCancel;
         }
         if (ok) {
-            if (later(page, device)) return Event::kBlocked;
-            return Event::kNone;
+            turn(L, Page::kButtons);
+            return Event::kOk;
         }
         if (def) {
             ctrl = {1, 0};
@@ -326,6 +435,48 @@ Option::Event Option::tick(int64_t L, uint16_t edges, saveio::SaveData* save) {
         }
         if (lr != 0) {
             ctrl[static_cast<size_t>(ctrl_row)] ^= 1;
+            return Event::kMove;
+        }
+        return Event::kNone;
+
+    case Page::kWheel:
+        if (cancel) {
+            turn(L, Page::kDevice);
+            return Event::kCancel;
+        }
+        if (ok) {
+            if (wheel_row != 0) return Event::kBlocked;
+            turn(L, Page::kButtons);
+            return Event::kOk;
+        }
+        if (ud != 0) return Event::kBlocked;   // CALIBRATION is never available (no wheel)
+        return Event::kNone;
+
+    case Page::kButtons:
+        if (cancel) {
+            turn(L, btn_from);
+            return Event::kCancel;
+        }
+        if (ok) {
+            if (has_duplicate(0)) return Event::kBlocked;
+            if (device == 0) write_ctrl(save);
+            write_buttons(save);
+            turn(L, device == 1 ? Page::kWheel : Page::kDevice);
+            return Event::kOk;
+        }
+        if (def) {
+            reset_buttons_p1();
+            return Event::kDefault;
+        }
+        if (ud != 0) {
+            const int rows = button_rows(device);
+            btn_row[0] = (btn_row[0] + ud + rows) % rows;
+            blink_from = L;
+            return Event::kMove;
+        }
+        if (lr != 0) {
+            int& c = btn_code[0][static_cast<size_t>(btn_row[0])];
+            c = step_code(device, btn_row[0], c, lr);
             return Event::kMove;
         }
         return Event::kNone;

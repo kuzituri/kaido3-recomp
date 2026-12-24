@@ -136,6 +136,13 @@ void MainScene::flow_tick(uint64_t t) {
                 home_->start(v.sel_L + home::first_delay_from_select());
                 if (flow_.log_events) log_info("flow: HOME tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(v.sel_L + home::first_delay_from_select()));
             }
+            const int64_t ol = select_->option_label();
+            if (ol >= 0 && L >= ol) {
+                option_from_select_ = true;
+                leave(Phase::kOption, t);
+                option_->start(ol, option::kWaitSelect);
+                if (flow_.log_events) log_info("flow: OPTION tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ol));
+            }
         } else if (phase_ == Phase::kHome) {
             home_->set_pad(p);
             home_->set_clock(t);
@@ -151,8 +158,9 @@ void MainScene::flow_tick(uint64_t t) {
                 theater_->start(gl);
                 if (flow_.log_events) log_info("flow: KAIDO THEATER tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
             } else if (gl >= 0 && L >= gl && home_->option()) {
+                option_from_select_ = false;
                 leave(Phase::kOption, t);
-                option_->start(gl);
+                option_->start(gl, option::kWaitHome);
                 if (flow_.log_events) log_info("flow: OPTION tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
             } else if (gl >= 0 && L >= gl) {
                 leave(Phase::kGarage, t);
@@ -191,9 +199,15 @@ void MainScene::flow_tick(uint64_t t) {
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const int64_t ex = option_->exit_label();
             if (ex >= 0 && L >= ex) {
-                leave(Phase::kHome, t);
-                home_->start(ex, kOptionItem);
-                if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
+                if (option_from_select_) {
+                    leave(Phase::kSelect, t);
+                    select_->reopen(ex, modesel::kOptionEntry);
+                    if (flow_.log_events) log_info("flow: mode-select rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
+                } else {
+                    leave(Phase::kHome, t);
+                    home_->start(ex, kOptionItem);
+                    if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
+                }
             }
         }
         return;

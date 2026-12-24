@@ -211,4 +211,8 @@ All texts are messages; the key tables are code (section 4.5).
 - Sprites of kind 4 repeat their picture at its own size (19658 parts 73, 76: 8 x 32 = 256, although the sprite says 254).
 - First picture 62 frames after OK in HOME (load time of the PS2, varies by some frames from run to run); back in HOME 40 + 22 frames after CANCEL.
 
-Not in the native version yet: states 5, 6 (GT FORCE, button assignment), 7 (calibration), LOAD, SAVE, the entry from the mode select.
+- Physical buttons (from the pictures of the page): code 0..9 = triangle, square, circle, cross, L1, L2, L3, R1, R2, R3 (slots 6, 9, 7, 8, 10, 12, 14, 11, 13, 15).
+- State 6: button pictures, "1P" / "2P" and the device title stand from the first frame on; both DEFAULT hints blink together with 0x3A7.
+- From the mode select (GAME OPTION): first picture 57 frames after OK, back 40 + 12 frames after CANCEL, with the cursor on GAME OPTION.
+
+Not in the native version: state 7 (calibration, needs a wheel), LOAD, SAVE. GT FORCE pages are built from the packages and not compared with a picture.

@@ -69,6 +69,7 @@ private:
     bool skip_seen_ = false;  // the game's skip flag: once set, further presses do nothing
     uint64_t skip_tick_ = 0;  // P, the skip tick
     bool skip_title_ = false; // the skip was pressed on the title (01_TITLE), not on 00_OP
+    bool option_from_select_ = false;   // where OPTION was opened from (true = mode select, false = HOME)
     std::shared_ptr<saveio::SaveData> save_;
     std::unique_ptr<ModeSelectScene> select_;
     std::unique_ptr<home::HomeScene> home_;

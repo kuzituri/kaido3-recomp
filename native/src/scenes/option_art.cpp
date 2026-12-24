@@ -13,7 +13,7 @@ using garage::InfoText;
 using garage::TestRunArt;
 
 constexpr uint32_t kTocHelp = 19241, kTocBack = 19654, kTocMenu = 19655, kTocDevice = 19656, kTocCommon = 19657;
-constexpr uint32_t kTocGame = 19658, kTocSound = 19659, kTocView = 19660, kTocCtrl = 19661, kTocHint = 19735;
+constexpr uint32_t kTocGame = 19658, kTocSound = 19659, kTocView = 19660, kTocCtrl = 19661, kTocWheel = 19662, kTocButtons = 19663, kTocHint = 19735;
 constexpr uint32_t kTocNotice = 19306, kTocAsk = 19307;
 
 constexpr int kSeqBlink = 0, kSeqPopupIn = 0xA, kSeqPopupOut = 0xB, kSeqNoticeIn = 8, kSeqNoticeOut = 9;
@@ -25,6 +25,8 @@ constexpr int kSeqSoundIn = 0x326, kSeqSoundOut = 0x327, kSeqSlider = 0x328;
 constexpr int kSeqViewIn = 0x329, kSeqViewOut = 0x32A;
 constexpr int kSeqDeviceIn = 0x32B, kSeqDeviceOut = 0x32C;
 constexpr int kSeqCtrlIn = 0x32D, kSeqCtrlOut = 0x32E;
+constexpr int kSeqWheelIn = 0x32F, kSeqWheelOut = 0x330;
+constexpr int kSeqButtonsIn = 0x331, kSeqButtonsOut = 0x332;
 constexpr int kSeqHint = 0x3A7;
 
 constexpr int kPropAlpha = 15, kPropBank = 23;
@@ -41,6 +43,9 @@ constexpr uint32_t kMsgViewLabel = 0xAC7, kMsgViewPoint = 0xAC8, kMsgViewHelp = 
 constexpr uint32_t kMsgBgm = 0xACF, kMsgSe = 0xAD0, kMsgWindow = 0xAD1, kMsgClose = 0xAD2, kMsgOpen = 0xAD3, kMsgSoundHelp = 0xAD4;
 constexpr uint32_t kMsgDevice = 0xAD8, kMsgDeviceHelp = 0xADB;
 constexpr uint32_t kMsgCtrlLabel = 0xADE, kMsgCtrlHelp = 0xAE0;
+constexpr uint32_t kMsgWheelLabel = 0xAE2, kMsgWheelHelp0 = 0xADC, kMsgWheelHelp1 = 0xAE4;
+constexpr uint32_t kMsgBtnPad = 0xAE7, kMsgBtnWheel = 0xAE9, kMsgBtnHelp = 0xAF2, kMsgBtnDupHelp = 0xAF3;
+constexpr int kDisabledAlpha = 38;   // round(0.3 * 128)
 
 uint32_t help_of(const Option& v) {
     switch (v.page) {
@@ -49,6 +54,8 @@ uint32_t help_of(const Option& v) {
     case Option::Page::kSound: return kMsgSoundHelp + static_cast<uint32_t>(v.sound_row);
     case Option::Page::kDevice: return kMsgDeviceHelp + static_cast<uint32_t>(v.device);
     case Option::Page::kController: return kMsgCtrlHelp + static_cast<uint32_t>(v.ctrl_row);
+    case Option::Page::kWheel: return v.wheel_row == 0 ? kMsgWheelHelp0 : kMsgWheelHelp1;
+    case Option::Page::kButtons: return v.has_duplicate(0) ? kMsgBtnDupHelp : kMsgBtnHelp;
     case Option::Page::kView: return kMsgViewHelp + static_cast<uint32_t>(v.view_row);
     case Option::Page::kAsk:
     case Option::Page::kDone: return 0;
@@ -60,7 +67,9 @@ uint32_t common_frame(Option::Page p) {
     switch (p) {
     case Option::Page::kGame: return 1;
     case Option::Page::kDevice:
-    case Option::Page::kController: return 2;
+    case Option::Page::kController:
+    case Option::Page::kWheel:
+    case Option::Page::kButtons: return 2;
     case Option::Page::kSound: return 3;
     case Option::Page::kView: return 4;
     default: return 0;
@@ -76,7 +85,7 @@ bool has_hint(Option::Page p) {
 bool OptionArt::load(home::HomeArt& kit, const IFileSource& game, std::string& err) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocBack, kTocMenu, kTocCommon, kTocHint, kTocGame, kTocSound, kTocView, kTocDevice, kTocCtrl, kTocAsk, kTocNotice}) {
+    for (uint32_t id : {kTocBack, kTocMenu, kTocCommon, kTocHint, kTocGame, kTocSound, kTocView, kTocDevice, kTocCtrl, kTocWheel, kTocButtons, kTocAsk, kTocNotice}) {
         if ((id == kTocAsk || id == kTocNotice) && kit.pk_.count(id) != 0) continue;
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
@@ -110,8 +119,10 @@ bool OptionArt::origin(const home::HomeArt& kit, uint32_t pkid, uint32_t part, i
     return false;
 }
 
-void OptionArt::put_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid, int bank) {
-    put_number(kit, cx, pk, part, mid, -1, bank);
+void OptionArt::put_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid, int bank, int alpha) {
+    double x = 0.0, y = 0.0;
+    origin(kit, pk, part, -1, x, y);
+    InfoText::put(kit, cx, pk, part, x, y, InfoText::message(kit, mid, {}, bank), InfoText::font_of(kit, pk, part), alpha);
 }
 
 void OptionArt::put_number(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid, int number, int bank) {
@@ -157,6 +168,8 @@ void OptionArt::draw(const home::HomeArt& kit, int64_t L, const Option& v, const
     case Option::Page::kView: view_cfg(kit, cx, v); break;
     case Option::Page::kDevice: device_cfg(kit, cx, v); break;
     case Option::Page::kController: ctrl_cfg(kit, cx, v); break;
+    case Option::Page::kWheel: wheel_cfg(kit, cx, v); break;
+    case Option::Page::kButtons: buttons_cfg(kit, cx, v); break;
     }
 
     if (Option::is_dialog(v.page)) dialog(kit, cx, v);
@@ -314,6 +327,71 @@ void OptionArt::ctrl_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
         put_msg(kit, cx, kTocCtrl, 3 * ur, kMsgOn, val == 0 ? kBankSelected : 0);
         put_msg(kit, cx, kTocCtrl, 3 * ur + 1, kMsgOff, val == 1 ? kBankSelected : 0);
         put_msg(kit, cx, kTocCtrl, 3 * ur + 2, kMsgCtrlLabel + ur);
+    }
+}
+
+void OptionArt::wheel_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v) {
+    const int64_t L = cx.L;
+    kit.play_seq(cx, kTocWheel, kSeqWheelIn, L - v.page_from, false, true);
+    if (v.page_out >= 0 && L > v.page_out) kit.play_seq(cx, kTocWheel, kSeqWheelOut, L - v.page_out - 1, false, true);
+    const bool open = v.steady(L);
+    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
+    for (int r = 0; r < Option::kWheelRows; ++r) {
+        cx.ov[{kTocWheel, 8u + static_cast<uint32_t>(r)}][kPropAlpha] = open && r == v.wheel_row ? bl : 0.0;
+        cx.ov[{kTocWheel, 16u + static_cast<uint32_t>(r)}][kPropAlpha] = open && r == v.wheel_row ? 1.0 : 0.0;
+    }
+    kit.walk(cx, kTocWheel, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!open) return;
+    put_msg(kit, cx, kTocWheel, 0, kMsgWheelLabel, 0, 128);
+    put_msg(kit, cx, kTocWheel, 1, kMsgWheelLabel + 1, 0, kDisabledAlpha);
+}
+
+void OptionArt::buttons_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v) {
+    const int64_t L = cx.L;
+    kit.play_seq(cx, kTocButtons, kSeqButtonsIn, L - v.page_from, false, true);
+    if (v.page_out >= 0 && L > v.page_out) kit.play_seq(cx, kTocButtons, kSeqButtonsOut, L - v.page_out - 1, false, true);
+    const int rows = Option::button_rows(v.device);
+    const bool open = v.steady(L);
+    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
+
+    // Hints (parts 0 and 1): bank follows sequence 0x3A7 object 0, looped from when the page is steady.
+    const modesel::MotionSeq& hseq = kit.seqs_.at(kSeqHint);
+    const double hint_bank = open ? hseq.value(0, kPropBank, (L - v.steady_from()) % (static_cast<int64_t>(hseq.length) + 1), 0.0) : 0.0;
+    for (uint32_t p = 0; p < 2; ++p) {
+        cx.ov[{kTocButtons, p}][kPropAlpha] = open ? 1.0 : 0.0;
+        if (open) cx.ov[{kTocButtons, p}][kPropBank] = hint_bank;
+    }
+
+    cx.frame_ov[{kTocButtons, 223}] = 15u + static_cast<uint32_t>(v.device);
+    for (int r = 0; r < Option::kButtonRows; ++r) {
+        const uint32_t ur = static_cast<uint32_t>(r);
+        if (r >= rows) {
+            cx.ov[{kTocButtons, 2u + ur}][kPropAlpha] = 0.0;
+            cx.ov[{kTocButtons, 12u + ur}][kPropAlpha] = 0.0;
+            cx.ov[{kTocButtons, 22u + ur}][kPropAlpha] = 0.0;
+            cx.ov[{kTocButtons, 32u + ur}][kPropAlpha] = 0.0;
+            cx.ov[{kTocButtons, 72u + ur}][kPropAlpha] = 0.0;
+            cx.ov[{kTocButtons, 102u + ur}][kPropAlpha] = 0.0;
+            cx.ov[{kTocButtons, 132u + ur}][kPropAlpha] = 0.0;
+            cx.ov[{kTocButtons, 162u + ur}][kPropAlpha] = 0.0;
+            cx.ov[{kTocButtons, 202u + ur}][kPropAlpha] = 0.0;
+            continue;
+        }
+        cx.frame_ov[{kTocButtons, 2u + ur}] = 18u + static_cast<uint32_t>(v.btn_code[0][static_cast<size_t>(r)]);
+        cx.frame_ov[{kTocButtons, 12u + ur}] = 18u + static_cast<uint32_t>(v.btn_code[1][static_cast<size_t>(r)]);
+        cx.ov[{kTocButtons, 22u + ur}][kPropAlpha] = open && r == v.btn_row[0] ? bl : 0.0;
+        cx.ov[{kTocButtons, 32u + ur}][kPropAlpha] = open && r == v.btn_row[1] ? bl : 0.0;
+        cx.ov[{kTocButtons, 132u + ur}][kPropAlpha] = open && r == v.btn_row[0] ? 1.0 : 0.0;
+        cx.ov[{kTocButtons, 162u + ur}][kPropAlpha] = open && r == v.btn_row[1] ? 1.0 : 0.0;
+        cx.ov[{kTocButtons, 72u + ur}][kPropAlpha] = open && v.is_duplicate(0, r) ? 1.0 : 0.0;
+        cx.ov[{kTocButtons, 102u + ur}][kPropAlpha] = open && v.is_duplicate(1, r) ? 1.0 : 0.0;
+    }
+
+    kit.walk(cx, kTocButtons, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!open) return;
+    const uint32_t base_msg = v.device == 0 ? kMsgBtnPad : kMsgBtnWheel;
+    for (int r = 0; r < rows; ++r) {
+        put_msg(kit, cx, kTocButtons, 42u + static_cast<uint32_t>(r), base_msg + static_cast<uint32_t>(r));
     }
 }
 

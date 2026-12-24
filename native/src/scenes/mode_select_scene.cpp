@@ -8,6 +8,7 @@
 
 #include "audio/sound_system.h"
 #include "platform/log.h"
+#include "scenes/load_waits.h"
 #include "ui/gs_draw.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
@@ -108,14 +109,29 @@ void ModeSelectScene::unload(Renderer& r) {
     r.release_texture(fb_);
 }
 
+int64_t ModeSelectScene::option_label() const {
+    return option_press_ >= 0 ? option_press_ + load_waits::frames(57, 41) : -1;
+}
+
+void ModeSelectScene::reopen(int64_t first_label, int cursor) {
+    state_ = ModeSelectState(false, cursor);
+    sub_ = SubmenuState{};
+    timeline_ = Timeline{};
+    timeline_.L0 = first_label;
+    timeline_.start_cursor = cursor;
+    ctor_seen_ = true;
+    option_press_ = -1;
+}
+
 void ModeSelectScene::tick() {
     // Input of the sub menu: while it is open (or in the cancel lock) the icon row sees no pad input, and the
     // Up / Down / OK / Cancel edges go to SubmenuState at this tick's label.
     const int64_t L = static_cast<int64_t>(clock_) + kLabelOfTick;
-    const bool blocked = sub_.icon_blocked(L);
+    const bool leaving = option_press_ >= 0;
+    const bool blocked = !leaving && sub_.icon_blocked(L);
     const PadFrame in = pad();
     PadFrame icon_in = in;
-    if (blocked) {
+    if (blocked || leaving) {
         icon_in.pressed = 0;
         icon_in.triggered = 0;
     }
@@ -128,6 +144,11 @@ void ModeSelectScene::tick() {
         timeline_.moves.push_back(Move{static_cast<int64_t>(clock_) + kLabelOfTick, r.old_cursor, r.new_cursor});
     }
     if (r.cursor_moved) audio::sound().cue(audio::kCueMove);
+    if (!leaving && r.cross && r.target == 0x16) {
+        option_press_ = L;
+        timeline_.option_L = L;
+        audio::sound().cue(audio::kCueOk);
+    }
     const int sub_before = sub_.state();
     const int sub_cursor_before = sub_.cursor();
     if (blocked) {
@@ -135,7 +156,7 @@ void ModeSelectScene::tick() {
         if (in.triggered & pad::kDown) sub_.key(SubKey::kDown, L);
         if (in.triggered & pad::kTriangle) sub_.key(SubKey::kCancel, L);
         if (in.triggered & (pad::kCross | pad::kCircle)) sub_.key(SubKey::kOk, L);
-    } else if (r.cross && r.target == kTargetSubmenu) {
+    } else if (!leaving && r.cross && r.target == kTargetSubmenu) {
         sub_.key(SubKey::kOk, L);  // CONQUEST MODE: opens the sub menu (state 0 -> 1)
     }
     // Sounds: a state change is an OK or a cancel; otherwise the cursor may have moved.

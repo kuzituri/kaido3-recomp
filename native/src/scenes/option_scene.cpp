@@ -21,7 +21,8 @@ void OptionScene::unload(Renderer& r) {
     r.release_texture(fb_);
 }
 
-void OptionScene::start(int64_t first_label) {
+void OptionScene::start(int64_t first_label, int64_t back_wait) {
+    back_wait_ = back_wait;
     now_.open(first_label, save_.get());
     repeat_.reset();
     log_of_ = {};

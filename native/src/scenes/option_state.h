@@ -13,14 +13,16 @@ namespace option {
 constexpr int64_t kFadeOut = 40;
 constexpr int64_t kFadeInLen = 20;
 constexpr int64_t kBackLen = 60;   // the backdrop comes in; the menu waits for it the first time
-inline int64_t home_delay() { return kFadeOut + load_waits::frames(22, 1); }
+// Load times of the original after the fade-out, by the screen that follows.
+constexpr int64_t kWaitHome = 22, kWaitSelect = 12;
+inline int64_t leave_delay(int64_t wait) { return kFadeOut + load_waits::frames(wait, 1); }
 
 struct Option {
-    enum class Page { kMenu, kGame, kSound, kDevice, kController, kView, kAsk, kDone };
+    enum class Page { kMenu, kGame, kSound, kDevice, kController, kWheel, kButtons, kView, kAsk, kDone };
     enum Item { kGameConfig, kSoundConfig, kKeyConfig, kViewConfig, kLoad, kSave, kAllDefault, kItems };
     enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kLeave, kVolume, kDefault };
 
-    static constexpr int kGameRows = 10, kSoundRows = 3, kDevices = 3, kCtrlRows = 2, kViewRows = 2;
+    static constexpr int kGameRows = 10, kSoundRows = 3, kDevices = 3, kCtrlRows = 2, kWheelRows = 2, kButtonRows = 10, kViewRows = 2, kPlayers = 2;
     static constexpr int kMaxVolume = 15, kViewPoints = 5, kCaSigns = 3;
     static constexpr int64_t kDlgIn = 28, kDlgOut = 26, kNoticeIn = 19, kNoticeOut = 17;
 
@@ -34,6 +36,10 @@ struct Option {
     int64_t steady_from() const { return is_dialog(page) ? dlg_from + length_in() : page_from + length_in(); }
     bool steady(int64_t L) const { return is_dialog(page) ? (dlg_out < 0 && L > dlg_from + length_in()) : (page_out < 0 && L > page_from + length_in()); }
     static bool is_dialog(Page p) { return p == Page::kAsk || p == Page::kDone; }
+    static int button_rows(int device);
+    static int button_func(int device, int row);
+    bool has_duplicate(int player) const;
+    bool is_duplicate(int player, int row) const;
 
     int64_t first = 0;
     Page page = Page::kMenu, next = Page::kMenu;
@@ -47,6 +53,9 @@ struct Option {
     int sound_row = 0;
     int device = 0;
     int ctrl_row = 0;
+    int wheel_row = 0;
+    std::array<int, kPlayers> btn_row{};
+    Page btn_from = Page::kDevice;
     int view_row = 0;
     int ask_cursor = 0;    // 0 YES, 1 NO
 
@@ -55,25 +64,27 @@ struct Option {
     int old_bgm = kMaxVolume, old_se = kMaxVolume;
     int window = 0;                          // 0 CLOSE, 1 OPEN
     std::array<int, kCtrlRows> ctrl{1, 0};   // 0 ON, 1 OFF (defaults: OFF, ON)
+    std::array<std::array<int, kButtonRows>, kPlayers> btn_code{};
     int view = 0;                            // 0 DRIVER'S, 1 BEHIND
     int view_point = 2;                      // 0..4 (shown as 1..5)
 
     int64_t blink_from = 0;
 
 private:
-    void enter(int64_t from, const saveio::SaveData* save);
+    void enter(int64_t from, Page from_page, const saveio::SaveData* save);
     void turn(int64_t L, Page to);
     void load_page(Page p, const saveio::SaveData* save);
     void reset_defaults();
+    void load_buttons(const saveio::SaveData* save);
+    void reset_buttons_p1();
+    void write_buttons(saveio::SaveData* save) const;
     void write_game(saveio::SaveData* save) const;
     void write_view(saveio::SaveData* save) const;
     void write_sound(saveio::SaveData* save) const;
     void write_volumes(saveio::SaveData* save) const;
+    void write_ctrl(saveio::SaveData* save) const;
     void apply_all_defaults(saveio::SaveData* save);
 };
-
-// States 5, 6, 7 are not ported yet.
-bool later(Option::Page page, int device);
 
 // The picture is some labels behind the input: the states of the last labels.
 struct OptionLog {

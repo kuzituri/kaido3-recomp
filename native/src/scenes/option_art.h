@@ -25,9 +25,11 @@ private:
     static void view_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
     static void device_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
     static void ctrl_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
+    static void wheel_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
+    static void buttons_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
     static void dialog(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
     static double blink(const home::HomeArt& kit, int seq, uint32_t obj, int64_t t);
-    static void put_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid, int bank = 0);
+    static void put_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid, int bank = 0, int alpha = 128);
     static void put_number(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid, int number, int bank = 0);
     static bool origin(const home::HomeArt& kit, uint32_t pkid, uint32_t part, int gid, double& x, double& y);
 };

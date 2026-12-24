@@ -66,6 +66,7 @@ add_executable(kaido_native
     src/render/model_gpu.cpp
     src/formats/toc.cpp
     src/formats/save_data.cpp
+    src/formats/key_map.cpp
     src/formats/nrv2e.cpp
     src/formats/tim2.cpp
     src/formats/model_pkg.cpp

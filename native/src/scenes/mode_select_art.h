@@ -34,6 +34,8 @@ struct Move {
 // Timeline of one select screen: L0 = label of its c = 0 (constructor tick + 17) and the moves so far.
 struct Timeline {
     int64_t L0 = 0;
+    int start_cursor = 0;
+    int64_t option_L = -1;  // label of OK on GAME OPTION (-1 = none)
     std::vector<Move> moves;
 };
 

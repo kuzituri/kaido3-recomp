@@ -51,6 +51,7 @@ constexpr int kRepeatRate = 9;
 constexpr int kEntryCount = 6;  // 0 CONQUEST MODE, 1 RECORD CHALLENGE, 2 RECORD TOUR, 3 VS BATTLE,
                                 // 4 REPLAY THEATER, 5 GAME OPTION
 constexpr int kVsEntry = 3;
+constexpr int kOptionEntry = 5;
 constexpr uint32_t kEnableMaskOnePad = 0x37;  // bits 0,1,2,4,5 (VS = bit 3 clear: one pad connected)
 constexpr uint32_t kVsEnableBit = 0x08;       // set when a second pad is connected
 constexpr int kLabelMessageBase = 0xA1D;      // label message id = base + cursor (2589 = "CONQUEST MODE")
@@ -81,7 +82,8 @@ struct StepResult {
 // Pure logic of the select screen: feed one PadFrame per tick, read the state back.
 class ModeSelectState {
 public:
-    explicit ModeSelectState(bool second_pad_connected = false) : second_pad_(second_pad_connected) {}
+    explicit ModeSelectState(bool second_pad_connected = false, int start_cursor = 0)
+        : cursor_(start_cursor), second_pad_(second_pad_connected) {}
 
     // One logic tick. The first call is c = 0 (the constructor tick).
     StepResult step(const PadFrame& pad);
@@ -129,6 +131,8 @@ public:
 
     const ModeSelectState& state() const { return state_; }
     const SubmenuState& submenu() const { return sub_; }
+    int64_t option_label() const;   // first label of OPTION (-1 = none)
+    void reopen(int64_t first_label, int cursor);
 
 private:
     ModeSelectState state_;
@@ -139,6 +143,7 @@ private:
     Timeline timeline_;
     uint64_t clock_ = 0;
     bool ctor_seen_ = false;
+    int64_t option_press_ = -1;
     GpuTexture fb_;   // 640x448 frame target of the label draws
     GpuTexture out_;  // the output frame
 };

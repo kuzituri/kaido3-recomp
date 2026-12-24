@@ -27,8 +27,8 @@ public:
     void draw_gs(GsBatch& gs, uint64_t frame);
 
     void set_clock(uint64_t t) { clock_ = t; }
-    void start(int64_t first_label);
-    int64_t exit_label() const { return now_.leave >= 0 ? now_.leave + home_delay() : -1; }   // first label of HOME
+    void start(int64_t first_label, int64_t back_wait);
+    int64_t exit_label() const { return now_.leave >= 0 ? now_.leave + leave_delay(back_wait_) : -1; }   // first label of the next screen
 
 private:
     bool log_;
@@ -36,6 +36,7 @@ private:
     home::HomeArt* kit_;
     std::shared_ptr<saveio::SaveData> save_;
     Option now_;
+    int64_t back_wait_ = kWaitHome;
     OptionLog log_of_;
     PadRepeat repeat_;
     uint64_t clock_ = 0;

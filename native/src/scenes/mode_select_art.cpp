@@ -430,7 +430,8 @@ void ModeSelectArt::overrides(Ctx& cx) const {
     // highlight blink: sequence 0 on the highlight sprite of the cursor icon (started at APPEAR, re-armed by a move)
     for (uint32_t i = 0; i < 6; ++i) cx.ov[{ic, kHighlight0 + i}][kPropAlpha] = 0.0;
     const int64_t start = cx.mv ? cx.mv->label : cx.tl->L0 + kAppear;
-    if (cx.L >= start) {
+    const bool hl_off = cx.tl->option_L >= 0 && cx.L >= cx.tl->option_L + 1;
+    if (cx.L >= start && !hl_off) {
         const int64_t k = (cx.L - start) % kBlinkPeriod;
         cx.ov[{ic, kHighlight0 + static_cast<uint32_t>(cx.cursor)}][kPropAlpha] = seq(kSeqBlink).value(0, kPropAlpha, k, 1.0);
     }
@@ -716,13 +717,13 @@ void ModeSelectArt::label_draws(int64_t L, const Timeline& tl, const SubView& sv
     cx.tl = &tl;
     cx.sub = &sv;
     if (cx.c < 0) return;
-    cx.cursor = 0;
+    cx.cursor = tl.start_cursor;
     for (const Move& m : tl.moves)
         if (L >= m.label) cx.cursor = m.new_cursor;
     for (const Move& m : tl.moves)
         if (L >= m.label) cx.mv = &m;  // the last move at or before L
     cx.front = kArtPic0 + static_cast<uint32_t>(cx.cursor);
-    cx.back = kArtPic0 + static_cast<uint32_t>(cx.mv ? cx.mv->old_cursor : 0);
+    cx.back = kArtPic0 + static_cast<uint32_t>(cx.mv ? cx.mv->old_cursor : tl.start_cursor);
 
     overrides(cx);
     const int bd = static_cast<int>(kPkgBackdrop), ic = static_cast<int>(kPkgIcons), hp = static_cast<int>(kPkgHelp);
@@ -736,6 +737,9 @@ void ModeSelectArt::label_draws(int64_t L, const Timeline& tl, const SubView& sv
     if (sv.selected) {
         // item selected: 40-frame fade-out over everything (modesel_submenu.overlay_alpha), black from k = 40
         emit_black(cx, sub_fade_alpha(L - sv.sel_L));
+    } else if (tl.option_L >= 0 && L >= tl.option_L) {
+        // GAME OPTION selected: same 40-frame fade-out to black
+        emit_black(cx, sub_fade_alpha(L - tl.option_L));
     } else if (cx.c < kFadeInLen - 1 && cx.c >= 0) {
         // select fade-in overlay: black over the whole frame, A = int(128 * (20 - c) / 20) for c < 19 (ALPHA_BLEND)
         emit_black(cx, static_cast<int>(128 * (kFadeInLen - cx.c) / static_cast<double>(kFadeInLen)));
