@@ -6,7 +6,7 @@ temporary pnach: a hook feeds the pad, a second one (after the main loop's vsync
 of vsyncs while the state is saved. OUTDIR gets p_<count>.ppm: both field buffers of GS memory, woven. No controller, sound or visible
 window is used; ini, cheats, card copy and state are put back at the end. See native/docs/pcsx2_compare.md for the limits.
 The hook lives at 0x018C0000; the environment variable HOOKBASE moves it (snow courses need 0x000E0000)."""
-import argparse, ctypes as c, ctypes.wintypes as w, glob, hashlib, json, os, re, shutil, struct, subprocess, sys, time
+import argparse, ctypes as c, ctypes.wintypes as w, glob, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile, time
 import numpy as np
 import socket
 class Pine:
@@ -224,6 +224,8 @@ def main():
     a.add_argument('--timeout', type=float, default=100); a.add_argument('--ee', action='store_true'); a.add_argument('--gs', action='store_true'); a = a.parse_args()
     stops = sorted({int(s) for r in a.stops.split(',') for s in (range(*[int(x) + (i == 1) for i, x in enumerate(re.split('[-/]', r))]) if '-' in r else [r])})
     assert len(stops) < 250
+    temp = os.path.normcase(os.path.realpath(tempfile.gettempdir())) + os.sep   # frames and EE dumps are large: never in the system temp folder
+    if (os.path.normcase(os.path.realpath(a.out)) + os.sep).startswith(temp): raise SystemExit('OUTDIR is in the temp folder, use build/native_ref/pcsx2/shots/NAME')
     if 'pcsx2' in subprocess.run(['tasklist'], capture_output=True, text=True, errors='replace').stdout.lower(): raise SystemExit('a PCSX2 is already running')
     for f in (PNACH, CARD, STATE): assert not os.path.exists(f), f
     os.makedirs(a.out, exist_ok=True); before = hashes(); orig = open(INI, 'rb').read(); shutil.copyfile(INI, a.out + '/PCSX2.ini.orig')

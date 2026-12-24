@@ -4,6 +4,7 @@ User decision 2026-12-22: pictures are judged against PCSX2_ref (software render
 stays in the repo as a tool for tracing the game code. Older scores in the other documents are against the oracle and its triangle rule.
 
 Tool: `native/tools/pcsx2_capture.py` (only for `C:/myfiles/PCSX2_ref`, v2.8.2; the address of GS memory in `GS.bin` depends on the version).
+OUTDIR goes under `build/native_ref/pcsx2/shots/` (not in git); the tool refuses the system temp folder, because frames and memory dumps are large.
 It cold boots, plays an input table and saves chosen frames. GARAGE takes about 7 s, about 0.15 s more per further frame.
 
 Example inputs (counts): GARAGE `1200-1206:start,1560-1566:cross,1860-1866:cross,2040-2046:cross`; then TEST COURSE
