@@ -65,7 +65,7 @@ struct TheaterLog {
     const Theater& at(int64_t L) const { return log[static_cast<size_t>(std::clamp(L, logged - 15, logged) & 15)]; }
 };
 
-const char* film_path(int entry);                  // FUN_0027B960
+int film_file(int entry);                          // FUN_0027B960: index in the file table of the ELF
 int song_of(int entry);                            // FUN_0027B770: audio::Song
 void effect_of(int entry, int& program, int& note);   // FUN_0027B690 / FUN_0027B650
 

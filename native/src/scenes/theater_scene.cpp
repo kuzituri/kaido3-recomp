@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "audio/sound_system.h"
+#include "formats/car_db.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
 #include "scenes/mode_select_scene.h"
@@ -11,6 +12,19 @@
 
 namespace theater {
 namespace {
+
+constexpr uint32_t kFileTable = 0x3B1B84;   // 8 bytes a file: its name first
+
+// "\\MOV\\MV0\\00_OP.PSS;1" as the path of a file source.
+bool film_path(const IFileSource& game, int file, std::string& path, std::string& err) {
+    uint8_t p[4], name[32] = {};
+    if (!cardb::elf_read(game, kFileTable + 8u * static_cast<uint32_t>(file), p, sizeof p, err)) return false;
+    const uint32_t va = p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24;
+    if (!cardb::elf_read(game, va, name, sizeof name, err)) return false;
+    path.clear();
+    for (size_t i = name[0] == '\\' ? 1 : 0; i < sizeof name && name[i] != 0 && name[i] != ';'; ++i) path += name[i] == '\\' ? '/' : static_cast<char>(name[i]);
+    return true;
+}
 
 constexpr uint64_t kSoundPerTick = 800, kSoundLead = 1600;   // stereo frames, as in MovieScene
 
@@ -45,13 +59,13 @@ void TheaterScene::open_film() {
     film_from_ = now_.leave + kFadeOut + film_delay();
     film_skip_ = -1;
     film_pushed_ = 0;
-    const char* path = film_path(now_.films.cursor);
-    if (!film_->open(*game_, path, err)) {
-        log_error("theater: %s: %s", path, err.c_str());
+    std::string path;
+    if (!film_path(*game_, film_file(now_.films.cursor), path, err) || !film_->open(*game_, path.c_str(), err)) {
+        log_error("theater: %s: %s", path.c_str(), err.c_str());
         film_.reset();
         return;
     }
-    if (log_) log_info("theater: film %s from label %lld", path, static_cast<long long>(film_from_));
+    if (log_) log_info("theater: film %s from label %lld", path.c_str(), static_cast<long long>(film_from_));
 }
 
 void TheaterScene::close_film(int64_t L) {

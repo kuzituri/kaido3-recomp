@@ -14,9 +14,9 @@ the opening). Constructor in the game: FUN_0027BB60. The screen has no music: OK
 | S.E. TEST | 19698: names msg 0xF6F with the number | the same | UP / DOWN, 20 entries |
 
 - Lists: 8 lines of 32 from y 96, cut to y 96..344; number msg 0x3F1 in blue; loudspeaker (parts 0..8, sequence 0x39D) on the line of the
-  entry that plays. While the list scrolls the highlight stands at full strength. The strip of MOVIE is cut to x 56..584.
+  entry that plays. From the third label of a scroll the highlight stands at full strength. The strip of MOVIE is cut to x 56..584.
 - SOUND TEST: OK plays the entry from its start, CANCEL stops it, a second CANCEL goes back. S.E. TEST: every move stops the sound.
-- Entry to song: FUN_0027B770; entry to program and note of bank 0: FUN_0027B690 / FUN_0027B650; entry to film: FUN_0027B960 (0 = 00_OP,
+- Entry to song: FUN_0027B770; entry to program and note of bank 0: FUN_0027B690 / FUN_0027B650; entry to film: FUN_0027B960, an index in the file table of the ELF at 0x3B1B84 (0 = 00_OP,
   1..38 = 03_CRS01 .. 08_STF02, 39 = 02_CNQOP).
 - RIVAL BATTLE is a race (screen 0x24) and is not ported: OK gives the "blocked" sound.
 
@@ -41,5 +41,7 @@ one; both rows are compared with the plain captures, as the film has no field ph
 - Way in, menu, strip, lists, marks, way back to HOME: 39 dB or more, both fields. In captures taken at the moment of a press one of the two fields
   is a blend of two states: 31.7 to 34.4 dB in that field, 43.9 dB or more in the other.
 - Film HAKONE OPEN: 43.9 to 62.7 dB. Opening film 48.5 dB or more, title 37.4 dB or more with the same shader.
-- D3D12 and Vulkan: 54 of 200 frames differ, in 1 to 10 pixels by one step (rounding).
-- Sound: played, restarted and stopped as pressed, checked in a dump of the output; not compared with a recording of the game.
+- S.E. TEST with the loudspeaker 35.4 dB or more. The mark goes in PCSX2_ref after 3 labels at some presses, while the same sound keeps it
+  for 11 or more at others (the game polls the state of the voices); the native version shows it as long as a voice sounds.
+- D3D12 and Vulkan: 1100 frames of the menus and lists and 260 frames of a film are identical.
+- Sound: played, restarted and stopped as pressed, checked in a dump of the output, also a film skipped and to its end without the waits; not compared with a recording of the game.

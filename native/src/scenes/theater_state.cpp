@@ -97,18 +97,7 @@ Theater::Event Theater::tick(int64_t L, uint16_t edges) {
     return moved ? Event::kEffectMove : Event::kEffectBlocked;
 }
 
-const char* film_path(int entry) {
-    static constexpr const char* kPaths[Theater::kFilms] = {
-        "MOV/MV0/00_OP.PSS",    "MOV/MV0/03_CRS01.PSS", "MOV/MV0/03_CRS02.PSS", "MOV/MV0/03_CRS03.PSS", "MOV/MV0/03_CRS04.PSS",
-        "MOV/MV0/03_CRS05.PSS", "MOV/MV0/03_CRS06.PSS", "MOV/MV0/03_CRS07.PSS", "MOV/MV0/03_CRS08.PSS", "MOV/MV0/03_CRS09.PSS",
-        "MOV/MV0/03_CRS10.PSS", "MOV/MV0/03_CRS11.PSS", "MOV/MV0/04_CLA01.PSS", "MOV/MV0/04_CLA02.PSS", "MOV/MV0/04_CLA03.PSS",
-        "MOV/MV0/04_CLA04.PSS", "MOV/MV0/04_CLA05.PSS", "MOV/MV0/04_CLA06.PSS", "MOV/MV0/04_CLA07.PSS", "MOV/MV0/04_CLA08.PSS",
-        "MOV/MV1/05_IM01.PSS",  "MOV/MV1/05_IM02.PSS",  "MOV/MV1/05_IM03.PSS",  "MOV/MV1/06_BOS01.PSS", "MOV/MV1/06_BOS02.PSS",
-        "MOV/MV1/06_BOS03.PSS", "MOV/MV1/06_BOS04.PSS", "MOV/MV1/06_BOS05.PSS", "MOV/MV1/06_BOS06.PSS", "MOV/MV1/06_BOS07.PSS",
-        "MOV/MV1/06_BOS08.PSS", "MOV/MV1/06_BOS09.PSS", "MOV/MV1/06_BOS10.PSS", "MOV/MV1/06_BOS11.PSS", "MOV/MV1/07_BED01.PSS",
-        "MOV/MV1/07_BED02.PSS", "MOV/MV1/07_BED03.PSS", "MOV/MV1/08_STF01.PSS", "MOV/MV1/08_STF02.PSS", "MOV/MV0/02_CNQOP.PSS"};
-    return kPaths[std::clamp(entry, 0, Theater::kFilms - 1)];
-}
+int film_file(int entry) { return entry <= 0 ? 0 : entry < Theater::kFilms - 1 ? entry + 2 : 2; }
 
 int song_of(int entry) {
     static constexpr int kFirst[10] = {0, 1, 2, 3, 0x49, 0x4A, 4, 5, 0x47, 0x48};

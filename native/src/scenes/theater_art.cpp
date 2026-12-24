@@ -147,7 +147,7 @@ void TheaterArt::list(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Th
     if (top <= 0) alpha(kArrowUp, 0.0);
     if (top + l.lines >= l.total) alpha(kArrowDown, 0.0);
     alpha(kArrows, open ? blink(kit, kSeqArrows, 2, L - l.arrows) : 0.0);
-    for (int i = 0; i < l.lines; ++i) alpha(kHighlights + static_cast<uint32_t>(i), !open || i != l.line ? 0.0 : moving >= 0 ? 1.0 : blink(kit, kSeqBlink, 0, L - l.blink));
+    for (int i = 0; i < l.lines; ++i) alpha(kHighlights + static_cast<uint32_t>(i), !open || i != l.line ? 0.0 : moving > 2 ? 1.0 : blink(kit, kSeqBlink, 0, L - l.blink));
     for (uint32_t k = 0; k < 2; ++k) {
         cx.ov[{pk, kThumb + k}][kPropSy] = kTrackLen / kThumbLen * l.lines / l.total;
         cx.ov[{pk, kThumb + k}][kPropY] = kTrackY + kTrackLen / l.total * l.bar(L);
