@@ -49,6 +49,10 @@ namespace option {
 class OptionArt;
 }
 
+namespace setting {
+class SettingArt;
+}
+
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
@@ -69,6 +73,7 @@ class HomeArt {
     friend class race::RaceHud;      // race HUD (race_hud.h) too
     friend class theater::TheaterArt;
     friend class option::OptionArt;
+    friend class setting::SettingArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err);
@@ -118,7 +123,8 @@ private:
                    const double uv[4], const int rgba[4]) const;
     void emit_glyph(Ctx& cx, const GpuTexture* tex, double pen, double y_top, int a128) const;
     void emit_black(Ctx& cx, int a128) const;
-    void help_panel(Ctx& cx) const;
+    enum class HelpBar { kOpen, kClosed, kTwoShadows };   // closed: no room for the text line
+    void help_panel(Ctx& cx, HelpBar bar = HelpBar::kOpen) const;
 
     // text helpers: a box (text helper object) of package pkid, placed and aligned as the reference
     struct Box {

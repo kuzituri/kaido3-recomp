@@ -576,7 +576,7 @@ void HomeArt::emit_black(Ctx& cx, int a128v) const {
 }
 
 // home_scene._help_panel (TRACED draws 304-311): shadow gradient, grey panel, blue tab, dark line. Field stage.
-void HomeArt::help_panel(Ctx& cx) const {
+void HomeArt::help_panel(Ctx& cx, HelpBar bar) const {
     auto quad = [&](double x0, double y0, double x1, double y1, uint32_t ctop, uint32_t cbot) {
         const double dy = prog_dy(true);
         const struct { double x, y; uint32_t col; } V[4] = {{x1, y0, ctop}, {x1, y1, cbot}, {x0, y0, ctop}, {x0, y1, cbot}};
@@ -602,7 +602,14 @@ void HomeArt::help_panel(Ctx& cx) const {
     };
     // colours as packed 0xAABBGGRR of (r, g, b, a): the reference lists (r, g, b, a) per vertex
     auto rgba = [](uint32_t r, uint32_t g, uint32_t b, uint32_t a) { return r | (g << 8) | (b << 16) | (a << 24); };
+    if (bar == HelpBar::kClosed) {
+        quad(0, 398, 640, 414, rgba(0, 0, 0, 0), rgba(0, 0, 0, 38));
+        quad(0, 414, 640, 448, rgba(192, 192, 192, 128), rgba(192, 192, 192, 128));
+        quad(0, 412, 640, 414, rgba(11, 23, 94, 128), rgba(11, 23, 94, 128));
+        return;
+    }
     quad(0, 376, 640, 392, rgba(0, 0, 0, 0), rgba(0, 0, 0, 38));
+    if (bar == HelpBar::kTwoShadows) quad(0, 376, 640, 392, rgba(0, 0, 0, 0), rgba(0, 0, 0, 38));
     quad(0, 392, 640, 448, rgba(192, 192, 192, 128), rgba(192, 192, 192, 128));
     quad(16, 393, 24, 414, rgba(48, 69, 126, 128), rgba(48, 69, 126, 128));
     quad(0, 390, 640, 392, rgba(11, 23, 94, 128), rgba(11, 23, 94, 128));

@@ -49,6 +49,11 @@ void SaveData::set_s32(size_t o, int32_t v) {
     const uint32_t u = static_cast<uint32_t>(v);
     for (int i = 0; i < 4; ++i) sys[o + i] = static_cast<uint8_t>(u >> (8 * i));
 }
+void SaveData::set_car_byte(size_t o, uint8_t v) {
+    if (!usable() || o >= 0xD8) return;
+    const size_t base = car_record_offset();
+    if (base + o < sys.size()) sys[base + o] = v;
+}
 
 bool SaveData::eight_icons() const { return u32(0x04) != 0 || (u32(0xCD4) & 4u) != 0; }
 

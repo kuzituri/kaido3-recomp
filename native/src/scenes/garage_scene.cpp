@@ -16,6 +16,7 @@
 #include "render/model_xform.h"
 #include "scenes/mode_select_scene.h"
 #include "scenes/race_scene.h"
+#include "scenes/setting_art.h"
 #include "ui/gs_draw.h"
 
 namespace garage {
@@ -29,6 +30,7 @@ bool GarageScene::load(Renderer& r, std::string& err) {
         if (!log_phys_fp_) log_info("race: cannot open --log-phys file '%s'", log_phys_path_.c_str());
     }
     if (!art_.load(r, *game_, save_, err)) return false;
+    if (!setting::SettingArt::load(art_.kit(), *game_, err)) return false;
     // The 3D layer: when it cannot load (no car data) the GARAGE still shows the 2D screen.
     std::string e3;
     g3d_ok_ = toc_.load(*game_, e3) && g3d_.load(r, *game_, *save_, e3);
@@ -65,7 +67,8 @@ void GarageScene::start(int64_t enter_label) {
     tl_.reset(enter_label, 0, kMaskAll);
     update_car(enter_label, true);
     swap_from_ = swap_ready_ = old_from_ = old_ready_ = turntable_from_ = cars_build_ = -1;
-    cars_on_ = info_on_ = pages_on_ = false;
+    cars_on_ = info_on_ = pages_on_ = setting_on_ = false;
+    setting_fade_ = -1;
     pages_ = {};
     info_ = {};
     fade_in_ = true;
@@ -85,6 +88,10 @@ void GarageScene::tick() {
     }
     if (race_ready_ && race_first_ >= 0 && L >= race_first_) {
         tick_race(L, in);
+        return;
+    }
+    if (setting_on_) {
+        tick_setting(L, in);
         return;
     }
     if (test_on_ && !test_.active(L)) test_on_ = false;  // back on TUNE UP after the fade-in
@@ -746,6 +753,21 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
         const bool changed = tune_.press(L, b.cmd);
         if (changed) audio::sound().cue(b.cmd == TuneUpTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == TuneUpTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
         if (b.cmd == TuneUpTimeline::Cmd::kOk && changed) {
+            if (tune_.cursor() == 0) {
+                setting::CarData cd;
+                std::string serr;
+                if (!setting::read_car(*game_, *save_, cd, serr)) log_info("setting: %s", serr.c_str());
+                setting_on_ = true;
+                setting_fade_ = L;
+                setting_.open(L + setting::setting_first_delay(), save_.get(), cd);
+                setting_log_ = {};
+                setting_log_.keep(L - 1, setting_);
+                setting_log_.keep(L, setting_);
+                setting_pad_.reset();
+                if (log_) log_info("tune_up: OK on SETTING tick=%llu (label %lld): fade out",
+                                   static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+                return;
+            }
             // OK on TEST RUN (row 4): 40-frame fade out of TUNE UP, then TEST RUN state 0 (tune_up.md 9.2).
             test_on_ = true;
             if (save_->usable()) test_.set_courses(save_->u32(0x49C4));
@@ -768,6 +790,40 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
                      static_cast<unsigned long long>(clock_), static_cast<long long>(L), changed ? "moved" : "no change",
                      before, tune_.cursor());
         }
+    }
+}
+
+void GarageScene::tick_setting(int64_t L, const PadFrame& in) {
+    using Event = setting::Setting::Event;
+    if (setting_.leave >= 0) {
+        setting_log_.keep(L, setting_);
+        if (L >= tune_build_ + kTestFadeInLen) {
+            setting_on_ = false;
+        }
+        return;
+    }
+    setting_.update(L, save_.get());
+    const uint16_t edges = setting_pad_.edges(in);
+    const Event e = setting_.tick(L, edges, save_.get());
+    setting_log_.keep(L, setting_);
+    switch (e) {
+    case Event::kNone: break;
+    case Event::kMove: audio::sound().cue(audio::kCueMove); break;
+    case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;
+    case Event::kOk: audio::sound().cue(audio::kCueOk); break;
+    case Event::kCancel: audio::sound().cue(audio::kCueCancel); break;
+    case Event::kLeave: {
+        audio::sound().cue(audio::kCueCancel);
+        const int64_t back_first = L + setting::setting_back_delay();
+        tune_.reset(back_first, 0);
+        tune_build_ = back_first;
+        show_car(save_->current_index(), back_first);   // TUNE UP reads the car again, also without a change
+        swap_earliest_ = back_first + load_waits::frames(kSettingCarRead);
+        if (log_) log_info("setting: CANCEL tick=%llu (label %lld): back to TUNE UP at %lld (written %d)",
+                           static_cast<unsigned long long>(clock_), static_cast<long long>(L),
+                           static_cast<long long>(back_first), setting_.written);
+        break;
+    }
     }
 }
 
@@ -1029,6 +1085,17 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             std::vector<GsDraw> ui;
             art_.car_pages().draw(art_.kit(), L, pages_.at(L), fb_, ui);
             for (const GsDraw& d : ui) emit_draw(d, gs);
+        } else if (setting_on_ && L >= setting_.first && (setting_.leave < 0 || L < setting_.leave + setting::kFadeOut)) {
+            std::vector<GsDraw> ui;
+            GsDraw clear;
+            clear.clear = true;
+            clear.target = &fb_;
+            ui.push_back(clear);
+            setting::SettingArt::draw(art_.kit(), L, setting_log_.at(L), fb_, ui);
+            for (const GsDraw& d : ui) emit_draw(d, gs);
+        } else if (setting_on_ && ((L >= setting_fade_ + setting::kFadeOut && L < setting_.first) ||
+                                   (setting_.leave >= 0 && L >= setting_.leave + setting::kFadeOut && L < tune_build_))) {
+            gs.clear_target(fb_);
         } else if (L >= enter_) {
             std::vector<GsDraw> ui;
             TestRunView tv;
@@ -1091,9 +1158,20 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 art_.test_ui(L, tv, fb_, ui);
             } else if (tune_on_ && L >= tune_build_) {
                 TuneUpState ts = tune_.state(L);
-                if (tv.pressed) ts.hl_off = true;  // OK on TEST RUN: the highlight is gone from the press (oracle F3111+, FIT: measured on the icon colour)
+                if (tv.pressed || (setting_on_ && setting_.leave < 0)) ts.hl_off = true;  // OK on TEST RUN / SETTING: highlight gone during fade-out
                 art_.tune_ui(L, tune_build_, ts, fb_, ui);
                 if (test_on_ && tv.a128 > 0) art_.black_overlay(tv.a128, fb_, ui);  // TUNE UP fading to / from TEST RUN
+                if (setting_on_) {
+                    int a128 = 0;
+                    if (setting_.leave < 0) {
+                        const int64_t k = L - setting_fade_;
+                        if (k > 0) a128 = static_cast<int>(128 * std::min<int64_t>(k, setting::kFadeOut) / setting::kFadeOut);
+                    } else {
+                        const int64_t c = L - tune_build_ + 1;
+                        if (c >= 1 && c < kTestFadeInLen - 1) a128 = static_cast<int>(128 * (kTestFadeInLen - c) / kTestFadeInLen);
+                    }
+                    if (a128 > 0) art_.black_overlay(a128, fb_, ui);
+                }
             } else if (!pin_.on || pin_.ui) {
                 if (cars_build_ >= 0 && L >= cars_build_ && (cars_.end() < 0 || L < cars_.end())) {
                     art_.car_select().ui(art_.kit(), L, cars_.view(L), fb_, ui);

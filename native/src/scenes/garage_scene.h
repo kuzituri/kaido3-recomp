@@ -31,6 +31,7 @@
 #include "scenes/race_course.h"
 #include "scenes/race_hud.h"
 #include "scenes/scene.h"
+#include "scenes/setting_state.h"
 #include "scenes/test_run_state.h"
 #include "scenes/tune_up_state.h"
 
@@ -112,6 +113,8 @@ private:
     void tick_tune_up(int64_t L, const PadFrame& in);
     // TEST RUN (screen 0x2A, tune_up.md 9): input while it is on screen (fades refuse input).
     void tick_test_run(int64_t L, const PadFrame& in);
+    // SETTING (screen 0x26, setting.md): input while it is open.
+    void tick_setting(int64_t L, const PadFrame& in);
     // Loads the race that was asked for; its first draw label is `first`.
     void start_race(int64_t L, int64_t first);
     // One tick of a race: the menu of the START button, the car, and the way out by RETIRE (race_pause.md).
@@ -143,6 +146,7 @@ private:
     // Car change on the turntable: labels from swap_from_ to swap_ready_ have no car (swap_ready_ = -1: still loading).
     static int64_t swap_min_len() { return load_waits::frames(37); }
     static constexpr int64_t kRivalCarRead = 35;    // the same for the car of a rival
+    static constexpr int64_t kSettingCarRead = 67;  // the same when SETTING goes back to TUNE UP
     static constexpr int64_t kInfoCarRead = 42;     // the same after an information screen, from the first label of GARAGE
     static constexpr int64_t kInfoRingLead = 18;    // the ring turns already under the black screen
     static constexpr int64_t kSwapTurntable = -2;   // turntable reset after swap_ready_
@@ -158,6 +162,11 @@ private:
     TestRunTimeline test_;     // TEST RUN timeline (entered by OK on TUNE UP row 4)
     CoursePreview preview_;    // film of the course lists
     bool test_on_ = false;     // TEST RUN is shown or fading (the view of test_ decides what is drawn)
+    setting::Setting setting_; // SETTING screen (entered by OK on TUNE UP row 0)
+    setting::SettingLog setting_log_;
+    PadRepeat setting_pad_;
+    bool setting_on_ = false;
+    int64_t setting_fade_ = -1;
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request
     // (OK on the popup, T0 = oracle F4067, press label L = 4081) and shown from L + kRaceShowAfterPress (black until

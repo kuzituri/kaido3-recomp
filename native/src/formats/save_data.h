@@ -51,6 +51,8 @@ public:
     uint8_t u8(size_t o) const;
     void set_u8(size_t o, uint8_t v);
     void set_s32(size_t o, int32_t v);
+    // Byte of the current car record (0..0xD7), in memory only; ignored when !usable().
+    void set_car_byte(size_t o, uint8_t v);
 
     // Header words of the file (0..3) and the payload size; empty when zeroed().
     uint32_t header[4] = {0, 0, 0, 0};

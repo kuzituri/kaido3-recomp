@@ -110,6 +110,8 @@ add_executable(kaido_native
     src/scenes/option_state.cpp
     src/scenes/option_art.cpp
     src/scenes/option_scene.cpp
+    src/scenes/setting_state.cpp
+    src/scenes/setting_art.cpp
     src/scenes/boot_timeline.cpp
     src/scenes/boot_scene.cpp
     src/scenes/mode_select_scene.cpp
