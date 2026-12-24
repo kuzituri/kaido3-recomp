@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "audio/sound_system.h"
+#include "game/part_change.h"
 #include "game/drive_input.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
@@ -773,27 +774,37 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
             audio::sound().cue(audio::kCueBlocked);
         }
         if (b.cmd == TuneUpTimeline::Cmd::kOk && changed && before_st.sub_mode == TuneUpSub::kMenu) {
-            if (before_st.sub_row == 1) {
-                std::string perr;
-                if (!parts_data_.valid && !partslib::load_data(*game_, *save_, parts_data_, perr)) log_info("parts: %s", perr.c_str());
-                const bool empty = !parts_data_.valid || !save_->usable() || parts_data_.parts.spares(*save_, save_->car_record()).empty();
-                if (empty) {
-                    tune_.open_sub_popup(L, 0xB20u);
-                    if (log_) log_info("tune_up: SCRAP PARTS empty store tick=%llu (label %lld)",
-                                       static_cast<unsigned long long>(clock_), static_cast<long long>(L));
-                } else {
-                    parts_on_ = true;
-                    parts_fade_ = L;
-                    parts_.open(L + partslib::parts_first_delay(), 1, save_.get(), parts_data_);
-                    parts_log_ = {};
-                    parts_log_.keep(L - 1, parts_);
-                    parts_log_.keep(L, parts_);
-                    parts_pad_.reset();
-                    if (log_) log_info("tune_up: OK on SCRAP PARTS tick=%llu (label %lld): fade out",
-                                       static_cast<unsigned long long>(clock_), static_cast<long long>(L));
-                }
-                return;
+            std::string perr;
+            if (!parts_data_.valid && !partslib::load_data(*game_, *save_, parts_data_, perr)) log_info("parts: %s", perr.c_str());
+            if (parts_data_.valid) partslib::PartsArt::fill_lengths(art_.kit(), parts_data_);
+            const uint8_t* rec = save_->usable() ? save_->car_record() : nullptr;
+            const bool rival = rec != nullptr && (rec[0xC4] == 2 || rec[0xC4] == 3);
+            uint32_t refuse_msg = 0;
+            if (before_st.sub_row == 0) {
+                if (rival) refuse_msg = 0xDE3u;
+            } else if (before_st.sub_row == 1) {
+                const bool empty = !parts_data_.valid || !save_->usable() || parts_data_.parts.spares(*save_, rec).empty();
+                if (empty) refuse_msg = 0xB20u;
+            } else if (before_st.sub_row == 2) {
+                const bool none = !parts_data_.valid || !rec || game::removable_parts_count(parts_data_.parts, rec) == 0;
+                if (rival || none) refuse_msg = 0xDE4u;
             }
+            if (refuse_msg != 0) {
+                tune_.open_sub_popup(L, refuse_msg);
+                if (log_) log_info("tune_up: PARTS LIBRARY row %d refused (0x%X) tick=%llu (label %lld)",
+                                   before_st.sub_row, refuse_msg, static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+            } else {
+                parts_on_ = true;
+                parts_fade_ = L;
+                parts_.open(L + partslib::parts_first_delay(before_st.sub_row), before_st.sub_row, save_.get(), parts_data_);
+                parts_log_ = {};
+                parts_log_.keep(L - 1, parts_);
+                parts_log_.keep(L, parts_);
+                parts_pad_.reset();
+                if (log_) log_info("tune_up: OK on PARTS LIBRARY row %d tick=%llu (label %lld): fade out",
+                                   before_st.sub_row, static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+            }
+            return;
         }
         if (b.cmd == TuneUpTimeline::Cmd::kOk && changed && !was_in_sub) {
             if (tune_.cursor() == 0) {
@@ -948,7 +959,7 @@ void GarageScene::tick_parts(int64_t L, const PadFrame& in) {
         tune_.reset_sub(back_first, tune_.sub_row());
         tune_build_ = back_first;
         show_car(save_->current_index(), back_first);   // TUNE UP reads the car again, also without a change
-        swap_earliest_ = back_first + load_waits::frames(kPartsCarRead);
+        swap_earliest_ = back_first + load_waits::frames(parts_.written > 0 ? kSettingCarRead : kPartsCarRead);
         if (log_) log_info("parts: leave tick=%llu (label %lld): back to TUNE UP sub menu at %lld (written %d)",
                            static_cast<unsigned long long>(clock_), static_cast<long long>(L),
                            static_cast<long long>(back_first), parts_.written);

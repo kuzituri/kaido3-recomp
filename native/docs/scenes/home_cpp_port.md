@@ -32,7 +32,7 @@ No shader change, so no Vulkan / D3D12 identity run was needed.
   (the reference save does not walk it; the Python version has no cap).
 * Fields read: `sys+0x00` usable, `+0x04` and `+0xCD4` bit 2 (8-icon variant), `+0x17 / +0x18` nickname words, `+0xD10` days
   (header strip: days, month, week, weekday), `+0xD14` night, `+0xD70` CP (k), `+0xD6C` FAN, `+0x387C / +0x3880` car record ->
-  `+8` model id, `+0xCD8` rank (read by `--dump-save`, not drawn, as in the reference).
+  `+8` model id, `+0xCD8` weather (read by `--dump-save`, not drawn, as in the reference).
 * `--dump-save` prints these fields and exits (`--game` or the default game folder selects the save). On the reference save it
   prints: 140 days, month 5, week 4, weekday 6, night, CP 963498 (k), FAN 2391, car 247, 8 icons, nickname words 4 / 5.
   This matches `kaido_save.py --dump`. The CP line prints `963498,000` without the thousands separator (cosmetic, dump only).

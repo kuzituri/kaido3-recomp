@@ -153,6 +153,108 @@ std::vector<int> candidates(const PartList& parts, const saveio::SaveData& s, co
     return out;
 }
 
+std::vector<int> candidates_side(const PartList& parts, const saveio::SaveData& s, const uint8_t* rec, int cat, int side) {
+    std::vector<int> out;
+    const int on_f = installed_id(parts, rec, cat, 1);
+    const int on_r = installed_id(parts, rec, cat, 2);
+    for (int id = 0; id < PartList::kParts; ++id) {
+        if (is_excluded(id)) continue;
+        const Part p = parts.part(id);
+        if (!in_category(p, cat)) continue;
+        const bool always = is_always_id(id);
+        const int cnt = store_count(s, id) + (id == on_f ? 1 : 0) + (id == on_r ? 1 : 0);
+        if (side == 0) {
+            if (!always && cnt < 2) continue;
+        } else if (side == 1) {
+            if (!always && store_count(s, id) == 0 && id != on_f) continue;
+        } else {
+            if (!always && store_count(s, id) == 0 && id != on_r) continue;
+        }
+        out.push_back(id);
+    }
+    return out;
+}
+
+bool is_installed_side(const PartList& parts, const uint8_t* rec, int cat, int id, int side) {
+    if (!rec || id < 0) return false;
+    if (cat == PartList::kTyre || cat == PartList::kWheel) {
+        const int on_f = installed_id(parts, rec, cat, 1);
+        const int on_r = installed_id(parts, rec, cat, 2);
+        if (side == 1) return id == on_f;
+        if (side == 2) return id == on_r;
+        return id == on_f || id == on_r;
+    }
+    return id == installed_id(parts, rec, cat);
+}
+
+bool has_turbo(const uint8_t* db_rec, const uint8_t* rec) {
+    const bool factory = db_rec != nullptr && db_rec[0x2C5] != 0;
+    const bool bolt_on = rec != nullptr && rec[0x11] == 1;
+    return factory || bolt_on;
+}
+
+bool can_fit_cat(const uint8_t* db_rec, const uint8_t*, int cat) {
+    if (!db_rec) return true;
+    if (cat >= 0x1D && cat <= 0x26) {
+        const uint32_t mask = static_cast<uint32_t>(db_rec[0x2F0]) |
+                              (static_cast<uint32_t>(db_rec[0x2F1]) << 8) |
+                              (static_cast<uint32_t>(db_rec[0x2F2]) << 16) |
+                              (static_cast<uint32_t>(db_rec[0x2F3]) << 24);
+        if (cat == 0x1D) return (mask & 0x1C01u) == 0x1C01u;
+        return ((mask >> (cat - 0x1D)) & 1u) != 0;
+    }
+    if (cat == 0x12 || cat == 0x13) {
+        return db_rec[0x2F6] == 4;   // 4WD only
+    }
+    return true;
+}
+
+int removable_parts_count(const PartList& parts, const uint8_t* rec) {
+    if (!rec) return 0;
+    static constexpr int kSingleCats[] = {
+        1, 2, 3, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 20, 21, 22, 23,
+        29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+    };
+    int n = 0;
+    for (int cat : kSingleCats) {
+        const int id = installed_id(parts, rec, cat);
+        if (id >= 0 && parts.part(id).level != 0) ++n;
+    }
+    for (int side : {1, 2}) {
+        const int tid = installed_id(parts, rec, PartList::kTyre, side);
+        if (tid >= 0 && parts.part(tid).level != 0) ++n;
+        const int wid = installed_id(parts, rec, PartList::kWheel, side);
+        if (wid >= 0 && parts.part(wid).level != 0) ++n;
+    }
+    return n;
+}
+
+int step_remove_count(const PartList& parts, const uint8_t* rec, int cat, int side) {
+    if (!rec) return 0;
+    if (cat == PartList::kTyre || cat == PartList::kWheel) {
+        int n = 0;
+        if (side == 0 || side == 1) {
+            const int id = installed_id(parts, rec, cat, 1);
+            if (id >= 0 && parts.part(id).level != 0) ++n;
+        }
+        if (side == 0 || side == 2) {
+            const int id = installed_id(parts, rec, cat, 2);
+            if (id >= 0 && parts.part(id).level != 0) ++n;
+        }
+        return n;
+    }
+    int n = 0;
+    const int id = installed_id(parts, rec, cat);
+    if (id >= 0 && parts.part(id).level != 0) ++n;
+    if (cat == PartList::kTurboKit) {
+        for (int sub = 6; sub <= 8; ++sub) {
+            const int sid = installed_id(parts, rec, sub);
+            if (sid >= 0 && parts.part(sid).level != 0) ++n;
+        }
+    }
+    return n;
+}
+
 void reset_settings(uint8_t* rec, int cat, int old_level, int new_level, bool always) {
     if (!rec) return;
     if (!always && new_level >= old_level) return;

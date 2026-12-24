@@ -151,7 +151,7 @@ private:
     int glyph_adv(uint32_t code, bool big) const;   // glyph fonts 19069 (16 px) and 19068 (22 px)
     void texts_19329(Ctx& cx) const;
     void texts_icons(Ctx& cx) const;
-    void car_block(Ctx& cx) const;         // the stats block: badges, names and numbers
+    void car_block(Ctx& cx, const game::CarStats* override_stats = nullptr) const;   // the stats block: badges, names and numbers
     struct CarInfo {
         uint32_t car_id = 0;
         game::CarStats stats;

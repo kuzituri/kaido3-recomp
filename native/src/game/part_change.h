@@ -28,6 +28,19 @@ int installed_id(const PartList& parts, const uint8_t* rec, int cat, int side = 
 
 // Candidate part ids for category `cat` (FUN_0029A0B0).
 std::vector<int> candidates(const PartList& parts, const saveio::SaveData& s, const uint8_t* rec, int cat);
+// FUN_00299890: candidates for tyres (0x18) or wheels (0x27) on `side` (0 both, 1 front, 2 rear).
+std::vector<int> candidates_side(const PartList& parts, const saveio::SaveData& s, const uint8_t* rec, int cat, int side);
+// True if `id` is currently fitted on `side` (for one-side lists, the other side is not marked).
+bool is_installed_side(const PartList& parts, const uint8_t* rec, int cat, int id, int side);
+
+// FUN_0032CB90: car has factory turbo (DB+0x2C5) or bolt-on turbo (rec+0x11 == 1).
+bool has_turbo(const uint8_t* db_rec, const uint8_t* rec);
+// FUN_0031B080: whether category `cat` can be fitted on this car (db_rec = 0x1C00-byte car DB record).
+bool can_fit_cat(const uint8_t* db_rec, const uint8_t* rec, int cat);
+// Number of removable non-level-0 parts on the car (excluding category 4; tyres/wheels per side).
+int removable_parts_count(const PartList& parts, const uint8_t* rec);
+// FUN_002975C0: number of removable parts that taking off (cat, side) removes.
+int step_remove_count(const PartList& parts, const uint8_t* rec, int cat, int side);
 
 struct Fit {
     int part = 0;

@@ -25,7 +25,7 @@ public:
     int nick_word(int k) const { return k == 0 ? u8(0x17) : u8(0x18); }   // message ids 0x650 + n / 0x688 + n
     int32_t days() const { return s32(0xD10); }
     bool night() const { return u8(0xD14) == 1; }
-    int rank() const { return u8(0xCD8); }
+    int weather() const { return u8(0xCD8); }
     int32_t cp_k() const { return s32(0xD70); }             // CP in units of 1,000
     uint32_t fan() const { return u32(0xD6C); }
     // Owned cars: a list of `owned_cars()` records. current_index() -1 = the special record at 0x3880 (the car of the start).

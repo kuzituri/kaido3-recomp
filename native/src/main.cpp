@@ -240,8 +240,8 @@ bool run_dump_save(const Options& opt, const std::string& game_dir) {
              s.eight_icons() ? 8 : 7);
     log_info("nickname   : words %d, %d (messages 0x%X, 0x%X)", s.nick_word(0), s.nick_word(1), 0x650 + s.nick_word(0),
              0x688 + s.nick_word(1));
-    log_info("days       : %d  (header %d, month %d, week %d, weekday %d)  night = %d  rank tag = %d", s.days(), h.days,
-             h.month, h.week, h.weekday, s.night() ? 1 : 0, s.rank());
+    log_info("days       : %d  (header %d, month %d, week %d, weekday %d)  night = %d  weather = %d", s.days(), h.days,
+             h.month, h.week, h.weekday, s.night() ? 1 : 0, s.weather());
     log_info("CP         : %d,000 CP (sys+0xD70 = %d)", s.cp_k(), s.cp_k());
     log_info("FAN        : %u", s.fan());
     log_info("car        : model id %d (short msg 0x%X, full msg 0x%X)", s.car_model(), 0x142 + s.car_model(),

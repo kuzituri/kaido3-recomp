@@ -889,14 +889,14 @@ see `scenes/home.md` 8.1). No game or save bytes are stored in the repo; values 
 |---|---|---|---|
 | +0x00 | u32 | 1 = a usable save exists (example 1); gates CONTINUE and bit 4 of the sub-menu mask | select screen `FUN_0023DD80` |
 | +0x04 | u32 | unlock flag A (example 0); with +0xCD4 bit 2 selects the 8-icon HOME and shows ADVANCE NEW GAME | select ctor, HOME ctor |
-| +0x08 | u32 | first-visit stinger flag (example 0, not changed by the run) **[guess on meaning]** | `FUN_002454B0` |
+| +0x08 | u32 | set by a button-sequence matcher on HOME-type screens (cue 5); 1 unlocks every number plate kind (example 0) | `FUN_00229A70`, `FUN_002454B0` |
 | +0x0C | char[8+] | player name (example: the user's login, ASCII, 0-terminated); not drawn by HOME | **[guess]** |
 | +0x17 | u8 | car nickname word 1: message id `0x650 + n` (n = 4 -> 4 kana) | HOME cmd 0x1D text, `FUN_00319FF0` |
 | +0x18 | u8 | car nickname word 2: message id `0x688 + n` (n = 5 -> 4 kana) | HOME cmd 0x1D text, `FUN_00319FE0` |
 | +0xC88 + 4k | u32[21] | per-category flag words (k = `FUN_0023B8D0`, example 5 -> word 0) tested for the marker sprite cmd 0x1C | HOME |
 | +0xCD4 | u32 | flag word (example 7); bit 2 (value 4) with +0x04 selects the 8-icon HOME variant | HOME ctor, select ctor |
-| +0xCD8 | u8 | player rank / stage tag shown in the header (0..3; example 0 shows the "DOLL" tag picture) | `FUN_00227C50` |
-| +0xCE0 | u8 | == 4 hides header sprite cmd 10 (example 0: shown) | `FUN_00227C50` |
+| +0xCD8 | u8 | weather kind (0..3); the header DOLL mark depends on +0xCE0, not on this | `FUN_00327900` |
+| +0xCE0 | u8 | GARAGE DOLL in use, 4 = NONE; 4 hides the header DOLL mark, cmd 10 (example 0: shown); the next day / night advance takes its weather | `FUN_00227C50` |
 | +0xD10 | s32 | day counter (example 140); header shows min(n, 999) as 3 digits, month = ((n-1)/28) % 12 + 1 (5), week = ((n-1)/7) & 3 + 1 (4), weekday = (n-1) % 7 | `FUN_00227C50` |
 | +0xD14 | u8 | 0 = day, 1 = night (example 1): panel picture NIGHT/DAY (frame 0x12 + n), icon frames, BGM; CONTINUE goes to 0x0D if non-zero else 0x0C | header, select, `FUN_00239940` |
 | +0xD18.. | s32[24] | day-counter history (starts 140, 1, 140, 140, 134 ...) **[unknown use]** | - |

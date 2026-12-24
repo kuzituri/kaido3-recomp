@@ -347,7 +347,7 @@ Env traces (names as in mode_select.md 12; `PS2X_TRACE_CALLS` hex without 0x, tr
   decompression or transform; the LOAD SYSTEM DATA progress bar is this copy. RDRAM dumps at vsync 8550 and 8900 equal the file except the last u32.
 * Header corrections to 4.x / 3.3: the HOME header strip (`FUN_00227C50`, shared with screens 0x2B/2/0x1A/9/0xB) shows days from `sys+0xD10` (140), the
   month/week derived from it (5 M, 4 W with 28-day months, 7-day weeks), NIGHT from `sys+0xD14 == 1` (so `D14` = day(0)/night(1) phase: the earlier "night" GUESS is
-  now FACT), the rank tag from `sys+0xCD8` (0 = "DOLL"), CP = `sys+0xD70` x 1000 (963498 -> "963,498,000 CP"), FAN = `sys+0xD6C` (2391).
+  now FACT), the DOLL mark from `sys+0xCE0` (4 = none), CP = `sys+0xD70` x 1000 (963498 -> "963,498,000 CP"), FAN = `sys+0xD6C` (2391).
 * Correction to 4.5: message 0x330 (cmd 0x1D) is NOT a date. Its two arguments are message ids `0x650 + sys[0x17]` and `0x688 + sys[0x18]` (here 4 and 5 ->
   messages 0x654 and 0x68D, 4 kana each): the car nickname plate "カミカゼエボルブ" (two words). cmd 0x1E = FAN number via message 0x326.
 * Car panel: `FUN_00222AF0` gets a 216-byte car record; for the reference save `sys+0x387C == -1` so the record is `sys+0x3880`; its s16 at +8 is the car model id
@@ -677,7 +677,7 @@ All of this runs in the redraw of vsync V (10.1), driven by the new cursor value
 
 ### 10.5 Cue ids (FACT: `FUN_0020CFD0` switch, `FUN_001D7510(cue, 0x60, 0x3C)`)
 
-`n -> cue id`: 0 -> 5 (OK), 1 -> 4, 2 -> 6 (CANCEL), 3 -> 7 (cursor move, wrap included), 4 -> 8 (blocked / error: never in HOME state 0), 5 -> 0x0F (first-visit stinger, not played in the oracle). Moves use `n = 3` (cue 7), CANCEL on HOME `n = 2` (cue 6), OK `n = 0` (cue 5). Mapping of cue ids to audio is not identified; the `FUN_0020CFD0` argument is what the trace records.
+`n -> cue id`: 0 -> 5 (OK), 1 -> 4, 2 -> 6 (CANCEL), 3 -> 7 (cursor move, wrap included), 4 -> 8 (blocked / error: never in HOME state 0), 5 -> 0x0F (secret button sequence done, not played in the oracle). Moves use `n = 3` (cue 7), CANCEL on HOME `n = 2` (cue 6), OK `n = 0` (cue 5). Mapping of cue ids to audio is not identified; the `FUN_0020CFD0` argument is what the trace records.
 
 ### 10.6 OK (0x10) in state 0 (FUN_00244AA0) - FACT
 

@@ -38,6 +38,18 @@ public:
     static void draw_spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const SparesDraw& s);
     // Display name of a part row: name + space + maker/level.
     static InfoText::Glyphs part_name(const home::HomeArt& kit, const game::PartList& parts, const game::Part& p);
+    // Individual name/value helpers shared with PARTS LIBRARY (same rules as STATE CAR EQUIPMENT).
+    static InfoText::Glyphs part_label(const home::HomeArt& kit, const game::PartList& parts, const game::Part& p);
+    static InfoText::Glyphs part_value(const home::HomeArt& kit, const game::PartList& parts, const game::Part& p);
+    static InfoText::Glyphs part_level(const home::HomeArt& kit, int cat, int level);
+    static InfoText::Glyphs part_maker(const home::HomeArt& kit, const game::Part& p);
+    static InfoText::Glyphs engine_prefix(const home::HomeArt& kit, int eng_type);
+    static InfoText::Glyphs engine_part_value(const home::HomeArt& kit, const game::PartList& parts, int cat, int maker, int level);
+    static InfoText::Glyphs turbo_part_value(const home::HomeArt& kit, const game::PartList& parts, int cat, int maker, int level);
+    static InfoText::Glyphs muffler_value(const home::HomeArt& kit, const game::PartList& parts, int kind, int level);
+    static InfoText::Glyphs lsd_value(const home::HomeArt& kit, const game::PartList& parts, int type, int level);
+    static InfoText::Glyphs tyre_value(const home::HomeArt& kit, const game::PartList& parts, int type, int level);
+    static InfoText::Glyphs wheel_value(const home::HomeArt& kit, const game::PartList& parts, int wheel_id);
 
 private:
     void list(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CarPages& v) const;

@@ -57,7 +57,7 @@ bool TuneUpTimeline::press(int64_t Lp, Cmd cmd) {
             return true;
         }
         case Cmd::kOk:
-            return sub_row_ == 1;   // row 1 (SCRAP PARTS); rows 0 and 2 blocked for now
+            return true;   // rows 0, 1, 2 open PARTS LIBRARY (or refusal popup)
         case Cmd::kCancel:
             sub_exit_from_ = Lp;
             icons_back_at_ = Lp + kTuneSubPlatesOut + 1;

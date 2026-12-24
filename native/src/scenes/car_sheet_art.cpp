@@ -237,6 +237,58 @@ InfoText::Glyphs CarPagesArt::part_name(const home::HomeArt& kit, const game::Pa
     return text.name(p) + text.msg(kMsgSpace) + text.value(p);
 }
 
+InfoText::Glyphs CarPagesArt::part_label(const home::HomeArt& kit, const game::PartList& parts, const game::Part& p) {
+    return PartText{kit, parts, 0}.name(p);
+}
+
+InfoText::Glyphs CarPagesArt::part_value(const home::HomeArt& kit, const game::PartList& parts, const game::Part& p) {
+    return PartText{kit, parts, 0}.value(p);
+}
+
+InfoText::Glyphs CarPagesArt::part_level(const home::HomeArt& kit, int cat, int level) {
+    return InfoText::message(kit, level_msg(cat, level));
+}
+
+InfoText::Glyphs CarPagesArt::part_maker(const home::HomeArt& kit, const game::Part& p) {
+    if (p.level == 0) return {};
+    if (p.cat >= 1 && p.cat <= 3) return InfoText::message(kit, 0x9A5u + static_cast<uint32_t>(p.maker));
+    if (p.cat >= 6 && p.cat <= 8) return InfoText::message(kit, 0x9AAu + static_cast<uint32_t>(p.maker));
+    if (p.cat == 9 || p.cat == 10 || p.cat == 11) {
+        const int sub = p.cat == 10 ? 0 : p.cat == 11 ? 1 : p.a;
+        return InfoText::message(kit, sub == 1 ? 0x9A4u : 0x9A3u);
+    }
+    return {};
+}
+
+InfoText::Glyphs CarPagesArt::engine_prefix(const home::HomeArt& kit, int eng_type) {
+    const uint32_t mid = eng_type == 1 ? 0x9C4u : eng_type == 2 ? 0x9C3u : 0x9C2u + static_cast<uint32_t>(eng_type & 3);
+    return InfoText::message(kit, mid);
+}
+
+InfoText::Glyphs CarPagesArt::engine_part_value(const home::HomeArt& kit, const game::PartList& parts, int cat, int maker, int level) {
+    return PartText{kit, parts, 0}.engine_part(cat, maker, level);
+}
+
+InfoText::Glyphs CarPagesArt::turbo_part_value(const home::HomeArt& kit, const game::PartList& parts, int cat, int maker, int level) {
+    return PartText{kit, parts, 0}.turbo_part(cat, maker, level);
+}
+
+InfoText::Glyphs CarPagesArt::muffler_value(const home::HomeArt& kit, const game::PartList& parts, int kind, int level) {
+    return PartText{kit, parts, 0}.muffler(kind, level);
+}
+
+InfoText::Glyphs CarPagesArt::lsd_value(const home::HomeArt& kit, const game::PartList& parts, int type, int level) {
+    return PartText{kit, parts, 0}.lsd(type, level);
+}
+
+InfoText::Glyphs CarPagesArt::tyre_value(const home::HomeArt& kit, const game::PartList& parts, int type, int level) {
+    return PartText{kit, parts, 0}.tyre(type, level);
+}
+
+InfoText::Glyphs CarPagesArt::wheel_value(const home::HomeArt& kit, const game::PartList& parts, int wheel_id) {
+    return PartText{kit, parts, 0}.wheel(wheel_id);
+}
+
 // Shared drawing of package 19580 (FUN_002193C0): used by CAR PARTS and SCRAP PARTS.
 void CarPagesArt::draw_spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const SparesDraw& s) {
     const int64_t L = cx.L;

@@ -117,6 +117,7 @@ add_executable(kaido_native
     src/scenes/rom_art.cpp
     src/scenes/parts_state.cpp
     src/scenes/parts_art.cpp
+    src/scenes/parts_pages.cpp
     src/scenes/boot_timeline.cpp
     src/scenes/boot_scene.cpp
     src/scenes/mode_select_scene.cpp
