@@ -5,6 +5,7 @@
 
 #include "formats/toc.h"
 #include "scenes/car_pages_art.h"
+#include "scenes/parts_preview.h"
 #include "scenes/test_run_art.h"
 
 namespace partslib {
@@ -301,10 +302,10 @@ void PartsArt::scrap_done(const home::HomeArt& kit, home::HomeArt::Ctx& cx, cons
     question(kit, cx, kTocNotice, kNoticeText, done_text);
 }
 
-void PartsArt::draw(const home::HomeArt& kit, int64_t L, const Parts& v, const PartsData& data,
-                    const GpuTexture& fb, std::vector<GsDraw>& out) {
+size_t PartsArt::draw(const home::HomeArt& kit, int64_t L, const Parts& v, const PartsData& data,
+                      const GpuTexture& fb, std::vector<GsDraw>& out) {
     const int64_t gone = v.leave >= 0 ? std::max<int64_t>(L - v.leave, 0) : 0;
-    if (L < v.first || gone >= kFadeOut) return;
+    if (L < v.first || gone >= kFadeOut) return 0;
 
     home::HomeArt::Ctx cx;
     cx.L = L;
@@ -312,11 +313,25 @@ void PartsArt::draw(const home::HomeArt& kit, int64_t L, const Parts& v, const P
     cx.fb = &fb;
     cx.out = &out;
 
-    if (v.fading_inner(L) && L >= v.fade_out_at + kFadeOut) return;
+    if (v.fading_inner(L) && L >= v.fade_out_at + kFadeOut) return 0;
 
     const bool on_dlg = Parts::is_dialog(v.page);
     const Parts::Page active = on_dlg ? v.under : v.page;
     const bool in_help = active == Parts::Page::kHelp;
+    const bool has_preview = PartsPreview::kind_of(v) != PartsPreview::Kind::kNone;
+    size_t under = 0;
+
+    if (has_preview) {
+        const bool is_wheel = v.cat == 6 || active == Parts::Page::kWheelSide ||
+                              active == Parts::Page::kWheelList || active == Parts::Page::kWheelOffset;
+        const bool is_dress_only = active == Parts::Page::kDressPreview;
+        const uint32_t frame_pk = is_wheel ? 19584u : is_dress_only ? 19368u : 19352u;
+        const size_t base = out.size();
+        cx.layer_filter = home::HomeArt::Ctx::LayerFilter::kOnly15;
+        kit.walk(cx, frame_pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        cx.layer_filter = home::HomeArt::Ctx::LayerFilter::kAll;
+        under = out.size() - base;
+    }
 
     if (active == Parts::Page::kScrapList) {
         scrap_list_page(kit, cx, v, data, on_dlg);
@@ -330,7 +345,7 @@ void PartsArt::draw(const home::HomeArt& kit, int64_t L, const Parts& v, const P
         if (fading) icon_and_row_page(kit, cx, v, data, true, true);
         help_overlay(kit, cx, v, data);
     } else if (Parts::is_list_page(active) || active == Parts::Page::kDressPreview) {
-        list_page(kit, cx, v, data, on_dlg);
+        list_page(kit, cx, v, data, on_dlg, has_preview);
     }
 
     // Top status header (19301) and help bar (19241) with SELECT / SHORT CUT MENU grey.
@@ -367,6 +382,7 @@ void PartsArt::draw(const home::HomeArt& kit, int64_t L, const Parts& v, const P
         kit.emit_black(cx, static_cast<int>(128 * (L - v.fade_out_at) / kFadeOut));
     }
     if (gone > 0) kit.emit_black(cx, static_cast<int>(128 * gone / kFadeOut));
+    return under;
 }
 
 }  // namespace partslib

@@ -260,10 +260,19 @@ void HomeArt::walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double
                     for (int i = 0; i < k; ++i) div *= 10;
                     visible = value >= div;
                 }
+                if (p == 10) visible = save().usable() && save().u8(0xCE0) != 4;   // FUN_00227C50: DOLL mark
             }
             if (pkid == kTocBackdrop && p == kBackdropMarker) visible = false;   // flagged saves only
-            if (visible) emit_sprite(cx, pkid, p, pk.sprites[idx], P, x, y, sx, sy, galpha * al, gx, gy, gsx, gsy);
+            if (visible) {
+                const uint32_t layer = pk.sprites[idx].layer;
+                if (cx.layer_filter == Ctx::LayerFilter::kOnly15 && layer != 0xFu) continue;
+                if (cx.layer_filter == Ctx::LayerFilter::kSkip15 && layer == 0xFu) continue;
+                emit_sprite(cx, pkid, p, pk.sprites[idx], P, x, y, sx, sy, galpha * al, gx, gy, gsx, gsy);
+            }
         } else if (type == 2 && shapes) {
+            const uint32_t layer = u32_at(pk.data, pk.shapes[idx] + 0x40);
+            if (cx.layer_filter == Ctx::LayerFilter::kOnly15 && layer != 0xFu) continue;
+            if (cx.layer_filter == Ctx::LayerFilter::kSkip15 && layer == 0xFu) continue;
             emit_shape(cx, pkid, p, pk.shapes[idx], galpha * al, x, y, get(kPropRot), sx, sy, gx, gy, gsx, gsy);
         }
     }

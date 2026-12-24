@@ -1104,7 +1104,7 @@ Parts::Event Parts::tick(int64_t L, uint16_t edges, saveio::SaveData* save, cons
         }
         if (lr != 0 && !list_ids.empty()) {
             const int before = list_cursor;
-            step_list(L, lr, static_cast<int>(list_ids.size()), 5, list_cursor, list_top);
+            step_list(L, lr, static_cast<int>(list_ids.size()), kWheelVisible, list_cursor, list_top);
             return list_cursor != before ? Event::kMove : Event::kBlocked;
         }
         if (ok && !list_ids.empty()) {

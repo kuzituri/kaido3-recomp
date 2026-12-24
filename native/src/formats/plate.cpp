@@ -18,7 +18,7 @@ constexpr uint8_t kPsmT4 = 0x14;
 // Car record inputs: plate type and six glyph ids ("KAIDO" + blank for type 3).
 constexpr size_t kSaveType = 0xBC, kSaveGlyphs = 0xBD;
 constexpr int kChars = 6;
-constexpr uint32_t kPlateTable = 0x397220, kPlateTypes = 10;   // rows of PlateRow in the game's ELF, indexed by the plate type
+constexpr uint32_t kPlateTable = 0x397220, kPlateTypes = 18;   // rows of PlateRow in the game's ELF, indexed by the plate type
 
 struct PlateRow {
     int32_t base_toc, font_toc;   // -1 = no plate of its own (type 0)
@@ -70,10 +70,12 @@ bool read_psmt4(const std::vector<uint8_t>& data, Indexed& out, std::string& err
 }  // namespace
 
 bool compose(const BuildToc& toc, const IFileSource& game, const saveio::SaveData& save, modelpkg::TexBlock& block,
-             std::string& err) {
+             std::string& err, bool flash) {
     uint8_t type = save.car_u8(kSaveType);
-    if (type == 5) type = 3;   // FUN_003617C0 replaces types 5 and 6
-    if (type == 6) type = 4;
+    if (!flash) {
+        if (type == 5) type = 3;   // FUN_003617C0 replaces types 5 and 6
+        if (type == 6) type = 4;
+    }
     uint8_t glyph[kChars];
     for (int k = 0; k < kChars; ++k) glyph[k] = save.car_u8(kSaveGlyphs + static_cast<size_t>(k));
     PlateRow row;

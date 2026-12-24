@@ -38,6 +38,7 @@ constexpr int kRivalInfoItem = 4;         // item 4 = RIVAL INFO: OK opens scree
 constexpr int kSponsorInfoItem = 5;       // item 5 = SPONSOR INFO: OK opens screen 0x28
 constexpr int kStatePlayerItem = 3;       // item 3 = STATE PLAYER: OK opens screen 0x29 (info_screens.md)
 constexpr int kTuneUpItem = 1;            // item 1 = TUNE UP: OK opens screen 0x2C (garage.md 11.7, tune_up.md 8)
+constexpr int kDollItem = 8;              // item 8 = DOLL: OK opens screen 0x05 (garage_doll.md)
 
 struct GarageState {
     int cursor = 0;

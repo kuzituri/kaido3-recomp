@@ -47,9 +47,23 @@ public:
     const GpuTexture& target() const { return t3_; }
     const GpuTexture& depth() const { return depth_; }
 
+    // Free camera for previews (PARTS LIBRARY): view matrix, projection scales and horizontal screen shift (pixels).
+    struct View {
+        modelxf::Mat4 view = modelxf::view_matrix();
+        float fx = modelxf::kFx, fy = modelxf::kFy, shift = 0.0f;
+    };
     // Adds the ops of one frame to `gs`: clear T3, `backdrop()` (the scene's 2D backdrop into T3), then the model passes
     // with the environment-map builds in between. `yaw_deg` = turntable yaw of the car (modelxf::turntable_yaw_deg).
-    void emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop, bool show_car = true);
+    // `view` = optional free camera (null uses the default GARAGE camera).
+    void emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop, bool show_car = true,
+              const View* view = nullptr);
+    // Hub x of the front (+x) or rear wheels of the loaded car.
+    float axle_x(bool front) const;
+    // Place (body y offset included) where carparts::add_wing puts the wing; false without a wing.
+    bool wing_place(float& x, float& y) const;
+    // Muffler preview model (TOC 2871 + room 2862 as env layer A), loaded once on demand.
+    bool load_muffler(Renderer& r, const IFileSource& game, std::string& err);
+    void emit_muffler(GsBatch& gs, const View& view, int cls, int mesh, const std::function<void()>& backdrop);
 
     // Race placement of the car (TEST COURSE start view, race_start.md 14): `car` = model -> world (row vectors: rows = the
     // car's axes, row 3 = position), `view` = world -> camera (x right, y down, z = depth, the garage convention), the
@@ -116,7 +130,7 @@ private:
 
     void release_car(Renderer& r);
     static void raw_picture(Renderer& r, const modelpkg::Package& p, size_t block, GpuTexture& out);
-    void build_passes(double yaw_deg, bool car);
+    void build_passes(double yaw_deg, bool car, const View* view);
     void append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) const;
     void append_body_race(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
     void append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
@@ -124,7 +138,7 @@ private:
                        const modelxf::Mat4* race_car = nullptr, const modelxf::Mat4* race_view = nullptr,
                        const modelxf::Mat4* race_proj = nullptr, const float* wheel_spin = nullptr,
                        float race_steer = 0.0f, const float* wheel_susp = nullptr,
-                       const float* wheel_omega = nullptr) const;
+                       const float* wheel_omega = nullptr, const View* cam = nullptr) const;
     void build_env(GsBatch& gs, const GpuTexture& target, bool flip_a);
     void floor_quad(ModelPass& pass) const;
 
@@ -149,15 +163,31 @@ private:
     GpuBufferObj* quad_vb_ = nullptr;
     GpuBufferObj* quad_ib_ = nullptr;
     bool env_built_ = false;
+    // The highlights of the lights in layer B belong to a camera: made again when the camera moves.
+    void env_for_view(const View* view, bool muffler = false);
+    Renderer* r_ = nullptr;
+    const IFileSource* game_ = nullptr;
+    bool env_has_view_ = false, env_muffler_ = false;
+    modelxf::Mat4 env_view_{};
     ModelDrawSpec::RaceLight race_light_{};
     bool exhaust_[4] = {};
     float exhaust_local_[4][3] = {};
+    bool has_wing_ = false;
+    float wing_x_ = 0.0f, wing_y_ = 0.0f;
     std::vector<LampPoint> lamp_points_;
     void append_lamp_glows(ModelPass& pass, const RaceView& v, const modelxf::Mat4& proj) const;
+
+    bool muffler_loaded_ = false;
+    bool muffler_env_built_ = false;
+    ModelGpu muffler_[2];
+    GpuTexture muffler_env_a_, muffler_env_;
+    ModelPass muffler_pass_;
 
     ModelPass pass_a_, pass_b_;
     double built_yaw_ = -1e9;
     bool built_car_ = false;
+    bool built_has_view_ = false;
+    View built_view_{};
 };
 
 }  // namespace garage

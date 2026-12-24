@@ -16,7 +16,9 @@
 #include "platform/log.h"
 #include "render/model_xform.h"
 #include "scenes/mode_select_scene.h"
+#include "scenes/doll_art.h"
 #include "scenes/parts_art.h"
+#include "scenes/plate_art.h"
 #include "scenes/race_scene.h"
 #include "scenes/rom_art.h"
 #include "scenes/setting_art.h"
@@ -36,6 +38,10 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     if (!setting::SettingArt::load(art_.kit(), *game_, err)) return false;
     if (!romset::RomArt::load(art_.kit(), *game_, err)) return false;
     if (!partslib::PartsArt::load(art_.kit(), *game_, err)) return false;
+    if (!doll::DollArt::load(art_.kit(), *game_, err)) return false;
+    doll::DollArt::fill_lengths(art_.kit(), doll_lens_);
+    if (!plateedit::PlateArt::load(art_.kit(), *game_, err)) return false;
+    plateedit::PlateArt::fill_lengths(art_.kit(), plate_lens_);
     // The 3D layer: when it cannot load (no car data) the GARAGE still shows the 2D screen.
     std::string e3;
     g3d_ok_ = toc_.load(*game_, e3) && g3d_.load(r, *game_, *save_, e3);
@@ -57,6 +63,7 @@ void GarageScene::unload(Renderer& r) {
         log_phys_fp_ = nullptr;
     }
     if (g3d_ok_) g3d_.unload(r);
+    parts_preview_.reset();
     if (hud_ready_) race_hud_.unload(r);
     if (course_.loaded()) course_.unload(r);
     preview_.close(r);
@@ -66,14 +73,20 @@ void GarageScene::unload(Renderer& r) {
     r.release_texture(fb_);
 }
 
+uint32_t GarageScene::garage_mask() const {
+    const bool has_doll = save_ && save_->usable() && (save_->u32(0xCDC) & 0xFu) != 0;
+    return has_doll ? kMaskAll : (kMaskAll & ~(1u << kDollItem));
+}
+
 void GarageScene::start(int64_t enter_label) {
     started_ = true;
     enter_ = enter_label;
-    tl_.reset(enter_label, 0, kMaskAll);
+    tl_.reset(enter_label, 0, garage_mask());
     update_car(enter_label, true);
     swap_from_ = swap_ready_ = old_from_ = old_ready_ = turntable_from_ = cars_build_ = -1;
-    cars_on_ = info_on_ = pages_on_ = setting_on_ = rom_on_ = parts_on_ = false;
-    setting_fade_ = rom_fade_ = parts_fade_ = -1;
+    cars_on_ = info_on_ = pages_on_ = setting_on_ = rom_on_ = parts_on_ = doll_on_ = plate_on_ = false;
+    parts_preview_.reset();
+    setting_fade_ = rom_fade_ = parts_fade_ = plate_fade_ = -1;
     pages_ = {};
     info_ = {};
     fade_in_ = true;
@@ -105,6 +118,14 @@ void GarageScene::tick() {
     }
     if (parts_on_) {
         tick_parts(L, in);
+        return;
+    }
+    if (plate_on_) {
+        tick_plate(L, in);
+        return;
+    }
+    if (doll_on_) {
+        tick_doll(L, in);
         return;
     }
     if (test_on_ && !test_.active(L)) test_on_ = false;  // back on TUNE UP after the fade-in
@@ -163,6 +184,17 @@ void GarageScene::tick() {
             info_.keep(L);
             info_pad_.reset();
             if (log_) log_info("garage: OK tick=%llu (label %lld): item %d", static_cast<unsigned long long>(clock_), static_cast<long long>(L), info_.item);
+            break;
+        }
+        if (b.cmd == GarageTimeline::Cmd::kOk && changed && tl_.cursor() == kDollItem) {
+            doll_on_ = true;
+            doll_.open(L + doll::kDollBuildAfterOk, save_.get(), doll_lens_);
+            doll_log_ = {};
+            doll_log_.keep(L - 1, doll_);
+            doll_log_.keep(L, doll_);
+            doll_pad_.reset();
+            if (log_) log_info("garage: OK tick=%llu (label %lld): DOLL build at %lld", static_cast<unsigned long long>(clock_),
+                               static_cast<long long>(L), static_cast<long long>(doll_.first));
             break;
         }
         if (b.cmd == GarageTimeline::Cmd::kOk && changed) {
@@ -472,7 +504,7 @@ void GarageScene::tick_car_select(int64_t L, const PadFrame& in) {
         if (o == Outcome::kLeave) {
             // GARAGE plays its entry again; another car than the current one leaves the turntable.
             if (cars_.index() != save_->current_index()) show_car(save_->current_index(), L);
-            tl_.reset(cars_.end(), kPlayersCarItem, kMaskAll);
+            tl_.reset(cars_.end(), kPlayersCarItem, garage_mask());
             fade_in_ = false;
             stats_ = true;
             return;
@@ -588,7 +620,7 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
     info_on_ = false;
     // GARAGE is built anew, with the cursor on the item.
     enter_ = info_.end();
-    tl_.reset(enter_, info_.item, kMaskAll);
+    tl_.reset(enter_, info_.item, garage_mask());
     bring_back_car(enter_, save_->current_index(), rival_car_);
     rival_car_ = false;
     fade_in_ = stats_ = true;
@@ -773,6 +805,7 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
         } else if (was_in_sub && before_st.sub_mode == TuneUpSub::kMenu && b.cmd == TuneUpTimeline::Cmd::kOk) {
             audio::sound().cue(audio::kCueBlocked);
         }
+        if (before_st.icon_popup) continue;
         if (b.cmd == TuneUpTimeline::Cmd::kOk && changed && before_st.sub_mode == TuneUpSub::kMenu) {
             std::string perr;
             if (!parts_data_.valid && !partslib::load_data(*game_, *save_, parts_data_, perr)) log_info("parts: %s", perr.c_str());
@@ -839,6 +872,25 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
             if (tune_.cursor() == 2) {
                 if (log_) log_info("tune_up: OK on PARTS LIBRARY tick=%llu (label %lld): open sub menu",
                                    static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+                return;
+            }
+            if (tune_.cursor() == 3) {
+                const uint8_t* rec = save_->usable() ? save_->car_record() : nullptr;
+                if (rec != nullptr && rec[0xC4] >= 3) {
+                    tune_.open_icon_popup(L, 0xB1Fu);
+                    if (log_) log_info("tune_up: NUMBER PLATE refused (0xB1F) tick=%llu (label %lld)",
+                                       static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+                } else {
+                    plate_on_ = true;
+                    plate_fade_ = L;
+                    plate_.open(L + plateedit::plate_first_delay(), save_.get(), plate_lens_);
+                    plate_log_ = {};
+                    plate_log_.keep(L - 1, plate_);
+                    plate_log_.keep(L, plate_);
+                    plate_pad_.reset();
+                    if (log_) log_info("tune_up: OK on NUMBER PLATE tick=%llu (label %lld): fade out",
+                                       static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+                }
                 return;
             }
             // OK on TEST RUN (row 4): 40-frame fade out of TUNE UP, then TEST RUN state 0 (tune_up.md 9.2).
@@ -958,11 +1010,79 @@ void GarageScene::tick_parts(int64_t L, const PadFrame& in) {
         const int64_t back_first = L + partslib::parts_back_delay();
         tune_.reset_sub(back_first, tune_.sub_row());
         tune_build_ = back_first;
+        parts_preview_.reset();
         show_car(save_->current_index(), back_first);   // TUNE UP reads the car again, also without a change
         swap_earliest_ = back_first + load_waits::frames(parts_.written > 0 ? kSettingCarRead : kPartsCarRead);
         if (log_) log_info("parts: leave tick=%llu (label %lld): back to TUNE UP sub menu at %lld (written %d)",
                            static_cast<unsigned long long>(clock_), static_cast<long long>(L),
                            static_cast<long long>(back_first), parts_.written);
+        break;
+    }
+    }
+}
+
+void GarageScene::tick_doll(int64_t L, const PadFrame& in) {
+    using Event = doll::Doll::Event;
+    if (doll_.leave_at >= 0) {
+        doll_log_.keep(L, doll_);
+        if (L >= doll_.exit_end(doll_lens_)) {
+            doll_on_ = false;
+        }
+        return;
+    }
+    doll_.update(L, save_.get(), doll_lens_);
+    const uint16_t edges = doll_pad_.edges(in);
+    const Event e = doll_.tick(L, edges, save_.get(), doll_lens_);
+    doll_log_.keep(L, doll_);
+    switch (e) {
+    case Event::kNone: break;
+    case Event::kMove: audio::sound().cue(audio::kCueMove); break;
+    case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;
+    case Event::kOk: audio::sound().cue(audio::kCueOk); break;
+    case Event::kCancel: audio::sound().cue(audio::kCueCancel); break;
+    case Event::kLeave: {
+        audio::sound().cue(audio::kCueCancel);
+        const int64_t back_first = doll_.exit_end(doll_lens_);
+        tl_.reset(back_first, kDollItem, garage_mask());
+        fade_in_ = false;
+        stats_ = true;
+        if (log_) log_info("doll: CANCEL tick=%llu (label %lld): back to GARAGE at %lld (written %d)",
+                           static_cast<unsigned long long>(clock_), static_cast<long long>(L),
+                           static_cast<long long>(back_first), doll_.written);
+        break;
+    }
+    }
+}
+
+void GarageScene::tick_plate(int64_t L, const PadFrame& in) {
+    using Event = plateedit::PlateEdit::Event;
+    if (plate_.leave >= 0) {
+        plate_log_.keep(L, plate_);
+        if (L >= tune_build_ + kTestFadeInLen) {
+            plate_on_ = false;
+        }
+        return;
+    }
+    plate_.update(L, plate_lens_);
+    const uint16_t edges = plate_pad_.edges(in);
+    const Event e = plate_.tick(L, edges, save_.get(), plate_lens_);
+    plate_log_.keep(L, plate_);
+    switch (e) {
+    case Event::kNone: break;
+    case Event::kMove: audio::sound().cue(audio::kCueMove); break;
+    case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;
+    case Event::kOk: audio::sound().cue(audio::kCueOk); break;
+    case Event::kCancel: audio::sound().cue(audio::kCueCancel); break;
+    case Event::kLeave: {
+        audio::sound().cue(audio::kCueCancel);
+        const int64_t back_first = L + plateedit::plate_back_delay();
+        tune_.reset(back_first, 3);
+        tune_build_ = back_first;
+        show_car(save_->current_index(), back_first);   // TUNE UP reads the car again, also without a change
+        swap_earliest_ = back_first + load_waits::frames(kSettingCarRead);
+        if (log_) log_info("plate: leave tick=%llu (label %lld): back to TUNE UP at %lld (written %d)",
+                           static_cast<unsigned long long>(clock_), static_cast<long long>(L),
+                           static_cast<long long>(back_first), plate_.written);
         break;
     }
     }
@@ -1248,14 +1368,49 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
         } else if (rom_on_ && ((L >= rom_fade_ + romset::kFadeOut && L < rom_.first) ||
                                (rom_.leave >= 0 && L >= rom_.leave + romset::kFadeOut && L < tune_build_))) {
             gs.clear_target(fb_);
-        } else if (parts_on_ && L >= parts_.first && (parts_.leave < 0 || L < parts_.leave + partslib::kFadeOut)) {
+        } else if (plate_on_ && L >= plate_.first && (plate_.leave < 0 || L < plate_.leave + plateedit::kFadeOut)) {
             std::vector<GsDraw> ui;
             GsDraw clear;
             clear.clear = true;
             clear.target = &fb_;
             ui.push_back(clear);
-            partslib::PartsArt::draw(art_.kit(), L, parts_log_.at(L), parts_data_, fb_, ui);
+            plateedit::PlateArt::draw(art_.kit(), L, plate_log_.at(L), plate_lens_, fb_, ui);
             for (const GsDraw& d : ui) emit_draw(d, gs);
+        } else if (plate_on_ && ((L >= plate_fade_ + plateedit::kFadeOut && L < plate_.first) ||
+                                 (plate_.leave >= 0 && L >= plate_.leave + plateedit::kFadeOut && L < tune_build_))) {
+            gs.clear_target(fb_);
+        } else if (parts_on_ && L >= parts_.first && (parts_.leave < 0 || L < parts_.leave + partslib::kFadeOut)) {
+            const partslib::Parts& pv = parts_log_.at(L);
+            const auto kind = partslib::PartsPreview::kind_of(pv);
+            if (g3d_ok_ && r_) {
+                if (kind != partslib::PartsPreview::Kind::kNone) {
+                    parts_preview_.sync(*r_, g3d_, toc_, *game_, *save_, pv, parts_data_);
+                }
+                parts_preview_.step(L, pv, g3d_, parts_data_);
+            }
+            std::vector<GsDraw> ui;
+            const size_t under = partslib::PartsArt::draw(art_.kit(), L, pv, parts_data_, fb_, ui);
+            if (g3d_ok_ && r_ && kind != partslib::PartsPreview::Kind::kNone && parts_preview_.ready()) {
+                auto backdrop = [&]() {
+                    for (size_t i = 0; i < under; ++i) {
+                        GsDraw d = ui[i];
+                        d.target = &g3d_.target();
+                        emit_draw(d, gs);
+                    }
+                };
+                if (kind == partslib::PartsPreview::Kind::kMuffler) {
+                    g3d_.emit_muffler(gs, parts_preview_.view(), parts_preview_.muffler_class(),
+                                      parts_preview_.muffler_mesh(), backdrop);
+                } else {
+                    const garage::Garage3D::View v = parts_preview_.view();
+                    g3d_.emit(gs, parts_preview_.yaw_deg(), kStageAll, backdrop, true, &v);
+                }
+                composite_3d(gs);
+                for (size_t i = under; i < ui.size(); ++i) emit_draw(ui[i], gs);
+            } else {
+                gs.clear_target(fb_);
+                for (const GsDraw& d : ui) emit_draw(d, gs);
+            }
         } else if (parts_on_ && ((L >= parts_fade_ + partslib::kFadeOut && L < parts_.first) ||
                                  (parts_.leave >= 0 && L >= parts_.leave + partslib::kFadeOut && L < tune_build_))) {
             gs.clear_target(fb_);
@@ -1321,12 +1476,12 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 art_.test_ui(L, tv, fb_, ui);
             } else if (tune_on_ && L >= tune_build_) {
                 TuneUpState ts = tune_.state(L);
-                if (tv.pressed || (setting_on_ && setting_.leave < 0) || (rom_on_ && rom_.leave < 0) || (parts_on_ && parts_.leave < 0)) ts.hl_off = true;  // OK on TEST RUN / SETTING / ROM / PARTS: highlight gone during fade-out
+                if (tv.pressed || (setting_on_ && setting_.leave < 0) || (rom_on_ && rom_.leave < 0) || (parts_on_ && parts_.leave < 0) || (plate_on_ && plate_.leave < 0)) ts.hl_off = true;  // OK on TEST RUN / SETTING / ROM / PARTS / PLATE: highlight gone during fade-out
                 art_.tune_ui(L, tune_build_, ts, fb_, ui);
                 if (test_on_ && tv.a128 > 0) art_.black_overlay(tv.a128, fb_, ui);  // TUNE UP fading to / from TEST RUN
-                if (setting_on_ || rom_on_ || parts_on_) {
-                    const int64_t leave_at = parts_on_ ? parts_.leave : rom_on_ ? rom_.leave : setting_.leave;
-                    const int64_t fade_at = parts_on_ ? parts_fade_ : rom_on_ ? rom_fade_ : setting_fade_;
+                if (setting_on_ || rom_on_ || parts_on_ || plate_on_) {
+                    const int64_t leave_at = parts_on_ ? parts_.leave : plate_on_ ? plate_.leave : rom_on_ ? rom_.leave : setting_.leave;
+                    const int64_t fade_at = parts_on_ ? parts_fade_ : plate_on_ ? plate_fade_ : rom_on_ ? rom_fade_ : setting_fade_;
                     int a128 = 0;
                     if (leave_at < 0) {
                         const int64_t k = L - fade_at;
@@ -1338,7 +1493,9 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     if (a128 > 0) art_.black_overlay(a128, fb_, ui);
                 }
             } else if (!pin_.on || pin_.ui) {
-                if (cars_build_ >= 0 && L >= cars_build_ && (cars_.end() < 0 || L < cars_.end())) {
+                if (doll_on_ && L >= doll_.first && (doll_.leave_at < 0 || L < doll_.exit_end(doll_lens_))) {
+                    doll::DollArt::draw(art_.kit(), L, doll_log_.at(L), doll_lens_, fb_, ui);
+                } else if (cars_build_ >= 0 && L >= cars_build_ && (cars_.end() < 0 || L < cars_.end())) {
                     art_.car_select().ui(art_.kit(), L, cars_.view(L), fb_, ui);
                 } else {
                     art_.ui(L, tl_.enter(), fade_in_, stats_, tl_.state(L), fb_, ui);

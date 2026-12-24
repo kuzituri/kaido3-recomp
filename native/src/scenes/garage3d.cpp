@@ -31,6 +31,24 @@ constexpr size_t kFloorImage = 448, kFloorClut = 65984;
 // Sub-part flags of the shell parts that the mirror pass takes from LOD0 (audit 11.2).
 constexpr uint32_t kSubFlagLodZero = 0x100013;
 constexpr uint32_t kTocLampFx = 18;
+constexpr uint32_t kTocMuffler = 2871;
+constexpr uint32_t kTocMufflerRoom = 0xB28 + 6;   // room 6 (TOC 2862) as muffler env layer A
+
+modelxf::Mat4 view_projection(const Garage3D::View& v, bool mirror) {
+    modelxf::Mat4 p{};
+    p.m[0][0] = v.fx;
+    p.m[1][1] = v.fy;
+    p.m[2][0] = modelxf::kCentreGs + v.shift;
+    p.m[2][1] = modelxf::kCentreGs;
+    p.m[2][2] = mirror ? modelxf::kZsMirror : modelxf::kZsUpright;
+    p.m[2][3] = 1.0f;
+    p.m[3][2] = mirror ? modelxf::kZoMirror : modelxf::kZoUpright;
+    return p;
+}
+
+bool views_equal(const Garage3D::View& a, const Garage3D::View& b) {
+    return std::memcmp(a.view.m, b.view.m, sizeof(a.view.m)) == 0 && a.fx == b.fx && a.fy == b.fy && a.shift == b.shift;
+}
 
 uint32_t le32(const std::vector<uint8_t>& d, size_t o) {
     return static_cast<uint32_t>(d[o]) | (static_cast<uint32_t>(d[o + 1]) << 8) | (static_cast<uint32_t>(d[o + 2]) << 16) |
@@ -157,6 +175,8 @@ struct CarFiles {
     modelpkg::Package race_textures;   // the pictures of LOD2 (half size), without meshes
     modelpkg::Package far;             // LOD4
     float y_offset = 0.0f;
+    bool has_wing = false;
+    float wing_x = 0.0f, wing_y = 0.0f;
     bool exhaust[4] = {};
     float exhaust_local[4][3] = {};
     std::vector<Garage3D::LampPoint> lamp_points;
@@ -229,6 +249,27 @@ std::shared_ptr<CarFiles> Garage3D::read_car(const BuildToc& toc, const IFileSou
             p.pos[1] += c.y_offset;
             c.lamp_points.push_back(p);
         }
+        // Wing position from the assembled kWingMesh vertices (with body y offset).
+        for (const modelpkg::Mesh& m : c.lod[0].model.meshes) {
+            if (m.index != carparts::kWingMesh || !m.has_geometry) continue;
+            float min_x = 1e9f, max_x = -1e9f, min_y = 1e9f, max_y = -1e9f;
+            bool any = false;
+            for (const modelpkg::SubPart& s : m.subs)
+                for (const modelpkg::Batch& b : s.batches)
+                    for (const modelpkg::Vertex& v : b.verts) {
+                        min_x = std::min(min_x, v.pos[0]);
+                        max_x = std::max(max_x, v.pos[0]);
+                        min_y = std::min(min_y, v.pos[1]);
+                        max_y = std::max(max_y, v.pos[1]);
+                        any = true;
+                    }
+            if (any) {
+                c.has_wing = true;
+                c.wing_x = 0.5f * (min_x + max_x);
+                c.wing_y = 0.5f * (min_y + max_y) + c.y_offset;
+            }
+            break;
+        }
     }
 
     // Wheels: the rim and tyre meshes are rewritten for the size of the tyre.
@@ -280,6 +321,9 @@ bool Garage3D::use_car(Renderer& r, const CarFiles& c, std::string& err) {
         exhaust_[k] = c.exhaust[k];
         for (int i = 0; i < 3; ++i) exhaust_local_[k][i] = c.exhaust_local[k][i];
     }
+    has_wing_ = c.has_wing;
+    wing_x_ = c.wing_x;
+    wing_y_ = c.wing_y;
     lamp_points_ = c.lamp_points;
     const carmat::PaintTable paint = carmat::PaintTable::from_setup(setup_);
     carmat::Runtime rt;
@@ -373,6 +417,9 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         std::vector<uint8_t> px;
         if (!make_env_layer_b(game, px, err)) return false;
         if (!r.create_texture(kEnvBSize, kEnvBSize, px.data(), env_b_, err)) return false;
+        r_ = &r;
+        game_ = &game;
+        env_has_view_ = env_muffler_ = false;
     }
     // Floor sheet: TOC 19614 holds a 128 x 128 CT32 word stream (dbw 2) the game samples as 256 x 256 PSMT8 (tbw 4) with a
     // CSM1 CLUT (garage_render.md 10.2, 10.3).
@@ -456,6 +503,13 @@ void Garage3D::release_car(Renderer& r) {
 void Garage3D::unload(Renderer& r) {
     loaded_ = false;
     env_built_ = false;
+    muffler_loaded_ = false;
+    muffler_env_built_ = false;
+    muffler_pass_ = ModelPass{};
+    muffler_[0].release(r);
+    muffler_[1].release(r);
+    r.release_texture(muffler_env_a_);
+    r.release_texture(muffler_env_);
     release_car(r);
     lamp_fx_.release(r);
     for (GpuTexture& t : lamp_pics_) r.release_texture(t);
@@ -507,14 +561,15 @@ void Garage3D::append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, c
 void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, ModelCull cull, const GpuTexture* env,
                              const modelxf::Mat4* race_car, const modelxf::Mat4* race_view, const modelxf::Mat4* race_proj,
                              const float* wheel_spin, float race_steer, const float* wheel_susp,
-                             const float* wheel_omega) const {
+                             const float* wheel_omega, const View* cam) const {
     const float theta = static_cast<float>(theta_deg * kPi / 180.0);
-    const modelxf::Mat4 view = race_view ? *race_view : modelxf::view_matrix();
+    const modelxf::Mat4 view = race_view ? *race_view : (cam ? cam->view : modelxf::view_matrix());
+    const modelxf::Mat4 cam_proj = cam ? view_projection(*cam, mirror) : modelxf::identity();
     for (int w = 0; w < 4; ++w) {
         const carsetup::Wheel& wh = setup_.wheel[w];
         const WheelSet& ws = *wheels_[wh.front ? 1 : 0];
         const int side = wh.right ? 1 : 0;
-        const float cam = static_cast<float>(wh.camber_deg * kPi / 180.0);
+        const float camber = static_cast<float>(wh.camber_deg * kPi / 180.0);
         // In race mode, +X is the front of the car (cam.car rows = F, U, R) and physics wheels are ordered
         // 0=FR (+X,+Z), 1=FL (+X,-Z), 2=RR (-X,+Z), 3=RL (-X,-Z). Front wheels steer by +race_steer about Y.
         const bool is_race_front = wh.hub[0] > 0.0f;
@@ -530,11 +585,13 @@ void Garage3D::append_wheels(ModelPass& pass, double theta_deg, bool mirror, Mod
             toe_cos = std::cos(yaw_w);
         }
         auto spec_for = [&](bool flip, float sp) {
-            modelxf::Mat4 up = modelxf::wheel_obj(theta, hub, cam, toe_sin, toe_cos, flip, sp);
+            modelxf::Mat4 up = modelxf::wheel_obj(theta, hub, camber, toe_sin, toe_cos, flip, sp);
             if (race_car) up = modelxf::mul(up, *race_car);
             const modelxf::Mat4 obj = mirror ? modelxf::mirror_of(up) : up;
             ModelDrawSpec s;
-            s.screen = race_car ? modelxf::mul(modelxf::mul(obj, view), *race_proj) : modelxf::screen_matrix(obj, mirror);
+            s.screen = race_car ? modelxf::mul(modelxf::mul(obj, view), *race_proj)
+                     : cam      ? modelxf::mul(modelxf::mul(obj, view), cam_proj)
+                                : modelxf::screen_matrix(obj, mirror);
             s.mv = modelxf::mul(obj, view);
             s.rot = up;
             s.cull = cull;
@@ -627,9 +684,11 @@ void Garage3D::floor_quad(ModelPass& pass) const {
     pass.draws.push_back(d);
 }
 
-void Garage3D::build_passes(double yaw_deg, bool car) {
+void Garage3D::build_passes(double yaw_deg, bool car, const View* cam) {
     const float theta = static_cast<float>(yaw_deg * kPi / 180.0);
-    const modelxf::Mat4 view = modelxf::view_matrix();
+    const modelxf::Mat4 view = cam ? cam->view : modelxf::view_matrix();
+    const modelxf::Mat4 proj_m = cam ? view_projection(*cam, true) : modelxf::identity();
+    const modelxf::Mat4 proj_u = cam ? view_projection(*cam, false) : modelxf::identity();
     const modelxf::Mat4 rot = modelxf::ry(theta);
     const modelxf::Mat4 obj_up = modelxf::body_obj(theta, setup_.body_y, static_cast<float>(setup_.body_pitch_deg * kPi / 180.0));
     const modelxf::Mat4 obj_mirror = modelxf::mirror_of(obj_up);
@@ -642,14 +701,14 @@ void Garage3D::build_passes(double yaw_deg, bool car) {
     pass_a_.draws.clear();
     {
         ModelDrawSpec m;
-        m.screen = modelxf::screen_matrix(obj_mirror, true);
         m.mv = modelxf::mul(obj_mirror, view);
+        m.screen = cam ? modelxf::mul(m.mv, proj_m) : modelxf::screen_matrix(obj_mirror, true);
         m.rot = obj_up;
         m.cull = ModelCull::kFront;   // opposite winding (audit 11.7)
         m.env_tex = &e_mirror_;
         if (car) {
             append_body_mirror(pass_a_, m);
-            append_wheels(pass_a_, yaw_deg, true, ModelCull::kFront, &e_mirror_);
+            append_wheels(pass_a_, yaw_deg, true, ModelCull::kFront, &e_mirror_, nullptr, nullptr, nullptr, nullptr, 0.0f, nullptr, nullptr, cam);
         }
         floor_quad(pass_a_);
     }
@@ -663,8 +722,8 @@ void Garage3D::build_passes(double yaw_deg, bool car) {
     if (car) {
         ModelDrawSpec sh;
         const modelxf::Mat4 obj_shadow = modelxf::shadow_obj(theta);
-        sh.screen = modelxf::screen_matrix(obj_shadow, false);
         sh.mv = modelxf::mul(obj_shadow, view);
+        sh.screen = cam ? modelxf::mul(sh.mv, proj_u) : modelxf::screen_matrix(obj_shadow, false);
         sh.rot = rot;
         sh.cull = ModelCull::kBack;
         sh.force_shadow = true;
@@ -672,15 +731,18 @@ void Garage3D::build_passes(double yaw_deg, bool car) {
         for (const ModelGpu::SubDraw* s : mesh_subs(shared_, 0)) shared_.append(pass_b_, sh, *s, banks_);
 
         ModelDrawSpec u;
-        u.screen = modelxf::screen_matrix(obj_up, false);
         u.mv = modelxf::mul(obj_up, view);
+        u.screen = cam ? modelxf::mul(u.mv, proj_u) : modelxf::screen_matrix(obj_up, false);
         u.rot = obj_up;
         u.cull = ModelCull::kBack;
         u.env_tex = &e_real_;
         append_body_upright(pass_b_, u);
-        append_wheels(pass_b_, yaw_deg, false, ModelCull::kBack, &e_real_);
+        append_wheels(pass_b_, yaw_deg, false, ModelCull::kBack, &e_real_, nullptr, nullptr, nullptr, nullptr, 0.0f, nullptr, nullptr, cam);
     }
     built_yaw_ = yaw_deg;
+    built_has_view_ = (cam != nullptr);
+    if (cam) built_view_ = *cam;
+    else built_view_ = View{};
 }
 
 void Garage3D::build_env(GsBatch& gs, const GpuTexture& target, bool flip_a) {
@@ -688,6 +750,19 @@ void Garage3D::build_env(GsBatch& gs, const GpuTexture& target, bool flip_a) {
     gs.clear_target(target, 0, 0, 0, 0);
     env_quad(gs, target, env_a_, flip_a, 128.0f);
     env_quad(gs, target, env_b_, !flip_a, 255.0f);
+}
+
+void Garage3D::env_for_view(const View* view, bool muffler) {
+    if (!r_ || muffler == env_muffler_ && (view != nullptr) == env_has_view_ && (!view || std::memcmp(env_view_.m, view->view.m, sizeof env_view_.m) == 0)) return;
+    std::vector<uint8_t> px;
+    std::string err;
+    if (!make_env_layer_b(*game_, px, err, view ? &view->view : nullptr, muffler)) return;
+    r_->release_texture(env_b_);
+    r_->create_texture(kEnvBSize, kEnvBSize, px.data(), env_b_, err);
+    env_has_view_ = view != nullptr;
+    env_muffler_ = muffler;
+    if (view) env_view_ = view->view;
+    env_built_ = muffler_env_built_ = false;
 }
 
 void Garage3D::ensure_env(GsBatch& gs) {
@@ -975,10 +1050,15 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
     }
 }
 
-void Garage3D::emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop, bool show_car) {
+void Garage3D::emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::function<void()>& backdrop, bool show_car,
+                    const View* view) {
     if (!loaded_) return;
+    env_for_view(view);
     ensure_env(gs);
-    if (built_yaw_ != yaw_deg || show_car != built_car_ || pass_a_.draws.empty()) build_passes(yaw_deg, show_car && car_ready_);
+    const bool same_view = (view != nullptr) == built_has_view_ && (!view || views_equal(*view, built_view_));
+    if (built_yaw_ != yaw_deg || show_car != built_car_ || !same_view || pass_a_.draws.empty()) {
+        build_passes(yaw_deg, show_car && car_ready_, view);
+    }
     built_car_ = show_car;
 
     // G0 / G1: colour (17, 16, 15, 128), depth 0. G2..G4: the 2D backdrop (the scene's draws, into T3).
@@ -986,6 +1066,125 @@ void Garage3D::emit(GsBatch& gs, double yaw_deg, unsigned stages, const std::fun
     if ((stages & kStageBackdrop) && backdrop) backdrop();
     if (stages & kStageMirror) gs.add_model(pass_a_);
     if (stages & kStageUpright) gs.add_model(pass_b_);
+}
+
+float Garage3D::axle_x(bool front) const {
+    if (!car_ready_) return 0.0f;
+    for (const carsetup::Wheel& wh : setup_.wheel) {
+        if ((wh.hub[0] > 0.0f) == front) return wh.hub[0];
+    }
+    return 0.0f;
+}
+
+bool Garage3D::wing_place(float& x, float& y) const {
+    if (!car_ready_ || !has_wing_) return false;
+    x = wing_x_;
+    y = wing_y_;
+    return true;
+}
+
+bool Garage3D::load_muffler(Renderer& r, const IFileSource& game, std::string& err) {
+    if (muffler_loaded_) return true;
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+
+    // TOC 2871: container of 3 chunks (model class 0, model class 1, shared TIM2).
+    std::vector<uint8_t> raw;
+    modelpkg::Package p0, p1;
+    if (!read_package(toc, game, kTocMuffler, p0, &raw, err)) return false;
+    if (p0.chunks.size() < 3) {
+        err = "muffler package has fewer than 3 chunks";
+        return false;
+    }
+    std::vector<uint8_t> d1 = raw;
+    const uint32_t off1 = le32(d1, 8);
+    for (int k = 0; k < 4; ++k) d1[4 + k] = static_cast<uint8_t>(off1 >> (8 * k));
+    d1[0] = 1;
+    d1[1] = d1[2] = d1[3] = 0;
+    if (!modelpkg::parse_package(d1, p1, err)) return false;
+
+    std::string te;
+    if (!texture_chunk(raw, 2, 0, p0.textures, te)) {
+        err = "muffler texture: " + te;
+        return false;
+    }
+    p1.textures = p0.textures;
+
+    if (!muffler_[0].build(r, p0, 0.0f, carmat::PaintTable{}, carmat::Runtime{}, err) ||
+        !muffler_[1].build(r, p1, 0.0f, carmat::PaintTable{}, carmat::Runtime{}, err)) {
+        muffler_[0].release(r);
+        muffler_[1].release(r);
+        return false;
+    }
+
+    // Room 6 (TOC 2862) as env layer A, read the same way as room 2858.
+    modelpkg::Package room;
+    if (!read_package(toc, game, kTocMufflerRoom, room, nullptr, err)) {
+        muffler_[0].release(r);
+        muffler_[1].release(r);
+        return false;
+    }
+    if (room.textures.blocks.empty() || !room.textures.blocks[0].has_pixels) {
+        err = "muffler room package has no texture";
+        muffler_[0].release(r);
+        muffler_[1].release(r);
+        return false;
+    }
+    const modelpkg::TexBlock& tb = room.textures.blocks[0];
+    std::vector<uint8_t> px = tb.rgba;
+    if (tb.alpha_raw.size() == static_cast<size_t>(tb.width) * tb.height) {
+        for (size_t i = 0; i < tb.alpha_raw.size(); ++i) px[4 * i + 3] = tb.alpha_raw[i];
+    }
+    if (!r.create_texture(tb.width, tb.height, px.data(), muffler_env_a_, err) ||
+        !r.create_render_target(256, 256, muffler_env_, err)) {
+        muffler_[0].release(r);
+        muffler_[1].release(r);
+        r.release_texture(muffler_env_a_);
+        r.release_texture(muffler_env_);
+        return false;
+    }
+    muffler_env_built_ = false;
+    muffler_loaded_ = true;
+    return true;
+}
+
+void Garage3D::emit_muffler(GsBatch& gs, const View& view, int cls, int mesh, const std::function<void()>& backdrop) {
+    if (!loaded_ || !muffler_loaded_) return;
+    env_for_view(&view, true);
+    if (!muffler_env_built_) {
+        // Same construction as e_real_ (build_env, not flipped for A), with room 2862 as layer A.
+        gs.clear_target(muffler_env_, 0, 0, 0, 0);
+        env_quad(gs, muffler_env_, muffler_env_a_, false, 128.0f);
+        env_quad(gs, muffler_env_, env_b_, true, 255.0f);
+        muffler_env_built_ = true;
+    }
+
+    gs.clear_target(t3_, 17.0f / 255.0f, 16.0f / 255.0f, 15.0f / 255.0f, 128.0f / 255.0f);
+    if (backdrop) backdrop();
+
+    const ModelGpu& g = muffler_[cls != 0 ? 1 : 0];
+    TextureBanks mb;
+    mb.bank[0] = mb.bank[1] = mb.bank[2] = &g;
+    ModelDrawSpec u;
+    const modelxf::Mat4 obj = modelxf::identity();
+    u.mv = modelxf::mul(obj, view.view);
+    u.screen = modelxf::mul(u.mv, view_projection(view, false));
+    u.rot = obj;
+    u.cull = ModelCull::kBack;
+    u.env_tex = &muffler_env_;
+
+    muffler_pass_.color = &t3_;
+    muffler_pass_.depth = &depth_;
+    muffler_pass_.clear_color = false;
+    muffler_pass_.clear_depth = true;
+    muffler_pass_.draws.clear();
+    for (const ModelGpu::SubDraw* s : mesh_subs(g, static_cast<uint32_t>(std::max(0, mesh)))) {
+        ModelGpu::SubDraw d = *s;
+        d.mat.env_dst_alpha = true;   // the metal reflects at full strength
+        d.mat.qw56 = d.mat.disc_qw56;
+        g.append(muffler_pass_, u, d, mb);
+    }
+    gs.add_model(muffler_pass_);
 }
 
 bool Garage3D::dump_xform(const std::string&, double, std::string& err) const {

@@ -36,7 +36,7 @@ bool GarageTimeline::press(int64_t Lp, Cmd cmd) {
         cancel_ = Lp;
         return true;
     case Cmd::kOk:
-        if (cursor() != kPlayersCarItem && cursor() != kTuneUpItem && !opens_info(cursor())) return false;   // the other items are not ported yet
+        if (cursor() != kPlayersCarItem && cursor() != kTuneUpItem && cursor() != kDollItem && !opens_info(cursor())) return false;   // the other items are not ported yet
         ok_ = Lp;
         return true;
     case Cmd::kUp:

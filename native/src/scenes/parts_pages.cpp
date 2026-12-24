@@ -175,22 +175,23 @@ Glyphs offset_choice(const home::HomeArt& kit, int k) {
 
 Glyphs option_row_text(const home::HomeArt& kit, const Parts& v, int idx) {
     const int rc = v.active_part_cat();
-    if (v.page == Parts::Page::kMufflerTip) {
+    const Parts::Page page = Parts::is_dialog(v.page) ? v.under : v.page;
+    if (page == Parts::Page::kMufflerTip) {
         return InfoText::message(kit, kMsgTypeN, {idx + 1});
     }
-    if (v.page == Parts::Page::kWheelSide) {
+    if (page == Parts::Page::kWheelSide) {
         return InfoText::message(kit, kMsgSideBase + static_cast<uint32_t>(idx));
     }
-    if (v.page == Parts::Page::kWheelOffset) {
+    if (page == Parts::Page::kWheelOffset) {
         return offset_choice(kit, idx);
     }
-    if (v.page == Parts::Page::kOptionList && v.cat == 5) {
+    if (page == Parts::Page::kOptionList && v.cat == 5) {
         return InfoText::message(kit, kMsgKindBase + 0x19u + static_cast<uint32_t>(idx));
     }
-    if (v.page == Parts::Page::kColorList && rc == 0x15) {
+    if (page == Parts::Page::kColorList && rc == 0x15) {
         return InfoText::message(kit, 0x9B5u + static_cast<uint32_t>(idx));
     }
-    if (v.page == Parts::Page::kColorList && rc == 0x25) {
+    if (page == Parts::Page::kColorList && rc == 0x25) {
         return InfoText::message(kit, 0x9B9u + static_cast<uint32_t>(idx));
     }
     const std::string s = std::to_string(idx + 1);
@@ -204,9 +205,6 @@ Glyphs part_value_for_list(const home::HomeArt& kit, const PartsData& data, cons
 }
 
 }  // namespace
-
-// Placeholder for 3D preview (wheels, dress-up, brake, muffler).
-void PartsArt::preview_place() {}
 
 Glyphs PartsArt::full_part_name(const home::HomeArt& kit, const Parts& v, const PartsData& data) {
     if (!data.valid) return {};
@@ -413,7 +411,8 @@ void PartsArt::category_subpage(const home::HomeArt& kit, home::HomeArt::Ctx& cx
     }
 }
 
-void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data, bool under_dlg) {
+void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data,
+                         bool under_dlg, bool skip_layer15) {
     const int64_t L = cx.L;
     const Parts::Page active = under_dlg ? v.under : v.page;
     const int rc = v.active_part_cat();
@@ -421,9 +420,11 @@ void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
     const bool is_tyre = v.cat == 5;
     const bool is_dress_only = active == Parts::Page::kDressPreview;
 
-    // 1. Frame
+    // 1. Frame (layer-15 parts were already emitted under the 3D when skip_layer15 is set).
     const uint32_t frame_pk = is_wheel ? kTocFrameWheel : is_dress_only ? kTocFrameDress : kTocFrameList;
+    if (skip_layer15) cx.layer_filter = home::HomeArt::Ctx::LayerFilter::kSkip15;
     kit.walk(cx, frame_pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (skip_layer15) cx.layer_filter = home::HomeArt::Ctx::LayerFilter::kAll;
 
     // The texts of the bars come with those of the first list page.
     const bool bar_texts = v.back_from != v.page_from || L >= v.page_from + v.length_in(active, data);
@@ -471,8 +472,11 @@ void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
         if (active == Parts::Page::kWheelSide) cx.ov[{kTocWheelBar, 8u}][kPropAlpha] = 0.0;
         kit.walk(cx, kTocWheelBar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         if (data.valid && bar_texts) {
-            put_glyphs(kit, cx, kTocWheelBar, 0u, CarPagesArt::wheel_value(kit, data.parts, v.rec[0x2B]));
-            put_glyphs(kit, cx, kTocWheelBar, 1u, CarPagesArt::wheel_value(kit, data.parts, v.rec[0x2F]));
+            for (uint32_t box = 0; box < 2; ++box) {
+                double x = 0.0, y = 0.0;
+                origin(kit, cx, kTocWheelBar, box, -1, x, y);
+                InfoText::put(kit, cx, kTocWheelBar, box, x, y, CarPagesArt::wheel_value(kit, data.parts, v.rec[box == 0 ? 0x2B : 0x2F]), InfoText::kNarrow);
+            }
         }
     }
 
@@ -485,7 +489,6 @@ void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
     const double abl = under_dlg ? 0.0 : blink(kit, kSeqArrows, 2, L - v.arrow_from);
 
     if (active == Parts::Page::kDressPreview) {
-        preview_place();
     } else if (active == Parts::Page::kWheelSide || active == Parts::Page::kWheelOffset) {
         kit.play_seq(cx, kTocList19372, leaving ? kSeq19372Out : kSeq19372In, t, false, true);
         const int cnt = active == Parts::Page::kWheelSide ? 3 : std::clamp(v.wheel_offset_max, 1, 3);
@@ -500,21 +503,23 @@ void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
                 put_glyphs(kit, cx, kTocList19372, 0x18u + static_cast<uint32_t>(c), option_row_text(kit, v, c));
             }
         }
-        preview_place();
     } else if (active == Parts::Page::kWheelList) {
         kit.play_seq(cx, kTocList19359, leaving ? kSeq19359Out : kSeq19359In, t, false, true);
         if (scrolling) kit.play_seq(cx, kTocList19359, v.list_scroll_dir > 0 ? kSeq19359Next : kSeq19359Prev, L - v.list_scroll_from, false, true);
         const int n = static_cast<int>(v.list_ids.size());
         cx.ov[{kTocList19359, 0xBu}][kPropAlpha] = (show_texts && v.list_top > 0) ? abl : 0.0;
-        cx.ov[{kTocList19359, 0xCu}][kPropAlpha] = (show_texts && v.list_top + 5 < n) ? abl : 0.0;
-        for (int c = 0; c < 5; ++c) {
-            const int idx = v.list_top + c;
-            if (idx >= n) {
-                cx.ov[{kTocList19359, 0xDu + static_cast<uint32_t>(c)}][kPropAlpha] = 0.0;
+        cx.ov[{kTocList19359, 0xCu}][kPropAlpha] = (show_texts && v.list_top + kWheelVisible < n) ? abl : 0.0;
+        // Eight pictures, a ninth while the row moves; the light is on the picture of the cursor.
+        for (int c = 0; c < 9; ++c) {
+            const uint32_t k = static_cast<uint32_t>(c);
+            const int idx = entry_at(c, kWheelVisible, v.list_top, v.list_prev_top, scrolling);
+            if (idx < 0 || idx >= n) {
+                cx.ov[{kTocList19359, 0xDu + k}][kPropAlpha] = cx.ov[{kTocList19359, 0x16u + k}][kPropAlpha] = 0.0;
             } else {
                 const int id = v.list_ids[static_cast<size_t>(idx)];
-                cx.frame_ov[{kTocList19359, 0xDu + static_cast<uint32_t>(c)}] = id == 0x26B ? 0xA9u : static_cast<uint32_t>(std::max(0, id - 0x26C));
+                cx.frame_ov[{kTocList19359, 0xDu + k}] = id == 0x26B ? 0xA9u : static_cast<uint32_t>(std::max(0, id - 0x26C));
             }
+            if (c < kWheelVisible) cx.ov[{kTocList19359, k}][kPropAlpha] = show_texts && !under_dlg && v.list_top + c == v.list_cursor ? bl : 0.0;
         }
         const int cur_id = (!v.list_ids.empty() && v.list_cursor < n) ? v.list_ids[static_cast<size_t>(v.list_cursor)] : -1;
         cx.ov[{kTocList19359, 8u}][kPropAlpha] = (show_texts && game::is_installed_side(data.parts, v.rec.data(), game::PartList::kWheel, cur_id, v.side)) ? 1.0 : 0.0;
@@ -524,7 +529,6 @@ void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
         if (show_texts && cur_id >= 0 && data.valid) {
             put_glyphs(kit, cx, kTocList19359, 0x1Fu, CarPagesArt::wheel_value(kit, data.parts, data.parts.part(cur_id).level));
         }
-        preview_place();
     } else if (Parts::uses_19570(v.cat, rc) && active == Parts::Page::kPartList) {
         kit.play_seq(cx, kTocList19570, leaving ? kSeq19570Out : kSeq19570In, t, false, true);
         if (scrolling) kit.play_seq(cx, kTocList19570, v.list_scroll_dir > 0 ? kSeq19570Down : kSeq19570Up, L - v.list_scroll_from, false, true);
@@ -614,17 +618,13 @@ void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
         }
     }
 
-    // 5. Part picture 19353 or empty 3D preview placeholder
-    if (!is_wheel && !is_dress_only) {
-        if (Parts::is_3d_preview_cat(v.cat, rc)) {
-            preview_place();
-        } else {
-            const int pic = part_picture_index(v, rc);
-            if (pic >= 0) {
-                kit.play_seq(cx, kTocPartPic, kSeqPartPicIn, L - v.back_from, false, true);
-                cx.frame_ov[{kTocPartPic, 0u}] = static_cast<uint32_t>(pic);
-                kit.walk(cx, kTocPartPic, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-            }
+    // 5. Part picture 19353 (3D preview categories draw the 3D scene instead)
+    if (!is_wheel && !is_dress_only && !Parts::is_3d_preview_cat(v.cat, rc)) {
+        const int pic = part_picture_index(v, rc);
+        if (pic >= 0) {
+            kit.play_seq(cx, kTocPartPic, kSeqPartPicIn, L - v.back_from, false, true);
+            cx.frame_ov[{kTocPartPic, 0u}] = static_cast<uint32_t>(pic);
+            kit.walk(cx, kTocPartPic, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         }
     }
 

@@ -30,7 +30,10 @@
 #include "scenes/course_map.h"
 #include "scenes/race_course.h"
 #include "scenes/race_hud.h"
+#include "scenes/parts_preview.h"
 #include "scenes/parts_state.h"
+#include "scenes/doll_state.h"
+#include "scenes/plate_state.h"
 #include "scenes/rom_state.h"
 #include "scenes/scene.h"
 #include "scenes/setting_state.h"
@@ -121,6 +124,11 @@ private:
     void tick_rom(int64_t L, const PadFrame& in);
     // PARTS LIBRARY (screen 0x17, parts_library.md): input while it is open.
     void tick_parts(int64_t L, const PadFrame& in);
+    // DOLL (screen 0x05, garage_doll.md): input while it is open.
+    void tick_doll(int64_t L, const PadFrame& in);
+    // NUMBER PLATE (screen 0x15, number_plate.md): input while it is open.
+    void tick_plate(int64_t L, const PadFrame& in);
+    uint32_t garage_mask() const;
     // Loads the race that was asked for; its first draw label is `first`.
     void start_race(int64_t L, int64_t first);
     // One tick of a race: the menu of the START button, the car, and the way out by RETIRE (race_pause.md).
@@ -183,9 +191,21 @@ private:
     partslib::PartsData parts_data_; // PARTS LIBRARY screen (entered from TUNE UP sub menu)
     partslib::Parts parts_;
     partslib::PartsLog parts_log_;
+    partslib::PartsPreview parts_preview_;
     PadRepeat parts_pad_;
     bool parts_on_ = false;
     int64_t parts_fade_ = -1;
+    doll::SeqLens doll_lens_;  // DOLL screen (entered by OK on GARAGE item 8)
+    doll::Doll doll_;
+    doll::DollLog doll_log_;
+    PadRepeat doll_pad_;
+    bool doll_on_ = false;
+    plateedit::SeqLens plate_lens_; // NUMBER PLATE screen (entered by OK on TUNE UP row 3)
+    plateedit::PlateEdit plate_;
+    plateedit::PlateLog plate_log_;
+    PadRepeat plate_pad_;
+    bool plate_on_ = false;
+    int64_t plate_fade_ = -1;
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request
     // (OK on the popup, T0 = oracle F4067, press label L = 4081) and shown from L + kRaceShowAfterPress (black until

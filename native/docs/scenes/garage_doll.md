@@ -28,10 +28,10 @@ are in RAM; indirect calls not followed).
 
 | Doll | Name msg | Weather it forces | Price (CP) |
 |---|---|---|---|
-| 0 | 0xE74 | 0 FINE | 10,000 |
-| 1 | 0xE75 | 1 CLOUDY | 8,000 |
-| 2 | 0xE76 | 2 RAINY | 5,500 |
-| 3 | 0xE77 | 3 STORMY | 3,000 |
+| 0 | 0xE74 | 0 FINE | 10,000,000 |
+| 1 | 0xE75 | 1 CLOUDY | 8,000,000 |
+| 2 | 0xE76 | 2 RAINY | 5,500,000 |
+| 3 | 0xE77 | 3 STORMY | 3,000,000 |
 | none (4) | 0xE78 "NO" | random | - |
 
 Other messages: 0xE79 "DOLL", 0x3DF "DOLL" (title), 0x35F = "{arg} {arg}".
@@ -125,11 +125,14 @@ Other writers / readers of `sys+0xCE0`: screen 0x31 (ctor `FUN_0032F760`, leave 
 
 ## 9. Status of the port
 
-The port lacks: this screen, the header mark, the weather draw with the doll, the SHOP doll purchase.
+Ported: this screen (`doll_state.*`, `doll_art.*`) and the header mark. The port lacks the weather draw with the doll (day/night advance)
+and the SHOP doll purchase (mysterious_shop.md).
+
+Seen in PCSX2_ref: the car of GARAGE keeps turning behind the screen and the band of the doll art covers it. The new art is opaque at
+once (the old one fades below it, unseen). `sys+0xCE0`, the "Equip" mark and the header mark change behind the black picture after the
+popup, not at the press; a popup that changes nothing closes without black. There is no black on the way in and out.
 
 ## 10. OPEN
 
-* Capture: is the car of the GARAGE layer visible behind the screen, and with which camera (no camera command was found).
-* Capture: look of the icons, art halves, crossfade, popup wording.
 * Cursor highlight blink sequence (generic helper, not identified).
 * Screen 0x31; meaning of `FUN_0023A3D0`'s caller.

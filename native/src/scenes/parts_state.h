@@ -31,6 +31,7 @@ constexpr int64_t kAskOutLen = 24;          // 19307 seq 0xB
 constexpr int kScrapLines = 10;
 constexpr int kListVisible = 5;
 constexpr int kDressVisible = 5;
+constexpr int kWheelVisible = 8;
 
 inline int64_t parts_first_delay(int entry) {   // EQUIPMENT, SCRAP PARTS, TAKE OFF PARTS
     return kFadeOut + load_waits::frames(entry == 0 ? 57 : entry == 1 ? 48 : 51, 1);

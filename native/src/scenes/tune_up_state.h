@@ -41,6 +41,7 @@ struct TuneUpState {
 
     // Sub menu (state 1, PARTS LIBRARY).
     TuneUpSub sub_mode = TuneUpSub::kIcons;
+    bool icon_popup = false;    // OK-only popup over state 0 (e.g. rival car refusal on NUMBER PLATE)
     bool sub_return = false;    // true when TUNE UP was re-entered straight into the sub menu
     int sub_row = 0;            // 0..2
     int64_t sub_from = -1;      // label of OK on icon 2 (or build label on return)
@@ -61,6 +62,8 @@ public:
     void reset_sub(int64_t build, int sub_row);
     // Show an OK-only popup (19306) over the sub menu.
     void open_sub_popup(int64_t Lp, uint32_t msg);
+    // Show an OK-only popup (19306) over the icon row (state 0).
+    void open_icon_popup(int64_t Lp, uint32_t msg);
     // Applies a press with label Lp. Returns true when the press is accepted.
     bool press(int64_t Lp, Cmd cmd);
     TuneUpState state(int64_t L) const;
@@ -89,6 +92,7 @@ private:
     int64_t popup_from_ = -1;
     int64_t popup_out_ = -1;
     uint32_t popup_msg_ = 0;
+    bool icon_popup_ = false;
 };
 
 }  // namespace garage

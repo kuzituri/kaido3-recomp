@@ -38,7 +38,7 @@ float clip01(float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); }
 
 }  // namespace
 
-bool make_env_layer_b(const IFileSource& game, std::vector<uint8_t>& rgba, std::string& err) {
+bool make_env_layer_b(const IFileSource& game, std::vector<uint8_t>& rgba, std::string& err, const modelxf::Mat4* view, bool upright) {
     constexpr int w = kEnvBSize, h = kEnvBSize;
     rgba.assign(static_cast<size_t>(w) * h * 4, 0);
 
@@ -64,15 +64,19 @@ bool make_env_layer_b(const IFileSource& game, std::vector<uint8_t>& rgba, std::
     normalize(xax);
     cross(zax, xax, yax);
     // V[i][k] = column k of V, the columns being xax, -yax, -zax.
-    const double Vc[3][3] = {{xax[0], xax[1], xax[2]},
-                             {-yax[0], -yax[1], -yax[2]},
-                             {-zax[0], -zax[1], -zax[2]}};
+    double Vc[3][3] = {{xax[0], xax[1], xax[2]},
+                       {-yax[0], -yax[1], -yax[2]},
+                       {-zax[0], -zax[1], -zax[2]}};
+    if (view)
+        for (int k = 0; k < 3; ++k)
+            for (int i = 0; i < 3; ++i) Vc[k][i] = view->m[i][k];
     const double F[3] = {1.0, -1.0, 1.0};
     float Leff[3][3];
     for (int j = 0; j < 3; ++j) {
         for (int i = 0; i < 3; ++i) {
             double acc = 0.0;
-            for (int k = 0; k < 3; ++k) acc += F[i] * Vc[k][i] * Lv[j][k];
+            // The light with its height negated, seen by the camera (for preset A equal to F V^T, which is exact to the byte).
+            for (int k = 0; k < 3; ++k) acc += view ? Vc[i][k] * (upright ? 1.0 : F[k]) * Lv[j][k] : F[i] * Vc[k][i] * Lv[j][k];
             Leff[j][i] = static_cast<float>(acc);
         }
     }

@@ -19,8 +19,9 @@ public:
     // Read all sequence lengths from kit.seqs_ into data.len.
     static void fill_lengths(const home::HomeArt& kit, PartsData& data);
     // Whole screen of label L with fades; black outside its time.
-    static void draw(const home::HomeArt& kit, int64_t L, const Parts& v, const PartsData& data,
-                     const GpuTexture& fb, std::vector<GsDraw>& out);
+    // Returns the number of leading draws that lie under the 3D preview (0 when the page has no preview).
+    static size_t draw(const home::HomeArt& kit, int64_t L, const Parts& v, const PartsData& data,
+                       const GpuTexture& fb, std::vector<GsDraw>& out);
 
 private:
     // Shared helpers (parts_art.cpp)
@@ -40,10 +41,9 @@ private:
     static double blink(const home::HomeArt& kit, int seq, uint32_t obj, int64_t t);
 
     // EQUIPMENT, TAKE OFF, list pages, help overlay, dialogs (parts_pages.cpp)
-    static void preview_place();
     static void icon_and_row_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data, bool on_rows, bool under_dlg);
     static void category_subpage(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data, bool on_rows, bool under_dlg);
-    static void list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data, bool under_dlg);
+    static void list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data, bool under_dlg, bool skip_layer15);
     static void help_overlay(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data);
     static void dialog_19306(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data);
     static void dialog_19307(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data);

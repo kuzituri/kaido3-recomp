@@ -15,6 +15,6 @@ namespace plate {
 
 // Replaces `block` (car bank 0 block 2, 128 x 64 PSMT4) by the composed plate: RGBA and the GS alpha of every texel.
 bool compose(const BuildToc& toc, const IFileSource& game, const saveio::SaveData& save, modelpkg::TexBlock& block,
-             std::string& err);
+             std::string& err, bool flash = false);
 
 }  // namespace plate

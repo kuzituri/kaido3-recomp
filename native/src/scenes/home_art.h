@@ -61,6 +61,14 @@ namespace partslib {
 class PartsArt;
 }
 
+namespace doll {
+class DollArt;
+}
+
+namespace plateedit {
+class PlateArt;
+}
+
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
@@ -84,6 +92,8 @@ class HomeArt {
     friend class setting::SettingArt;
     friend class romset::RomArt;
     friend class partslib::PartsArt;
+    friend class doll::DollArt;
+    friend class plateedit::PlateArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err);
@@ -119,6 +129,8 @@ private:
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> shape_rgb_ov; // 0xRRGGBB for all vertices of a shape
         const GpuTexture* fb = nullptr;
         std::vector<GsDraw>* out = nullptr;
+        enum class LayerFilter : uint8_t { kAll, kOnly15, kSkip15 };
+        LayerFilter layer_filter = LayerFilter::kAll;
     };
     const UiPackage& pkg(uint32_t toc_id) const;
     double node_default(uint32_t pkid, uint32_t p, int prop) const;

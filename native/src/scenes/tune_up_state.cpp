@@ -16,6 +16,7 @@ void TuneUpTimeline::reset(int64_t build, int cursor0) {
     popup_from_ = -1;
     popup_out_ = -1;
     popup_msg_ = 0;
+    icon_popup_ = false;
 }
 
 void TuneUpTimeline::reset_sub(int64_t build, int sub_row) {
@@ -31,12 +32,20 @@ void TuneUpTimeline::open_sub_popup(int64_t Lp, uint32_t msg) {
     popup_from_ = Lp;
     popup_out_ = -1;
     popup_msg_ = msg;
+    icon_popup_ = false;
+}
+
+void TuneUpTimeline::open_icon_popup(int64_t Lp, uint32_t msg) {
+    popup_from_ = Lp;
+    popup_out_ = -1;
+    popup_msg_ = msg;
+    icon_popup_ = true;
 }
 
 bool TuneUpTimeline::press(int64_t Lp, Cmd cmd) {
     const TuneUpState s = state(Lp);
 
-    if (s.sub_mode == TuneUpSub::kPopup) {
+    if (s.sub_mode == TuneUpSub::kPopup || s.icon_popup) {
         if (popup_out_ >= 0 || Lp < popup_from_ + kTunePopupIn) return false;
         if (cmd == Cmd::kOk || cmd == Cmd::kCancel) {
             popup_out_ = Lp;
@@ -82,7 +91,7 @@ bool TuneUpTimeline::press(int64_t Lp, Cmd cmd) {
         return true;
     }
     case Cmd::kOk:
-        // Row 0 (SETTING) opens 0x26; row 1 (ROM SETTING) opens 0x25; row 2 opens sub menu (state 1); row 4 (TEST RUN) opens 0x2A.
+        // Row 0 (SETTING) opens 0x26; row 1 (ROM SETTING) opens 0x25; row 2 opens sub menu (state 1); row 3 (NUMBER PLATE) opens 0x15; row 4 (TEST RUN) opens 0x2A.
         if (cur == 2) {
             sub_active_ = true;
             sub_return_ = false;
@@ -93,7 +102,7 @@ bool TuneUpTimeline::press(int64_t Lp, Cmd cmd) {
             popup_from_ = popup_out_ = -1;
             return true;
         }
-        return cur == 0 || cur == 1 || cur == kTuneItems - 1;
+        return cur == 0 || cur == 1 || cur == 3 || cur == kTuneItems - 1;
     case Cmd::kCancel:
         return true;  // the scene returns to GARAGE with the cursor on TUNE UP (garage_scene.cpp)
     default:
@@ -147,6 +156,9 @@ TuneUpState TuneUpTimeline::state(int64_t L) const {
     }
 
     s.ui_visible = L >= build_ + kTuneInputC;
+    if (icon_popup_ && popup_from_ >= 0 && L >= popup_from_ && (popup_out_ < 0 || L <= popup_out_ + kTunePopupOut)) {
+        s.icon_popup = true;
+    }
     if (s.ui_visible) s.blink_origin = build_ + kTuneInputC + kTuneBlinkDelay;
     for (const Move& m : moves_) {
         if (m.Lp <= L && s.ui_visible && m.Lp > s.blink_origin) s.blink_origin = m.Lp;

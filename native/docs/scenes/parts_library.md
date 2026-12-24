@@ -317,8 +317,16 @@ Native code that already covers parts of it:
 
 Missing: preset B and the x shift (car, mirror, shadow; not the floor sheet); free view matrix (orbit / pan / dolly) with the rows, overrides and easing above; lamp switches for cats 0x25 / 0x26 (record `+0x3D..+0x3F` is not read by `look_of`); muffler viewer (TOC 2871 + room 2862); loading cover.
 
-### 8.8 OPEN
-1. Yaw / pitch signs of the view rows (8.2).
+### 8.8 Facts from PCSX2_ref
+* The nose of the car is at +X; the eye is at x = -sin(yaw) * d, z = cos(yaw) * d.
+* Highlight map (env layer B, GS 16128) follows the camera. With V = the view rows (right, down, forward), the light in map space is
+  V * (l.x, -l.y, l.z) for the cars and V * l for the muffler (mean error 0.07..0.09 of 255 against the GS memory). For preset A this is the
+  same as the old rule F * V^T.
+* The muffler reflects with the strength of the destination alpha and takes the disc value +0x10 as ambient.
+* The wheel list shows 8 pictures; the ninth only while the list moves.
+
+### 8.9 OPEN
+1. Views 0x10 / 0x11 (R1 in the wheel list) are ported but were not compared.
 2. Which call restarts the pose on a re-entry without reload; snap argument of the loading cover's cmd 5.
 3. Car-object fields used by views 0xD, 0x10, 0x11.
 4. Loading-cover pictures; look of the cat 0x25 / 0x26 lamp bits.

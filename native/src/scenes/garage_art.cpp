@@ -105,7 +105,7 @@ void GarageArt::ui(int64_t L, int64_t enter, bool fade_in, bool stats, const Gar
     kit_.walk(cx, kTocMenu, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
     // Item label (message 983 + n) in the label bar, written from E + 36 (oracle c = 37, garage_render.md 11.2).
-    if (st.ui_visible && !(st.cursor == kPlayersCarItem && st.ok_label >= 0)) {   // gone at once when PLAYER'S CAR opens
+    if (st.ui_visible && !((st.cursor == kPlayersCarItem || st.cursor == kDollItem) && st.ok_label >= 0)) {   // gone at once when these open
         const std::vector<uint32_t> codes = kit_.msg(kLabelMsg0 + static_cast<uint32_t>(st.cursor));
         std::vector<int> advs;
         for (uint32_t c : codes) advs.push_back(kit_.adv(c));

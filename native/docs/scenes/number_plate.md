@@ -196,16 +196,18 @@ Lengths:
   0xFB0-byte race entry is 1 (GUESS: comes from TEST RUN `scr+0x1F9`). So flash designs show only in some lighting conditions (GUESS: night / rain).
 * A changed type or glyph makes the GARAGE layer rebuild the car (FACT, compare in `FUN_00365CA0`).
 
-## 8. What the port lacks
+## 8. Status of the port, facts from PCSX2_ref
 
-* This screen (states, keyboard, carousel, record write in memory, unlock rule).
-* `plate::compose` always maps 5 -> 3 and 6 -> 4 (no flash designs), covers types below 10 only, and composes once at load
-  (needs recomposing after an edit).
+Ported: `plate_state.*`, `plate_art.*`, `formats/plate.*` (18 types, flash designs). The car is made again on the way back to TUNE UP.
 
-## 9. OPEN (need a capture or more analysis)
+* No 3D car behind the screen. The title "NUMBER PLATE EDIT" (19520) is there in states 0 and 1 only.
+* RIGHT plays 0x1A9 (the plates move to the left), LEFT 0x1AA. The plate row is cut to the columns 48..604.
+* The arrows blink from the entry on (also while the row moves); a move starts the blink again.
+* The popup lies over the keyboard, below header and help bar; the help text of state 2 stays. Its texts stay while the screen fades.
+* State 2 shows 0x1A2 of 19518 at its end at once (no fade of the arc).
 
-* Capture: whether the 3D car is visible behind the screen; layout and animation of the four states; which plates the carousel shows when
-  the mask is small; refusal for a rival car.
+## 9. OPEN
+
 * Which pad button is command 0x40 (jump to END).
 * Where a player's new car gets a plate type (record init gives none); exact condition for flash designs (meaning of the flag bits).
 * Entries from screens 0x1F, 0x2D, 0x2E, 0x14.
