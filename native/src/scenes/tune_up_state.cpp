@@ -20,8 +20,8 @@ bool TuneUpTimeline::press(int64_t Lp, Cmd cmd) {
         return true;
     }
     case Cmd::kOk:
-        // Row 0 (SETTING) opens screen 0x26; row 4 (TEST RUN) opens screen 0x2A (test_run_state.h). Rows 1..3 do nothing yet.
-        return cur == 0 || cur == kTuneItems - 1;
+        // Row 0 (SETTING) opens screen 0x26; row 1 (ROM SETTING) opens screen 0x25; row 4 (TEST RUN) opens screen 0x2A (test_run_state.h).
+        return cur == 0 || cur == 1 || cur == kTuneItems - 1;
     case Cmd::kCancel:
         return true;  // the scene returns to GARAGE with the cursor on TUNE UP (garage_scene.cpp)
     }

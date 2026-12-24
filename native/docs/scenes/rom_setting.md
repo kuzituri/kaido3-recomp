@@ -211,7 +211,19 @@ Dialogs (buttons YES 0x2C7, NO 0x2C8; msg ids, Japanese bodies):
 | 15 needs turbo kit level | 0xB43 | 0x98E+level | OK only |
 | 16 turbo kit change (turbo parts go to stock parts) | 0xB42 | - | NO |
 
-## 7. Open
-1. Nothing seen running: check against captures the line look, legend/badge pictures, icon order, zoom picture, which physical keys are 0x200/0x400/0x2000.
-2. Meaning of record +0x1C/+0x1D; role of packages 19581 and 19599.
-3. Exact cursor/light animation of the lists (FUN_00220E50 / 00221590), and whether the menu cursor moves off a row that becomes masked (ERASE/PUT).
+## 7. Measured (PCSX2_ref captures)
+- Keys: L1 / R1 change the graph scale, L2 / R2 the selected curve.
+- Curves are lines one field line thick (2 frame lines), clipped to the graph (top y = 48). Axis numbers use the narrow digits.
+- First picture 20 frames after the fade out in the original (load); the native version waits only with `--load-waits on`.
+- Dialog lengths: YES/NO in 26, out 24 (seq 0xB); OK only: out 15 (seq 0x9). When the dialog leads to another page, the page under it leaves at the same time, without texts and with an empty help bar; the new page starts after the longer of the two. After ADJUST YES the "done" dialog opens when the first one has closed.
+- CANCEL in a part list goes back to the page it was opened from (ENGINE / TURBO kinds or the icons). Opening a kinds page puts its cursor on row 0.
+- Icons <-> kinds: the title and the name move with the bar (32 px); the title does not play its entry again.
+- A list opened from the icons shows its marks from the start, one opened from a kinds page only with its texts.
+- The menu cursor moves on to the next enabled icon when its icon becomes masked.
+- State 15 text: the level is that of the turbo kit in the committed (AFTER) record (0x98E + kit level).
+- 0x23C (menu title) plays once; it is not a loop.
+- Record +0x1C = muffler tip choice % 3, +0x1D = choice / 3 (parts_library.md 4.2).
+
+## 8. Open
+1. Role of packages 19581 and 19599.
+2. The "PS" and "x10^2 rpm" labels are drawn a fraction of a pixel off.

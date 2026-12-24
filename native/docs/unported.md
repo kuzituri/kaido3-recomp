@@ -20,8 +20,8 @@
 
 1. HOME の GO DAY TIME
 2. OPTION と GAME OPTION: 画面は実装済み（`docs/scenes/option.md`）。設定はレースにも反映済み（`docs/scenes/race_options.md`）。残りは LOAD（SAVE は作らない。ハンドルの調整は対象外）
-3. TUNE UP の ROM SETTING（仕様は `docs/scenes/rom_setting.md`）。SETTING は実装済み（`docs/scenes/setting.md`）
-4. TUNE UP の PARTS LIBRARY（0x17。EQUIPMENT、SCRAP PARTS、TAKE OFF PARTS）
+3. TUNE UP の SETTING と ROM SETTING は実装済み（`docs/scenes/setting.md`、`docs/scenes/rom_setting.md`）
+4. TUNE UP の PARTS LIBRARY（0x17、仕様は `docs/scenes/parts_library.md`。EQUIPMENT、SCRAP PARTS、TAKE OFF PARTS）
 5. NUMBER PLATE、GARAGE の DOLL
 6. SPONSOR INFO の契約の解除、RIVAL INFO のプロフィールでの決定（車をもらう）
 7. HOME の MYSTERIOUS SHOP（買い物）

@@ -50,7 +50,10 @@ F set_bonus(int match) { return match == 2 ? F(1.05f) : match == 1 ? F(1.03f) : 
 
 // Torque curve with the power band moved by `shift` x 100 rpm (FUN_001871F0, FUN_00186F50); also the peaks of the stats block.
 struct Band {
+    int n = 0;
     F torque[32] = {};
+    F ps_at[32] = {};
+    F peak_torque = F(0.0f);
     F torque_rpm = F(0.0f), ps = F(0.0f), ps_rpm = F(0.0f);
 };
 Band power_band(const Record& rec, int shift) {
@@ -66,6 +69,8 @@ Band power_band(const Record& rec, int shift) {
         base[i] = peak * c;
         if (best < base[i]) { best = base[i]; top = i; }
     }
+    b.n = n;
+    b.peak_torque = best;
     b.torque_rpm = std::min(std::max(F(800.0f), static_cast<float>(shift) * F(100.0f) + (top + 1) * F(400.0f)), redline);
     F at[33] = {};
     for (int i = 0; i < n; ++i) {
@@ -83,6 +88,7 @@ Band power_band(const Record& rec, int shift) {
         }
         b.torque[i] = y;
         const F ps = x * y * F(2.0f) * F(3.1415927f) / F(9.8f) / F(4500.0f);
+        b.ps_at[i] = ps;
         if (b.ps < ps) { b.ps = ps; b.ps_rpm = x; }
     }
     return b;
@@ -306,6 +312,24 @@ int parts_match(const uint8_t* r, bool turbo) {
 
 bool tune_car(const IFileSource& game, const uint8_t* db, const uint8_t* r, TunedCar& out, std::string& err) {
     return tune(game, db, r, true, out, err);
+}
+
+bool power_curve(const IFileSource& game, const uint8_t* db, const uint8_t* record, int shift, PowerCurve& out, std::string& err) {
+    out = PowerCurve{};
+    TunedCar car;
+    if (!tune(game, db, record, false, car, err)) return false;
+    const Record d{car.rec};
+    const Band b = power_band(d, shift);
+    out.n = b.n;
+    for (int i = 0; i < 32; ++i) {
+        out.torque[i] = b.torque[i].v;
+        out.ps[i] = b.ps_at[i].v;
+    }
+    out.peak_torque = b.peak_torque.v;
+    out.peak_ps = b.ps.v;
+    out.torque_rpm = b.torque_rpm.v;
+    out.redline = d.f(0x324).v;
+    return true;
 }
 
 int drive_icon(uint32_t car_id, const uint8_t* rec) {

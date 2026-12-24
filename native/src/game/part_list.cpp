@@ -76,6 +76,28 @@ bool PartList::installed(const uint8_t* r, const Part& p) const {
     return false;
 }
 
+void PartList::fit(uint8_t* r, const Part& p) const {
+    if (!r) return;
+    const int c = p.cat;
+    if (c >= kEngineA && c <= kEngineC) {
+        r[0x0A] = static_cast<uint8_t>(p.type);
+        r[0x19] = static_cast<uint8_t>(p.type);
+        r[0x0B + 2 * (c - 1)] = static_cast<uint8_t>(p.level);
+        r[0x0C + 2 * (c - 1)] = static_cast<uint8_t>(p.maker);
+    } else if (c == kTurboKit) {
+        r[0x12] = static_cast<uint8_t>(p.level);
+    } else if (c >= kIntercooler && c <= kAirCleaner) {
+        r[0x13 + 2 * (c - 6)] = static_cast<uint8_t>(p.level);
+        r[0x14 + 2 * (c - 6)] = static_cast<uint8_t>(p.maker);
+    } else if (c >= kMuffler && c <= 11) {
+        r[0x19] = static_cast<uint8_t>(p.type);
+        r[0x1A] = static_cast<uint8_t>(c == 10 ? 0 : c == 11 ? 1 : p.a);
+        r[0x1B] = static_cast<uint8_t>(p.level);
+    } else if (c == 12) {
+        r[0x1E] = static_cast<uint8_t>(p.level);
+    }
+}
+
 std::vector<PartList::Spare> PartList::spares(const saveio::SaveData& s, const uint8_t* record) const {
     std::vector<Spare> out;
     for (int id = 0; id < kParts; ++id) {

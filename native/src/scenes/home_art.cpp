@@ -264,7 +264,7 @@ void HomeArt::walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double
             if (pkid == kTocBackdrop && p == kBackdropMarker) visible = false;   // flagged saves only
             if (visible) emit_sprite(cx, pkid, p, pk.sprites[idx], P, x, y, sx, sy, galpha * al, gx, gy, gsx, gsy);
         } else if (type == 2 && shapes) {
-            emit_shape(cx, pkid, pk.shapes[idx], galpha * al, x, y, get(kPropRot), sx, sy, gx, gy, gsx, gsy);
+            emit_shape(cx, pkid, p, pk.shapes[idx], galpha * al, x, y, get(kPropRot), sx, sy, gx, gy, gsx, gsy);
         }
     }
 }
@@ -498,7 +498,7 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     emit_quad(cx, field, tex, left, top, left + w, top + h, uv, rgba);
 }
 
-void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double nx, double ny, double rot_deg,
+void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, uint32_t p, size_t off, double alpha, double nx, double ny, double rot_deg,
                          double sx, double sy, double gx, double gy, double gsx, double gsy) const {
     if (a128(alpha) <= 0) return;
     const auto& d = pkg(pkid).data;
@@ -512,6 +512,7 @@ void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, doubl
         c = std::cos(rad);
         s = std::sin(rad);
     }
+    const auto rgb_it = cx.shape_rgb_ov.find({pkid, p});
     std::vector<GsVtx> vs;
     for (uint32_t i = 0; i < nverts; ++i) {
         const size_t q = off + 0x4C + 12 * size_t(i);
@@ -522,8 +523,10 @@ void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, doubl
         const uint32_t a8 = (col >> 24) & 0xFF;
         const double X = gx + gsx * (nx + rx), Y = gy + gsy * (ny + ry);
         const int32_t a = static_cast<int32_t>(static_cast<double>((a8 + 1) >> 1) * alpha + 0.5);
-        vs.push_back(GsVtx{kOfx + gs_q16(X - 0.5), kOfyFb0 + gs_q16(Y + dy), 0, 0, static_cast<int32_t>((col >> 16) & 0xFF),
-                           static_cast<int32_t>((col >> 8) & 0xFF), static_cast<int32_t>(col & 0xFF), a});
+        const int32_t cr = rgb_it != cx.shape_rgb_ov.end() ? static_cast<int32_t>((rgb_it->second >> 16) & 0xFF) : static_cast<int32_t>((col >> 16) & 0xFF);
+        const int32_t cg = rgb_it != cx.shape_rgb_ov.end() ? static_cast<int32_t>((rgb_it->second >> 8) & 0xFF) : static_cast<int32_t>((col >> 8) & 0xFF);
+        const int32_t cb = rgb_it != cx.shape_rgb_ov.end() ? static_cast<int32_t>(rgb_it->second & 0xFF) : static_cast<int32_t>(col & 0xFF);
+        vs.push_back(GsVtx{kOfx + gs_q16(X - 0.5), kOfyFb0 + gs_q16(Y + dy), 0, 0, cr, cg, cb, a});
     }
     for (size_t i = 0; i + 2 < vs.size(); ++i) {
         GsDraw dr;

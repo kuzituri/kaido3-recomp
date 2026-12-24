@@ -30,6 +30,7 @@
 #include "scenes/course_map.h"
 #include "scenes/race_course.h"
 #include "scenes/race_hud.h"
+#include "scenes/rom_state.h"
 #include "scenes/scene.h"
 #include "scenes/setting_state.h"
 #include "scenes/test_run_state.h"
@@ -115,6 +116,8 @@ private:
     void tick_test_run(int64_t L, const PadFrame& in);
     // SETTING (screen 0x26, setting.md): input while it is open.
     void tick_setting(int64_t L, const PadFrame& in);
+    // ROM SETTING (screen 0x25, rom_setting.md): input while it is open.
+    void tick_rom(int64_t L, const PadFrame& in);
     // Loads the race that was asked for; its first draw label is `first`.
     void start_race(int64_t L, int64_t first);
     // One tick of a race: the menu of the START button, the car, and the way out by RETIRE (race_pause.md).
@@ -167,6 +170,12 @@ private:
     PadRepeat setting_pad_;
     bool setting_on_ = false;
     int64_t setting_fade_ = -1;
+    romset::RomData rom_data_; // ROM SETTING screen (entered by OK on TUNE UP row 1)
+    romset::Rom rom_;
+    romset::RomLog rom_log_;
+    PadRepeat rom_pad_;
+    bool rom_on_ = false;
+    int64_t rom_fade_ = -1;
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request
     // (OK on the popup, T0 = oracle F4067, press label L = 4081) and shown from L + kRaceShowAfterPress (black until

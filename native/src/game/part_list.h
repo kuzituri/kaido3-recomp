@@ -26,6 +26,8 @@ public:
     int id_of(int cat, int a, int type, int maker, int level) const;   // FUN_0035CDD0
     // FUN_0031AE80: the part is on the car with this record of the save.
     bool installed(const uint8_t* record, const Part& p) const;
+    // FUN_00186710: install a part into a 0xD8-byte car record (categories 1, 2, 3, 5, 6, 7, 8, 9, 12 only).
+    void fit(uint8_t* record, const Part& p) const;
 
     struct Spare {
         Part part;

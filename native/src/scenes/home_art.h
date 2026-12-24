@@ -53,6 +53,10 @@ namespace setting {
 class SettingArt;
 }
 
+namespace romset {
+class RomArt;
+}
+
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
@@ -74,6 +78,7 @@ class HomeArt {
     friend class theater::TheaterArt;
     friend class option::OptionArt;
     friend class setting::SettingArt;
+    friend class romset::RomArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err);
@@ -106,6 +111,7 @@ private:
         std::map<std::pair<uint32_t, uint32_t>, std::map<int, double>> ov;
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> frame_ov;
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> colour_ov;   // 0xBBGGRR
+        std::map<std::pair<uint32_t, uint32_t>, uint32_t> shape_rgb_ov; // 0xRRGGBB for all vertices of a shape
         const GpuTexture* fb = nullptr;
         std::vector<GsDraw>* out = nullptr;
     };
@@ -117,7 +123,7 @@ private:
     bool frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeState& st, uint32_t& fidx) const;
     void emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp, const std::map<int, double>& P, double x,
                      double y, double sx, double sy, double alpha, double gx, double gy, double gsx, double gsy) const;
-    void emit_shape(Ctx& cx, uint32_t pkid, size_t off, double alpha, double nx, double ny, double rot_deg, double sx, double sy,
+    void emit_shape(Ctx& cx, uint32_t pkid, uint32_t p, size_t off, double alpha, double nx, double ny, double rot_deg, double sx, double sy,
                     double gx, double gy, double gsx, double gsy) const;
     void emit_quad(Ctx& cx, bool field_stage, const GpuTexture* tex, double x0, double y0, double x1, double y1,
                    const double uv[4], const int rgba[4]) const;
