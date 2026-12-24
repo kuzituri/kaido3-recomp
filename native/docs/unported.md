@@ -19,7 +19,7 @@
 セーブデータ（sys）を変えるだけなので、保存先を決めなくても作れる。アプリを閉じると変更は消える。作る順:
 
 1. HOME の GO DAY TIME
-2. HOME の OPTION、モード選択の GAME OPTION（中の SAVE は作らない）
+2. OPTION: HOME からの画面は実装済み（`docs/scenes/option.md`）。残りはボタン配置、GT FORCE の調整、LOAD、モード選択の GAME OPTION、設定のレースへの反映（SAVE は作らない）
 3. TUNE UP の SETTING、ROM SETTING
 4. TUNE UP の PARTS LIBRARY（0x17。EQUIPMENT、SCRAP PARTS、TAKE OFF PARTS）
 5. NUMBER PLATE、GARAGE の DOLL

@@ -40,6 +40,7 @@ public:
     // First label of the screen that OK opens (OK label + 53), or -1 while no OK-fade is running.
     int64_t next_label() const { return tl_.next_label(); }
     bool theater() const { return tl_.theater(); }   // that screen is KAIDO THEATER, otherwise GARAGE
+    bool option() const { return tl_.option(); }     // that screen is OPTION
     HomeArt& kit() { return art_; }
 
 private:

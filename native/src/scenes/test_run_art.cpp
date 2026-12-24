@@ -101,16 +101,16 @@ void TestRunArt::text_at(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint3
     kit.line(cx, codes, advs, b, 32, 16, kTextDy, font, 0, tint);
 }
 
-// Question of the popup (box 35): kana / kanji font 19068, 22 px cells (11 for narrow codes), centred in the 96-high box.
-void TestRunArt::question(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const Boxes& boxes, uint32_t msg_id) {
-    const auto it = boxes.find(35);
+// Question of the popup (box 35 of 19307, 17 of 19306): kana / kanji font 19068, 22 px cells (11 for narrow codes), centred in the box.
+void TestRunArt::question(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const Boxes& boxes, uint32_t msg_id, uint32_t part) {
+    const auto it = boxes.find(part);
     if (it == boxes.end()) return;
     const std::vector<uint32_t> codes = kit.msg(msg_id);
     int width = 0;
     for (uint32_t code : codes) width += code < 130 ? 11 : 22;
-    int pen = static_cast<int>(it->second.first) + (kit.box(pkid, 35).w - width) / 2;
+    int pen = static_cast<int>(it->second.first) + (kit.box(pkid, part).w - width) / 2;
     for (uint32_t code : codes) {
-        kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, static_cast<int>(it->second.second) + (96 - 22) / 2 + kTextDy, 128);
+        kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, static_cast<int>(it->second.second) + (kit.box(pkid, part).h - 22) / 2 + kTextDy, 128);
         pen += code < 130 ? 11 : 22;
     }
 }

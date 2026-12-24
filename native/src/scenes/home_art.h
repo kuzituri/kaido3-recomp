@@ -45,6 +45,10 @@ namespace theater {
 class TheaterArt;
 }
 
+namespace option {
+class OptionArt;
+}
+
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
@@ -64,6 +68,7 @@ class HomeArt {
     friend class garage::InfoText;
     friend class race::RaceHud;      // race HUD (race_hud.h) too
     friend class theater::TheaterArt;
+    friend class option::OptionArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err);
@@ -117,7 +122,7 @@ private:
 
     // text helpers: a box (text helper object) of package pkid, placed and aligned as the reference
     struct Box {
-        int x = 0, y = 0, w = 0;
+        int x = 0, y = 0, w = 0, h = 0;
         uint32_t kind = 0;
     };
     Box box(uint32_t pkid, uint32_t p) const;

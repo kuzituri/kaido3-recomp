@@ -17,6 +17,7 @@ constexpr uint16_t kSkipButtons = pad::kStart | pad::kCross | pad::kCircle;
 // screen. Ticks from the constructor of the select screen and from the first draw label of HOME; the old song stops 42 after CONTINUE.
 constexpr int kMenuMusicDelay = 23;
 constexpr int kHomeMusicStop = 42;
+constexpr int kOptionItem = 5;    // OPTION in the row of HOME
 constexpr int kTheaterItem = 6;   // KAIDO THEATER in the row of HOME
 
 }  // namespace
@@ -42,7 +43,8 @@ bool MainScene::load(Renderer& r, std::string& err) {
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, save_);
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
-    if (!theater_->load(r, err) || !garage_->load(r, err)) return false;
+    option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_);
+    if (!theater_->load(r, err) || !option_->load(r, err) || !garage_->load(r, err)) return false;
     return true;
 }
 
@@ -57,6 +59,7 @@ void MainScene::unload(Renderer& r) {
     movie_.unload(r);
     if (select_) select_->unload(r);
     if (theater_) theater_->unload(r);
+    if (option_) option_->unload(r);
     if (home_) home_->unload(r);
     if (garage_) garage_->unload(r);
     if (flow_.enabled) r.release_texture(white_);
@@ -114,6 +117,7 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kHome:
     case Phase::kGarage:
     case Phase::kTheater:
+    case Phase::kOption:
         break;
     }
 
@@ -146,6 +150,10 @@ void MainScene::flow_tick(uint64_t t) {
                 leave(Phase::kTheater, t);
                 theater_->start(gl);
                 if (flow_.log_events) log_info("flow: KAIDO THEATER tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
+            } else if (gl >= 0 && L >= gl && home_->option()) {
+                leave(Phase::kOption, t);
+                option_->start(gl);
+                if (flow_.log_events) log_info("flow: OPTION tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
             } else if (gl >= 0 && L >= gl) {
                 leave(Phase::kGarage, t);
                 garage_->start(gl);
@@ -174,6 +182,17 @@ void MainScene::flow_tick(uint64_t t) {
                 leave(Phase::kHome, t);
                 home_->start(ex, kTheaterItem);
                 audio::sound().music(home_song(), 0, kMenuMusicDelay);
+                if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
+            }
+        } else if (phase_ == Phase::kOption) {
+            option_->set_pad(p);
+            option_->set_clock(t);
+            option_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t ex = option_->exit_label();
+            if (ex >= 0 && L >= ex) {
+                leave(Phase::kHome, t);
+                home_->start(ex, kOptionItem);
                 if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
             }
         }
@@ -224,6 +243,7 @@ void MainScene::draw_gs(GsBatch& gs) {
     if (shown == Phase::kHome) home_->draw_gs(gs, frame);
     if (shown == Phase::kGarage) garage_->draw_gs(gs, frame);
     if (shown == Phase::kTheater) theater_->draw_gs(gs, frame);
+    if (shown == Phase::kOption) option_->draw_gs(gs, frame);
 }
 
 void MainScene::draw(SpriteBatch& batch) {
@@ -251,5 +271,7 @@ void MainScene::draw(SpriteBatch& batch) {
     case Phase::kTheater:   // the film is drawn over the GS picture, its fades over the film
         modesel::draw_black_overlay(batch, white_, theater_->film_black(), Renderer::kTargetW, Renderer::kTargetH);
         break;
+    case Phase::kOption:
+        break;  // OPTION is drawn by draw_gs()
     }
 }

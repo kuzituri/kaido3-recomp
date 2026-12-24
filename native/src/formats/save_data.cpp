@@ -41,6 +41,14 @@ int16_t SaveData::s16(size_t o) const {
     return o + 2 <= sys.size() ? static_cast<int16_t>(sys[o] | (sys[o + 1] << 8)) : 0;
 }
 uint8_t SaveData::u8(size_t o) const { return o < sys.size() ? sys[o] : 0; }
+void SaveData::set_u8(size_t o, uint8_t v) {
+    if (o < sys.size()) sys[o] = v;
+}
+void SaveData::set_s32(size_t o, int32_t v) {
+    if (o + 4 > sys.size()) return;
+    const uint32_t u = static_cast<uint32_t>(v);
+    for (int i = 0; i < 4; ++i) sys[o + i] = static_cast<uint8_t>(u >> (8 * i));
+}
 
 bool SaveData::eight_icons() const { return u32(0x04) != 0 || (u32(0xCD4) & 4u) != 0; }
 

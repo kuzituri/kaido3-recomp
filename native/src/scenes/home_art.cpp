@@ -462,14 +462,18 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     const auto col = cx.colour_ov.find({pkid, p});
     const uint32_t color = col != cx.colour_ov.end() ? col->second : sp.color;
     const int rgba[4] = {static_cast<int>(color & 0xFF), static_cast<int>((color >> 8) & 0xFF), static_cast<int>((color >> 16) & 0xFF), a128(alpha)};
-    // A frame wider than its picture repeats it (REPEAT wrap in the game, e.g. the "+" pattern of 19603): one quad per copy.
-    const int copies = fr.u0 == 0.0f && fr.u1 > 1.0f ? static_cast<int>(std::ceil(fr.u1)) : 1;
-    if (copies > 1) {
-        const double cw = w / fr.u1;
-        for (int i = 0; i < copies; ++i) {
-            const double part = std::min(1.0, static_cast<double>(fr.u1) - i);
-            const double cuv[4] = {0.0, uv[1], part * pp.width, uv[3]};
-            emit_quad(cx, field, tex, left + i * cw, top, left + (i + part) * cw, top + h, cuv, rgba);
+    // A frame wider or higher than its picture repeats it (REPEAT wrap in the game, e.g. the "+" pattern of 19603, the
+    // switches of 19658): one quad per copy, each as large as the picture (the size of the sprite may be a few pixels off).
+    const bool across = fr.u0 == 0.0f && fr.u1 > 1.0f, down = fr.v0 == 0.0f && fr.v1 > 1.0f;
+    if (across || down) {
+        const double nu = across ? fr.u1 : 1.0, nv = down ? fr.v1 : 1.0, cw = across ? pp.width * sx * gsx : w, ch = down ? pp.height * sy * gsy : h;
+        for (int j = 0; j < nv; ++j) {
+            const double pv = std::min(1.0, nv - j);
+            for (int i = 0; i < nu; ++i) {
+                const double pu = std::min(1.0, nu - i);
+                const double cuv[4] = {across ? 0.0 : uv[0], down ? 0.0 : uv[1], across ? pu * pp.width : uv[2], down ? pv * pp.height : uv[3]};
+                emit_quad(cx, field, tex, left + i * cw, top + j * ch, left + (i + pu) * cw, top + (j + pv) * ch, cuv, rgba);
+            }
         }
         return;
     }
@@ -655,6 +659,7 @@ HomeArt::Box HomeArt::box(uint32_t pkid, uint32_t p) const {
     b.y = static_cast<int>(f32_at(pk.data, off + 12));
     b.kind = u32_at(pk.data, off + 4);
     b.w = static_cast<int>(u32_at(pk.data, off + 0x20));
+    b.h = static_cast<int>(u32_at(pk.data, off + 0x24));
     return b;
 }
 

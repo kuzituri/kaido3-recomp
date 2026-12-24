@@ -14,6 +14,7 @@
 #include "scenes/home_scene.h"
 #include "scenes/mode_select_scene.h"
 #include "scenes/movie_scene.h"
+#include "scenes/option_scene.h"
 #include "scenes/scene.h"
 #include "scenes/theater_scene.h"
 
@@ -47,8 +48,9 @@ private:
     // kBlack: screen black, waiting for the constructor. kSelect: the ModeSelectScene runs.
     // kHome: the HOME screen (entered from the CONQUEST sub menu after CONTINUE, native/docs/scenes/home.md).
     // kTheater: KAIDO THEATER, entered from HOME.
+    // kOption: OPTION, entered from HOME.
     // kGarage: GARAGE placeholder (black, home.md 10.7): entered from HOME at OK label + 53, after the OK-fade.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kTheater };
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kTheater, kOption };
 
     int home_song() const;    // music of HOME and GARAGE
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame
@@ -72,5 +74,6 @@ private:
     std::unique_ptr<home::HomeScene> home_;
     std::unique_ptr<garage::GarageScene> garage_;
     std::unique_ptr<theater::TheaterScene> theater_;
+    std::unique_ptr<option::OptionScene> option_;
     GpuTexture white_;        // 1x1 white texture for the black fade quad (flow enabled only)
 };

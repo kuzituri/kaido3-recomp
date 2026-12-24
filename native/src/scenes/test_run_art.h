@@ -29,7 +29,7 @@ public:
     // One line of text in box `part` of package pkid, at the origin of collect_boxes.
     static void text_at(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const Boxes& boxes, uint32_t part,
                         uint32_t msg_id, int font, int tint = -1);
-    static void question(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const Boxes& boxes, uint32_t msg_id);
+    static void question(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const Boxes& boxes, uint32_t msg_id, uint32_t part = 35);
 };
 
 }  // namespace garage
