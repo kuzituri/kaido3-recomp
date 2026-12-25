@@ -1,11 +1,15 @@
 #include "scenes/main_scene.h"
 
 #include "audio/sound_system.h"
+#include "game/new_game.h"
 #include "input/pad_state.h"
+#include "platform/audio_out.h"
 #include "platform/log.h"
 #include "scenes/boot_timeline.h"
 #include "scenes/load_waits.h"
 
+#include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace {
@@ -19,6 +23,9 @@ constexpr int kMenuMusicDelay = 23;
 constexpr int kHomeMusicStop = 42;
 constexpr int kOptionItem = 5;    // OPTION in the row of HOME
 constexpr int kTheaterItem = 6;   // KAIDO THEATER in the row of HOME
+constexpr int kFilmFade = 30;
+constexpr uint64_t kSoundPerTick = 800, kSoundLead = 1600;   // stereo frames, as in TheaterScene
+constexpr const char* kNewGameFilmPath = "MOV/MV0/02_CNQOP.PSS";
 
 }  // namespace
 
@@ -44,7 +51,9 @@ bool MainScene::load(Renderer& r, std::string& err) {
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
     option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_, flow_.memcard, flow_.game_dir);
-    if (!theater_->load(r, err) || !option_->load(r, err) || !garage_->load(r, err)) return false;
+    name_entry_ = std::make_unique<nameentry::NameEntryScene>(flow_.log_events, *game_, home_->kit());
+    if (!theater_->load(r, err) || !option_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;
+    renderer_ = &r;
     return true;
 }
 
@@ -60,9 +69,77 @@ void MainScene::unload(Renderer& r) {
     if (select_) select_->unload(r);
     if (theater_) theater_->unload(r);
     if (option_) option_->unload(r);
+    if (name_entry_) name_entry_->unload(r);
+    if (ng_film_) {
+        ng_film_->close(r);
+        ng_film_.reset();
+    }
     if (home_) home_->unload(r);
     if (garage_) garage_->unload(r);
     if (flow_.enabled) r.release_texture(white_);
+    renderer_ = nullptr;
+}
+
+void MainScene::open_new_game_film(int64_t L) {
+    ng_film_ = std::make_unique<FilmClip>();
+    ng_film_from_ = L;
+    ng_film_skip_ = -1;
+    ng_film_pushed_ = 0;
+    std::string err;
+    if (!ng_film_->open(*game_, kNewGameFilmPath, err)) {
+        log_error("new-game: %s: %s", kNewGameFilmPath, err.c_str());
+        ng_film_.reset();
+        return;
+    }
+    if (flow_.log_events) log_info("flow: new-game film %s from label %lld", kNewGameFilmPath, static_cast<long long>(L));
+}
+
+void MainScene::new_game_film_tick(int64_t L) {
+    const int64_t shown = L - modesel::kDisplayLag;
+    if (!ng_film_) {
+        ng_home_label_ = L + load_waits::frames(125, 1);
+        leave(Phase::kNewGameBlack, ticks_ - 1);
+        return;
+    }
+    if (ng_film_skip_ < 0 && L >= ng_film_from_ && (pad().triggered & pad::kStart) != 0) {
+        ng_film_skip_ = L - std::max<int64_t>(kFilmFade - (L - ng_film_from_), 0);
+    }
+    const int64_t local = shown - ng_film_from_;
+    if (local < 0) return;
+    std::string err;
+    const int picture = static_cast<int>(local / 2);
+    bool good = ng_film_->decode_to(*renderer_, picture, err);
+    ng_film_->release_before(*renderer_, picture);
+    const uint64_t target = static_cast<uint64_t>(local + 1) * kSoundPerTick + kSoundLead;
+    if (good && ng_film_pushed_ < target) {
+        const size_t n = static_cast<size_t>(target - ng_film_pushed_);
+        ng_pcm_.assign(n * AudioOut::kChannels, 0);
+        good = ng_film_->add_sound(ng_pcm_.data(), n, err);
+        audio::sound().movie(ng_pcm_.data(), n);
+        ng_film_pushed_ = target;
+    }
+    if (!good) log_error("new-game film: %s", err.c_str());
+    if (!good || (ng_film_->ended() && picture >= ng_film_->decoded()) ||
+        (ng_film_skip_ >= 0 && shown - ng_film_skip_ > kFilmFade)) {
+        ng_film_->close(*renderer_);
+        ng_film_.reset();
+        ng_home_label_ = L + load_waits::frames(125, 1);
+        leave(Phase::kNewGameBlack, ticks_ - 1);
+        if (flow_.log_events) {
+            log_info("flow: new-game film ended at label %lld, day HOME at %lld",
+                     static_cast<long long>(L), static_cast<long long>(ng_home_label_));
+        }
+    }
+}
+
+int MainScene::new_game_film_black() const {
+    const int64_t shown = static_cast<int64_t>(ticks_) - 1 - modesel::kDisplayLag + modesel::kLabelOfTick;
+    const int64_t local = shown - ng_film_from_;
+    if (!ng_film_ || local < 0) return 128;
+    const int64_t out = ng_film_skip_ >= 0 ? shown - ng_film_skip_ : 0;
+    const int64_t fade = ng_film_skip_ >= 0 && shown >= ng_film_skip_ ? std::max<int64_t>(out, kFilmFade - local)
+                                                                      : kFilmFade - local;
+    return modesel::skip_fade_alpha(static_cast<int>(std::min<int64_t>(fade, kFilmFade)));
 }
 
 void MainScene::jump(int frame) {
@@ -118,6 +195,9 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kGarage:
     case Phase::kTheater:
     case Phase::kOption:
+    case Phase::kNameEntry:
+    case Phase::kNewGameFilm:
+    case Phase::kNewGameBlack:
         break;
     }
 
@@ -126,15 +206,23 @@ void MainScene::flow_tick(uint64_t t) {
             select_->set_pad(p);
             select_->set_clock(t);
             select_->tick();
-            // CONQUEST -> CONTINUE: HOME takes the screen at its first draw label (sel label + 55, home.md 8.6 / 8.7).
-            // Before that label HOME draws black, as the select screen does after its 40-frame fade.
+            // CONQUEST -> CONTINUE (0): HOME; NEW GAME (1) / ADVANCE NEW GAME (2): name entry (keeps menu song).
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const modesel::SubView v = select_->submenu().view(L);
-            if (v.selected) audio::sound().music(home_song(), kHomeMusicStop, static_cast<int>(home::first_delay_from_select()) + kMenuMusicDelay);
-            if (v.selected && L >= v.sel_L + home::first_delay_from_select()) {
-                leave(Phase::kHome, t);
-                home_->start(v.sel_L + home::first_delay_from_select());
-                if (flow_.log_events) log_info("flow: HOME tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(v.sel_L + home::first_delay_from_select()));
+            if (v.selected && v.cursor == 0) {
+                audio::sound().music(home_song(), kHomeMusicStop, static_cast<int>(home::first_delay_from_select()) + kMenuMusicDelay);
+                if (L >= v.sel_L + home::first_delay_from_select()) {
+                    leave(Phase::kHome, t);
+                    home_->start(v.sel_L + home::first_delay_from_select());
+                    if (flow_.log_events) log_info("flow: HOME tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(v.sel_L + home::first_delay_from_select()));
+                }
+            } else if (v.selected && (v.cursor == 1 || v.cursor == 2)) {
+                const int64_t nl = v.sel_L + nameentry::entry_delay_from_select();
+                if (L >= nl) {
+                    leave(Phase::kNameEntry, t);
+                    name_entry_->start(nl, v.cursor == 2);
+                    if (flow_.log_events) log_info("flow: NAME ENTRY tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(nl));
+                }
             }
             const int64_t ol = select_->option_label();
             if (ol >= 0 && L >= ol) {
@@ -225,6 +313,37 @@ void MainScene::flow_tick(uint64_t t) {
                     if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
                 }
             }
+        } else if (phase_ == Phase::kNameEntry) {
+            name_entry_->set_pad(p);
+            name_entry_->set_clock(t);
+            name_entry_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t cex = name_entry_->cancel_exit_label();
+            const int64_t yex = name_entry_->yes_exit_label();
+            if (cex >= 0 && L >= cex) {
+                leave(Phase::kSelect, t);
+                select_->reopen(cex, 0);
+                if (flow_.log_events) log_info("flow: name-entry cancel -> mode-select tick=%llu (label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(cex));
+            } else if (yex >= 0 && L >= yex) {
+                uint32_t rng = flow_.fixed_step ? static_cast<uint32_t>(L)
+                                                : static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+                if (rng == 0) rng = 1u;
+                game::start_new_game(*save_, name_entry_->name(), name_entry_->advance(), rng, *game_);
+                audio::sound().music(audio::kSongNone, 0);
+                open_new_game_film(yex + load_waits::frames(24, 1));
+                leave(Phase::kNewGameFilm, t);
+                if (flow_.log_events) log_info("flow: new-game started -> film tick=%llu (label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(yex));
+            }
+        } else if (phase_ == Phase::kNewGameFilm) {
+            new_game_film_tick(static_cast<int64_t>(t) + modesel::kLabelOfTick);
+        } else if (phase_ == Phase::kNewGameBlack) {
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            if (ng_home_label_ >= 0 && L >= ng_home_label_) {
+                leave(Phase::kHome, t);
+                home_->start(ng_home_label_);
+                audio::sound().music(home_song(), 0, kMenuMusicDelay);
+                if (flow_.log_events) log_info("flow: new-game -> day HOME tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ng_home_label_));
+            }
         }
         return;
     }
@@ -259,6 +378,16 @@ uint8_t MainScene::vibration() const { return phase_ == Phase::kGarage ? garage_
 
 bool MainScene::movie(MoviePass& out) const {
     if (flow_.enabled && phase_ == Phase::kTheater) return theater_->movie(out);
+    if (flow_.enabled && phase_ == Phase::kNewGameFilm) {
+        const int64_t shown = static_cast<int64_t>(ticks_) - 1 - modesel::kDisplayLag + modesel::kLabelOfTick;
+        const int64_t local = shown - ng_film_from_;
+        if (!ng_film_ || local < 0) return false;
+        const GpuTexture* p = ng_film_->picture(static_cast<int>(local / 2));
+        if (p == nullptr) return false;
+        out.active = true;
+        out.a = out.b = p;
+        return true;
+    }
     // The movie is drawn until the black fade is complete; under the black and on the select screen it is off.
     if (flow_.enabled && phase_ != Phase::kMovie && phase_ != Phase::kSkipFade) return false;
     return movie_.movie(out);
@@ -274,6 +403,7 @@ void MainScene::draw_gs(GsBatch& gs) {
     if (shown == Phase::kGarage) garage_->draw_gs(gs, frame);
     if (shown == Phase::kTheater) theater_->draw_gs(gs, frame);
     if (shown == Phase::kOption) option_->draw_gs(gs, frame);
+    if (shown == Phase::kNameEntry) name_entry_->draw_gs(gs, frame);
 }
 
 void MainScene::draw(SpriteBatch& batch) {
@@ -303,5 +433,13 @@ void MainScene::draw(SpriteBatch& batch) {
         break;
     case Phase::kOption:
         break;  // OPTION is drawn by draw_gs()
+    case Phase::kNameEntry:
+        break;  // name entry is drawn by draw_gs()
+    case Phase::kNewGameFilm:
+        modesel::draw_black_overlay(batch, white_, new_game_film_black(), Renderer::kTargetW, Renderer::kTargetH);
+        break;
+    case Phase::kNewGameBlack:
+        modesel::draw_black_overlay(batch, white_, 128, Renderer::kTargetW, Renderer::kTargetH);
+        break;
     }
 }

@@ -11,6 +11,7 @@
 #include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "scenes/day_result.h"
+#include "scenes/event_popup.h"
 #include "scenes/home_art.h"
 #include "scenes/home_state.h"
 #include "scenes/scene.h"
@@ -73,6 +74,9 @@ private:
     HomeTimeline tl_;  // cursor / art / blink / OK-fade timeline (home_state.h)
     EndGamePopup end_game_;
     EndGameLog end_game_log_;
+    evpopup::EventPopup ev_popup_;
+    evpopup::EventPopupLog ev_log_;
+    evpopup::SeqLens ev_lens_;
     dayres::DayResult result_;
     dayres::DayResultLog result_log_;
     dayres::SeqLens result_lens_;

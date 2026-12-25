@@ -5,6 +5,7 @@
 
 #include "audio/sound_system.h"
 #include "game/day_advance.h"
+#include "game/new_game.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
 #include "scenes/mode_select_scene.h"
@@ -17,8 +18,10 @@ bool HomeScene::load(Renderer& r, std::string& err) {
     if (!art_.load(r, *game_, save_, err)) return false;
     if (!shop::ShopArt::load(art_, *game_, err)) return false;
     if (!dayres::DayResultArt::load(art_, *game_, err)) return false;
+    if (!evpopup::EventPopupArt::load(art_, *game_, err)) return false;
     shop::ShopArt::fill_lengths(art_, shop_lens_);
     dayres::DayResultArt::fill_lengths(art_, result_lens_);
+    evpopup::EventPopupArt::fill_lengths(art_, ev_lens_);
     end_game_.reset(shop_lens_.ask_in, shop_lens_.ask_out);
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
     out_ = r.output_target();
@@ -42,11 +45,21 @@ void HomeScene::start(int64_t first_label, int cursor) {
     started_ = true;
     unlock_logged_ = false;
     first_ = first_label;
+    art_.refresh_variant();
     const bool night = save_ && save_->usable() && save_->night();
-    tl_.reset(first_label, art_.eight_icons(), cursor, -1, night);  // CONTINUE: the cursor starts on GARAGE (item 0)
+    const bool no_car = !night && save_ && game::no_car_yet(*save_);
+    const int cursor0 = (no_car && cursor == 0) ? 1 : cursor;  // no car yet: start on SHOP (icon 1)
+    tl_.reset(first_label, art_.eight_icons(), cursor0, -1, night, no_car);
     end_game_.reset(shop_lens_.ask_in, shop_lens_.ask_out);
     end_game_log_ = {};
     end_game_log_.keep(first_label - 1, end_game_);
+    ev_popup_.clear();
+    if (!night && save_ && save_->usable() && (save_->u32(0xCE40) & 1u) == 0 && no_car) {
+        save_->set_s32(0xCE40, static_cast<int32_t>(save_->u32(0xCE40) | 1u));
+        ev_popup_.enqueue(0, 0);  // welcome popup (0xA02..0xA04)
+    }
+    ev_log_ = {};
+    ev_log_.keep(first_label - 1, ev_popup_);
     if (log_) log_info("home: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
@@ -115,11 +128,31 @@ void HomeScene::tick() {
         end_game_log_.keep(L, end_game_);
         return;
     }
+    if (ev_popup_.active()) {
+        if (ev_popup_.update(L, ev_lens_)) {
+            tl_.reset_blink(L);  // all event popups closed: cursor light starts fresh
+            if (log_) log_info("home: event popup finished tick=%llu (label %lld)",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+        } else {
+            const evpopup::EventPopup::Event e = ev_popup_.tick(L, pad().triggered, ev_lens_);
+            if (e == evpopup::EventPopup::Event::kOk) audio::sound().cue(audio::kCueOk);
+        }
+        ev_log_.keep(L, ev_popup_);
+        return;
+    }
     if (!unlock_logged_ && input_open(L)) {
         unlock_logged_ = true;
         if (log_) log_info("home: input unlocked tick=%llu (label %lld)", static_cast<unsigned long long>(clock_),
                            static_cast<long long>(L));
+        if (ev_popup_.pending()) {
+            ev_popup_.start(L);
+            ev_log_.keep(L, ev_popup_);
+            if (log_) log_info("home: event popup open tick=%llu (label %lld)",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+            return;
+        }
     }
+    ev_log_.keep(L, ev_popup_);
     // Edge presses (home.md 10.3 / 10.6): LEFT / RIGHT move the cursor, CANCEL jumps to END GAME, OK on GARAGE starts
     // the fade. UP / DOWN are no-ops in HOME. The press label is L (= V + 1 of the press vsync V).
     const PadFrame in = pad();
@@ -218,7 +251,7 @@ void HomeScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 shop::ShopArt::draw(art_, L, shop_log_.at(L), shop_lens_, fb_, list);
             } else {
                 if (shop_returning_ && L >= first_) shop_returning_ = false;
-                art_.label_draws(L, first_, tl_.state(L), fb_, list, &end_game_log_.at(L));
+                art_.label_draws(L, first_, tl_.state(L), fb_, list, &end_game_log_.at(L), &ev_log_.at(L), &ev_lens_);
             }
         }
     }

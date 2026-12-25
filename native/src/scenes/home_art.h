@@ -77,6 +77,16 @@ namespace dayres {
 class DayResultArt;
 }
 
+namespace evpopup {
+struct EventPopup;
+struct SeqLens;
+class EventPopupArt;
+}
+
+namespace nameentry {
+class NameEntryArt;
+}
+
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
@@ -104,6 +114,8 @@ class HomeArt {
     friend class shop::ShopArt;
     friend class plateedit::PlateArt;
     friend class dayres::DayResultArt;
+    friend class evpopup::EventPopupArt;
+    friend class nameentry::NameEntryArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err);
@@ -113,9 +125,11 @@ public:
     // blink, OK-fade). Fade-in and OK-fade overlays included. Labels below `first` and labels after the OK-fade
     // (k > 40) draw nothing (the caller shows black).
     void label_draws(int64_t L, int64_t first, const HomeState& st, const GpuTexture& fb, std::vector<GsDraw>& out,
-                     const EndGamePopup* popup = nullptr) const;
+                     const EndGamePopup* popup = nullptr, const evpopup::EventPopup* ev = nullptr,
+                     const evpopup::SeqLens* ev_lens = nullptr) const;
 
-    bool eight_icons() const { return n8_; }
+    void refresh_variant();
+    bool eight_icons() const { return save().eight_icons(); }
     const saveio::SaveData& save() const {
         static const saveio::SaveData kZero = saveio::SaveData::zeroed();
         return save_ ? *save_ : kZero;

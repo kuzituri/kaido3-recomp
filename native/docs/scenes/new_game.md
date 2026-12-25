@@ -28,7 +28,8 @@ Ctor FUN_00320B50, vtable 0x3E2DB0 (update 322D00, draw states 3220F0, state ent
 | 5 | End |
 
 - Start: row 0, column 0. Name buffer `+0xED`, length `+0xE0`, max 10; when full only delete works.
-- Pad bit 0x40 (GUESS: START) moves to End.
+- START moves to End (measured; no blink restart when already there).
+- LEFT / RIGHT wrap inside the row; UP / DOWN wrap through all six rows and keep the column, also across End (measured).
 - CANCEL (cue 2): delete one character; with an empty name -> screen 0x0F (mode select).
 - OK on End: confirm state. With an empty name the default `K_taro` (ELF 0x3C6848, cells 0x3DDAE0) is filled in first.
 - Cues: cursor move 3, blocked move 4, OK 0, CANCEL 2.
@@ -123,9 +124,14 @@ Apart from the items above, only what FUN_0023B970 does not touch survives (+0xD
 
 OPEN: the dealer screens themselves (buying the first car, where the type-9 event is removed).
 
-## 5. What the port lacks
+## 5. The native version
 
-The port's sub menu draws the three rows (mode_select_submenu.h) but NEW GAME and ADVANCE start nothing. Missing: screen 0x00, the `sys` initialisation (3.1-3.4) with its RNG helpers, the CNQOP film hand-off (film_clip.* can play it), day HOME (day_night.md), SHOP and the dealers.
+- Built: name entry (name_entry.*), the film, the day HOME without a car (icon mask, popups: event_popup.*), 3.1, 3.2 steps 1, 2, 4, 3.3 (checked: `K_taro` gives 1850, on screen 1,850,000 CP) and 3.4, in memory only.
+- Highlights blink with sequence 0. The question's sequences: 0x62 (30), then 0x64 (19); back 0x65, then 0x61. Letters: part 105 frame = cell, part 104 frame = cell + 0x40; they stand 40 apart, centred on x = 320. The underline loop 0x63 starts when the keyboard is ready.
+- On the first day the cursor is on SHOP (measured).
+- Loads: 24 labels black before the film, 125 after it, 19 back to the mode select.
+- Compared with PCSX2_ref: 42 dB or better at rest, films 46 dB or better, except the last picture row of the name entry (row 447 repeats the colour of row 0 in the original as on the LOAD page: the even field is 32.7 dB with it).
+- Not built: 3.2 step 3 (unlock rules, used-car market, line-ups, wandering rivals), FUN_0032B030, SHOP and the dealers. ADVANCE NEW GAME runs, but is not compared.
 
 ## 6. Captures (PCSX2_ref only)
 

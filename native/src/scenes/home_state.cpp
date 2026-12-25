@@ -4,18 +4,24 @@
 
 namespace home {
 
-void HomeTimeline::reset(int64_t first, bool n8, int cursor0, int64_t blink_origin, bool night) {
+void HomeTimeline::reset(int64_t first, bool n8, int cursor0, int64_t blink_origin, bool night, bool no_car) {
     first_ = first;
     n8_ = n8;
     night_ = night;
+    no_car_ = no_car;
     cur0_ = cursor0;
     moves_.clear();
     origins_.assign(1, blink_origin >= 0 ? blink_origin : first + kUnlock);
     fade_ = -1;
 }
 
+uint32_t HomeTimeline::enable_mask() const {
+    if (!night_ && no_car_) return n8_ ? 0xA2u : 0x62u;  // no car yet: only SHOP, OPTION, END GAME
+    return night_ ? (n8_ ? 0xF7u : 0x77u) : (n8_ ? 0xFFu : 0x7Fu);  // night clears bit 3 (TIE-UP SPONSOR)
+}
+
 int HomeTimeline::step(int cur, int d) const {
-    const uint32_t mask = night_ ? (n8_ ? 0xF7u : 0x77u) : (n8_ ? 0xFFu : 0x7Fu);  // night clears bit 3 (TIE-UP SPONSOR)
+    const uint32_t mask = enable_mask();
     int n = cur;
     for (int i = 0; i < 32; ++i) {
         n = (n + d + 32) % 32;

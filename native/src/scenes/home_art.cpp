@@ -5,6 +5,8 @@
 #include <cstring>
 
 #include "formats/toc.h"
+#include "game/new_game.h"
+#include "scenes/event_popup.h"
 #include "scenes/mode_select_submenu.h"
 #include "scenes/test_run_art.h"
 #include "platform/log.h"
@@ -24,10 +26,10 @@ constexpr int kPropX = 2, kPropY = 3, kPropWipe = 7, kPropSx = 12, kPropSy = 13,
 constexpr uint32_t kBackdropCursorA = 48, kBackdropCursorB = 49;   // art cross-fade parts (frame = cursor art)
 constexpr uint32_t kBackdropCurtainA = 43, kBackdropCurtainB = 44; // FUN_002461C0: CLUT bank 1
 constexpr uint32_t kBackdropMarker = 28;                           // marker sprite: hidden for the reference save
-constexpr uint32_t kIconHighlight0 = 10;                           // gold highlight sprites (group 2): 10 + i
+constexpr uint32_t kIconHighlight8 = 10, kIconHighlight7 = 9;      // gold highlight sprites (group 2): first + i
 constexpr uint32_t kIconDisabledPart = 2 + 3;                      // TIE-UP SPONSOR (icon index 3)
 constexpr double kDisabledAlpha = 0.3;
-constexpr uint32_t kIconLabelBox = 27;
+constexpr uint32_t kIconLabelBox8 = 27, kIconLabelBox7 = 24;
 constexpr uint32_t kPartNickname = 29, kPartFan = 30;
 constexpr uint32_t kPartCpBox = 11;
 constexpr int kTextDy = 0;               // glyph cell top = text box y
@@ -182,7 +184,8 @@ void HomeArt::overrides(Ctx& cx) const {
     cx.ov[{bd, kBackdropCurtainA}][kPropBank] = curtain_bank;
     cx.ov[{bd, kBackdropCurtainB}][kPropBank] = curtain_bank;
     const uint32_t n = cx.n8 ? 8 : 7;
-    for (uint32_t i = 0; i < n; ++i) cx.ov[{ip, kIconHighlight0 + i}][kPropAlpha] = 0.0;
+    const uint32_t gold = cx.n8 ? kIconHighlight8 : kIconHighlight7;
+    for (uint32_t i = 0; i < n; ++i) cx.ov[{ip, gold + i}][kPropAlpha] = 0.0;
     // highlight blink of the cursor icon: sequence 0 from label first + 1 + 61 (the reference's low point 0.3 gives v)
     // Art cross-fade after a move (home.md 10.4): cmd 48 alpha from sequence 903 at c = L - Lp.
     if (cx.st.art_c >= 0) play_seq(cx, bd, kSeqArt, cx.st.art_c, false);
@@ -190,10 +193,18 @@ void HomeArt::overrides(Ctx& cx) const {
     if (cx.st.blink_origin >= 0 && cx.st.hl_visible) {
         const int64_t k = (cx.st.blink_L - cx.st.blink_origin) % kBlinkPeriod;
         const double v = seqs_.at(kSeqBlink).value(0, kPropAlpha, k, 1.0);
-        cx.ov[{ip, kIconHighlight0 + static_cast<uint32_t>(cx.cursor)}][kPropAlpha] = 1.0 - (1.0 - v) * (1.0 - 0.30) / 0.7;
+        cx.ov[{ip, gold + static_cast<uint32_t>(cx.cursor)}][kPropAlpha] = 1.0 - (1.0 - v) * (1.0 - 0.30) / 0.7;
     }
-    // greyed icon at night only: TIE-UP SPONSOR (enabled by day)
-    if (cx.night) {
+    // greyed icon at night only: TIE-UP SPONSOR (enabled by day); while no_car_yet, every icon outside 0x62/0xA2.
+    if (!cx.night && game::no_car_yet(save())) {
+        const uint32_t mask = cx.n8 ? 0xA2u : 0x62u;
+        for (uint32_t i = 0; i < n; ++i) {
+            if (((mask >> i) & 1u) != 0) continue;
+            auto& dis = cx.ov[{ip, 2u + i}];
+            const double cur = dis.count(kPropAlpha) ? dis[kPropAlpha] : 1.0;
+            dis[kPropAlpha] = kDisabledAlpha * cur;
+        }
+    } else if (cx.night) {
         auto& dis = cx.ov[{ip, kIconDisabledPart}];
         const double cur = dis.count(kPropAlpha) ? dis[kPropAlpha] : 1.0;
         dis[kPropAlpha] = kDisabledAlpha * cur;
@@ -271,7 +282,7 @@ void HomeArt::walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double
                     for (int i = 0; i < k; ++i) div *= 10;
                     visible = value >= div;
                 }
-                if (p == 10) visible = save().usable() && save().u8(0xCE0) != 4;   // FUN_00227C50: DOLL mark
+                if (p == 10) visible = save().usable() && save().u8(0xCE0) != 4 && save().u8(0xCDC) != 0;   // FUN_00227C50: DOLL mark
             }
             if (pkid == kTocBackdrop && p == kBackdropMarker) visible = false;   // flagged saves only
             if (visible) {
@@ -289,14 +300,18 @@ void HomeArt::walk(Ctx& cx, uint32_t pkid, int gid, double gx, double gy, double
     }
 }
 
+void HomeArt::refresh_variant() {
+    n8_ = save().eight_icons();
+    icons_pkg_ = n8_ ? kTocIcons8 : kTocIcons7;
+}
+
 // ------------------------------------------------------------------ assets
 bool HomeArt::load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err) {
     save_ = std::move(save);
-    n8_ = this->save().eight_icons();
-    icons_pkg_ = n8_ ? kTocIcons8 : kTocIcons7;
+    refresh_variant();
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    const uint32_t pkgs[] = {kTocBackdrop, icons_pkg_, kTocCar, kTocHeader, kTocHelp};
+    const uint32_t pkgs[] = {kTocBackdrop, kTocIcons8, kTocIcons7, kTocCar, kTocHeader, kTocHelp};
     for (uint32_t id : pkgs) {
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !pk_[id].parse(std::move(data), err)) {
@@ -725,6 +740,7 @@ void HomeArt::texts_19329(Ctx& cx) const {
     codes.insert(codes.end(), w2.begin(), w2.end());
     std::vector<int> advs(codes.size(), 16);
     line(cx, codes, advs, box(kTocBackdrop, kPartNickname), 16, 16, kTextDy, 0, 0);
+    if (!cx.night && game::no_car_yet(sv)) return;  // day_night.md 4.5: no FAN number while type 9 is queued
     const std::string fan = std::to_string(sv.fan());
     std::vector<uint32_t> digits;
     for (char ch : fan) digits.push_back(static_cast<uint32_t>(1 + (ch - '0')));
@@ -738,7 +754,7 @@ void HomeArt::texts_icons(Ctx& cx) const {
     const std::vector<uint32_t> codes = msg(mid);
     std::vector<int> advs;
     for (uint32_t c : codes) advs.push_back(adv(c));
-    line(cx, codes, advs, box(icons_pkg_, kIconLabelBox), 32, 16, kTextDy, 2, 0);
+    line(cx, codes, advs, box(icons_pkg_, cx.n8 ? kIconLabelBox8 : kIconLabelBox7), 32, 16, kTextDy, 2, 0);
 }
 
 void HomeArt::small_row(Ctx& cx, uint32_t part, const std::vector<uint32_t>& codes, int bank) const {
@@ -848,16 +864,19 @@ void HomeArt::cp_text(Ctx& cx) const {
 
 // ------------------------------------------------------------------ one label
 void HomeArt::label_draws(int64_t L, int64_t first, const HomeState& st, const GpuTexture& fb, std::vector<GsDraw>& out,
-                          const EndGamePopup* popup) const {
+                          const EndGamePopup* popup, const evpopup::EventPopup* ev,
+                          const evpopup::SeqLens* ev_lens) const {
     if (L < first) return;  // before the first HOME draw the frame is black (the caller)
     if (st.fade_k > HomeTimeline::kFadeLen) return;  // after the OK-fade: black, GARAGE placeholder (home.md 10.7)
     const bool has_popup = popup != nullptr && popup->active();
+    const bool has_ev = ev != nullptr && ev->active();
     if (has_popup && popup->leave_at >= 0 && L - popup->leave_at > HomeTimeline::kFadeLen) return;  // black before mode select
+    const bool no_car = !save().night() && game::no_car_yet(save());
     Ctx cx;
     cx.L = L;
     cx.first = first;
     cx.st = st;
-    if (has_popup) cx.st.hl_visible = false;  // icon row gold light is off while a popup is shown
+    if (has_popup || has_ev) cx.st.hl_visible = false;  // icon row gold light is off while a popup is shown
     cx.cursor = st.cursor;
     cx.ip = icons_pkg_;
     cx.n8 = n8_;
@@ -870,16 +889,21 @@ void HomeArt::label_draws(int64_t L, int64_t first, const HomeState& st, const G
     if (cx.show) texts_19329(cx);
     walk(cx, icons_pkg_, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (cx.show) texts_icons(cx);
-    if (cx.show) car_block(cx);
+    if (cx.show && !no_car) car_block(cx);
     walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     help_panel(cx);
-    if (has_popup) cx.ov[{kTocHelp, 0}][kPropBank] = 1.0;  // SELECT / SHORT CUT MENU greyed while a popup is shown
+    if (has_popup || has_ev || no_car) cx.ov[{kTocHelp, 0}][kPropBank] = 1.0;  // SELECT / SHORT CUT MENU greyed
+    if (has_ev) cx.ov[{kTocHelp, 2}][kPropBank] = 1.0;  // CANCEL greyed during event popup
     walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     help_text(cx);
     cp_text(cx);
     // fade-in overlay: A = int(128 (20 - c) / 20) for c = 1..18, c = L - first + 1
     const int64_t c = L - first + 1;
     if (c >= 1 && c < kFadeLen - 1) emit_black(cx, static_cast<int>(128.0 * (kFadeLen - c) / static_cast<double>(kFadeLen)));
+    if (has_ev && ev_lens != nullptr) {
+        evpopup::EventPopupArt::draw(*this, cx, L, *ev, *ev_lens);
+        return;
+    }
     if (has_popup) {
         // Common YES / NO popup (TOC 19307, loaded by ShopArt::load into pk_).
         constexpr uint32_t kTocAsk = 19307, kAskText = 35;

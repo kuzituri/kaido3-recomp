@@ -10,10 +10,12 @@
 
 #include "render/sprite_batch.h"
 #include "scenes/boot_scene.h"
+#include "scenes/film_clip.h"
 #include "scenes/garage_scene.h"
 #include "scenes/home_scene.h"
 #include "scenes/mode_select_scene.h"
 #include "scenes/movie_scene.h"
+#include "scenes/name_entry.h"
 #include "scenes/option_scene.h"
 #include "scenes/scene.h"
 #include "scenes/theater_scene.h"
@@ -51,12 +53,17 @@ private:
     // kTheater: KAIDO THEATER, entered from HOME.
     // kOption: OPTION, entered from HOME.
     // kGarage: GARAGE placeholder (black, home.md 10.7): entered from HOME at OK label + 53, after the OK-fade.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kTheater, kOption };
+    // kNameEntry: NEW GAME / ADVANCE NEW GAME name entry screen (screen 0x00).
+    // kNewGameFilm: 02_CNQOP.PSS after YES on name entry; kNewGameBlack: black wait before day HOME.
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kTheater, kOption, kNameEntry, kNewGameFilm, kNewGameBlack };
 
     int home_song() const;    // music of HOME and GARAGE
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame
     void leave(Phase to, uint64_t t);   // another screen takes the input at tick t
     void flow_tick(uint64_t t);  // t = global tick index
+    void open_new_game_film(int64_t L);
+    void new_game_film_tick(int64_t L);
+    int new_game_film_black() const;
 
     BootScene boot_;
     MovieScene movie_;
@@ -77,5 +84,13 @@ private:
     std::unique_ptr<garage::GarageScene> garage_;
     std::unique_ptr<theater::TheaterScene> theater_;
     std::unique_ptr<option::OptionScene> option_;
+    std::unique_ptr<nameentry::NameEntryScene> name_entry_;
+    std::unique_ptr<FilmClip> ng_film_;
+    Renderer* renderer_ = nullptr;
+    int64_t ng_film_from_ = 0;
+    int64_t ng_film_skip_ = -1;
+    uint64_t ng_film_pushed_ = 0;
+    std::vector<int16_t> ng_pcm_;
+    int64_t ng_home_label_ = -1;
     GpuTexture white_;        // 1x1 white texture for the black fade quad (flow enabled only)
 };

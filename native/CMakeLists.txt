@@ -101,6 +101,7 @@ add_executable(kaido_native
     src/game/race_fx_params.cpp
     src/game/course_collision.cpp
     src/game/day_advance.cpp
+    src/game/new_game.cpp
     src/scenes/test_scene.cpp
     src/scenes/dev_garage3d_scene.cpp
     src/scenes/main_scene.cpp
@@ -125,6 +126,8 @@ add_executable(kaido_native
     src/scenes/shop_state.cpp
     src/scenes/shop_art.cpp
     src/scenes/day_result.cpp
+    src/scenes/event_popup.cpp
+    src/scenes/name_entry.cpp
     src/scenes/plate_state.cpp
     src/scenes/plate_art.cpp
     src/scenes/boot_timeline.cpp

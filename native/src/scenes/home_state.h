@@ -39,7 +39,7 @@ public:
     enum class Cmd { kLeft, kRight, kCancel, kOk };
 
     // blink_origin < 0: default origin first + 62 (the unlock label).
-    void reset(int64_t first, bool n8, int cursor0 = 0, int64_t blink_origin = -1, bool night = true);
+    void reset(int64_t first, bool n8, int cursor0 = 0, int64_t blink_origin = -1, bool night = true, bool no_car = false);
     void reset_blink(int64_t Lp) { origins_.push_back(Lp); }
     // Applies a press with label Lp (edge press, one per tick). Returns true when the press changed the state.
     bool press(int64_t Lp, Cmd cmd);
@@ -47,6 +47,8 @@ public:
 
     bool fading() const { return fade_ >= 0; }
     bool night() const { return night_; }
+    bool no_car() const { return no_car_; }
+    uint32_t enable_mask() const;
     int64_t fade_label() const { return fade_; }                                     // -1 = no fade
     int64_t next_label() const { return fade_ >= 0 ? fade_ + (theater() ? theater_at() : option() ? option_at() : shop() ? shop_at() : day_switch() ? night_at() : garage_at()) : -1; }   // first label of the item's screen, -1 = no fade
     bool shop() const { return night_ && cursor() == 1; }                              // MYSTERIOUS SHOP (night only)
@@ -69,6 +71,7 @@ private:
     int64_t first_ = 0;
     bool n8_ = true;
     bool night_ = true;
+    bool no_car_ = false;
     int cur0_ = 0;
     std::vector<Move> moves_;
     std::vector<int64_t> origins_;
