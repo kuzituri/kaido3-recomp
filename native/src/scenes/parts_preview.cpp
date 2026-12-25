@@ -168,6 +168,10 @@ bool needs_pose_reset(const std::array<uint8_t, game::kSaveCarBytes>& a,
 
 }  // namespace
 
+garage::Garage3D::View preset_b_view() {
+    return make_view(kPresetB, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+}
+
 PartsPreview::Kind PartsPreview::kind_of(const Parts& v) {
     const Parts::Page p = Parts::is_dialog(v.page) ? v.under : v.page;
     if (p == Parts::Page::kMufflerList || p == Parts::Page::kMufflerTip) return Kind::kMuffler;

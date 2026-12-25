@@ -27,7 +27,7 @@
 7. HOME の MYSTERIOUS SHOP（買い物）: 実装済み
 8. HOME の END GAME（セーブの質問に NO と答える道だけ）: 実装済み
 9. NEW GAME と ADVANCE NEW GAME: 名前の入力から最初の昼の HOME まで実装済み（`docs/scenes/new_game.md`）
-10. 昼の SHOP: メニューと NEW CAR DEALER は実装済み（`docs/scenes/dealers.md`）。残りは USED CAR DEALER、TUNING CAR DEALER、PARTS SHOP、DRESS UP SHOP と、昼の TIE-UP SPONSOR
+10. 昼の SHOP: メニュー、NEW CAR DEALER、USED CAR DEALER は実装済み（`docs/scenes/dealers.md`。中古車の DEMONSTRATION MODEL、STATE CAR、R1 の一覧は未実装）。残りは TUNING CAR DEALER、PARTS SHOP、DRESS UP SHOP と、昼の TIE-UP SPONSOR
 
 GARAGE の CONNECTION NET は元のサービスの状態を含めて未調査。
 

@@ -21,6 +21,9 @@ public:
 
     // Backdrop 19334 for the 3D car target and veil cover (states 1..0xB).
     static void backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out, double weight = 1.0);
+    // Backdrop 19331 for the 3D car target and veil cover behind the SHOP menu.
+    static void menu_backdrop(const home::HomeArt& kit, int64_t L, const DayShop& v, const SeqLens& lens,
+                              const GpuTexture& fb, std::vector<GsDraw>& out, double weight = 1.0);
 
     // The figures of a new car: those of the catalogue (car database +0x28C), not those of the car on the road.
     static game::CarStats catalogue_stats(const home::HomeArt& kit, int model, const game::DealerData& data);
@@ -28,37 +31,49 @@ public:
     // Draws the current SHOP menu or NEW CAR DEALER 2D UI, header, help bar, panels, popups, and fades.
     static void draw(const home::HomeArt& kit, int64_t L, const DayShop& v, const game::DealerData& data,
                      const SeqLens& lens, const game::CarStats* show_stats, const GpuTexture& fb,
-                     std::vector<GsDraw>& out);
+                     std::vector<GsDraw>& out, bool with_menu_bg = true);
 
-private:
+    // Shared helpers reused by UsedDealerArt.
     static bool origin(const home::HomeArt& kit, uint32_t pkid, uint32_t part, int gid, double& x, double& y);
     static const UiComp* children(const home::HomeArt& kit, uint32_t pkid, uint32_t group_part);
     static double blink(const home::HomeArt& kit, int seq, uint32_t obj, int64_t t);
-    static uint32_t maker_frame(int maker_id);
     static void put_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid,
                         const std::vector<garage::TextArg>& args = {}, int bank = 0, int alpha = 128);
-    static void put_price_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, int32_t cp_k);
+    static void put_price_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, int32_t cp_k, int bank = 0);
     static void put_centred_lines(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part,
                                   const garage::InfoText::Glyphs& text, int y_offset_lines = 0);
+    static void draw_car_list(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int index, int total,
+                              int64_t from, int64_t out_from, int64_t blink_from, bool show_arrows, int64_t arrows_from = 0);
+    static void draw_price(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int32_t price_k, bool current_mark,
+                           bool owned_mode = false, int64_t list_from = -1);
+    static void draw_payment_panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t panel_from,
+                                   int64_t panel_out, int64_t blink_from, int pay_cursor, bool has_owned,
+                                   int maker_msg, int model, const SeqLens& lens);
+    static void draw_trade_choice_panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t panel_from,
+                                        int64_t panel_out, int64_t blink_from, int cursor, int32_t base_price_k,
+                                        int32_t val_all_k, int32_t val_car_k, const SeqLens& lens);
+    static void draw_trade_confirm_panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t panel_from,
+                                         int64_t panel_out, int64_t blink_from, int cursor, int old_maker,
+                                         int old_model, int new_maker, int new_model, const SeqLens& lens);
+    static void draw_notice_panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t panel_from,
+                                  int64_t panel_out, const SeqLens& lens, uint32_t mid,
+                                  const std::vector<garage::TextArg>& args = {});
+    static void draw_ask_panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t panel_from,
+                               int64_t panel_out, int64_t blink_from, int64_t fade_out_at, int cursor,
+                               const SeqLens& lens, uint32_t mid, const std::vector<garage::TextArg>& args = {});
+    static void draw_header_and_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t help,
+                                     bool shortcut_greyed = true);
+    static void draw_fade(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t fade_out_at,
+                          int64_t fade_in_from);
+
+private:
+    static uint32_t maker_frame(int maker_id);
     static void draw_menu(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
-                          const SeqLens& lens);
+                          const SeqLens& lens, bool with_bg);
     static void draw_makers(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
                             const SeqLens& lens);
-    static void draw_car_list(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int index, int total,
-                              int64_t from, int64_t out_from, int64_t blink_from, bool show_arrows);
     static void draw_colours(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
                              const game::DealerData& data, const SeqLens& lens);
-    static void draw_price(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int32_t price_k, bool current_mark);
-    static void draw_payment(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
-                             const SeqLens& lens);
-    static void draw_trade_choice(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
-                                  const SeqLens& lens);
-    static void draw_trade_confirm(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
-                                   const SeqLens& lens);
-    static void draw_notice(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
-                            const SeqLens& lens, uint32_t mid);
-    static void draw_ask(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
-                         const SeqLens& lens, uint32_t mid);
 };
 
 }  // namespace dayshop

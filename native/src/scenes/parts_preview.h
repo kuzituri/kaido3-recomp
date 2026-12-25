@@ -17,6 +17,9 @@
 
 namespace partslib {
 
+// Camera preset B at rest (view row 0, with its horizontal shift), used by the DAY SHOP menu.
+garage::Garage3D::View preset_b_view();
+
 class PartsPreview {
 public:
     enum class Kind { kNone, kCar, kMuffler };

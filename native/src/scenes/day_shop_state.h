@@ -22,10 +22,15 @@ constexpr int kVisibleColours = 14;    // discs before scroll in 19325
 // Fades (task timings).
 inline int64_t shop_to_home_delay() { return kFadeOut + load_waits::frames(23, 1); }
 inline int64_t shop_to_dealer_delay() { return kFadeOut + load_waits::frames(42, 1); }
+inline int64_t shop_to_used_delay() { return kFadeOut + load_waits::frames(32, 1); }
+inline int64_t used_to_shop_delay() { return kFadeOut + load_waits::frames(19, 1); }
 inline int64_t dealer_to_makers_delay() { return kFadeOut + load_waits::frames(2, 1); }
 inline int64_t dealer_to_cars_delay() { return kFadeOut + load_waits::frames(2, 1); }
 inline int64_t dealer_to_home_delay() { return kFadeOut + load_waits::frames(42, 1); }
 inline int64_t car_load_first_wait() { return load_waits::frames(43); }
+inline int64_t used_load_wait() { return load_waits::frames(52); }
+inline int64_t owned_load_first_wait() { return load_waits::frames(54); }
+inline int64_t owned_load_move_wait() { return load_waits::frames(66); }
 inline int64_t car_load_move_wait() { return load_waits::frames(44); }
 constexpr int64_t kDotsToColoursDelay = 28;
 constexpr int64_t kPanelGap = 36;      // closing first panel + opening next panel (measured OK at t -> open at t+36)
@@ -60,6 +65,15 @@ struct SeqLens {
     int64_t notice_out = 15;     // 0x09 (19306)
     int64_t ask_in = 26;         // 0x0A (19307)
     int64_t ask_out = 24;        // 0x0B (19307)
+
+    int64_t used_bg_in = 35;     // 0x5C (19373)
+    int64_t used_bg_loop = 77;   // 0x5D (19373)
+    int64_t used_title_in = 41;  // 0x27A (19609)
+    int64_t used_icons_in = 32;  // 0x5E (19374)
+    int64_t used_buy_in = 28;    // 0x234 (19591)
+    int64_t used_buy_out = 20;   // 0x235 (19591)
+    int64_t used_sell_in = 28;   // 0x232 (19593)
+    int64_t used_sell_out = 20;  // 0x233 (19593)
 };
 
 enum class Mode { kMenu, kNewCar };
@@ -103,6 +117,9 @@ struct DayShop {
     void set_car_ready(bool ready) { car_ready = ready; }
     // Called by host when plate editor finishes (commits exit target).
     void after_plate(int64_t L, saveio::SaveData* save);
+    // Called by host when returning from USED CAR DEALER to the SHOP menu (cursor on item 1).
+    void return_from_used_dealer(int64_t L, const saveio::SaveData* save, const SeqLens& lens);
+    bool consume_enter_used();
 
     bool menu_ready(int64_t L, const SeqLens& lens) const { return mode == Mode::kMenu && L >= entry_from + lens.menu_ui_in; }
     bool steady(int64_t L, const SeqLens& lens) const;
@@ -132,6 +149,8 @@ struct DayShop {
     bool leave_home_first = false;
     bool bought_first_car = false;
     bool plate_pending = false;
+    bool enter_used_pending = false;
+    bool enter_used_ready = false;
 
     int64_t blink_from = 0;
     int32_t unshown_k = 0;   // price just paid: the header shows the old amount until the picture is black

@@ -132,6 +132,8 @@ add_executable(kaido_native
     src/scenes/shop_art.cpp
     src/scenes/day_shop_state.cpp
     src/scenes/day_shop_art.cpp
+    src/scenes/used_dealer_state.cpp
+    src/scenes/used_dealer_art.cpp
     src/scenes/day_result.cpp
     src/scenes/event_popup.cpp
     src/scenes/name_entry.cpp

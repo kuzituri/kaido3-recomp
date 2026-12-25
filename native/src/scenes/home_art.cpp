@@ -570,6 +570,8 @@ void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, uint32_t p, size_t off, double 
         const int32_t cb = rgb_it != cx.shape_rgb_ov.end() ? static_cast<int32_t>(rgb_it->second & 0xFF) : static_cast<int32_t>(col & 0xFF);
         vs.push_back(GsVtx{kOfx + gs_q16(X - 0.5), kOfyFb0 + gs_q16(Y + dy), 0, 0, cr, cg, cb, a});
     }
+    // +0x48 is the primitive: 4 = triangle strip, 6 = triangle fan (19373, 19586).
+    const bool fan = u32_at(d, off + 0x48) == 6;
     for (size_t i = 0; i + 2 < vs.size(); ++i) {
         GsDraw dr;
         dr.prim = 4;
@@ -580,7 +582,7 @@ void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, uint32_t p, size_t off, double 
         dr.ofx = kOfx;
         dr.ofy = kOfyFb0;
         dr.target = cx.fb;
-        dr.verts = {vs[i], vs[i + 1], vs[i + 2]};
+        dr.verts = {vs[fan ? 0 : i], vs[i + 1], vs[i + 2]};
         cx.out->push_back(dr);
     }
 }

@@ -251,8 +251,21 @@ Out-animations (`FUN_0028D190`) replay each panel's slot 1 and hide its highligh
 ### 4.2 Packages (FACT)
 
 Instances 0x4C, 0x0A, 0x0E, 0x0B, 0x70, 0x71, 0x72, 0x74 as 0x14, 0x25/0xF1/0xF3, 6, 7, plus 0x73 =
-19593, 0xA3 = 19373, 0xA4 = 19374, 0xA5 = 19609, 0xA6 = 19375, 0xA7 = 19591, 0x10 = 19620. Which of
-A3..A7 belongs to which state is OPEN (GUESS: A3..A5 state 0, A7 state 2, 0x73 state 0x10).
+19593 (state 0x10), 0xA3 = 19373 (state 0 background), 0xA4 = 19374 (state 0 icons), 0xA5 = 19609 (state 0
+title and label), 0xA6 = 19375 (behind the car), 0xA7 = 19591 (state 2), 0x10 = 19620.
+
+### 4.2b Measured (captures of buying, selling and trading)
+
+- A UI shape has its primitive at +0x48: 4 = triangle strip, 6 = triangle fan (19373 and 19586 use 6).
+- 19607 (0x74): part 3 frame 3 is PRICE, frame 2 is PURCHASE PRICE (an owned car); group part 4 is the R1 CAR LIST
+  plate (only in states 7 and 0xF, blinking with 0x276), its part 0 is PLAYER'S CAR.
+- Trade panel: PRICE is in colour bank 4, the price and the differences in bank 3, the trade values in bank 0.
+- Value of the fitted parts (`FUN_001860E0`): every part id counts once (equal front and rear tyres or wheels are
+  one entry), and the ECU (rec+0x11) counts too. Factors: 0.7 (mode 2), 0.65 (3), 0.1 (5), 0.125 (6).
+- The owned list is walked to its end when a car is added; sys+0xE42 is not a tail pointer.
+- OK on a listing or a car to sell hides the row at once; the row of the cars to trade fades (0x2E). The next panel
+  opens after the length of 0x2E in all three. The arrows of the first two start after the row has opened (24).
+- The money in the header changes only after the screen has gone black.
 
 ### 4.3 States (FACT)
 

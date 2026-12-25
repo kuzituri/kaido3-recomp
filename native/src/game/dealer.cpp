@@ -6,14 +6,22 @@
 #include "formats/car_db.h"
 #include "formats/car_setup.h"
 #include "formats/toc.h"
+#include "game/day_internal.h"
 #include "game/new_game.h"
 #include "game/part_change.h"
 
 namespace game {
 namespace {
 
-constexpr uint32_t kTocPartPrice = 3134;   // u32 price per part id (782 ids)
-constexpr uint32_t kTradeTableVa = 0x3C75A0; // 21 floats, mode 5 mileage depreciation
+constexpr uint32_t kTocPartPrice = 3134;       // u32 price per part id (782 ids)
+constexpr uint32_t kUsedTableVa = 0x3C74E0;    // 21 floats, mode 2 mileage depreciation
+constexpr uint32_t kUsedK23TableVa = 0x3C7540; // 21 floats, mode 3 mileage depreciation
+constexpr uint32_t kTradeTableVa = 0x3C75A0;   // 21 floats, mode 5 mileage depreciation
+constexpr uint32_t kTradeUsedTblVa = 0x3C7600; // 21 floats, mode 6 mileage depreciation
+constexpr int kMarketCap = 7;
+constexpr size_t kMarketOff = 0x3C28;
+constexpr size_t kMarketRecStride = 0xDC;
+constexpr int32_t kMoneyMaxK = 999999999;
 constexpr size_t kCarDbPaintsOff = 0x1AF4;
 constexpr size_t kCarDbColoursOff = 0x1BC4;
 constexpr size_t kCarDbClassOff = 0x2C4;
@@ -28,7 +36,6 @@ constexpr size_t kPoolSeen = 0x3BBC;       // 264-bit set of unlocked models
 constexpr size_t kListNodes = 0xD74;       // 50 nodes {s16 next, s16 record_idx}
 constexpr size_t kFreeHead = 0xE3C;        // s16
 constexpr size_t kListHead = 0xE40;        // s16
-constexpr size_t kListTail = 0xE42;        // s16
 constexpr size_t kListCount = 0xE44;       // s16
 constexpr size_t kRecords = 0xE48;         // 50 x 0xD8 bytes
 
@@ -97,20 +104,24 @@ uint32_t colour_of(const uint8_t* hsv) {
            (static_cast<uint32_t>(rgb[2]) << 16);
 }
 
-int32_t installed_parts_value_tenths(const uint8_t* rec, const DealerData& data) {
+int32_t installed_parts_value_scaled(const uint8_t* rec, const DealerData& data, double factor) {
     if (!rec) return 0;
     static constexpr int kSingleCats[] = {
         1, 2, 3, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 20, 21, 22, 23,
         29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
     };
+    // 0x1860E0 lists each part id once (equal front and rear parts count one time); 0x32D090 adds price * factor.
+    std::vector<int> seen;
     const auto add_price = [&](int id) -> int32_t {
         if (id < 0 || id >= PartList::kParts) return 0;
-        if (data.parts.part(id).level == 0) return 0;
+        if (std::find(seen.begin(), seen.end(), id) != seen.end()) return 0;
+        seen.push_back(id);
         const size_t u = static_cast<size_t>(id);
         if (u >= data.part_price.size()) return 0;
-        return static_cast<int32_t>(static_cast<float>(data.part_price[u]) * 0.1f);
+        return static_cast<int32_t>(static_cast<double>(static_cast<int32_t>(data.part_price[u])) * factor);
     };
     int32_t sum = 0;
+    sum += add_price(data.parts.id_of(PartList::kEcu, 0, 0, 0, rec[0x11]));
     for (int cat : kSingleCats) sum += add_price(installed_id(data.parts, rec, cat));
     for (int side : {1, 2}) {
         sum += add_price(installed_id(data.parts, rec, PartList::kTyre, side));
@@ -132,12 +143,67 @@ bool load_dealer_data(const IFileSource& game, DealerData& out, std::string& err
     for (size_t i = 0; i < out.part_price.size(); ++i) {
         out.part_price[i] = rd_u32(prices_raw, i * 4);
     }
-    uint8_t tbl_raw[21 * 4];
-    if (!cardb::elf_read(game, kTradeTableVa, tbl_raw, sizeof(tbl_raw), err)) return false;
-    std::memcpy(out.trade_tbl.data(), tbl_raw, sizeof(tbl_raw));
+    auto read_tbl = [&](uint32_t va, std::array<float, 21>& dst) {
+        uint8_t raw[21 * 4];
+        if (!cardb::elf_read(game, va, raw, sizeof(raw), err)) return false;
+        std::memcpy(dst.data(), raw, sizeof(raw));
+        return true;
+    };
+    if (!read_tbl(kUsedTableVa, out.used_tbl)) return false;
+    if (!read_tbl(kUsedK23TableVa, out.used_k23_tbl)) return false;
+    if (!read_tbl(kTradeTableVa, out.trade_tbl)) return false;
+    if (!read_tbl(kTradeUsedTblVa, out.trade_used_tbl)) return false;
     if (!out.parts.load(game, err)) return false;
     out.valid = true;
     return true;
+}
+
+std::vector<UsedListing> used_listings(const saveio::SaveData& save) {
+    std::vector<UsedListing> out;
+    if (!save.usable()) return out;
+    if (kMarketOff + 0x28 + kMarketCap * kMarketRecStride > save.sys.size()) return out;
+    const int16_t count = rd_s16(save.sys, kMarketOff + 0x24);
+    if (count <= 0) return out;
+    const int limit = std::min<int>(count, kMarketCap);
+    int16_t node = rd_s16(save.sys, kMarketOff + 0x20);
+    for (int i = 0; i < limit; ++i) {
+        if (node < 0 || node >= kMarketCap) break;
+        const size_t node_off = kMarketOff + 4 * static_cast<size_t>(node);
+        const int16_t next = rd_s16(save.sys, node_off);
+        const int16_t rec_idx = rd_s16(save.sys, node_off + 2);
+        if (rec_idx >= 0 && rec_idx < kMarketCap) {
+            const size_t rec_off = kMarketOff + 0x28 + kMarketRecStride * static_cast<size_t>(rec_idx);
+            UsedListing item;
+            std::memcpy(item.record.data(), save.sys.data() + rec_off, kCarRecSize);
+            item.kind = static_cast<int>(save.sys[rec_off + 0xD8]);
+            item.slot = static_cast<int>(static_cast<int8_t>(save.sys[rec_off + 0xD9]));
+            out.push_back(item);
+        }
+        node = next;
+    }
+    return out;
+}
+
+int32_t used_price(const UsedListing& listing, const DealerData& data) {
+    const uint16_t model = static_cast<uint16_t>(listing.record[0x08] | (listing.record[0x09] << 8));
+    const uint8_t* e = db_entry(data.car_db, model);
+    if (!e) return 0;
+    int32_t base = 0;
+    std::memcpy(&base, e + kCarDbPriceOff, sizeof(base));
+    const bool mode3 = (listing.kind == 2 || listing.kind == 3);
+    const std::array<float, 21>& tbl = mode3 ? data.used_k23_tbl : data.used_tbl;
+    const double part_factor = mode3 ? 0.65 : 0.7;
+    int32_t v = base;
+    float mileage = 0.0f;
+    std::memcpy(&mileage, listing.record.data() + 0xC8, sizeof(mileage));
+    if (mileage > 0.0f) {
+        const float clamped = std::min(mileage, 100.0f);
+        const int idx = std::clamp(static_cast<int>(clamped) / 5, 0, 20);
+        const float f = tbl[static_cast<size_t>(idx)];
+        v = static_cast<int32_t>(static_cast<float>(base) - static_cast<float>(base) * f);
+    }
+    if ((listing.kind & 1) == 0) v += installed_parts_value_scaled(listing.record.data(), data, part_factor);
+    return v;
 }
 
 std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std::vector<uint8_t>& car_db) {
@@ -196,7 +262,7 @@ int32_t new_car_price(const saveio::SaveData& save, int model, const std::vector
     return static_cast<int32_t>(static_cast<float>(base) * (1.0f - r));
 }
 
-int32_t trade_value(const uint8_t* record, bool with_parts, const DealerData& data) {
+int32_t trade_value(const uint8_t* record, bool with_parts, const DealerData& data, int mode) {
     if (!record) return 0;
     const uint16_t model = static_cast<uint16_t>(record[0x08] | (record[0x09] << 8));
     const uint8_t* e = db_entry(data.car_db, model);
@@ -208,14 +274,17 @@ int32_t trade_value(const uint8_t* record, bool with_parts, const DealerData& da
     int32_t v = base / 2 - days;
     float mileage = 0.0f;
     std::memcpy(&mileage, record + 0xC8, sizeof(mileage));
+    const bool mode6 = (mode == 6);
+    const std::array<float, 21>& tbl = mode6 ? data.trade_used_tbl : data.trade_tbl;
+    const double part_factor = mode6 ? 0.125 : 0.1;
     if (mileage > 0.0f) {
         const float clamped = std::min(mileage, 100.0f);
         const int idx = std::clamp(static_cast<int>(clamped) / 5, 0, 20);
-        const float f = data.trade_tbl[static_cast<size_t>(idx)];
+        const float f = tbl[static_cast<size_t>(idx)];
         v = static_cast<int32_t>(static_cast<float>(v) - static_cast<float>(v) * f);
     }
     if (v < 1) v = 1;
-    if (with_parts) v += installed_parts_value_tenths(record, data);
+    if (with_parts) v += installed_parts_value_scaled(record, data, part_factor);
     return v;
 }
 
@@ -285,13 +354,13 @@ bool add_car(saveio::SaveData& save, const std::array<uint8_t, kCarRecSize>& rec
     if (node < 0 || node >= kDealerGarageCap) return false;
 
     const size_t node_off = kListNodes + 4 * static_cast<size_t>(node);
-    const int16_t next_free = rd_s16(save.sys, node_off);
     const int16_t rec_idx = rd_s16(save.sys, node_off + 2);
     if (rec_idx < 0 || rec_idx >= kDealerGarageCap) return false;
 
-    // Pop from free list and mark end of owned list.
-    wr_s16(save.sys, kFreeHead, next_free);
-    wr_s16(save.sys, node_off, -1);
+    // Append to the owned list. The game walks the list; sys+0xE42 is not a tail pointer.
+    day_impl::Sys sys(save.sys);
+    day_impl::List list(sys, kListNodes, kFreeHead - kListNodes, kListHead - kListNodes, kListCount - kListNodes);
+    list.insert(count);
 
     // Copy car record into its slot; keep base price from DB if source +0xD4 is zero.
     const size_t dst_off = kRecords + kCarRecSize * static_cast<size_t>(rec_idx);
@@ -304,18 +373,7 @@ bool add_car(saveio::SaveData& save, const std::array<uint8_t, kCarRecSize>& rec
         }
     }
 
-    // Append at tail of owned list.
-    const int16_t head = rd_s16(save.sys, kListHead);
-    const int16_t tail = rd_s16(save.sys, kListTail);
-    if (count == 0 || head < 0) {
-        wr_s16(save.sys, kListHead, node);
-        wr_s16(save.sys, kListTail, node);
-    } else {
-        wr_s16(save.sys, kListNodes + 4 * static_cast<size_t>(tail), node);
-        wr_s16(save.sys, kListTail, node);
-    }
-    const int16_t new_count = static_cast<int16_t>(count + 1);
-    wr_s16(save.sys, kListCount, new_count);
+    const int new_count = count + 1;
 
     // Stats / flags (FUN_00290170).
     wr_u32(save.sys, 0xC1C, rd_u32(save.sys, 0xC1C) + 1u);
@@ -334,17 +392,14 @@ bool remove_car(saveio::SaveData& save, int index, const std::vector<uint8_t>& c
     const int16_t count = rd_s16(save.sys, kListCount);
     if (index < 0 || index >= count) return false;
 
-    int16_t prev = -1;
     int16_t node = rd_s16(save.sys, kListHead);
     for (int i = 0; i < index; ++i) {
         if (node < 0 || node >= kDealerGarageCap) return false;
-        prev = node;
         node = rd_s16(save.sys, kListNodes + 4 * static_cast<size_t>(node));
     }
     if (node < 0 || node >= kDealerGarageCap) return false;
 
     const size_t node_off = kListNodes + 4 * static_cast<size_t>(node);
-    const int16_t next = rd_s16(save.sys, node_off);
     const int16_t rec_idx = rd_s16(save.sys, node_off + 2);
     const size_t rec_off = kRecords + kCarRecSize * static_cast<size_t>(rec_idx);
     uint16_t model = 0;
@@ -354,14 +409,9 @@ bool remove_car(saveio::SaveData& save, int index, const std::vector<uint8_t>& c
         kind = save.sys[rec_off + 0xC4];
     }
 
-    if (prev < 0) wr_s16(save.sys, kListHead, next);
-    else wr_s16(save.sys, kListNodes + 4 * static_cast<size_t>(prev), next);
-    if (next < 0) wr_s16(save.sys, kListTail, prev);
-
-    // Return node to head of free list.
-    wr_s16(save.sys, node_off, rd_s16(save.sys, kFreeHead));
-    wr_s16(save.sys, kFreeHead, node);
-    wr_s16(save.sys, kListCount, static_cast<int16_t>(count - 1));
+    day_impl::Sys sys(save.sys);
+    day_impl::List list(sys, kListNodes, kFreeHead - kListNodes, kListHead - kListNodes, kListCount - kListNodes);
+    list.remove(index);
 
     const int current = save.current_index();
     if (index < current) save.select_car(current - 1);
@@ -371,6 +421,45 @@ bool remove_car(saveio::SaveData& save, int index, const std::vector<uint8_t>& c
         const bool used_only = e != nullptr && e[kCarDbUsedOnlyOff] != 0;
         set_bit(save, used_only ? kPoolUsedOnly : kPoolMain, model, true);
     }
+    return true;
+}
+
+bool remove_listing(saveio::SaveData& save, int slot) {
+    if (!save.usable()) return false;
+    if (kMarketOff + 0x28 + kMarketCap * kMarketRecStride > save.sys.size()) return false;
+    day_impl::Sys sys(save.sys);
+    day_impl::List list(sys, kMarketOff, 0x1C, 0x20, 0x24);
+    const int n = list.size();
+    if (n <= 0 || n > kMarketCap) return false;
+    int node = sys.s16(kMarketOff + 0x20);
+    for (int pos = 0; pos < n; ++pos) {
+        if (node < 0 || node >= kMarketCap) return false;
+        const size_t node_off = kMarketOff + 4 * static_cast<size_t>(node);
+        const int rec_idx = sys.s16(node_off + 2);
+        if (rec_idx >= 0 && rec_idx < kMarketCap) {
+            const size_t rec_off = kMarketOff + 0x28 + kMarketRecStride * static_cast<size_t>(rec_idx);
+            if (sys.s8(rec_off + 0xD9) == slot) {
+                list.remove(pos);
+                return true;
+            }
+        }
+        node = sys.s16(node_off);
+    }
+    return false;
+}
+
+bool sell_car(saveio::SaveData& save, int index, bool with_parts, int32_t price_k, const DealerData& data) {
+    if (!save.usable()) return false;
+    if (!with_parts) {
+        if (const uint8_t* old_rec = owned_car_record(save, index)) {
+            std::array<uint8_t, kCarRecSize> copy{};
+            std::memcpy(copy.data(), old_rec, kCarRecSize);
+            take_off_all(data.parts, save, copy.data());
+        }
+    }
+    if (!remove_car(save, index, data.car_db)) return false;
+    const int64_t next = static_cast<int64_t>(save.cp_k()) + static_cast<int64_t>(price_k);
+    save.set_s32(0xD70, static_cast<int32_t>(std::min<int64_t>(next, kMoneyMaxK)));
     return true;
 }
 

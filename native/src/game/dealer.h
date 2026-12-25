@@ -19,14 +19,29 @@ constexpr size_t kCarRecSize = 0xD8;
 
 struct DealerData {
     bool valid = false;
-    std::vector<uint8_t> car_db;      // BUILD.TOC 2870 (264 * 0x1C00 bytes)
-    std::vector<uint32_t> part_price; // BUILD.TOC 3134 (u32 per part id, units of 1,000 CP)
-    std::array<float, 21> trade_tbl{}; // ELF 0x3C75A0 (mode 5 mileage depreciation)
+    std::vector<uint8_t> car_db;           // BUILD.TOC 2870 (264 * 0x1C00 bytes)
+    std::vector<uint32_t> part_price;      // BUILD.TOC 3134 (u32 per part id, units of 1,000 CP)
+    std::array<float, 21> used_tbl{};      // ELF 0x3C74E0 (mode 2 mileage depreciation)
+    std::array<float, 21> used_k23_tbl{};  // ELF 0x3C7540 (mode 3 mileage depreciation, kind 2/3)
+    std::array<float, 21> trade_tbl{};     // ELF 0x3C75A0 (mode 5 mileage depreciation)
+    std::array<float, 21> trade_used_tbl{}; // ELF 0x3C7600 (mode 6 mileage depreciation)
     PartList parts;
 };
 
-// Loads car DB (TOC 2870), part prices (TOC 3134), ELF depreciation table (0x3C75A0) and PartList.
+struct UsedListing {
+    int slot = 0;   // market slot id (record +0xD9, 0..6)
+    int kind = 0;   // listing kind (record +0xD8, 0..7)
+    std::array<uint8_t, kCarRecSize> record{};
+};
+
+// Loads car DB (TOC 2870), part prices (TOC 3134), ELF depreciation tables (0x3C74E0..0x3C7600) and PartList.
 bool load_dealer_data(const IFileSource& game, DealerData& out, std::string& err);
+
+// Used car market listings in list order (dealers.md 4.1, sys+0x3C28).
+std::vector<UsedListing> used_listings(const saveio::SaveData& save);
+
+// Used listing price in units of 1,000 CP (modes 2 / 3 of dealers.md 6; parts only for even kinds).
+int32_t used_price(const UsedListing& listing, const DealerData& data);
 
 // Cars on sale for `maker` (bit set sys+0x3BE0, cardb+0x2F5 == maker), ascending model id.
 std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std::vector<uint8_t>& car_db);
@@ -43,8 +58,8 @@ uint32_t paint_colour(int model, int colour, int k, const std::vector<uint8_t>& 
 // New car price in units of 1,000 CP (value mode 1, dealers.md 6).
 int32_t new_car_price(const saveio::SaveData& save, int model, const std::vector<uint8_t>& car_db);
 
-// Trade-in value in units of 1,000 CP (value mode 5, dealers.md 6).
-int32_t trade_value(const uint8_t* record, bool with_parts, const DealerData& data);
+// Trade-in / sale value in units of 1,000 CP (mode 5: 0x14/0x2D, mode 6: 0x2E, dealers.md 6).
+int32_t trade_value(const uint8_t* record, bool with_parts, const DealerData& data, int mode = 5);
 
 // Builds a new 0xD8-byte car record for `model` and `colour` (dealers.md 3.5).
 std::array<uint8_t, kCarRecSize> new_car_record(int model, int colour, const std::vector<uint8_t>& car_db);
@@ -59,6 +74,13 @@ bool add_car(saveio::SaveData& save, const std::array<uint8_t, kCarRecSize>& rec
 
 // Removes owned car `index` from the list (FUN_002390F0).
 bool remove_car(saveio::SaveData& save, int index, const std::vector<uint8_t>& car_db);
+
+// Unlinks used listing `slot` (FUN_00309180): count - 1, node returned to free list. Timers are not touched.
+bool remove_listing(saveio::SaveData& save, int slot);
+
+// Sells owned car `index` (FUN_0028F360 + FUN_0028F2D0): if `!with_parts` fitted non-stock parts go to the store.
+// Adds `price_k` to sys+0xD70, capped at 999999999.
+bool sell_car(saveio::SaveData& save, int index, bool with_parts, int32_t price_k, const DealerData& data);
 
 // Trades owned car `old_index` for `new_record` (FUN_0028FA30).
 // When `!all`, non-stock fitted parts go to the store via game::take_off_all.

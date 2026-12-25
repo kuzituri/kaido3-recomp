@@ -24,6 +24,7 @@
 #include "render/renderer.h"
 #include "scenes/car_select_state.h"
 #include "scenes/day_shop_state.h"
+#include "scenes/used_dealer_state.h"
 #include "scenes/course_preview.h"
 #include "scenes/garage3d.h"
 #include "scenes/garage_art.h"
@@ -69,9 +70,14 @@ public:
     void start(int64_t enter_label);
     // Day HOME SHOP menu (screen 0x27) and NEW CAR DEALER (screen 0x14), hosted using GarageScene's 3D layer & plate editor.
     void start_day_shop(int64_t first_label);
-    bool day_shop_on() const { return day_shop_on_; }
-    int64_t day_shop_exit_label() const { return day_shop_.exit_label(); }
-    bool day_shop_first_car() const { return day_shop_.exit_to_home_first_car(); }
+    bool day_shop_on() const { return day_shop_on_ || used_dealer_on_; }
+    int64_t day_shop_exit_label() const {
+        if (used_dealer_on_) return used_dealer_.exit_to_home_first_car() ? used_dealer_.exit_label() : -1;
+        return day_shop_.exit_label();
+    }
+    bool day_shop_first_car() const {
+        return used_dealer_on_ ? used_dealer_.exit_to_home_first_car() : day_shop_.exit_to_home_first_car();
+    }
     // Label at which HOME is rebuilt after CANCEL, or -1 while no CANCEL is pending (garage.md 11.6).
     int64_t exit_label() const { return tl_.exit_label(); }
     bool started() const { return started_; }
@@ -135,10 +141,14 @@ private:
     void tick_doll(int64_t L, const PadFrame& in);
     // NUMBER PLATE (screen 0x15, number_plate.md): input while it is open.
     void tick_plate(int64_t L, const PadFrame& in);
-    // Day HOME SHOP (0x27) and NEW CAR DEALER (0x14).
+    // Day HOME SHOP (0x27), NEW CAR DEALER (0x14), and USED CAR DEALER (0x2E).
     void tick_day_shop(int64_t L, const PadFrame& in);
     void draw_day_shop(int64_t L, GsBatch& gs);
+    void tick_used_dealer(int64_t L, const PadFrame& in);
+    void draw_used_dealer(int64_t L, GsBatch& gs);
+    void load_menu_car(int64_t L);
     void load_dealer_car(int64_t L, bool owned, bool silent, int64_t min_wait);
+    void load_used_car(int64_t L, bool owned, int owned_index, const game::UsedListing* listing, int64_t min_wait);
     void update_dealer_car(int64_t L);
     void reflect_room(bool shop);   // the picture the car reflects: of the shops, or of GARAGE by day / night
     void restore_dealer_special();
@@ -224,9 +234,13 @@ private:
     dayshop::SeqLens day_shop_lens_;
     dayshop::DayShop day_shop_;
     dayshop::DayShopLog day_shop_log_;
+    dayshop::UsedDealer used_dealer_;
+    dayshop::UsedDealerLog used_dealer_log_;
     game::DealerData dealer_data_;
     PadRepeat day_shop_pad_;
     bool day_shop_on_ = false;
+    bool used_dealer_on_ = false;
+    bool plate_from_used_ = false;
     std::array<uint8_t, 0xD8> dealer_saved_special_{};
     bool dealer_saved_special_ok_ = false;
     std::future<std::shared_ptr<CarFiles>> dealer_silent_load_;

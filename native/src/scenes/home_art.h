@@ -71,6 +71,7 @@ class ShopArt;
 
 namespace dayshop {
 class DayShopArt;
+class UsedDealerArt;
 }
 
 namespace plateedit {
@@ -117,6 +118,7 @@ class HomeArt {
     friend class doll::DollArt;
     friend class shop::ShopArt;
     friend class dayshop::DayShopArt;
+    friend class dayshop::UsedDealerArt;
     friend class plateedit::PlateArt;
     friend class dayres::DayResultArt;
     friend class evpopup::EventPopupArt;
