@@ -43,6 +43,12 @@ std::vector<UsedListing> used_listings(const saveio::SaveData& save);
 // Used listing price in units of 1,000 CP (modes 2 / 3 of dealers.md 6; parts only for even kinds).
 int32_t used_price(const UsedListing& listing, const DealerData& data);
 
+// Tuning car dealer stock in list order (dealers.md 5.1, sys+0x4270; at most 4 entries, kind = 0).
+std::vector<UsedListing> tuning_stock(const saveio::SaveData& save);
+
+// Tuning car price in units of 1,000 CP (mode 4 of dealers.md 6: base + 1.25 * parts).
+int32_t tuning_price(const std::array<uint8_t, kCarRecSize>& record, const DealerData& data);
+
 // Cars on sale for `maker` (bit set sys+0x3BE0, cardb+0x2F5 == maker), ascending model id.
 std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std::vector<uint8_t>& car_db);
 

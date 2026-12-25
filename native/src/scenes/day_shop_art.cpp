@@ -418,22 +418,22 @@ void DayShopArt::draw_car_list(const home::HomeArt& kit, home::HomeArt::Ctx& cx,
     kit.line(cx, no, advs, kit.box(kTocCarList, kNumberBox), 32, 16, 0, kFontLatin, 0);
 }
 
-void DayShopArt::draw_colours(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
-                              const game::DealerData& data, const SeqLens& lens) {
-    const bool closing = v.col_out >= 0;
-    const int64_t c = std::max<int64_t>(L - (closing ? v.col_out : v.col_from), 0);
+void DayShopArt::draw_colours(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t col_from,
+                              int64_t col_out, int64_t blink_from, int model, int colour, int colour_count,
+                              int colour_win, const game::DealerData& data, const SeqLens& lens) {
+    const bool closing = col_out >= 0;
+    const int64_t c = std::max<int64_t>(L - (closing ? col_out : col_from), 0);
     kit.play_seq(cx, kTocColours, closing ? kSeqColOut : kSeqColIn, c, false);
     const bool open = !closing && c >= lens.col_in;
-    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
-    const int model = v.current_model();
-    const int visible = std::min(v.colour_count - v.colour_win, kVisibleColours);
+    const double bl = blink(kit, kSeqBlink, 0, L - blink_from);
+    const int visible = std::min(colour_count - colour_win, kVisibleColours);
 
     cx.ov[{kTocColours, 62u}][kPropAlpha] = 0.0; // end caps hidden
     if (const UiComp* hl = children(kit, kTocColours, 63u)) {
         for (uint32_t i = 0; i < hl->n; ++i) {
-            const int ci = v.colour_win + static_cast<int>(i);
+            const int ci = colour_win + static_cast<int>(i);
             cx.ov[{kTocColours, hl->first + i}][kPropAlpha] =
-                (open && static_cast<int>(i) < visible && ci == v.colour) ? bl : 0.0;
+                (open && static_cast<int>(i) < visible && ci == colour) ? bl : 0.0;
         }
     }
     if (const UiComp* discs = children(kit, kTocColours, 64u)) {
@@ -443,7 +443,7 @@ void DayShopArt::draw_colours(const home::HomeArt& kit, home::HomeArt::Ctx& cx, 
                 cx.ov[{kTocColours, slot_part}][kPropAlpha] = 0.0;
                 continue;
             }
-            const int ci = v.colour_win + static_cast<int>(i);
+            const int ci = colour_win + static_cast<int>(i);
             if (const UiComp* pair = children(kit, kTocColours, slot_part)) {
                 for (uint32_t k = 0; k < std::min<uint32_t>(pair->n, 2u); ++k) {
                     cx.colour_ov[{kTocColours, pair->first + k}] = game::paint_colour(model, ci, static_cast<int>(k), data.car_db);
@@ -648,7 +648,8 @@ void DayShopArt::draw(const home::HomeArt& kit, int64_t L, const DayShop& v, con
         }
 
         if (v.state == DealerState::kColours || v.col_out >= 0) {
-            draw_colours(kit, cx, L, v, data, lens);
+            draw_colours(kit, cx, L, v.col_from, v.col_out, v.blink_from, v.current_model(), v.colour,
+                         v.colour_count, v.colour_win, data, lens);
         }
 
         cx.car_index = in_trade_list ? v.trade_car_cursor : -1;

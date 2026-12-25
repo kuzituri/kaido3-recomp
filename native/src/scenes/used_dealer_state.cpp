@@ -323,6 +323,8 @@ void UsedDealer::update(int64_t L, saveio::SaveData* save, const game::DealerDat
         } else if (from_st == UsedDealerState::kChangeCar && next == UsedDealerState::kNumberPlate) {
             commit_add_or_trade(save, data, pending_make_current);
         }
+        // The bought car comes back after the trade: its name fades in again.
+        if (from_st == UsedDealerState::kTradeConfirm && (next == UsedDealerState::kChangeCar || next == UsedDealerState::kNumberPlate)) name_from = L;
 
         if (next == UsedDealerState::kListings) {
             state = UsedDealerState::kListings;

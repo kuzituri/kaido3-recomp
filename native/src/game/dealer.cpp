@@ -21,6 +21,9 @@ constexpr uint32_t kTradeUsedTblVa = 0x3C7600; // 21 floats, mode 6 mileage depr
 constexpr int kMarketCap = 7;
 constexpr size_t kMarketOff = 0x3C28;
 constexpr size_t kMarketRecStride = 0xDC;
+constexpr int kTuningCap = 4;
+constexpr size_t kTuningOff = 0x4270;
+constexpr size_t kTuningRecStride = 0xD8;
 constexpr int32_t kMoneyMaxK = 999999999;
 constexpr size_t kCarDbPaintsOff = 0x1AF4;
 constexpr size_t kCarDbColoursOff = 0x1BC4;
@@ -204,6 +207,42 @@ int32_t used_price(const UsedListing& listing, const DealerData& data) {
     }
     if ((listing.kind & 1) == 0) v += installed_parts_value_scaled(listing.record.data(), data, part_factor);
     return v;
+}
+
+std::vector<UsedListing> tuning_stock(const saveio::SaveData& save) {
+    std::vector<UsedListing> out;
+    if (!save.usable()) return out;
+    if (kTuningOff + 0x1C + kTuningCap * kTuningRecStride > save.sys.size()) return out;
+    const int16_t count = rd_s16(save.sys, kTuningOff + 0x18);
+    if (count <= 0) return out;
+    const int limit = std::min<int>(count, kTuningCap);
+    int16_t node = rd_s16(save.sys, kTuningOff + 0x14);
+    for (int i = 0; i < limit; ++i) {
+        if (node < 0 || node >= kTuningCap) break;
+        const size_t node_off = kTuningOff + 4 * static_cast<size_t>(node);
+        const int16_t next = rd_s16(save.sys, node_off);
+        const int16_t rec_idx = rd_s16(save.sys, node_off + 2);
+        if (rec_idx >= 0 && rec_idx < kTuningCap) {
+            const size_t rec_off = kTuningOff + 0x1C + kTuningRecStride * static_cast<size_t>(rec_idx);
+            UsedListing item;
+            std::memcpy(item.record.data(), save.sys.data() + rec_off, kCarRecSize);
+            item.slot = static_cast<int>(out.size());
+            item.kind = 0;
+            out.push_back(item);
+        }
+        node = next;
+    }
+    return out;
+}
+
+int32_t tuning_price(const std::array<uint8_t, kCarRecSize>& record, const DealerData& data) {
+    const uint16_t model = static_cast<uint16_t>(record[0x08] | (record[0x09] << 8));
+    const uint8_t* e = db_entry(data.car_db, model);
+    if (!e) return 0;
+    int32_t base = 0;
+    std::memcpy(&base, e + kCarDbPriceOff, sizeof(base));
+    // Mode 4 of 0x32D090: the price of the car and of its parts together, times 1.25.
+    return static_cast<int32_t>(static_cast<float>(base + installed_parts_value_scaled(record.data(), data, 1.0)) * 1.25f);
 }
 
 std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std::vector<uint8_t>& car_db) {

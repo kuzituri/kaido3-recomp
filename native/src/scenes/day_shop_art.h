@@ -44,6 +44,9 @@ public:
                                   const garage::InfoText::Glyphs& text, int y_offset_lines = 0);
     static void draw_car_list(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int index, int total,
                               int64_t from, int64_t out_from, int64_t blink_from, bool show_arrows, int64_t arrows_from = 0);
+    static void draw_colours(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t col_from,
+                             int64_t col_out, int64_t blink_from, int model, int colour, int colour_count,
+                             int colour_win, const game::DealerData& data, const SeqLens& lens);
     static void draw_price(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int32_t price_k, bool current_mark,
                            bool owned_mode = false, int64_t list_from = -1);
     static void draw_payment_panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t panel_from,
@@ -72,8 +75,6 @@ private:
                           const SeqLens& lens, bool with_bg);
     static void draw_makers(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
                             const SeqLens& lens);
-    static void draw_colours(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
-                             const game::DealerData& data, const SeqLens& lens);
 };
 
 }  // namespace dayshop

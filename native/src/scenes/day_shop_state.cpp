@@ -241,15 +241,23 @@ void DayShop::after_plate(int64_t L, saveio::SaveData* save) {
     }
 }
 
-void DayShop::return_from_used_dealer(int64_t L, const saveio::SaveData* save, const SeqLens& lens) {
+void DayShop::return_from_used_dealer(int64_t L, const saveio::SaveData* save, const SeqLens& lens, int cursor) {
     enter_used_pending = false;
     enter_used_ready = false;
-    enter_menu(L, false, 1, save, lens);
+    enter_tuning_pending = false;
+    enter_tuning_ready = false;
+    enter_menu(L, false, cursor, save, lens);
 }
 
 bool DayShop::consume_enter_used() {
     if (!enter_used_ready) return false;
     enter_used_ready = false;
+    return true;
+}
+
+bool DayShop::consume_enter_tuning() {
+    if (!enter_tuning_ready) return false;
+    enter_tuning_ready = false;
     return true;
 }
 
@@ -281,6 +289,13 @@ void DayShop::update(int64_t L, saveio::SaveData* save, const game::DealerData& 
         if (enter_used_pending) {
             enter_used_pending = false;
             enter_used_ready = true;
+            pending_mode_at = -1;
+            fade_out_at = -1;
+            return;
+        }
+        if (enter_tuning_pending) {
+            enter_tuning_pending = false;
+            enter_tuning_ready = true;
             pending_mode_at = -1;
             fade_out_at = -1;
             return;
@@ -344,6 +359,8 @@ void DayShop::update(int64_t L, saveio::SaveData* save, const game::DealerData& 
             // Answer on "change to this car?"
             commit_car_add_or_trade(save, data, pending_make_current);
         }
+        // The bought car comes back after the trade: its name fades in again.
+        if (from_st == DealerState::kTradeConfirm && (next == DealerState::kChangeCar || next == DealerState::kNumberPlate)) logo_name_from = L;
 
         if (next == DealerState::kColours) {
             state = DealerState::kColours;
@@ -392,7 +409,12 @@ DayShop::Event DayShop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, 
                 start_fade(L, shop_to_used_delay(), Mode::kMenu, DealerState::kMakers);
                 return Event::kOk;
             }
-            if (menu_cursor != 0) return Event::kBlocked; // items 2..4 not built
+            if (menu_cursor == 2) {
+                enter_tuning_pending = true;
+                start_fade(L, shop_to_used_delay(), Mode::kMenu, DealerState::kMakers);
+                return Event::kOk;
+            }
+            if (menu_cursor != 0) return Event::kBlocked; // items 3..4 not built
             const auto mk = (save && save->usable()) ? game::makers_on_sale(*save, data.car_db) : std::vector<int>{};
             if (mk.empty()) return Event::kBlocked;
             start_fade(L, shop_to_dealer_delay(), Mode::kNewCar, DealerState::kMakers);

@@ -74,6 +74,12 @@ struct SeqLens {
     int64_t used_buy_out = 20;   // 0x235 (19591)
     int64_t used_sell_in = 28;   // 0x232 (19593)
     int64_t used_sell_out = 20;  // 0x233 (19593)
+
+    int64_t tuning_bg_in = 35;    // 0x5C (19586)
+    int64_t tuning_bg_loop = 77;  // 0x5D (19586)
+    int64_t tuning_top_in = 41;   // 0x27C (19585)
+    int64_t tuning_menu_in = 28;  // 0x27D (19592)
+    int64_t tuning_menu_out = 20; // 0x27E (19592)
 };
 
 enum class Mode { kMenu, kNewCar };
@@ -117,9 +123,10 @@ struct DayShop {
     void set_car_ready(bool ready) { car_ready = ready; }
     // Called by host when plate editor finishes (commits exit target).
     void after_plate(int64_t L, saveio::SaveData* save);
-    // Called by host when returning from USED CAR DEALER to the SHOP menu (cursor on item 1).
-    void return_from_used_dealer(int64_t L, const saveio::SaveData* save, const SeqLens& lens);
+    // Called by host when returning from USED or TUNING CAR DEALER to the SHOP menu.
+    void return_from_used_dealer(int64_t L, const saveio::SaveData* save, const SeqLens& lens, int cursor = 1);
     bool consume_enter_used();
+    bool consume_enter_tuning();
 
     bool menu_ready(int64_t L, const SeqLens& lens) const { return mode == Mode::kMenu && L >= entry_from + lens.menu_ui_in; }
     bool steady(int64_t L, const SeqLens& lens) const;
@@ -151,6 +158,8 @@ struct DayShop {
     bool plate_pending = false;
     bool enter_used_pending = false;
     bool enter_used_ready = false;
+    bool enter_tuning_pending = false;
+    bool enter_tuning_ready = false;
 
     int64_t blink_from = 0;
     int32_t unshown_k = 0;   // price just paid: the header shows the old amount until the picture is black

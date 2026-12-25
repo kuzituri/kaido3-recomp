@@ -383,6 +383,7 @@ void PlateArt::draw(const home::HomeArt& kit, int64_t L, const PlateEdit& v, con
     kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     kit.cp_text(cx);
     cx.ov[{kTocHelp, 0}][kPropBank] = 2.0;
+    if (v.from_dealer && v.state == 0) cx.ov[{kTocHelp, 2}][kPropBank] = 2.0;  // a dealer has no way back: CANCEL greyed
     kit.help_panel(cx);
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 

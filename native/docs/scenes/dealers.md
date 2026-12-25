@@ -334,7 +334,19 @@ title and label), 0xA6 = 19375 (behind the car), 0xA7 = 19591 (state 2), 0x10 = 
   OPEN). 5, 6, 0xA pop. 7 → 8. 8: STATE CAR → 0xD; else money - D < 0 → 0xA, else 9. 9: YES → price = D,
   traded == current → 0xC, else 0xB. 0xB → 0xC. 0xC: plate YES → 0x15, else leave (0x27 / 0x0C).
 - Back from screen 0x2A: state 3, stack {0,1,2}, car index from mgr+0x31C, colour from mgr+0x320.
-- OPEN: texts, sequences, masks.
+- FACT (code and captures of a cash purchase):
+  - State 0 = drive type menu (19585: FF, FR, MR, 4WD; labels 0xDC8..0xDCB, help 0xDCC..0xDCF; list plate
+    seq 0x5C, cursor 0x5D, on OK 0x27C). The item number is the index of the stock entry (list walk from the
+    head), so a type has exactly one car: "No. 1/ 1".
+  - State 1 = the car (backdrop 19587), help 0xD99 as elsewhere; OK opens the colour row (state 2, help 0xD9A).
+    Price = value(record, mode 4, with parts), taken when state 0 is confirmed.
+  - State 3 = BUY / DEMONSTRATION / STATE CAR (19592, seq 0x27D plate, 0x27E cursor on OK; labels 0xDB5, 0xDB6,
+    0xDB7; help 0xDD0, 0xDD1, 0xDD2).
+  - States 4..0xC: panels as in 0x2E (0x22A/0x22B, 0x22C/0x22D, 0x22E/0x22F). CANCEL from 0: screen 0x27.
+    CANCEL in 4 selects its third item, in 9 / 0xB selects NO, in 0xC selects NO.
+  - Number plate question, YES: the dealer picture stays under the 40 label fade with the old amount in the
+    header; on the first page of the plate editor CANCEL is greyed (part 2 of 19241, bank 2).
+  - Leave: cash = addCar(record, stay = NO), trade = tradeCar(record, traded index, stay, all parts).
 
 ### 5.2 PARTS SHOP (screen 0x18)
 
@@ -361,7 +373,7 @@ title and label), 0xA6 = 19375 (behind the car), 0xA7 = 19591 (state 2), 0x10 = 
 | 1 | new car shop price | base, discounted by day: d = (min(sys+0xD10, 999) - 1) % 28; d = 20, 21, 22 → 3%, 4%, 4%; d = 23 → 5%; d = 24 → 8%; int(base*(1-r)) |
 | 2 | used listing | v = base; if mileage > 0: v = int(base - base*T[int(min(mileage,100))/5]), T = 21 floats at 0x3C74E0; withParts adds int(0.7*price) per installed part |
 | 3 | used listing, kind 2,3 | as 2 with the table at 0x3C7540 and factor 0.65 |
-| 4 | tuning car | base + 1.25*parts |
+| 4 | tuning car | int((base + parts) * 1.25), parts = plain sum of the installed part prices (checked: two cars) |
 | 5 | trade-in at 0x14 / 0x2D | v = base/2 - rec+0xD0 (days); if mileage > 0: v = int(v - v*F[int(min(mileage,100))/5]), F = 21 floats at 0x3C75A0; min 1; withParts adds int(0.1*price) per installed part |
 | 6 | trade-in and sale at 0x2E | as 5 with table 0x3C7600 and factor 0.125 |
 | 7 | stored | rec+0xD4 |
