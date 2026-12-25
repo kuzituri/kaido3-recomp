@@ -317,6 +317,7 @@ bool no_car_yet(const saveio::SaveData& save) { return has_event(save, 9); }
 
 void start_new_game(saveio::SaveData& save, const NameCells& name, bool advance, uint32_t& rng, const IFileSource& game) {
     if (save.sys.size() < kSysSize) save.sys.resize(kSysSize, 0);
+    ++save.generation;
     if (!advance) {
         new_game_core(save, name, rng, game);
         save.set_s32(0xD70, starting_money_k(name));

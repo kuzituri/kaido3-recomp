@@ -169,6 +169,7 @@ private:
     std::future<std::shared_ptr<CarFiles>> car_load_;
     int64_t swap_from_ = -1, swap_ready_ = -1, swap_earliest_ = 0;
     int64_t old_from_ = -1, old_ready_ = -1;   // the change before, drawn until swap_from_
+    uint32_t save_generation_ = 0;            // the save that the car on the turntable was read from
     int swap_index_ = -1, load_index_ = -1;   // the car wanted, the car being read
     int64_t turntable_from_ = -1;   // first label of the turntable after a car change, -1 = since the entry
     bool car_ok_ = true;

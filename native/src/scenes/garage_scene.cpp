@@ -83,6 +83,11 @@ void GarageScene::start(int64_t enter_label) {
     enter_ = enter_label;
     tl_.reset(enter_label, 0, garage_mask());
     update_car(enter_label, true);
+    if (save_ && save_generation_ != save_->generation && save_->owned_cars() > 0) {   // another save since the last visit
+        save_generation_ = save_->generation;
+        show_car(save_->current_index(), enter_label);
+        update_car(enter_label, true);
+    }
     swap_from_ = swap_ready_ = old_from_ = old_ready_ = turntable_from_ = cars_build_ = -1;
     cars_on_ = info_on_ = pages_on_ = setting_on_ = rom_on_ = parts_on_ = doll_on_ = plate_on_ = false;
     parts_preview_.reset();

@@ -56,6 +56,7 @@ public:
 
     // Header words of the file (0..3) and the payload size; empty when zeroed().
     uint32_t header[4] = {0, 0, 0, 0};
+    uint32_t generation = 0;   // counts the times that the whole save was replaced (LOAD, NEW GAME)
     std::string path;           // empty when zeroed()
     std::vector<uint8_t> sys;   // payload = the `sys` struct
 

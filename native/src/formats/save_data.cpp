@@ -218,6 +218,7 @@ ReloadResult reload_save(const std::string& memcard, const std::string& game_dir
     }
     s.path = found;
     s.sys.assign(raw.begin() + kHeaderSize, raw.end());
+    s.generation = out.generation + 1;
     out = std::move(s);
     return ReloadResult::kOk;
 }

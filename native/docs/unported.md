@@ -18,15 +18,16 @@
 ゲームがメモリーカードに書くのは次の場面だけ（2026-12-24 にコードで確認、下の「セーブの書き込み」）。ほかのメニューはメモリー上の
 セーブデータ（sys）を変えるだけなので、保存先を決めなくても作れる。アプリを閉じると変更は消える。作る順:
 
-1. HOME の GO DAY TIME
-2. OPTION と GAME OPTION: 画面は実装済み（`docs/scenes/option.md`）。設定はレースにも反映済み（`docs/scenes/race_options.md`）。残りは LOAD（SAVE は作らない。ハンドルの調整は対象外）
+1. HOME の GO DAY TIME: 画面（TODAY'S RESULT、昼の HOME、GO NIGHT TIME）は実装済み。残りは日付以外のデータの変化（`docs/scenes/day_night.md` 3 章）と、昼の HOME のニュース
+2. OPTION と GAME OPTION: 画面は実装済み（`docs/scenes/option.md`）。設定はレースにも反映済み（`docs/scenes/race_options.md`）。LOAD も実装済み（SAVE は作らない。ハンドルの調整は対象外）
 3. TUNE UP の SETTING と ROM SETTING は実装済み（`docs/scenes/setting.md`、`docs/scenes/rom_setting.md`）
 4. TUNE UP の PARTS LIBRARY（0x17、仕様は `docs/scenes/parts_library.md`。EQUIPMENT、SCRAP PARTS、TAKE OFF PARTS）
 5. NUMBER PLATE、GARAGE の DOLL
-6. SPONSOR INFO の契約の解除、RIVAL INFO のプロフィールでの決定（車をもらう）
-7. HOME の MYSTERIOUS SHOP（買い物）
-8. HOME の END GAME（セーブの質問に NO と答える道だけ）
-9. NEW GAME と ADVANCE NEW GAME
+6. SPONSOR INFO の契約の解除、RIVAL INFO のプロフィールでの決定（車をもらう）: 実装済み
+7. HOME の MYSTERIOUS SHOP（買い物）: 実装済み
+8. HOME の END GAME（セーブの質問に NO と答える道だけ）: 実装済み
+9. NEW GAME と ADVANCE NEW GAME: 名前の入力から最初の昼の HOME まで実装済み（`docs/scenes/new_game.md`）。残りは中古車市場などの初期化
+10. 昼の SHOP（新車・中古車の店など）と TIE-UP SPONSOR
 
 GARAGE の CONNECTION NET は元のサービスの状態を含めて未調査。
 
