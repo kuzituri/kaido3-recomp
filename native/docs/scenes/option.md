@@ -215,7 +215,7 @@ All texts are messages; the key tables are code (section 4.5).
 - State 6: button pictures, "1P" / "2P" and the device title stand from the first frame on; both DEFAULT hints blink together with 0x3A7.
 - From the mode select (GAME OPTION): first picture 57 frames after OK, back 40 + 12 frames after CANCEL, with the cursor on GAME OPTION.
 
-Not in the native version: state 7 (calibration, needs a wheel), LOAD, SAVE. GT FORCE pages are built from the packages and not compared with a picture.
+Not in the native version: state 7 (calibration, needs a wheel), SAVE. GT FORCE pages are built from the packages and not compared with a picture.
 
 ## 11. LOAD (screen 0x01, read only)
 
@@ -262,3 +262,25 @@ List of screen 1: common instances + 0x186..0x190 (TOC 19654..19663, 19735) and 
 ### 11.6 Port and captures
 The port has the boot form of this screen only (load_scene.*: TOC 19654 / 19669, font 19068). Missing: the dialog states, YES/NO, reading the card file on request with CRC check, replacing the profile in memory, the return to OPTION.
 Captures (PCSX2_ref; LOAD only reads): OPTION, cursor on LOAD (item 4), OK -> wait for 0x0D; NO first (check the highlight), then again with YES -> 0x12 / 0x13. Never choose item 5 (SAVE). OPEN: layout and timing of the dialog, the exact cue of each step.
+
+### 11.7 Layout and motion (package read; times measured in PCSX2_ref)
+Panel 19669, font 19068 (22 px lines). Parts of its root:
+
+| Part | What |
+| --- | --- |
+| 68 | the panel (children 60 dots, 61 title picture, 62 frame, 63 backdrop); sequence 0x2FA in (panel 0..15), 0x2FB out (panel 10..24); both 30 long |
+| 61 | title: frame = its own (20) for LOAD |
+| 67 | the button plates: children 24 (YES, y 0), 25 (NO, y 32), 26 (OK, y 8) |
+| 66 | the golden lights over them: children 12 (YES), 13 (NO), 14 (OK); alpha blinks like the light of the menu |
+| 65 | the button texts: boxes 0 (YES 0x2C7), 1 (NO 0x2C8), 2 (OK 0x318), Latin font, centred |
+| 64 | the message box: x 56, y 142, 528 x 132; lines centred, the block of lines centred vertically |
+| 60 | the six dots, only while loading (state 0x12): sequence 0x396 once (30, fades them in), 0x2FD loop (150). Properties 76, 92, 108 of a shape (parts 28, 30, 32, 34, 36, 38) = red, green, blue 0..255 of the whole shape |
+
+- The backdrop 19654 goes on without a break; the title and the bar of OPTION and the help bar are not there while the panel is.
+- `<fffb>` = the name of the file (message 0x432), `<fffa>` = the digit 1.
+- OK on LOAD: the light and the item name go, the menu plays its out sequence; 2 labels later OPTION and the help bar are gone and the panel plays 0x2FA. The text appears when 0x2FA has ended.
+- The checking text (0x413) stays about 35 labels after the panel is open, then the question (0x41A), NO lit.
+- NO: text, buttons and light go at once, 0x2FB plays, then OPTION comes back as from one of its pages: menu in sequence, cursor on LOAD, help bar at once.
+- YES: the loading text (0x420) with the dots, about 55 labels; then 0x421 with OK. OK leaves as NO does.
+- No fades to black anywhere. The panel does not close between its messages; the buttons change with the message.
+- Compared: 40 dB or better without the last picture row. Row 447 shows the colour of row 0 in the original (its copy reads past the picture; no help bar covers it here); the native picture goes on to the bottom.

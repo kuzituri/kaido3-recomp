@@ -1,5 +1,7 @@
 #include "scenes/home_state.h"
 
+#include "input/pad_state.h"
+
 namespace home {
 
 void HomeTimeline::reset(int64_t first, bool n8, int cursor0, int64_t blink_origin) {
@@ -61,6 +63,82 @@ HomeState HomeTimeline::state(int64_t L) const {
     s.fade_k = (fade_ >= 0 && L >= fade_) ? L - fade_ : -1;
     s.garage = fade_ >= 0 && L >= fade_ + garage_at();
     return s;
+}
+
+void EndGamePopup::reset(int64_t in_len, int64_t out_len) {
+    *this = EndGamePopup{};
+    ask_in = in_len;
+    ask_out = out_len;
+}
+
+void EndGamePopup::open(int64_t L) {
+    const int64_t in_len = ask_in;
+    const int64_t out_len = ask_out;
+    reset(in_len, out_len);
+    state = State::kAsk1;
+    cursor = 1;  // Q1 opens with the cursor on NO
+    dlg_from = L;
+    blink_from = L + ask_in;
+}
+
+bool EndGamePopup::update(int64_t L) {
+    if (dlg_out < 0 || L <= dlg_out + ask_out) return false;
+    dlg_out = -1;
+    if (dlg_next == State::kNone) {
+        state = State::kNone;
+        dlg_from = -1;
+        return true;
+    }
+    state = dlg_next;
+    cursor = next_cursor;
+    dlg_from = L;
+    blink_from = L + ask_in;
+    return false;
+}
+
+EndGamePopup::Event EndGamePopup::tick(int64_t L, uint16_t edges) {
+    if (!steady(L)) return Event::kNone;
+    const auto pressed = [&](uint16_t b) { return (edges & b) != 0; };
+    const bool ok = pressed(pad::kCross) || pressed(pad::kCircle);
+    const bool cancel = pressed(pad::kTriangle) || pressed(pad::kSquare);
+    const bool ud = pressed(pad::kUp) || pressed(pad::kDown);
+    if (ud) {
+        cursor ^= 1;
+        blink_from = L;
+        return Event::kMove;
+    }
+    if (state == State::kAsk1) {
+        if (ok) {
+            dlg_out = L;
+            if (cursor == 0) {
+                dlg_next = State::kAsk2;
+                next_cursor = 0;  // Q2 opens with the cursor on YES
+            } else {
+                dlg_next = State::kNone;
+            }
+            return Event::kOk;
+        }
+        if (cancel) {
+            // CANCEL only moves the cursor to NO and stays in Q1.
+            if (cursor != 1) blink_from = L;
+            cursor = 1;
+            return Event::kCancel;
+        }
+        return Event::kNone;
+    }
+    // State::kAsk2 ("save?")
+    if (ok) {
+        if (cursor == 0) return Event::kBlocked;  // saving is not built
+        leave_at = L;  // Q2 NO: popup stays without light, 40-label fade to mode select
+        return Event::kOk;
+    }
+    if (cancel) {
+        dlg_out = L;
+        dlg_next = State::kAsk1;
+        next_cursor = 0;  // Q2 CANCEL reopens Q1 with the cursor on YES (night scr+0x104 was cleared entering Q2)
+        return Event::kCancel;
+    }
+    return Event::kNone;
 }
 
 }  // namespace home

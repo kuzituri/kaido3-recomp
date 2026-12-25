@@ -111,8 +111,8 @@ struct SponsorInfo {
         if (state == State::kAsk) {
             if (L < dlg_from + kAskIn) return Event::kNone;
             if (cancel) {
+                if (ask != 1) blink_from = L;
                 ask = 1;
-                blink_from = L;
                 return Event::kCancel;
             }
             if (ok) {

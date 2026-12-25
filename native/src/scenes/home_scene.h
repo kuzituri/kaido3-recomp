@@ -40,9 +40,13 @@ public:
     int64_t first() const { return first_; }
     // First label of the screen that OK opens (OK label + 53), or -1 while no OK-fade is running.
     // MYSTERIOUS SHOP is run inside HomeScene so HOME's music keeps playing.
-    int64_t next_label() const { return tl_.shop() ? -1 : tl_.next_label(); }
-    bool theater() const { return tl_.theater(); }   // that screen is KAIDO THEATER, otherwise GARAGE
-    bool option() const { return tl_.option(); }     // that screen is OPTION
+    int64_t next_label() const {
+        if (end_game_.leave_at >= 0) return end_game_.exit_label();
+        return tl_.shop() ? -1 : tl_.next_label();
+    }
+    bool theater() const { return end_game_.leave_at < 0 && tl_.theater(); }   // that screen is KAIDO THEATER, otherwise GARAGE
+    bool option() const { return end_game_.leave_at < 0 && tl_.option(); }     // that screen is OPTION
+    bool end_game() const { return end_game_.leave_at >= 0; }                  // leaving to mode select (END GAME -> NO)
     HomeArt& kit() { return art_; }
 
 private:
@@ -55,6 +59,8 @@ private:
     bool shop_open_ = false;
     bool shop_returning_ = false;
     HomeTimeline tl_;  // cursor / art / blink / OK-fade timeline (home_state.h)
+    EndGamePopup end_game_;
+    EndGameLog end_game_log_;
     shop::Shop shop_;
     shop::ShopLog shop_log_;
     shop::SeqLens shop_lens_;

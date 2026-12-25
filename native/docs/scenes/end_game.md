@@ -8,7 +8,7 @@ Static analysis (no emulator run). FACT = read in the decompiled code or the ELF
 |---|---|---|---|---|
 | Icon row | OK on END GAME (index 7 of 8, 6 of 7) | -> 2 | -> 5 | question 1, cursor = **NO** |
 | Q1 | OK on NO | -> 0 | -> 0 | back to the icon row |
-| Q1 | CANCEL | pop to menu | pop to menu | |
+| Q1 | CANCEL | only moves the cursor to NO | (same, GUESS) | measured; the popup stays |
 | Q1 | OK on YES | -> 3 | -> 6 | question 2, cursor = **YES** |
 | Q2 | OK on NO | screen 0x0F | screen 0x0F | mode select, no save |
 | Q2 | CANCEL | back to Q1 | back to Q1 (also clears `scr+0x54C`) | **Q1 comes back with the cursor on YES** on both HOMEs (the byte was reset to 0 = YES on entering Q2; the night HOME does not restore it) |
@@ -52,3 +52,10 @@ Night HOME is ported (native/src/scenes/home_*), but its OK acts only on GARAGE,
 | Q1 | CANCEL (cursor jumps to END GAME), OK |
 | Q2 | then UP (to YES), OK. Stop here: do not press OK again |
 | NO path to mode select | at Q2: DOWN (to NO), check the highlight on a capture, then OK |
+
+## 7. Measured in PCSX2_ref (night HOME)
+
+- The popup is the common YES / NO one (19307, in 26, out 24 labels): text, buttons' texts and light appear when the in sequence has ended and are gone at the press that closes it.
+- While a popup is there: the golden light of the icon row is off, the item name, the help text of END GAME and the car texts stay, SELECT / SHORT CUT MENU is grey.
+- Q1 NO: the popup closes, then the light of END GAME starts again (blink from its start). Q1 YES: the popup closes completely, then Q2 opens. Q2 CANCEL: closes, then Q1 opens with the cursor on YES.
+- Q2 NO: the popup stays with its texts, the light is gone; 40 labels fade to black; then the mode select comes in as after leaving GAME OPTION (6 labels of loading), with its fade and entry motion, cursor on CONQUEST MODE.

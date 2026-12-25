@@ -34,6 +34,25 @@ void OptionScene::tick() {
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
     audio::SoundSystem& s = audio::sound();
     now_.update(L, save_.get());
+    if (now_.page == Option::Page::kLoadCard && now_.page_out < 0) {
+        if (now_.load_need_check) {
+            const bool exists = saveio::save_exists(memcard_, game_dir_);
+            if (log_) log_info("option: card check at label %lld: %s", static_cast<long long>(L), exists ? "found" : "missing");
+            now_.finish_check(L, exists);
+        } else if (now_.load_need_read) {
+            std::string err;
+            const saveio::ReloadResult res = saveio::reload_save(memcard_, game_dir_, *save_, err);
+            if (res == saveio::ReloadResult::kOk) {
+                now_.reload_from_save(save_.get());
+                if (save_->usable()) s.set_levels(now_.bgm, now_.se);
+                kit_->cars_changed();
+                if (log_) log_info("option: card reload at label %lld: ok", static_cast<long long>(L));
+            } else if (log_) {
+                log_info("option: card reload at label %lld: failed (%s)", static_cast<long long>(L), err.c_str());
+            }
+            now_.finish_read(res);
+        }
+    }
     const uint16_t edges = repeat_.edges(pad());
     if (now_.leave >= 0) {
         log_of_.keep(L, now_);

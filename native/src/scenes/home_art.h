@@ -107,7 +107,8 @@ public:
     // GS draws of reference label L for the progressive candidate, `st` = HomeTimeline state of L (cursor, art,
     // blink, OK-fade). Fade-in and OK-fade overlays included. Labels below `first` and labels after the OK-fade
     // (k > 40) draw nothing (the caller shows black).
-    void label_draws(int64_t L, int64_t first, const HomeState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void label_draws(int64_t L, int64_t first, const HomeState& st, const GpuTexture& fb, std::vector<GsDraw>& out,
+                     const EndGamePopup* popup = nullptr) const;
 
     bool eight_icons() const { return n8_; }
     const saveio::SaveData& save() const {

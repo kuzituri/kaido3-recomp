@@ -43,7 +43,7 @@ bool MainScene::load(Renderer& r, std::string& err) {
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, save_);
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
-    option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_);
+    option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_, flow_.memcard, flow_.game_dir);
     if (!theater_->load(r, err) || !option_->load(r, err) || !garage_->load(r, err)) return false;
     return true;
 }
@@ -149,11 +149,19 @@ void MainScene::flow_tick(uint64_t t) {
             const bool still = home_->next_label() < 0;
             home_->tick();
             if (still && home_->next_label() >= 0 && home_->theater()) audio::sound().music(audio::kSongNone, kHomeMusicStop);   // KAIDO THEATER has no music of its own
+            if (still && home_->next_label() >= 0 && home_->end_game()) {
+                audio::sound().music(audio::kSongTitle, kHomeMusicStop,
+                                     static_cast<int>(home::HomeTimeline::end_game_at()) + kMenuMusicDelay);
+            }
             // HOME -> GARAGE placeholder: the 0x0A screen takes over at OK label + 53 (home.md 10.7; the first 0x0A draw
             // of the oracle is at V 11933 = OK V + 53). Before that the HOME frame is black (k > 40), so the switch is not visible.
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const int64_t gl = home_->next_label();
-            if (gl >= 0 && L >= gl && home_->theater()) {
+            if (gl >= 0 && L >= gl && home_->end_game()) {
+                leave(Phase::kSelect, t);
+                select_->reopen(gl, 0);   // FUN_0023EE80: cursor on CONQUEST MODE when returning from HOME
+                if (flow_.log_events) log_info("flow: mode-select rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
+            } else if (gl >= 0 && L >= gl && home_->theater()) {
                 leave(Phase::kTheater, t);
                 theater_->start(gl);
                 if (flow_.log_events) log_info("flow: KAIDO THEATER tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));

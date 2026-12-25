@@ -79,6 +79,7 @@ int64_t Option::length_in() const {
     case Page::kButtons: return 20;
     case Page::kAsk: return kDlgIn;
     case Page::kDone: return kNoticeIn;
+    case Page::kLoadCard: return kLoadIn;
     }
     return 0;
 }
@@ -95,6 +96,7 @@ int64_t Option::length_out() const {
     case Page::kButtons: return 16;
     case Page::kAsk: return kDlgOut;
     case Page::kDone: return kNoticeOut;
+    case Page::kLoadCard: return kLoadOut;
     }
     return 0;
 }
@@ -258,7 +260,45 @@ void Option::enter(int64_t from, Page from_page, const saveio::SaveData* save) {
     case Page::kAsk:
     case Page::kDone:
         break;
+    case Page::kLoadCard:
+        load_state = LoadState::kChecking;
+        load_state_from = from + kLoadIn;
+        load_cursor = 1;
+        load_error_msg = 0;
+        load_need_check = false;
+        load_need_read = false;
+        load_read_done = false;
+        load_read_result = saveio::ReloadResult::kOk;
+        break;
     }
+}
+
+void Option::reload_from_save(const saveio::SaveData* save) {
+    reset_defaults();
+    load_page(Page::kGame, save);
+    load_page(Page::kSound, save);
+    load_page(Page::kController, save);
+    load_page(Page::kView, save);
+    load_buttons(save);
+}
+
+void Option::finish_check(int64_t L, bool exists) {
+    load_need_check = false;
+    load_state_from = L;
+    blink_from = L;
+    if (exists) {
+        load_state = LoadState::kQuestion;
+        load_cursor = 1;
+    } else {
+        load_state = LoadState::kError;
+        load_error_msg = kMsgNoFile;
+    }
+}
+
+void Option::finish_read(saveio::ReloadResult res) {
+    load_need_read = false;
+    load_read_done = true;
+    load_read_result = res;
 }
 
 void Option::open(int64_t from, const saveio::SaveData* save) {
@@ -288,7 +328,26 @@ void Option::update(int64_t L, const saveio::SaveData* save) {
         }
         return;
     }
-    if (page_out < 0 || L < next_from()) return;
+    if (page_out < 0) {
+        if (page == Page::kLoadCard) {
+            if (load_state == LoadState::kChecking && !load_need_check &&
+                L >= load_state_from + load_waits::frames(kLoadCheckWait, 1)) {
+                load_need_check = true;
+            } else if (load_state == LoadState::kLoading && load_read_done &&
+                       L >= load_state_from + load_waits::frames(kLoadReadWait, 1)) {
+                load_state_from = L;
+                blink_from = L;
+                if (load_read_result == saveio::ReloadResult::kOk) {
+                    load_state = LoadState::kDone;
+                } else {
+                    load_state = LoadState::kError;
+                    load_error_msg = load_read_result == saveio::ReloadResult::kNoFile ? kMsgNoFile : kMsgBadData;
+                }
+            }
+        }
+        return;
+    }
+    if (L < next_from()) return;
     const int64_t at = next_from();
     const Page from_page = page;
     page = next;
@@ -316,7 +375,7 @@ Option::Event Option::tick(int64_t L, uint16_t edges, saveio::SaveData* save) {
             case kSoundConfig: turn(L, Page::kSound); return Event::kOk;
             case kKeyConfig: turn(L, Page::kDevice); return Event::kOk;
             case kViewConfig: turn(L, Page::kView); return Event::kOk;
-            case kLoad:
+            case kLoad: turn(L, Page::kLoadCard); return Event::kOk;
             case kSave: return Event::kBlocked;
             case kAllDefault:
                 page = Page::kAsk;
@@ -539,6 +598,36 @@ Option::Event Option::tick(int64_t L, uint16_t edges, saveio::SaveData* save) {
             return Event::kOk;
         }
         if (cancel) return Event::kCancel;
+        return Event::kNone;
+
+    case Page::kLoadCard:
+        if (load_state == LoadState::kQuestion) {
+            if (ud != 0) {
+                load_cursor ^= 1;
+                blink_from = L;
+                return Event::kMove;
+            }
+            if (ok) {
+                if (load_cursor == 1) {
+                    turn(L, Page::kMenu);
+                } else {
+                    load_state = LoadState::kLoading;
+                    load_state_from = L + 1;
+                    load_need_read = true;
+                    load_read_done = false;
+                }
+                return Event::kOk;
+            }
+            if (cancel) {
+                turn(L, Page::kMenu);
+                return Event::kCancel;
+            }
+        } else if (load_state == LoadState::kDone || load_state == LoadState::kError) {
+            if (ok) {
+                turn(L, Page::kMenu);
+                return Event::kOk;
+            }
+        }
         return Event::kNone;
     }
     return Event::kNone;

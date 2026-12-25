@@ -27,6 +27,37 @@ bool read_file(const std::string& path, std::vector<uint8_t>& out) {
 uint32_t le32(const uint8_t* p) {
     return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }
+
+uint16_t crc16_ccitt(const uint8_t* data, size_t len) {
+    uint16_t crc = 0xFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= static_cast<uint16_t>(data[i]) << 8;
+        for (int b = 0; b < 8; ++b) {
+            crc = (crc & 0x8000u) ? static_cast<uint16_t>((crc << 1) ^ 0x1021u) : static_cast<uint16_t>(crc << 1);
+        }
+    }
+    return crc;
+}
+
+std::string find_save_path(const std::string& memcard, const std::string& game_dir) {
+    std::vector<std::string> roots;
+    if (!memcard.empty()) {
+        roots.push_back(memcard);
+    } else {
+        if (!game_dir.empty()) {
+            std::error_code ec;
+            const fs::path g = fs::absolute(game_dir, ec);
+            roots.push_back((g / "mc0").string());
+            roots.push_back((g.parent_path() / "build" / "native_ref" / "save_snapshot" / "mc0").string());
+        }
+    }
+    for (const std::string& root : roots) {
+        const fs::path p = fs::path(root) / kSysName / kSysName;
+        std::error_code ec;
+        if (fs::is_regular_file(p, ec)) return p.string();
+    }
+    return {};
+}
 }  // namespace
 
 SaveData SaveData::zeroed() {
@@ -124,27 +155,12 @@ HeaderStrip SaveData::header_strip() const {
     return h;
 }
 
+bool save_exists(const std::string& memcard, const std::string& game_dir) {
+    return !find_save_path(memcard, game_dir).empty();
+}
+
 bool load_save(const std::string& memcard, const std::string& game_dir, SaveData& out, std::string& err) {
-    std::vector<std::string> roots;
-    if (!memcard.empty()) {
-        roots.push_back(memcard);
-    } else {
-        if (!game_dir.empty()) {
-            std::error_code ec;
-            const fs::path g = fs::absolute(game_dir, ec);
-            roots.push_back((g / "mc0").string());
-            roots.push_back((g.parent_path() / "build" / "native_ref" / "save_snapshot" / "mc0").string());
-        }
-    }
-    std::string found;
-    for (const std::string& root : roots) {
-        const fs::path p = fs::path(root) / kSysName / kSysName;
-        std::error_code ec;
-        if (fs::is_regular_file(p, ec)) {
-            found = p.string();
-            break;
-        }
-    }
+    const std::string found = find_save_path(memcard, game_dir);
     if (found.empty()) {
         err = std::string("save ") + kSysName + " not found";
         return false;
@@ -169,6 +185,41 @@ bool load_save(const std::string& memcard, const std::string& game_dir, SaveData
     s.sys.assign(raw.begin() + kHeaderSize, raw.end());
     out = std::move(s);
     return true;
+}
+
+ReloadResult reload_save(const std::string& memcard, const std::string& game_dir, SaveData& out, std::string& err) {
+    const std::string found = find_save_path(memcard, game_dir);
+    if (found.empty()) {
+        err = std::string("save ") + kSysName + " not found";
+        return ReloadResult::kNoFile;
+    }
+    std::vector<uint8_t> raw;
+    if (!read_file(found, raw)) {
+        err = "cannot read " + found;
+        return ReloadResult::kBadData;
+    }
+    if (raw.size() < kHeaderSize) {
+        err = "save too short: " + found;
+        return ReloadResult::kBadData;
+    }
+    SaveData s;
+    for (int i = 0; i < 4; ++i) s.header[i] = le32(&raw[4 * i]);
+    const size_t size = s.header[2];
+    if (raw.size() != kHeaderSize + size) {
+        err = "unexpected save size " + std::to_string(raw.size()) + " (header payload " + std::to_string(size) + ")";
+        return ReloadResult::kBadData;
+    }
+    // FUN_0033CE40: CRC16 (poly 0x1021, init 0xFFFF, MSB first) over the payload must match header word 3 low 16 bits.
+    const uint16_t got = crc16_ccitt(raw.data() + kHeaderSize, size);
+    const uint16_t expected = static_cast<uint16_t>(s.header[3] & 0xFFFFu);
+    if (got != expected) {
+        err = "save CRC mismatch";
+        return ReloadResult::kBadData;
+    }
+    s.path = found;
+    s.sys.assign(raw.begin() + kHeaderSize, raw.end());
+    out = std::move(s);
+    return ReloadResult::kOk;
 }
 
 }  // namespace saveio

@@ -63,9 +63,20 @@ private:
     size_t car_record_offset() const;
 };
 
+// Result of reload_save(): ok, file missing, or file size / CRC mismatch.
+enum class ReloadResult { kOk, kNoFile, kBadData };
+
+// Returns true when the save file exists under the same locations that load_save() searches.
+bool save_exists(const std::string& memcard, const std::string& game_dir);
+
 // Looks for the save under `memcard` (a root with <name>/<name> inside), else under the default locations of
 // kaido_save.py: <game_dir>/mc0 and <game_dir>/../build/native_ref/save_snapshot/mc0 (game_dir = folder of the game
 // data; empty when the game is an ISO). Returns false with `err` set when no file is found or it does not parse.
 bool load_save(const std::string& memcard, const std::string& game_dir, SaveData& out, std::string& err);
+
+// Reads the save again from the same locations as load_save(), checks the header payload size and CRC16
+// (poly 0x1021, init 0xFFFF, MSB first, compared against header word 3 low 16 bits), and only then replaces
+// `out` in place. On failure `out` is left untouched. Read-only.
+ReloadResult reload_save(const std::string& memcard, const std::string& game_dir, SaveData& out, std::string& err);
 
 }  // namespace saveio

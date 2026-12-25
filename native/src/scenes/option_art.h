@@ -28,6 +28,7 @@ private:
     static void wheel_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
     static void buttons_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
     static void dialog(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
+    static void load_card(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
     static double blink(const home::HomeArt& kit, int seq, uint32_t obj, int64_t t);
     static void put_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid, int bank = 0, int alpha = 128);
     static void put_number(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid, int number, int bank = 0);

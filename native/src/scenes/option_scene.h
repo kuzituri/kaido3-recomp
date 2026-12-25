@@ -18,8 +18,10 @@ namespace option {
 class OptionScene : public Scene {
 public:
     // The kit is that of HOME, which is loaded first and unloaded last.
-    OptionScene(bool log_events, const IFileSource& game, home::HomeArt& kit, std::shared_ptr<saveio::SaveData> save)
-        : log_(log_events), game_(&game), kit_(&kit), save_(std::move(save)) {}
+    OptionScene(bool log_events, const IFileSource& game, home::HomeArt& kit, std::shared_ptr<saveio::SaveData> save,
+                std::string memcard = {}, std::string game_dir = {})
+        : log_(log_events), game_(&game), kit_(&kit), save_(std::move(save)),
+          memcard_(std::move(memcard)), game_dir_(std::move(game_dir)) {}
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
     void tick() override;
@@ -35,6 +37,8 @@ private:
     const IFileSource* game_;
     home::HomeArt* kit_;
     std::shared_ptr<saveio::SaveData> save_;
+    std::string memcard_;
+    std::string game_dir_;
     Option now_;
     int64_t back_wait_ = kWaitHome;
     OptionLog log_of_;

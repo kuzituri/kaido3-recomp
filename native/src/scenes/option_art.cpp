@@ -1,6 +1,8 @@
 #include "scenes/option_art.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 
 #include "formats/toc.h"
 #include "scenes/info_text.h"
@@ -14,9 +16,10 @@ using garage::TestRunArt;
 
 constexpr uint32_t kTocHelp = 19241, kTocBack = 19654, kTocMenu = 19655, kTocDevice = 19656, kTocCommon = 19657;
 constexpr uint32_t kTocGame = 19658, kTocSound = 19659, kTocView = 19660, kTocCtrl = 19661, kTocWheel = 19662, kTocButtons = 19663, kTocHint = 19735;
-constexpr uint32_t kTocNotice = 19306, kTocAsk = 19307;
+constexpr uint32_t kTocNotice = 19306, kTocAsk = 19307, kTocCard = 19669;
 
 constexpr int kSeqBlink = 0, kSeqPopupIn = 0xA, kSeqPopupOut = 0xB, kSeqNoticeIn = 8, kSeqNoticeOut = 9;
+constexpr int kSeqCardIn = 0x2FA, kSeqCardOut = 0x2FB, kSeqCardDots = 0x2FD, kSeqCardDotsIn = 0x396;
 constexpr uint32_t kNoticeText = 17;   // text box of 19306
 constexpr int kSeqBackIn = 0x2EB, kSeqBack = 0x2EC;
 constexpr int kSeqMenuIn = 0x321, kSeqMenuTitle = 0x322, kSeqMenuOut = 0x323;
@@ -35,7 +38,8 @@ constexpr int64_t kPopupTexts = 26, kNoticeTexts = 17;
 constexpr int kHelpX = 24, kHelpY = 393, kHelpFont = 1, kLatin = 2;
 
 // Messages
-constexpr uint32_t kMsgNumber = 0x326, kMsgOn = 0x31E, kMsgOff = 0x31F, kMsgYes = 0x2C7, kMsgNo = 0x2C8;
+constexpr uint32_t kMsgNumber = 0x326, kMsgOn = 0x31E, kMsgOff = 0x31F, kMsgYes = 0x2C7, kMsgNo = 0x2C8, kMsgOk = 0x318;
+constexpr uint32_t kMsgKaido = 0x432, kMsgCardCheck = 0x413, kMsgCardAsk = 0x41A, kMsgCardLoad = 0x420, kMsgCardDone = 0x421;
 constexpr uint32_t kMsgItem = 0xA9F, kMsgItemHelp = 0xAA6;
 constexpr uint32_t kMsgGameLabel = 0xAAD, kMsgAt = 0xAB7, kMsgMt = 0xAB8, kMsgMan = 0xAB9, kMsgGameHelp = 0xABC;
 constexpr uint32_t kMsgAsk = 0xAE5, kMsgDone = 0xAE6;
@@ -58,7 +62,8 @@ uint32_t help_of(const Option& v) {
     case Option::Page::kButtons: return v.has_duplicate(0) ? kMsgBtnDupHelp : kMsgBtnHelp;
     case Option::Page::kView: return kMsgViewHelp + static_cast<uint32_t>(v.view_row);
     case Option::Page::kAsk:
-    case Option::Page::kDone: return 0;
+    case Option::Page::kDone:
+    case Option::Page::kLoadCard: return 0;
     }
     return 0;
 }
@@ -85,8 +90,8 @@ bool has_hint(Option::Page p) {
 bool OptionArt::load(home::HomeArt& kit, const IFileSource& game, std::string& err) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocBack, kTocMenu, kTocCommon, kTocHint, kTocGame, kTocSound, kTocView, kTocDevice, kTocCtrl, kTocWheel, kTocButtons, kTocAsk, kTocNotice}) {
-        if ((id == kTocAsk || id == kTocNotice) && kit.pk_.count(id) != 0) continue;
+    for (uint32_t id : {kTocBack, kTocMenu, kTocCommon, kTocHint, kTocGame, kTocSound, kTocView, kTocDevice, kTocCtrl, kTocWheel, kTocButtons, kTocAsk, kTocNotice, kTocCard}) {
+        if ((id == kTocAsk || id == kTocNotice || id == kTocCard) && kit.pk_.count(id) != 0) continue;
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
             err = "OPTION package " + std::to_string(id) + ": " + err;
@@ -146,8 +151,8 @@ void OptionArt::draw(const home::HomeArt& kit, int64_t L, const Option& v, const
     kit.play_seq(cx, kTocBack, kSeqBack, bt, true, true);
     kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
-    // 19657 common layer (not on the menu or its dialogs).
-    const bool on_menu = v.page == Option::Page::kMenu || Option::is_dialog(v.page);
+    // 19657 common layer (not on the menu, its dialogs, or the memory card panel).
+    const bool on_menu = v.page == Option::Page::kMenu || Option::is_dialog(v.page) || v.page == Option::Page::kLoadCard;
     if (!on_menu) {
         cx.frame_ov[{kTocCommon, 1}] = common_frame(v.page);
         kit.walk(cx, kTocCommon, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
@@ -170,19 +175,22 @@ void OptionArt::draw(const home::HomeArt& kit, int64_t L, const Option& v, const
     case Option::Page::kController: ctrl_cfg(kit, cx, v); break;
     case Option::Page::kWheel: wheel_cfg(kit, cx, v); break;
     case Option::Page::kButtons: buttons_cfg(kit, cx, v); break;
+    case Option::Page::kLoadCard: load_card(kit, cx, v); break;
     }
 
     if (Option::is_dialog(v.page)) dialog(kit, cx, v);
 
-    cx.ov[{kTocHelp, 0}][kPropBank] = 2.0;   // SELECT / SHORT CUT MENU is off
-    const uint32_t help = help_of(v);   // 0 in the dialogs
-    kit.help_panel(cx);   // the bar stays open all the time
-    kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
-    if (help != 0) {
-        int pen = kHelpX;
-        for (uint32_t code : kit.msg(help)) {
-            kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, kHelpY, 128);
-            pen += code < 130 ? 11 : 22;
+    if (v.page != Option::Page::kLoadCard) {
+        cx.ov[{kTocHelp, 0}][kPropBank] = 2.0;   // SELECT / SHORT CUT MENU is off
+        const uint32_t help = help_of(v);   // 0 in the dialogs
+        kit.help_panel(cx);   // the bar stays open all the time
+        kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+        if (help != 0) {
+            int pen = kHelpX;
+            for (uint32_t code : kit.msg(help)) {
+                kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, kHelpY, 128);
+                pen += code < 130 ? 11 : 22;
+            }
         }
     }
 
@@ -416,6 +424,111 @@ void OptionArt::dialog(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const O
         TestRunArt::question(kit, cx, pk, boxes, kMsgAsk);
     } else {
         TestRunArt::question(kit, cx, pk, boxes, kMsgDone, kNoticeText);
+    }
+}
+
+void OptionArt::load_card(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v) {
+    const int64_t L = cx.L;
+    const bool leaving = v.page_out >= 0;
+    if (leaving) {
+        kit.play_seq(cx, kTocCard, kSeqCardOut, L - v.page_out, false, true);
+    } else {
+        kit.play_seq(cx, kTocCard, kSeqCardIn, L - v.page_from, false, true);
+    }
+    const bool open = v.steady(L);
+    const bool show_yn = open && v.load_state == Option::LoadState::kQuestion;
+    const bool show_ok = open && (v.load_state == Option::LoadState::kDone || v.load_state == Option::LoadState::kError);
+    const bool show_dots = open && v.load_state == Option::LoadState::kLoading;
+
+    cx.ov[{kTocCard, 60}][kPropAlpha] = show_dots ? 1.0 : 0.0;
+    if (show_dots) {
+        const int64_t dt = std::max<int64_t>(L - v.load_state_from, 0);
+        kit.play_seq(cx, kTocCard, kSeqCardDotsIn, dt, false, true);
+        kit.play_seq(cx, kTocCard, kSeqCardDots, dt, true, true);
+        // Properties 76, 92, 108 of the dot shapes (28, 30, 32, 34, 36, 38) set R, G, B (0..255).
+        const UiPackage& pk = kit.pkg(kTocCard);
+        for (uint32_t dp : {28u, 30u, 32u, 34u, 36u, 38u}) {
+            const auto it = cx.ov.find({kTocCard, dp});
+            if (it == cx.ov.end()) continue;
+            const auto& props = it->second;
+            const auto ir = props.find(76), ig = props.find(92), ib = props.find(108);
+            if (ir == props.end() && ig == props.end() && ib == props.end()) continue;
+            uint32_t def_col = 0;
+            int type = 0;
+            uint32_t idx = 0;
+            pk.part(dp, type, idx);
+            if (type == 2 && idx < pk.shapes.size() && pk.shapes[idx] + 0x58 <= pk.data.size()) {
+                std::memcpy(&def_col, &pk.data[pk.shapes[idx] + 0x54], 4);
+            }
+            const auto chan = [](const std::map<int, double>::const_iterator& ci,
+                                 const std::map<int, double>& m, uint32_t def) -> uint32_t {
+                return ci != m.end() ? static_cast<uint32_t>(std::clamp(std::lround(ci->second), 0l, 255l)) : (def & 0xFFu);
+            };
+            const uint32_t r = chan(ir, props, def_col >> 16);
+            const uint32_t g = chan(ig, props, def_col >> 8);
+            const uint32_t b = chan(ib, props, def_col);
+            cx.shape_rgb_ov[{kTocCard, dp}] = (r << 16) | (g << 8) | b;
+        }
+    }
+
+    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
+    cx.ov[{kTocCard, 24}][kPropAlpha] = show_yn ? 1.0 : 0.0;
+    cx.ov[{kTocCard, 25}][kPropAlpha] = show_yn ? 1.0 : 0.0;
+    cx.ov[{kTocCard, 26}][kPropAlpha] = show_ok ? 1.0 : 0.0;
+    cx.ov[{kTocCard, 12}][kPropAlpha] = show_yn && v.load_cursor == 0 ? bl : 0.0;
+    cx.ov[{kTocCard, 13}][kPropAlpha] = show_yn && v.load_cursor == 1 ? bl : 0.0;
+    cx.ov[{kTocCard, 14}][kPropAlpha] = show_ok ? bl : 0.0;
+
+    kit.walk(cx, kTocCard, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!open) return;
+
+    // Button texts (Latin font, centred in boxes 0 YES, 1 NO, 2 OK).
+    TestRunArt::Boxes boxes;
+    TestRunArt::collect_boxes(kit, kTocCard, -1, 0.0, 0.0, boxes);
+    if (show_yn) {
+        TestRunArt::text_at(kit, cx, kTocCard, boxes, 0, kMsgYes, kLatin);
+        TestRunArt::text_at(kit, cx, kTocCard, boxes, 1, kMsgNo, kLatin);
+    } else if (show_ok) {
+        TestRunArt::text_at(kit, cx, kTocCard, boxes, 2, kMsgOk, kLatin);
+    }
+
+    // Message box: x 56, y 142, 528 x 132; font 19068 (22 px lines), centred per line and vertically.
+    uint32_t mid = kMsgCardCheck;
+    switch (v.load_state) {
+    case Option::LoadState::kChecking: mid = kMsgCardCheck; break;
+    case Option::LoadState::kQuestion: mid = kMsgCardAsk; break;
+    case Option::LoadState::kLoading: mid = kMsgCardLoad; break;
+    case Option::LoadState::kDone: mid = kMsgCardDone; break;
+    case Option::LoadState::kError: mid = v.load_error_msg; break;
+    }
+    const InfoText::Glyphs prefix = InfoText::message(kit, kMsgKaido);
+    std::vector<garage::TextArg> args;
+    for (uint16_t c : kit.raw_msg(mid)) {
+        if (c == 0xFFFF) break;
+        if (c == 0xFFFB) args.emplace_back(prefix);
+        else if (c <= 0xFFFA && c > 0xFFF0) args.emplace_back(1);
+        else if (c == 0xFFFD) args.emplace_back(0);
+        else if (c == 0xFFFC) args.emplace_back(128);
+    }
+    const InfoText::Glyphs g = InfoText::message(kit, mid, args);
+    std::vector<InfoText::Glyphs> lines;
+    size_t i = 0;
+    while (i <= g.size()) {
+        size_t e = i;
+        while (e < g.size() && g[e] != InfoText::kBreak) ++e;
+        lines.emplace_back(g.begin() + static_cast<std::ptrdiff_t>(i), g.begin() + static_cast<std::ptrdiff_t>(e));
+        i = e + 1;
+    }
+    constexpr int kBx = 56, kBy = 142, kBw = 528, kBh = 132, kLineH = 22;
+    int y = kBy + (kBh - static_cast<int>(lines.size()) * kLineH) / 2;
+    for (const InfoText::Glyphs& line : lines) {
+        int pen = kBx + (kBw - InfoText::width(kit, line, InfoText::kBig)) / 2;
+        for (uint32_t c : line) {
+            const uint32_t code = c & 0xFFFF;
+            if (code != 0) kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, static_cast<int>(c >> 16)), pen, y, 128);
+            pen += kit.glyph_adv(code, true);
+        }
+        y += kLineH;
     }
 }
 

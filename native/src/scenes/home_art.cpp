@@ -6,6 +6,7 @@
 
 #include "formats/toc.h"
 #include "scenes/mode_select_submenu.h"
+#include "scenes/test_run_art.h"
 #include "platform/log.h"
 #include "render/renderer.h"
 
@@ -834,13 +835,17 @@ void HomeArt::cp_text(Ctx& cx) const {
 }
 
 // ------------------------------------------------------------------ one label
-void HomeArt::label_draws(int64_t L, int64_t first, const HomeState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+void HomeArt::label_draws(int64_t L, int64_t first, const HomeState& st, const GpuTexture& fb, std::vector<GsDraw>& out,
+                          const EndGamePopup* popup) const {
     if (L < first) return;  // before the first HOME draw the frame is black (the caller)
     if (st.fade_k > HomeTimeline::kFadeLen) return;  // after the OK-fade: black, GARAGE placeholder (home.md 10.7)
+    const bool has_popup = popup != nullptr && popup->active();
+    if (has_popup && popup->leave_at >= 0 && L - popup->leave_at > HomeTimeline::kFadeLen) return;  // black before mode select
     Ctx cx;
     cx.L = L;
     cx.first = first;
     cx.st = st;
+    if (has_popup) cx.st.hl_visible = false;  // icon row gold light is off while a popup is shown
     cx.cursor = st.cursor;
     cx.ip = icons_pkg_;
     cx.n8 = n8_;
@@ -855,12 +860,40 @@ void HomeArt::label_draws(int64_t L, int64_t first, const HomeState& st, const G
     if (cx.show) car_block(cx);
     walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     help_panel(cx);
+    if (has_popup) cx.ov[{kTocHelp, 0}][kPropBank] = 1.0;  // SELECT / SHORT CUT MENU greyed while a popup is shown
     walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     help_text(cx);
     cp_text(cx);
     // fade-in overlay: A = int(128 (20 - c) / 20) for c = 1..18, c = L - first + 1
     const int64_t c = L - first + 1;
     if (c >= 1 && c < kFadeLen - 1) emit_black(cx, static_cast<int>(128.0 * (kFadeLen - c) / static_cast<double>(kFadeLen)));
+    if (has_popup) {
+        // Common YES / NO popup (TOC 19307, loaded by ShopArt::load into pk_).
+        constexpr uint32_t kTocAsk = 19307, kAskText = 35;
+        constexpr int kSeqAskIn = 0xA, kSeqAskOut = 0xB;
+        constexpr uint32_t kMsgYes = 0x2C7, kMsgNo = 0x2C8, kMsgEndAsk1 = 0xA00, kMsgEndAsk2 = 0xA01;
+        const bool closing = popup->dlg_out >= 0;
+        const int64_t pc = L - (closing ? popup->dlg_out : popup->dlg_from);
+        play_seq(cx, kTocAsk, closing ? kSeqAskOut : kSeqAskIn, pc, false);
+        const bool texts = !closing && pc >= popup->ask_in;
+        const bool show_light = texts && popup->leave_at < 0;
+        const modesel::MotionSeq& bsq = seqs_.at(kSeqBlink);
+        const double ask_bl = bsq.value(0, kPropAlpha, std::max<int64_t>(L - popup->blink_from, 0) % (static_cast<int64_t>(bsq.length) + 1), 1.0);
+        for (int i = 0; i < 2; ++i) {
+            cx.ov[{kTocAsk, 8u + static_cast<uint32_t>(i)}][kPropAlpha] = (show_light && popup->cursor == i) ? ask_bl : 0.0;
+        }
+        walk(cx, kTocAsk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (texts) {
+            garage::TestRunArt::Boxes boxes;
+            garage::TestRunArt::collect_boxes(*this, kTocAsk, -1, 0.0, 0.0, boxes);
+            garage::TestRunArt::text_at(*this, cx, kTocAsk, boxes, 0, kMsgYes, 2);
+            garage::TestRunArt::text_at(*this, cx, kTocAsk, boxes, 1, kMsgNo, 2);
+            const uint32_t msg_id = popup->state == EndGamePopup::State::kAsk2 ? kMsgEndAsk2 : kMsgEndAsk1;
+            garage::TestRunArt::question(*this, cx, kTocAsk, boxes, msg_id, kAskText);
+        }
+        if (popup->leave_at >= 0 && L > popup->leave_at) emit_black(cx, modesel::sub_fade_alpha(L - popup->leave_at));
+        return;
+    }
     // OK-fade (select -> HOME rule, home.md 10.7): A = floor(128 k / 40), k = L - Lp, black from k = 40.
     if (st.fade_k >= 1) emit_black(cx, modesel::sub_fade_alpha(st.fade_k));
 }

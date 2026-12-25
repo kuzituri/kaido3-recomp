@@ -125,8 +125,8 @@ Shop::Event Shop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, const 
         }
         if (cancel) {
             // CANCEL only moves the cursor to NO and stays in the popup.
+            if (ask != 1) blink_from = L;
             ask = 1;
-            blink_from = L;
             return Event::kCancel;
         }
         return Event::kNone;

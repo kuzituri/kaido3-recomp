@@ -328,8 +328,8 @@ RivalInfo::Event RivalInfo::act(int64_t L, uint16_t edges) {
     const int step = pressed(pad::kDown) ? 1 : pressed(pad::kUp) ? -1 : 0;
     if (page == Page::kQuestion) {
         if (cancel) {
+            if (ask != 1) blink_from = L;
             ask = 1;
-            blink_from = L;
             return Event::kCancel;
         }
         if (ok) {

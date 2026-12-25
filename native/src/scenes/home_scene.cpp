@@ -15,6 +15,7 @@ bool HomeScene::load(Renderer& r, std::string& err) {
     if (!art_.load(r, *game_, save_, err)) return false;
     if (!shop::ShopArt::load(art_, *game_, err)) return false;
     shop::ShopArt::fill_lengths(art_, shop_lens_);
+    end_game_.reset(shop_lens_.ask_in, shop_lens_.ask_out);
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
     out_ = r.output_target();
     return true;
@@ -27,8 +28,12 @@ void HomeScene::unload(Renderer& r) {
 
 void HomeScene::start(int64_t first_label, int cursor) {
     started_ = true;
+    unlock_logged_ = false;
     first_ = first_label;
     tl_.reset(first_label, art_.eight_icons(), cursor);  // CONTINUE: the cursor starts on GARAGE (item 0)
+    end_game_.reset(shop_lens_.ask_in, shop_lens_.ask_out);
+    end_game_log_ = {};
+    end_game_log_.keep(first_label - 1, end_game_);
     if (log_) log_info("home: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
@@ -54,6 +59,31 @@ void HomeScene::tick() {
         }
         return;
     }
+    if (end_game_.active()) {
+        if (end_game_.update(L)) {
+            tl_.reset_blink(L);  // Q1 NO: the light of END GAME starts again from its beginning
+            if (log_) log_info("home: END GAME popup closed tick=%llu (label %lld)",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+        } else {
+            const EndGamePopup::Event e = end_game_.tick(L, pad().triggered);
+            if (e == EndGamePopup::Event::kMove) audio::sound().cue(audio::kCueMove);
+            else if (e == EndGamePopup::Event::kBlocked) audio::sound().cue(audio::kCueBlocked);
+            else if (e == EndGamePopup::Event::kOk) audio::sound().cue(audio::kCueOk);
+            else if (e == EndGamePopup::Event::kCancel) audio::sound().cue(audio::kCueCancel);
+            if (log_ && e != EndGamePopup::Event::kNone) {
+                if (e == EndGamePopup::Event::kBlocked) {
+                    log_info("home: END GAME Q2 YES blocked (saving is not built) tick=%llu (label %lld)",
+                             static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+                } else if (end_game_.leave_at >= 0) {
+                    log_info("home: END GAME Q2 NO tick=%llu (label %lld): fade to mode select at %lld",
+                             static_cast<unsigned long long>(clock_), static_cast<long long>(L),
+                             static_cast<long long>(end_game_.exit_label()));
+                }
+            }
+        }
+        end_game_log_.keep(L, end_game_);
+        return;
+    }
     if (!unlock_logged_ && input_open(L)) {
         unlock_logged_ = true;
         if (log_) log_info("home: input unlocked tick=%llu (label %lld)", static_cast<unsigned long long>(clock_),
@@ -73,6 +103,13 @@ void HomeScene::tick() {
                                       {pad::kCross, HomeTimeline::Cmd::kOk, "ok"}};
     for (const Button& b : kButtons) {
         if ((in.triggered & b.bit) == 0) continue;
+        if (b.cmd == HomeTimeline::Cmd::kOk && tl_.end_game() && input_open(L) && !tl_.fading()) {
+            end_game_.open(L);
+            audio::sound().cue(audio::kCueOk);
+            if (log_) log_info("home: END GAME Q1 open tick=%llu (label %lld)",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+            break;
+        }
         const int before = tl_.cursor();
         const bool changed = tl_.press(L, b.cmd);
         if (changed) audio::sound().cue(b.cmd == HomeTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == HomeTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
@@ -90,6 +127,7 @@ void HomeScene::tick() {
             }
         }
     }
+    end_game_log_.keep(L, end_game_);
     if (tl_.shop()) {
         const int64_t sl = tl_.next_label();
         if (sl >= 0 && L >= sl) {
@@ -117,7 +155,7 @@ void HomeScene::draw_gs(GsBatch& gs, uint64_t frame) {
             shop::ShopArt::draw(art_, L, shop_log_.at(L), shop_lens_, fb_, list);
         } else {
             if (shop_returning_ && L >= first_) shop_returning_ = false;
-            art_.label_draws(L, first_, tl_.state(L), fb_, list);
+            art_.label_draws(L, first_, tl_.state(L), fb_, list, &end_game_log_.at(L));
         }
     }
     for (const GsDraw& d : list) emit_draw(d, gs);
