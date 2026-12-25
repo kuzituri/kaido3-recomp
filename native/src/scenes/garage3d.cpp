@@ -249,26 +249,17 @@ std::shared_ptr<CarFiles> Garage3D::read_car(const BuildToc& toc, const IFileSou
             p.pos[1] += c.y_offset;
             c.lamp_points.push_back(p);
         }
-        // Wing position from the assembled kWingMesh vertices (with body y offset).
-        for (const modelpkg::Mesh& m : c.lod[0].model.meshes) {
-            if (m.index != carparts::kWingMesh || !m.has_geometry) continue;
-            float min_x = 1e9f, max_x = -1e9f, min_y = 1e9f, max_y = -1e9f;
-            bool any = false;
-            for (const modelpkg::SubPart& s : m.subs)
-                for (const modelpkg::Batch& b : s.batches)
-                    for (const modelpkg::Vertex& v : b.verts) {
-                        min_x = std::min(min_x, v.pos[0]);
-                        max_x = std::max(max_x, v.pos[0]);
-                        min_y = std::min(min_y, v.pos[1]);
-                        max_y = std::max(max_y, v.pos[1]);
-                        any = true;
-                    }
-            if (any) {
+        // The camera of the GT wing pages looks at the mounting point of the blade (header +0x20 of mesh base + 4).
+        if (c.look.wing != 0) {
+            const uint32_t mount = (c.look.wing - 1u) / 24 * 5 + 0x1E + 4;
+            for (const modelpkg::Mesh& m : c.lod[0].model.meshes) {
+                if (m.index != mount || m.offset + 0x30 > lod_raw[0].size()) continue;
                 c.has_wing = true;
-                c.wing_x = 0.5f * (min_x + max_x);
-                c.wing_y = 0.5f * (min_y + max_y) + c.y_offset;
+                std::memcpy(&c.wing_x, &lod_raw[0][m.offset + 0x20], sizeof c.wing_x);
+                std::memcpy(&c.wing_y, &lod_raw[0][m.offset + 0x24], sizeof c.wing_y);
+                c.wing_y += c.y_offset;
+                break;
             }
-            break;
         }
     }
 

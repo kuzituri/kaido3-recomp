@@ -315,7 +315,8 @@ void PartsPreview::step(int64_t L, const Parts& shown, const garage::Garage3D& g
     // Kind::kCar
     const Parts::Page active = Parts::is_dialog(shown.page) ? shown.under : shown.page;
     const bool is_wheel = active == Parts::Page::kWheelSide || active == Parts::Page::kWheelList || active == Parts::Page::kWheelOffset;
-    const bool is_preset_a = (active == Parts::Page::kDressPreview || is_wheel);
+    // The PARTS SHOP shows the canards (0x21) as a single item, with the camera of the lists.
+    const bool is_preset_a = is_wheel || (active == Parts::Page::kDressPreview && shown.active_part_cat() != 0x21);
     const Preset& pr = is_preset_a ? kPresetA : kPresetB;
     const int vnum = car_view_num(shown, active);
     const ViewRow& row = view_row(vnum);

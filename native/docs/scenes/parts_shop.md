@@ -318,6 +318,10 @@ marks), 19367 61/62 (58 arrows, 59 marks), 19361 41/42, 19372 27/28, 19497 and 1
 19335: 9 title, 10 label bar, 11 icons, 12 gold cards, 13 opening frames. 19340: texts 0 name, 1 price. 19352 part 6 (white ramp) is not seen.
 0x1E: all texts appear when 0x287 (50) has ended. 19573 part 1 = title PARTS TABLE. Words in dark blue: bank 4.
 
+Pages with the 3D car on 19352: part 6 (ramp) is drawn over the scene with alpha 0.8; without the car it is not seen. 19728 (BOMEX) is not seen.
+Help overlay: a page turn takes 40 labels before the next OK. 0x1D: the Equip mark stands at `+0x1C + 3*+0x1D` for any muffler.
+0x15: tab 19355 = level of the tyre. Not done: the head lamps are lit on the LIGHT page (lamp switch, parts_library.md 8.3).
+
 ## 9. OPEN and the capture that settles each
 1. Sell tyres/wheels "both": confirm net 0 (money before/after selling a pair; leave without saving).
 9. Empty candidate list (nothing released for a row/maker): OK in 0x11/0x12/0x13 tests no count; what is shown and

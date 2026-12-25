@@ -70,7 +70,7 @@ constexpr uint32_t kTocSellDone = 19499;      // inst 0x9F
 constexpr uint32_t kTocWheelLogo = 19716;     // inst 0x9A
 constexpr uint32_t kTocScrapTitle = 19573;    // PARTS TABLE title (shared with SCRAP PARTS)
 constexpr uint32_t kTocSellSide = 19725;      // inst 0x9D
-constexpr uint32_t kTocDressBar = 19728;      // inst 0x97
+constexpr uint32_t kTocDressBar = 19728;      // inst 0x97 (unused: not seen on rally kit, carbon bonnet, mudflap, canard, GT wing, light)
 constexpr uint32_t kTocTurboAsk = 19731;      // inst 0xA0
 
 constexpr uint32_t kPackages[] = {
@@ -151,6 +151,7 @@ Glyphs tab_title_text(const home::HomeArt& kit, const PartsShop& v) {
     if (rc == 0) return {};
     Glyphs name = InfoText::message(kit, kMsgKindBase + static_cast<uint32_t>(rc));
     if (rc >= 1 && rc <= 3) name = concat(CarPagesArt::engine_prefix(kit, v.rec[0x0A]), name);
+    if (rc == game::PartList::kMuffler) name = concat(CarPagesArt::engine_prefix(kit, v.rec[0x19]), name);
     return name;
 }
 
@@ -208,19 +209,26 @@ static void draw_price_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int
     dayshop::DayShopArt::put_price_box(kit, cx, kTocPrice, 3u, price_k);
 }
 
-static void draw_frame(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t frame_pk, bool skip_layer15) {
-    if (frame_pk == kTocFrameList) cx.ov[{kTocFrameList, 6u}][kPropAlpha] = 0.0;   // white ramp at the bottom: not seen in the original
+static void draw_frame(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t frame_pk, bool skip_layer15,
+                       bool with_ramp = false) {
+    // White ramp at the bottom: only seen on the pages with the car, over the scene (alpha 0.8, from captures).
+    if (frame_pk == kTocFrameList) cx.ov[{kTocFrameList, 6u}][kPropAlpha] = with_ramp ? 0.8 : 0.0;
     if (skip_layer15) cx.layer_filter = home::HomeArt::Ctx::LayerFilter::kSkip15;
     kit.walk(cx, frame_pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (skip_layer15) cx.layer_filter = home::HomeArt::Ctx::LayerFilter::kAll;
 }
 
+static Glyphs dark(Glyphs g) {
+    for (auto& c : g) if (c != InfoText::kBreak) c = (c & 0xFFFF) | (kPriceWordBank << 16);
+    return g;
+}
+
 static void draw_tyre_bar(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const PartsShop& v) {
     kit.walk(cx, kTocTyreBar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     const auto put = [&](uint32_t box, int type, int level) {
-        if (level != 0) PartsArt::put_msg(kit, cx, kTocTyreBar, box, kMsgKindBase + 0x19u + static_cast<uint32_t>(type));
+        PartsArt::put_msg(kit, cx, kTocTyreBar, box, kMsgKindBase + 0x19u + static_cast<uint32_t>(type));
         PartsArt::put_glyphs(kit, cx, kTocTyreBar, box + 1u,
-                             level == 0 ? InfoText::message(kit, kMsgNormal) : CarPagesArt::part_level(kit, 0x19 + type, level));
+                             dark(level == 0 ? InfoText::message(kit, kMsgNormal) : CarPagesArt::part_level(kit, 0x19 + type, level)));
     };
     put(0u, v.rec[0x29], v.rec[0x2A]);
     put(2u, v.rec[0x2D], v.rec[0x2E]);
@@ -241,13 +249,14 @@ static void draw_wheel_bar(const home::HomeArt& kit, home::HomeArt::Ctx& cx, con
 }
 
 static void draw_header_and_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t help,
-                                 bool shortcut_greyed, bool with_strip, bool double_msg) {
+                                 bool shortcut_greyed, bool with_strip, bool double_msg, bool cancel_greyed = false) {
     constexpr uint32_t kTocHeader = 19301, kTocHelp = 19241;
     constexpr int kFontKanji = 1, kHelpX = 24, kHelpY = 393;
     kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     kit.cp_text(cx);
     kit.help_panel(cx, with_strip ? home::HomeArt::HelpBar::kOpen : home::HomeArt::HelpBar::kClosed);
     if (shortcut_greyed) cx.ov[{kTocHelp, 0u}][kPropBank] = 2.0;   // SELECT / SHORT CUT MENU greyed
+    if (cancel_greyed) cx.ov[{kTocHelp, 2u}][kPropBank] = 2.0;     // CANCEL greyed (as in PARTS LIBRARY help)
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     if (with_strip && help != 0 && help != kMsgSpace) {
         const int passes = double_msg ? 2 : 1;
@@ -557,7 +566,7 @@ void PartsShopArt::draw_item_or_muffler_list(const home::HomeArt& kit, home::Hom
     const int rc = v.current_cat();
     const bool has_maker_step = (v.g == 0 || (v.g == 1 && v.row >= 1 && v.row <= 3));
 
-    Util::draw_frame(kit, cx, is_fixed ? kTocFrameDress : kTocFrameList, skip_layer15);
+    Util::draw_frame(kit, cx, is_fixed ? kTocFrameDress : kTocFrameList, skip_layer15, v.g == 7);
     Util::draw_tab(kit, cx, tab_title_text(kit, v));
 
     if (has_maker_step) {
@@ -568,13 +577,6 @@ void PartsShopArt::draw_item_or_muffler_list(const home::HomeArt& kit, home::Hom
 
     if (is_tyre) Util::draw_tyre_bar(kit, cx, v);
 
-    // GUESS: show 19728 only for g = 7 rows whose part list is state 0x13 (rows 1, 2, 3, 7, 8).
-    const bool show_dress_bar = is_item_list && v.g == 7 &&
-                                (v.row == 1 || v.row == 2 || v.row == 3 || v.row == 7 || v.row == 8);
-    if (show_dress_bar) {
-        kit.play_seq(cx, kTocDressBar, kSeqDressBarIn, std::max<int64_t>(L - v.state_from, 0), false, true);
-        kit.walk(cx, kTocDressBar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    }
     if (!is_fixed) {
         const bool leaving = (v.state == State::kItemList || v.state == State::kMufflerList) && v.state_out >= 0;
         const int64_t t = std::max<int64_t>(L - (leaving ? v.state_out : v.state_from), 0);
@@ -632,7 +634,7 @@ void PartsShopArt::draw_option_or_tip(const home::HomeArt& kit, home::HomeArt::C
                                       const IFileSource* game, bool under_dlg, bool skip_layer15) {
     const bool is_tip = (v.state == State::kMufflerTip || (under_dlg && v.under == State::kMufflerTip));
     const int count = is_tip ? 9 : (v.g == 3 ? 4 : 3);
-    Util::draw_frame(kit, cx, kTocFrameList, skip_layer15);
+    Util::draw_frame(kit, cx, kTocFrameList, skip_layer15, skip_layer15 && v.g != 2);
     Util::draw_tab(kit, cx, tab_title_text(kit, v));
 
     const bool leaving = (v.state == State::kOptionList || v.state == State::kMufflerTip) && v.state_out >= 0;
@@ -648,7 +650,8 @@ void PartsShopArt::draw_option_or_tip(const home::HomeArt& kit, home::HomeArt::C
     cx.ov[{kTocList19367, 1u}][kPropAlpha] = (show_texts && v.opt_top[0] + kListVisible < count) ? abl : 0.0;
     PartsArt::light_children(kit, cx, kTocList19367, 61u,
                              (show_texts && !under_dlg) ? (v.opt_cursor[0] - v.opt_top[0]) : -1, bl);
-    const int fitted = is_tip ? (v.rec[0x1B] ? (v.rec[0x1C] + 3 * v.rec[0x1D]) : -1)
+    // The tip mark stands at the current tip, whichever muffler was chosen.
+    const int fitted = is_tip ? (v.rec[0x1C] + 3 * v.rec[0x1D])
                      : v.current_cat() == 0x15 ? (v.rec[0x25] ? v.rec[0x26] : -1)
                      : v.current_cat() == 0x21 ? (v.rec[0x35] ? v.rec[0x36] : -1)
                      : v.current_cat() == 0x25 ? (v.rec[0x3D] ? v.rec[0x3E] : -1) : -1;
@@ -658,7 +661,7 @@ void PartsShopArt::draw_option_or_tip(const home::HomeArt& kit, home::HomeArt::C
             PartsArt::hide_child(kit, cx, kTocList19367, 61u, c);
             PartsArt::hide_child(kit, cx, kTocList19367, 62u, c);
         }
-        cx.ov[{kTocList19367, 2u + static_cast<uint32_t>(c)}][kPropAlpha] = (show_texts && idx == fitted) ? 1.0 : 0.0;
+        cx.ov[{kTocList19367, 2u + static_cast<uint32_t>(c)}][kPropAlpha] = (show_texts && idx >= 0 && idx == fitted) ? 1.0 : 0.0;
     }
     kit.walk(cx, kTocList19367, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (show_texts) {
@@ -672,7 +675,7 @@ void PartsShopArt::draw_option_or_tip(const home::HomeArt& kit, home::HomeArt::C
     Util::draw_price_box(kit, cx, v.buy_price_k(data));
     if (!v.uses_3d_preview()) {
         PartsArt::draw_part_picture(kit, cx, v.g, v.row, v.current_cat(), v.rec.data(), v.state_from);
-    } else if (!is_tip) {
+    } else {
         Util::draw_car_stats_mode(kit, cx, kTocCarMode0, game, v, data, v.hovered_id());
     }
 }
@@ -680,10 +683,13 @@ void PartsShopArt::draw_option_or_tip(const home::HomeArt& kit, home::HomeArt::C
 void PartsShopArt::draw_tyre_side(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L,
                                   const PartsShop& v, const game::DealerData& data, const SeqLens& lens,
                                   bool under_dlg, bool skip_layer15) {
-    Util::draw_frame(kit, cx, kTocFrameList, skip_layer15);
+    Util::draw_frame(kit, cx, kTocFrameList, skip_layer15, skip_layer15 && v.g != 2);
     Util::draw_tab(kit, cx, tab_title_text(kit, v));
     kit.walk(cx, kTocTyreSideTitle, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    PartsArt::put_msg(kit, cx, kTocTyreSideTitle, 3u, kMsgKindBase + 0x18u);
+    if (data.valid && v.selected_id >= 0) {
+        const game::Part p = data.parts.part(v.selected_id);
+        PartsArt::put_glyphs(kit, cx, kTocTyreSideTitle, 3u, CarPagesArt::part_level(kit, p.cat, p.level));
+    }
     Util::draw_tyre_bar(kit, cx, v);
 
     const bool leaving = v.state == State::kTyreSide && v.state_out >= 0;
@@ -692,6 +698,8 @@ void PartsShopArt::draw_tyre_side(const home::HomeArt& kit, home::HomeArt::Ctx& 
     const bool show_texts = !leaving && t >= lens.list_in;
     const double bl = PartsArt::blink(kit, kSeqBlink, 0, L - v.blink_from);
     PartsArt::light_children(kit, cx, kTocList19367, 61u, (show_texts && !under_dlg) ? v.side : -1, bl);
+    cx.ov[{kTocList19367, 0u}][kPropAlpha] = 0.0;
+    cx.ov[{kTocList19367, 1u}][kPropAlpha] = 0.0;
     for (int c = 0; c <= kListVisible; ++c) {
         if (c >= 3) {
             PartsArt::hide_child(kit, cx, kTocList19367, 61u, c);
@@ -714,15 +722,19 @@ void PartsShopArt::draw_wing_options(const home::HomeArt& kit, home::HomeArt::Ct
                                      const PartsShop& v, const game::DealerData& data, const SeqLens& lens,
                                      const IFileSource* game, bool under_dlg, bool skip_layer15) {
     const State active = under_dlg ? v.under : v.state;
-    Util::draw_frame(kit, cx, kTocFrameList, skip_layer15);
+    Util::draw_frame(kit, cx, kTocFrameList, skip_layer15, skip_layer15 && v.g != 2);
     Util::draw_tab(kit, cx, tab_title_text(kit, v));
 
     const bool leaving = !under_dlg && v.state_out >= 0;
     const int64_t t = std::max<int64_t>(L - (leaving ? v.state_out : v.state_from), 0);
     kit.play_seq(cx, kTocWingList, leaving ? kSeqWingOut : kSeqWingIn, t, false, true);
-    const int cnt = active == State::kWingPoint ? 2 : active == State::kWingStay ? 4 : 3;
-    const int cur = active == State::kWingPoint ? v.opt_cursor[1] : active == State::kWingStay ? v.opt_cursor[0] : v.opt_cursor[2];
-    const int fitted = active == State::kWingPoint ? v.rec[0x3A] : active == State::kWingStay ? v.rec[0x3B] : v.rec[0x3C];
+    const bool types = active == State::kItemList;   // the four wings themselves
+    const int cnt = types ? static_cast<int>(v.items.size()) : active == State::kWingPoint ? 2 : active == State::kWingStay ? 4 : 3;
+    const int cur = types ? v.item_cursor : active == State::kWingPoint ? v.opt_cursor[1] : active == State::kWingStay ? v.opt_cursor[0] : v.opt_cursor[2];
+    int fitted = v.rec[0x39] == 0 || types ? -1 : active == State::kWingPoint ? v.rec[0x3A] : active == State::kWingStay ? v.rec[0x3B] : v.rec[0x3C];
+    for (int c = 0; types && data.valid && c < cnt; ++c) {
+        if (game::is_installed_side(data.parts, v.rec.data(), v.current_cat(), v.items[static_cast<size_t>(c)], 0)) fitted = c;
+    }
     const bool show_texts = !leaving && t >= lens.wing_in;
     const double bl = PartsArt::blink(kit, kSeqBlink, 0, L - v.blink_from);
     // 19361: 40 marks, 41 gold light, 42 white rows.
@@ -737,8 +749,17 @@ void PartsShopArt::draw_wing_options(const home::HomeArt& kit, home::HomeArt::Ct
     }
     kit.walk(cx, kTocWingList, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (show_texts) {
+        const uint32_t msg = active == State::kWingPoint ? 0xE05u : active == State::kWingStay ? 0xE03u : 0xE04u;
+        const Glyphs sp = InfoText::message(kit, kMsgSpace);
         for (int c = 0; c < cnt; ++c) {
-            PartsArt::put_msg(kit, cx, kTocWingList, 0x24u + static_cast<uint32_t>(c), 0x326u, {c + 1});
+            if (types) {
+                if (!data.valid) break;
+                const game::Part p = data.parts.part(v.items[static_cast<size_t>(c)]);
+                PartsArt::put_glyphs(kit, cx, kTocWingList, 0x24u + static_cast<uint32_t>(c), CarPagesArt::part_level(kit, p.cat, p.level));
+                continue;
+            }
+            PartsArt::put_glyphs(kit, cx, kTocWingList, 0x24u + static_cast<uint32_t>(c),
+                                 concat(concat(InfoText::message(kit, msg), sp), InfoText::message(kit, 0x326u, {c + 1})));
         }
     }
 
@@ -1107,6 +1128,7 @@ size_t PartsShopArt::draw(const home::HomeArt& kit, int64_t L, const PartsShop& 
         const uint32_t frame_pk = is_wheel ? kTocWheelFrame
                                 : (active == State::kFixedItem) ? kTocFrameDress : kTocFrameList;
         const size_t base = out.size();
+        cx.ov[{kTocFrameList, 6u}][kPropAlpha] = 0.0;   // see draw_frame
         cx.layer_filter = home::HomeArt::Ctx::LayerFilter::kOnly15;
         kit.walk(cx, frame_pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         cx.layer_filter = home::HomeArt::Ctx::LayerFilter::kAll;
@@ -1135,6 +1157,8 @@ size_t PartsShopArt::draw(const home::HomeArt& kit, int64_t L, const PartsShop& 
                                     v.help_out_from, v.help_turn_from, lens.help_in[is_turbo ? 1 : 0], lens.help_turn);
     } else if (active == State::kMakerList) {
         draw_maker_list(kit, cx, L, v, data, lens, on_dlg, has_preview);
+    } else if (active == State::kItemList && v.g == 7 && v.row == 7 && v.items.size() <= 4) {
+        draw_wing_options(kit, cx, L, v, data, lens, game, on_dlg, has_preview);
     } else if (active == State::kItemList || active == State::kMufflerList || active == State::kFixedItem) {
         draw_item_or_muffler_list(kit, cx, L, v, data, lens, game, on_dlg, has_preview);
     } else if (active == State::kOptionList || active == State::kMufflerTip) {
@@ -1158,7 +1182,7 @@ size_t PartsShopArt::draw(const home::HomeArt& kit, int64_t L, const PartsShop& 
            v.state == State::kSellDone) && !v.sell_from_store));
     const bool double_help_msg = (v.state == State::kSellStoreList);
     Util::draw_header_and_help(kit, cx, v.help_bar_msg(save, data), v.state != State::kTop,
-                               !fitted_sell_view, double_help_msg);
+                               !fitted_sell_view, double_help_msg, in_help);
 
     // Popups and sell confirm/done panels over the page, header, and help bar.
     if (v.state == State::kSellConfirm || v.state == State::kSellConfirmTurbo ||

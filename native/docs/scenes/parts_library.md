@@ -258,7 +258,7 @@ Per-update overrides of the targets, taken from the **current** view number (cmd
 | --- | --- | --- |
 | 9 | pan.x = 0.5 | 0x3CADA0 |
 | 0xC | pan.x = 1.0, dolly = 4.0 | 0x3CADD8, 0x3CADE0 |
-| 0xD | pan = (f[0x5C0] - 0.15, f[0x5C4] - 0.4) | 0x3CADA8, 0x3CADB0; f = car model object fields (wing position; OPEN which) |
+| 0xD | pan = (f[0x5C0] - 0.15, f[0x5C4] - 0.4) | 0x3CADA8, 0x3CADB0; f = mounting point of the blade: header +0x20 of mesh 0x1E + 5n + 4, plus the body height (checked with captures of the PARTS SHOP) |
 | 0xF | pan = 0, dolly = 0 | |
 | 0x10 | pan = (f[0x420] - 0.4, -0.38), dolly = 5 | 0x3CADB8, 0x3CADC8, 0x3CADD0; f[0x420] / f[0x440]: per-car axle position, GUESS |
 | 0x11 | pan = (f[0x440] + 0.4, -0.38), dolly = 5 | 0x3CADC0 |

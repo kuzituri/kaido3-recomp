@@ -107,6 +107,7 @@ bool PartsShop::bolt_on_turbo(const game::DealerData& data) const {
 
 bool PartsShop::uses_3d_preview() const {
     const State active = is_popup_state(state) ? under : state;
+    if (active == State::kMufflerList || active == State::kMufflerTip) return true;
     if (active == State::kFixedItem) return true;
     if (active == State::kOptionList) return true;
     if (active == State::kWheelStrip || active == State::kWheelOffset || active == State::kWheelSide) return true;
@@ -158,10 +159,11 @@ int32_t PartsShop::buy_price_k(const game::DealerData& data) const {
     if (state == State::kRemoveTurboAsk || state == State::kRemoveTurboDone) {
         return game::kTurboRemoveCostK;
     }
+    const State eff = is_popup_state(state) ? under : state;
     const int id = hovered_id();
     if (id < 0) return 0;
     const int32_t base = game::part_price_k(data, id);
-    if ((state == State::kTyreSide || state == State::kWheelSide) && side == 0) {
+    if ((eff == State::kTyreSide || eff == State::kWheelSide) && side == 0) {
         return base * 2;
     }
     return base;
@@ -191,21 +193,33 @@ int PartsShop::help_bar_set() const {
 uint32_t PartsShop::help_bar_msg(const saveio::SaveData* save, const game::DealerData& data) const {
     (void)save;
     const State s = is_popup_state(state) ? under : state;
+    if (s != state && (s == State::kMufflerList || s == State::kMufflerTip || (g == 7 && (row == 7 || row == 8)))) return 0x32Eu;
     switch (s) {
     case State::kTop: return 0xD43u + static_cast<uint32_t>(std::clamp(top_cursor, 0, 1));
     case State::kSellSub: return 0xD78u + static_cast<uint32_t>(std::clamp(sell_sub_cursor, 0, 1));
     case State::kSellFittedList: return 0x32Eu;
     case State::kSellStoreList: return 0xD7Au;
     case State::kCatIcons:
-    case State::kPartRows: {
+    case State::kPartRows:
+    case State::kHelpEngine:
+    case State::kHelpTurbo: {
         const bool turbo = has_turbo(data);
         if (turbo) return g == 0 ? 0xD45u : 0xD46u + static_cast<uint32_t>(std::clamp(g, 1, 7));
         return g < 2 ? 0xD45u + static_cast<uint32_t>(std::clamp(g, 0, 1))
                      : 0xD46u + static_cast<uint32_t>(std::clamp(g, 2, 7));
     }
     case State::kMakerList: return 0xD5Cu;
-    case State::kItemList: return 0xD5Du;
-    case State::kOptionList: return 0xD6Eu;
+    case State::kItemList:
+        if (g == 7) {
+            if (row == 1 || row == 2) return 0xD94u;
+            if (row == 3) return 0xD95u;
+            if (row == 7) return 0xE01u;
+            return 0xD5Du;
+        }
+        return 0xD5Du;
+    case State::kMufflerList: return 0xD5Du;
+    case State::kOptionList: return (g == 7 && row == 8) ? 0xD96u : 0xD6Eu;
+    case State::kFixedItem: return 0x32Eu;
     case State::kTyreSide: return 0x3F8u + static_cast<uint32_t>(std::clamp(side, 0, 2));
     case State::kMufflerTip: return 0xD6Du;
     case State::kWheelBrands: return 0xD87u;
@@ -235,7 +249,10 @@ int64_t PartsShop::length_in(State s, const SeqLens& lens) const {
     case State::kSellConfirmRom: return lens.sell_ask2_in;
     case State::kSellDone: return lens.sell_done_in;
     case State::kCatIcons: return lens.icons_in;
-    case State::kPartRows: return lens.page_in[std::clamp(g, 0, 7)];
+    case State::kPartRows:
+        // From the icons the page already stands: only the other icons go dim.
+        if (cat_page_from < state_from) return std::min<int64_t>(lens.page_in[std::clamp(g, 0, 7)], 16);
+        return lens.page_in[std::clamp(g, 0, 7)];
     case State::kMakerList: return lens.maker_in;
     case State::kItemList:
     case State::kOptionList:
@@ -260,6 +277,7 @@ int64_t PartsShop::length_out(State s, const SeqLens& lens) const {
     if (is_help_state(s)) return lens.help_out[s == State::kHelpTurbo ? 1 : 0];
     switch (s) {
     case State::kTop: return lens.top_out;
+    case State::kCatIcons: return next == State::kPartRows ? 0 : lens.notice_out;
     case State::kSellSub: return lens.sell_sub_out;
     case State::kSellSide: return lens.sell_side_out;
     case State::kSellQty: return lens.sell_qty_out;
@@ -305,7 +323,8 @@ bool PartsShop::help_turning(int64_t L, const SeqLens& lens) const {
 bool PartsShop::steady(int64_t L, const SeqLens& lens) const {
     if (leave_at >= 0 || fade_out_at >= 0 || state_out >= 0 || help_out_from >= 0) return false;
     if (is_help_state(state)) {
-        if (help_turning(L, lens)) return false;
+        // Block input for the whole page turn: turn (20) + text animation 0x298 / 0x297 (20).
+        if (help_turn_from >= 0 && L >= help_turn_from && L < help_turn_from + lens.help_turn + 20) return false;
         return L >= help_enter_from + length_in(state, lens);
     }
     if ((state == State::kSellFittedList || state == State::kSellStoreList) && sell_list.scrolled(L) >= 0) return false;
@@ -688,10 +707,12 @@ void PartsShop::update(int64_t L, saveio::SaveData* save, const game::DealerData
         state = to;
         state_from = L;
         if (is_popup_state(to)) {
+            if (!is_popup_state(was)) under = was;
             // Preserve shared ask cursor for 0x17, 0x19, 0xD (parts_shop.md 7).
             blink_from = L + length_in(to, lens);
         } else {
-            prepare_state(to, save, data, to == State::kPartRows || to == State::kSellFittedList || to == State::kSellStoreList);
+            prepare_state(to, save, data, to == State::kPartRows || to == State::kSellFittedList || to == State::kSellStoreList ||
+                                               (is_popup_state(was) && to == under));
             blink_from = arrow_from = L + length_in(to, lens);
         }
     }

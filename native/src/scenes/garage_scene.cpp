@@ -1771,7 +1771,9 @@ void GarageScene::tick_parts_shop(int64_t L, const PadFrame& in) {
 void GarageScene::draw_parts_shop(int64_t L, GsBatch& gs) {
     const partsshop::PartsShop& v = parts_shop_log_.at(L);
     const bool show_3d = g3d_ok_ && r_ && v.uses_3d_preview();
+    partslib::PartsPreview::Kind kind = partslib::PartsPreview::Kind::kNone;
     if (show_3d) {
+        const partsshop::State active = partsshop::PartsShop::is_popup_state(v.state) ? v.under : v.state;
         // Hand the preview record (hovered part fitted) to the existing PARTS LIBRARY preview path.
         partslib::Parts pv;
         pv.entry = 2;   // 10 dress-up rows (0x1D..0x26), matching game::shop_row_to_cat
@@ -1784,28 +1786,42 @@ void GarageScene::draw_parts_shop(int64_t L, GsBatch& gs) {
         pv.opt_cursor[0] = v.opt_cursor[0];
         pv.opt_cursor[1] = v.opt_cursor[1];
         pv.opt_cursor[2] = v.opt_cursor[2];
-        pv.page = v.g == 6 ? partslib::Parts::Page::kWheelList : partslib::Parts::Page::kDressPreview;
+        if (active == partsshop::State::kMufflerList) pv.page = partslib::Parts::Page::kMufflerList;
+        else if (active == partsshop::State::kMufflerTip) pv.page = partslib::Parts::Page::kMufflerTip;
+        else if (v.g == 6) pv.page = partslib::Parts::Page::kWheelList;
+        else if (active == partsshop::State::kFixedItem) pv.page = partslib::Parts::Page::kDressPreview;
+        else if (active == partsshop::State::kItemList) pv.page = partslib::Parts::Page::kPartList;
+        else pv.page = partslib::Parts::Page::kOptionList;
         pv.under = pv.page;
+        kind = partslib::PartsPreview::kind_of(pv);
         if (!parts_data_.valid) {
             std::string perr;
             partslib::load_data(*game_, *save_, parts_data_, perr);
         }
-        parts_preview_.sync(*r_, g3d_, toc_, *game_, *save_, pv, parts_data_);
+        if (kind != partslib::PartsPreview::Kind::kNone) {
+            parts_preview_.sync(*r_, g3d_, toc_, *game_, *save_, pv, parts_data_);
+        }
         parts_preview_.step(L, pv, g3d_, parts_data_);
     }
     std::vector<GsDraw> ui;
     const size_t under = partsshop::PartsShopArt::draw(art_.kit(), L, v, dealer_data_, parts_shop_lens_,
                                                        game_, save_.get(), fb_, ui);
-    if (show_3d && parts_preview_.ready()) {
-        const garage::Garage3D::View view = parts_preview_.view();
-        reflect_room(false);
-        g3d_.emit(gs, parts_preview_.yaw_deg(), kStageAll, [&]() {
+    if (show_3d && kind != partslib::PartsPreview::Kind::kNone && parts_preview_.ready()) {
+        auto backdrop = [&]() {
             for (size_t i = 0; i < under; ++i) {
                 GsDraw d = ui[i];
                 d.target = &g3d_.target();
                 emit_draw(d, gs);
             }
-        }, true, &view);
+        };
+        if (kind == partslib::PartsPreview::Kind::kMuffler) {
+            g3d_.emit_muffler(gs, parts_preview_.view(), parts_preview_.muffler_class(),
+                              parts_preview_.muffler_mesh(), backdrop);
+        } else {
+            const garage::Garage3D::View view = parts_preview_.view();
+            reflect_room(false);
+            g3d_.emit(gs, parts_preview_.yaw_deg(), kStageAll, backdrop, true, &view);
+        }
         composite_3d(gs);
         for (size_t i = under; i < ui.size(); ++i) emit_draw(ui[i], gs);
     } else {
