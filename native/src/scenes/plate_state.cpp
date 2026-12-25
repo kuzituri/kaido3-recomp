@@ -40,13 +40,30 @@ int PlateEdit::cell_code(int row, int col) {
     return kBlankGlyph;
 }
 
-void PlateEdit::open(int64_t from, const saveio::SaveData* save, const SeqLens& lens) {
+void PlateEdit::open(int64_t from, const saveio::SaveData* save, const SeqLens& lens, bool dealer_mode) {
     *this = PlateEdit{};
     first = from;
     in_from = from;
     prev_state = -1;
+    from_dealer = dealer_mode;
 
-    const uint8_t* rec = (save && save->usable()) ? save->car_record() : nullptr;
+    const uint8_t* rec = nullptr;
+    if (save && save->usable()) {
+        if (from_dealer && save->owned_cars() > 0) {
+            target_car_index = save->owned_cars() - 1;
+            saveio::SaveData tmp = *save;
+            tmp.select_car(target_car_index);
+            // Copy through const_cast-free path: read model & glyphs from the temp copy?
+            // SaveData::car_record() returns a pointer into tmp.sys, so copy immediately.
+            if (const uint8_t* r = tmp.car_record()) {
+                const uint16_t model_id = static_cast<uint16_t>(r[0x08] | (r[0x09] << 8));
+                car_class = car_class_of(model_id);
+                for (int i = 0; i < kChars; ++i) glyphs[static_cast<size_t>(i)] = r[0xBD + static_cast<size_t>(i)];
+            }
+        } else {
+            rec = save->car_record();
+        }
+    }
     if (rec) {
         const uint16_t model_id = static_cast<uint16_t>(rec[0x08] | (rec[0x09] << 8));
         car_class = car_class_of(model_id);
@@ -158,9 +175,16 @@ uint8_t PlateEdit::remapped_type() const {
 
 void PlateEdit::commit(saveio::SaveData* save) {
     if (!save || !save->usable()) return;
+    const int prev_cur = save->current_index();
+    if (from_dealer && target_car_index >= 0 && target_car_index < save->owned_cars()) {
+        save->select_car(target_car_index);
+    }
     save->set_car_byte(0xBC, remapped_type());
     for (int i = 0; i < kChars; ++i) {
         save->set_car_byte(0xBD + static_cast<size_t>(i), glyphs[static_cast<size_t>(i)]);
+    }
+    if (from_dealer && target_car_index >= 0 && target_car_index < save->owned_cars()) {
+        save->select_car(prev_cur);
     }
     ++written;
 }
@@ -217,6 +241,7 @@ PlateEdit::Event PlateEdit::tick(int64_t L, uint16_t edges, saveio::SaveData* sa
             return Event::kOk;
         }
         if (cancel) {
+            if (from_dealer) return Event::kBlocked;
             leave = L;
             return Event::kLeave;
         }
@@ -236,6 +261,7 @@ PlateEdit::Event PlateEdit::tick(int64_t L, uint16_t edges, saveio::SaveData* sa
         }
         if (cancel) {
             if (!unlocked && car_class == 1) {
+                if (from_dealer) return Event::kBlocked;
                 leave = L;
                 return Event::kLeave;
             }
@@ -297,6 +323,7 @@ PlateEdit::Event PlateEdit::tick(int64_t L, uint16_t edges, saveio::SaveData* sa
                 return Event::kCancel;
             }
             if (!unlocked && car_class == 2) {
+                if (from_dealer) return Event::kBlocked;
                 leave = L;
                 return Event::kLeave;
             }

@@ -1,0 +1,653 @@
+#include "scenes/day_shop_art.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <utility>
+
+#include "formats/toc.h"
+#include "game/dealer.h"
+#include "scenes/test_run_art.h"
+
+namespace dayshop {
+namespace {
+
+using garage::InfoText;
+using garage::TestRunArt;
+using garage::TextArg;
+
+// Package TOC ids (dealers.md 2.1, 3.2).
+constexpr uint32_t kTocMenuBg = 19331;       // 0x6A
+constexpr uint32_t kTocMenuUi = 19330;       // 0x6B
+constexpr uint32_t kTocMkBg = 19333;         // 0x6D
+constexpr uint32_t kTocMkTitle = 19332;      // 0x6E
+constexpr uint32_t kTocMkLogo = 19446;       // 0x0C
+constexpr uint32_t kTocMkRow = 19447;        // 0x0D
+constexpr uint32_t kTocCarBackdrop = 19334;  // 0x6F
+constexpr uint32_t kTocCarList = 19324;      // 0x0A
+constexpr uint32_t kTocCarName = 19448;      // 0x0E
+constexpr uint32_t kTocColours = 19325;      // 0x0B
+constexpr uint32_t kTocPayment = 19588;      // 0x70
+constexpr uint32_t kTocTrade = 19589;        // 0x71
+constexpr uint32_t kTocConfirm = 19590;      // 0x72
+constexpr uint32_t kTocPrice = 19607;        // 0x74
+constexpr uint32_t kTocNotice = 19306;       // 6
+constexpr uint32_t kTocAsk = 19307;          // 7
+constexpr uint32_t kTocHeader = 19301;
+constexpr uint32_t kTocHelp = 19241;
+
+// Sequences.
+constexpr int kSeqBlink = 0;
+constexpr int kSeqMenuBgIn = 0x3A;
+constexpr int kSeqMenuBgLoop = 0x3B;
+constexpr int kSeqMenuUiIn = 0x3C;
+constexpr int kSeqMkBgIn = 0x4F;
+constexpr int kSeqMkBgLoop = 0x3B3;
+constexpr int kSeqMkTitleIn = 0x230;
+constexpr int kSeqMkLogoIn = 0x26;
+constexpr int kSeqMkLogoChange = 0x27;
+constexpr int kSeqMkRowIn = 0x2A;
+constexpr int kSeqArrows = 0x2B;
+constexpr int kSeqName = 0x2C;
+constexpr int kSeqDotsIn = 0x2D;
+constexpr int kSeqDotsOut = 0x2E;
+constexpr int kSeqColIn = 0x31;
+constexpr int kSeqColOut = 0x32;
+constexpr int kSeqPayIn = 0x22A;
+constexpr int kSeqPayOut = 0x22B;
+constexpr int kSeqTradeIn = 0x22C;
+constexpr int kSeqTradeOut = 0x22D;
+constexpr int kSeqConfIn = 0x22E;
+constexpr int kSeqConfOut = 0x22F;
+constexpr int kSeqNoticeIn = 0x08;
+constexpr int kSeqNoticeOut = 0x09;
+constexpr int kSeqAskIn = 0x0A;
+constexpr int kSeqAskOut = 0x0B;
+
+// Node properties.
+constexpr int kPropAlpha = 15, kPropBank = 23;
+
+// Fonts / atlas.
+constexpr int kFontKanji = 1;
+constexpr int kFontLatin = 2;
+constexpr uint32_t kCommaCell = 21, kCpCell = 33;
+constexpr int kCpBank = 4;
+constexpr uint32_t kKindRight = 20;
+constexpr int kHelpX = 24, kHelpY = 393;
+
+// Car list 19324 parts (matching car_select_art.cpp).
+constexpr uint32_t kLitDot0 = 4, kDot0 = 24, kNumberBox = 45, kArrows = 46, kEndCaps = 47;
+constexpr int kDots = 20;
+
+// Messages.
+constexpr uint32_t kMsgMenuLabel0 = 0x3E0;
+constexpr uint32_t kMsgYes = 0x2C7, kMsgNo = 0x2C8;
+constexpr uint32_t kMsgPayTitle = 0xDA3;
+constexpr uint32_t kMsgCash = 0xD9B, kMsgTrade = 0xD9C, kMsgCancel = 0xD9D;
+constexpr uint32_t kMsgNoMoney = 0xDA1, kMsgGarageFull = 0xDA2, kMsgNoMoneyTrade = 0xDAF;
+constexpr uint32_t kMsgChangeCar = 0xDA4, kMsgPlate = 0xDA5;
+constexpr uint32_t kMsgTradeTitle = 0xDAD, kMsgPriceWord = 0xDD3;
+constexpr uint32_t kMsgTradeAll = 0xDA6, kMsgTradeCarOnly = 0xDA7, kMsgStateCar = 0xDA8;
+constexpr uint32_t kMsgTradeConfirm = 0xDAE;
+constexpr uint32_t kNoticeText = 17, kAskText = 35;
+
+constexpr double kDisabledAlpha = 0.3;
+constexpr int64_t kLogoShown = 24;
+
+// Maker logo frame by maker id 0..17 (FUN_0021F720, dealers.md 3.1).
+constexpr uint32_t kMakerFrames[18] = {1, 5, 8, 9, 10, 11, 16, 17, 18, 0, 2, 6, 7, 12, 13, 14, 19, 15};
+
+}  // namespace
+
+uint32_t DayShopArt::maker_frame(int maker_id) {
+    if (maker_id < 0 || maker_id >= 18) return 0;
+    return kMakerFrames[maker_id];
+}
+
+bool DayShopArt::load(home::HomeArt& kit, const IFileSource& game, std::string& err) {
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    const uint32_t pkgs[] = {
+        kTocMenuBg, kTocMenuUi, kTocMkBg, kTocMkTitle, kTocMkLogo, kTocMkRow,
+        kTocCarBackdrop, kTocCarList, kTocCarName, kTocColours,
+        kTocPayment, kTocTrade, kTocConfirm, kTocPrice, kTocNotice, kTocAsk,
+    };
+    for (uint32_t id : pkgs) {
+        if (kit.pk_.count(id) != 0) continue;
+        std::vector<uint8_t> data;
+        if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
+            err = "DAY SHOP package " + std::to_string(id) + ": " + err;
+            return false;
+        }
+    }
+    return true;
+}
+
+void DayShopArt::fill_lengths(const home::HomeArt& kit, SeqLens& lens) {
+    const auto len = [&](int seq, int64_t fb) {
+        const auto it = kit.seqs_.find(seq);
+        return it != kit.seqs_.end() ? static_cast<int64_t>(it->second.length) : fb;
+    };
+    lens.menu_bg_in = len(kSeqMenuBgIn, lens.menu_bg_in);
+    lens.menu_bg_loop = len(kSeqMenuBgLoop, lens.menu_bg_loop);
+    lens.menu_ui_in = len(kSeqMenuUiIn, lens.menu_ui_in);
+    lens.mk_bg_in = len(kSeqMkBgIn, lens.mk_bg_in);
+    lens.mk_bg_loop = len(kSeqMkBgLoop, lens.mk_bg_loop);
+    lens.mk_title_in = len(kSeqMkTitleIn, lens.mk_title_in);
+    lens.mk_logo_in = len(kSeqMkLogoIn, lens.mk_logo_in);
+    lens.mk_logo_change = len(kSeqMkLogoChange, lens.mk_logo_change);
+    lens.mk_row_in = len(kSeqMkRowIn, lens.mk_row_in);
+    lens.arrows_loop = len(kSeqArrows, lens.arrows_loop);
+    lens.dots_in = len(kSeqDotsIn, lens.dots_in);
+    lens.dots_out = len(kSeqDotsOut, lens.dots_out);
+    lens.col_in = len(kSeqColIn, lens.col_in);
+    lens.col_out = len(kSeqColOut, lens.col_out);
+    lens.pay_in = len(kSeqPayIn, lens.pay_in);
+    lens.pay_out = len(kSeqPayOut, lens.pay_out);
+    lens.trade_in = len(kSeqTradeIn, lens.trade_in);
+    lens.trade_out = len(kSeqTradeOut, lens.trade_out);
+    lens.conf_in = len(kSeqConfIn, lens.conf_in);
+    lens.conf_out = len(kSeqConfOut, lens.conf_out);
+    lens.notice_in = len(kSeqNoticeIn, lens.notice_in);
+    lens.notice_out = len(kSeqNoticeOut, lens.notice_out);
+    lens.ask_in = len(kSeqAskIn, lens.ask_in);
+    lens.ask_out = len(kSeqAskOut, lens.ask_out);
+}
+
+bool DayShopArt::origin(const home::HomeArt& kit, uint32_t pkid, uint32_t part, int gid, double& x, double& y) {
+    const UiPackage& pk = kit.pkg(pkid);
+    const UiComp* row = pk.comp_of(gid);
+    if (row == nullptr) return false;
+    for (uint32_t p = row->first; p < row->first + row->n; ++p) {
+        if (p == part) return true;
+        int type = 0;
+        uint32_t idx = 0;
+        pk.part(p, type, idx);
+        if (type != 1 || !origin(kit, pkid, part, static_cast<int>(pk.groups[idx].id), x, y)) continue;
+        x += pk.groups[idx].x;
+        y += pk.groups[idx].y;
+        return true;
+    }
+    return false;
+}
+
+const UiComp* DayShopArt::children(const home::HomeArt& kit, uint32_t pkid, uint32_t group_part) {
+    const UiPackage& pk = kit.pkg(pkid);
+    int type = 0;
+    uint32_t idx = 0;
+    pk.part(group_part, type, idx);
+    if (type != 1) return nullptr;
+    return pk.comp_of(static_cast<int>(pk.groups[idx].id));
+}
+
+double DayShopArt::blink(const home::HomeArt& kit, int seq, uint32_t obj, int64_t t) {
+    const modesel::MotionSeq& sq = kit.seqs_.at(seq);
+    return sq.value(obj, kPropAlpha, std::max<int64_t>(t, 0) % (static_cast<int64_t>(sq.length) + 1), 1.0);
+}
+
+void DayShopArt::put_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid,
+                         const std::vector<TextArg>& args, int bank, int alpha) {
+    double x = 0.0, y = 0.0;
+    origin(kit, pk, part, -1, x, y);
+    InfoText::put(kit, cx, pk, part, x, y, InfoText::message(kit, mid, args, bank), InfoText::font_of(kit, pk, part), alpha);
+}
+
+void DayShopArt::put_price_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, int32_t cp_k) {
+    const bool neg = cp_k < 0;
+    const std::string s = std::to_string(neg ? -cp_k : cp_k);
+    std::string grouped;
+    if (neg) grouped += '-';
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (i > 0 && (s.size() - i) % 3 == 0) grouped += ',';
+        grouped += s[i];
+    }
+    grouped += ",000";
+    std::vector<std::pair<uint32_t, int>> cells;
+    for (char ch : grouped) {
+        if (ch == '-') cells.emplace_back(22u, 0);
+        else if (ch == ',') cells.emplace_back(kCommaCell, 0);
+        else cells.emplace_back(static_cast<uint32_t>(1 + (ch - '0')), 0);
+    }
+    cells.emplace_back(kCpCell, kCpBank);
+    int total = 0;
+    std::vector<int> advs;
+    for (const auto& c : cells) {
+        advs.push_back(kit.adv(c.first));
+        total += advs.back();
+    }
+    double gx = 0.0, gy = 0.0;
+    origin(kit, pk, part, -1, gx, gy);
+    const home::HomeArt::Box b = kit.box(pk, part);
+    const double pen0 = std::floor(gx + b.x + 0.5) + (b.kind == kKindRight ? b.w - total : 0);
+    const double y = std::floor(gy + b.y + 0.5);
+    double pen = pen0;
+    for (size_t i = 0; i < cells.size(); ++i) {
+        kit.emit_glyph(cx, kit.cell_texture(kFontLatin, cells[i].first, cells[i].second), pen, y, 128);
+        pen += advs[i];
+    }
+}
+
+void DayShopArt::put_centred_lines(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part,
+                                   const InfoText::Glyphs& text, int y_offset_lines) {
+    constexpr int kLine = 22;
+    double x = 0.0, y = 0.0;
+    origin(kit, pk, part, -1, x, y);
+    const home::HomeArt::Box b = kit.box(pk, part);
+    std::vector<InfoText::Glyphs> lines(1);
+    for (uint32_t c : text) {
+        if (c == InfoText::kBreak) lines.emplace_back();
+        else lines.back().push_back(c);
+    }
+    y += (b.h - kLine * static_cast<int>(lines.size())) / 2 + y_offset_lines * kLine;
+    for (const InfoText::Glyphs& line : lines) {
+        InfoText::put(kit, cx, pk, part, x + std::floor((b.w - InfoText::width(kit, line, InfoText::kBig)) / 2.0), y,
+                      line, InfoText::kBig);
+        y += kLine;
+    }
+}
+
+void DayShopArt::backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out, double weight) {
+    const size_t from = out.size();
+    home::HomeArt::Ctx cx;
+    cx.L = L;
+    cx.fb = &fb;
+    cx.out = &out;
+    kit.walk(cx, kTocCarBackdrop, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (weight >= 1.0) return;
+    for (size_t i = from; i < out.size(); ++i)
+        for (GsVtx& p : out[i].verts) p.a = static_cast<int32_t>(std::floor(p.a * weight + 0.5));
+}
+
+game::CarStats DayShopArt::catalogue_stats(const home::HomeArt& kit, int model, const game::DealerData& data) {
+    game::CarStats stats = kit.car(-1).stats;
+    const size_t at = static_cast<size_t>(model) * 0x1C00 + 0x28C;
+    if (model < 0 || at + 16 > data.car_db.size()) return stats;
+    float f[4];
+    std::memcpy(f, data.car_db.data() + at, sizeof f);
+    stats.ps = static_cast<int>(f[0]);
+    stats.ps_rpm = static_cast<int>(f[1]);
+    stats.torque_x10 = static_cast<int>(std::lround(f[2] * 10.0f));
+    stats.torque_rpm = static_cast<int>(f[3]);
+    return stats;
+}
+
+void DayShopArt::draw_menu(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
+                           const SeqLens& lens) {
+    kit.play_seq(cx, kTocMenuBg, kSeqMenuBgIn, lens.menu_bg_in, false, true);   // measured: at rest from the start
+    kit.play_seq(cx, kTocMenuBg, kSeqMenuBgLoop, std::max<int64_t>(L - v.entry_from, 0), true, true);
+    kit.walk(cx, kTocMenuBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    const int64_t ui_c = std::max<int64_t>(L - v.entry_from, 0);
+    kit.play_seq(cx, kTocMenuUi, kSeqMenuUiIn, ui_c, false, true);
+    const bool open = v.menu_ready(L, lens);
+    const bool show_light = open && v.fade_out_at < 0;
+    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
+    for (int i = 0; i < kMenuItems; ++i) {
+        const uint32_t u = static_cast<uint32_t>(i);
+        const bool enabled = ((v.mask >> u) & 1u) != 0;
+        if (!enabled) {
+            auto& node = cx.ov[{kTocMenuUi, 2u + u}];
+            const double cur = node.count(kPropAlpha) ? node[kPropAlpha] : kit.node_default(kTocMenuUi, 2u + u, kPropAlpha);
+            node[kPropAlpha] = cur * kDisabledAlpha;
+        }
+        cx.ov[{kTocMenuUi, 7u + u}][kPropAlpha] = (show_light && i == v.menu_cursor) ? bl : 0.0;
+    }
+    kit.walk(cx, kTocMenuUi, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    put_msg(kit, cx, kTocMenuUi, 17u, kMsgMenuLabel0 + static_cast<uint32_t>(v.menu_cursor));
+}
+
+void DayShopArt::draw_makers(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
+                             const SeqLens& lens) {
+    const int64_t c = std::max<int64_t>(L - v.entry_from, 0);
+    kit.play_seq(cx, kTocMkBg, kSeqMkBgIn, v.replay_mk_bg ? c : lens.mk_bg_in, false, true);
+    kit.play_seq(cx, kTocMkBg, kSeqMkBgLoop, c, true, true);
+    kit.walk(cx, kTocMkBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    kit.play_seq(cx, kTocMkTitle, kSeqMkTitleIn, c, false, true);
+    kit.walk(cx, kTocMkTitle, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    // Large logo 19446: part 0 = maker (old during 0x27), part 1 = new maker during 0x27.
+    const bool changing = v.logo_change_from >= 0 && (L - v.logo_change_from) <= lens.mk_logo_change;
+    const int cur_mk = v.current_maker();
+    const int prev_mk = v.makers.empty() ? 0
+                      : v.makers[static_cast<size_t>(std::clamp(v.maker_prev, 0, static_cast<int>(v.makers.size()) - 1))];
+    if (changing) {
+        cx.frame_ov[{kTocMkLogo, 0u}] = maker_frame(prev_mk);
+        cx.frame_ov[{kTocMkLogo, 1u}] = maker_frame(cur_mk);
+        kit.play_seq(cx, kTocMkLogo, kSeqMkLogoChange, L - v.logo_change_from, false);
+    } else {
+        cx.frame_ov[{kTocMkLogo, 0u}] = maker_frame(cur_mk);
+        cx.ov[{kTocMkLogo, 0u}][kPropAlpha] = c >= kLogoShown ? 1.0 : 0.0;   // measured: no zoom at the entry
+        cx.ov[{kTocMkLogo, 1u}][kPropAlpha] = 0.0;
+    }
+    kit.walk(cx, kTocMkLogo, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    // Row 19447: text 27, group 28 arrows, group 29 bar, group 30 7 gold frames, group 31 8 icons, group 32 8 opening frames.
+    kit.play_seq(cx, kTocMkRow, kSeqMkRowIn, c, false, true);
+    const bool open = c >= lens.mk_row_in;
+    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
+    const int n = static_cast<int>(v.makers.size());
+    const int rel_cur = n > 0 ? (v.maker_cursor - v.maker_win + n) % n : 0;
+
+    if (const UiComp* hl = children(kit, kTocMkRow, 30u)) {
+        for (uint32_t i = 0; i < hl->n; ++i) {
+            const uint32_t part = hl->first + i;
+            cx.ov[{kTocMkRow, part}][kPropAlpha] = (open && v.fade_out_at < 0 && static_cast<int>(i) == rel_cur) ? bl : 0.0;
+        }
+    }
+    if (const UiComp* icons = children(kit, kTocMkRow, 31u)) {
+        for (uint32_t i = 0; i < icons->n; ++i) {
+            const uint32_t part = icons->first + i;
+            if (static_cast<int>(i) < kVisibleMakers && static_cast<int>(i) < n) {
+                const int mk = v.makers[static_cast<size_t>((v.maker_win + static_cast<int>(i)) % n)];
+                cx.frame_ov[{kTocMkRow, part}] = maker_frame(mk);
+            } else {
+                cx.ov[{kTocMkRow, part}][kPropAlpha] = 0.0;
+            }
+        }
+    }
+    if (const UiComp* frames = children(kit, kTocMkRow, 32u)) {
+        for (uint32_t i = 0; i < frames->n; ++i) {
+            if (static_cast<int>(i) >= std::min(n, kVisibleMakers)) {
+                cx.ov[{kTocMkRow, frames->first + i}][kPropAlpha] = 0.0;
+            }
+        }
+    }
+    const modesel::MotionSeq& arrows = kit.seqs_.at(kSeqArrows);
+    cx.ov[{kTocMkRow, 28u}][kPropAlpha] = (open && n > 1)
+        ? arrows.value(2, kPropAlpha, (c - lens.mk_row_in) % (static_cast<int64_t>(arrows.length) + 1), 1.0)
+        : 0.0;
+    kit.walk(cx, kTocMkRow, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (open && n > 0) {
+        put_msg(kit, cx, kTocMkRow, 27u, static_cast<uint32_t>(cur_mk));
+    }
+}
+
+void DayShopArt::draw_car_list(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int index, int total,
+                               int64_t from, int64_t out_from, int64_t blink_from, bool show_arrows) {
+    const int64_t c = std::max<int64_t>(L - from, 0);
+    const bool leaving = out_from >= 0;
+    kit.play_seq(cx, kTocCarList, leaving ? kSeqDotsOut : kSeqDotsIn, leaving ? L - out_from : c, false);
+    const double bl = blink(kit, kSeqBlink, 0, L - blink_from);
+    const int count = std::min(total, kDots);
+    for (int i = 0; i < kDots; ++i) {
+        const uint32_t n = static_cast<uint32_t>(i);
+        cx.ov[{kTocCarList, kLitDot0 + n}][kPropAlpha] = (!leaving && i == index && L >= blink_from) ? bl : 0.0;
+        if (i >= count) cx.ov[{kTocCarList, kDot0 + n}][kPropAlpha] = 0.0;
+    }
+    cx.ov[{kTocCarList, kDot0 + kDots}][kPropAlpha] = 0.0;
+    cx.ov[{kTocCarList, kEndCaps}][kPropAlpha] = 0.0;
+    const modesel::MotionSeq& arrows = kit.seqs_.at(kSeqArrows);
+    cx.ov[{kTocCarList, kArrows}][kPropAlpha] = leaving ? (total > 1 ? 1.0 : 0.0) : show_arrows && total > 1
+        ? arrows.value(2, kPropAlpha, c % (static_cast<int64_t>(arrows.length) + 1), 1.0)
+        : 0.0;
+    kit.walk(cx, kTocCarList, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    const auto two = [](int n, std::vector<uint32_t>& to) {
+        to.push_back(n < 10 ? 0u : 1u + static_cast<uint32_t>(n / 10 % 10));
+        to.push_back(1u + static_cast<uint32_t>(n % 10));
+    };
+    std::vector<uint32_t> no = {50, 77, 23};
+    two(index + 1, no);
+    no.insert(no.end(), {24, 0});
+    two(total, no);
+    std::vector<int> advs;
+    for (uint32_t code : no) advs.push_back(kit.adv(code));
+    kit.line(cx, no, advs, kit.box(kTocCarList, kNumberBox), 32, 16, 0, kFontLatin, 0);
+}
+
+void DayShopArt::draw_colours(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
+                              const game::DealerData& data, const SeqLens& lens) {
+    const bool closing = v.col_out >= 0;
+    const int64_t c = std::max<int64_t>(L - (closing ? v.col_out : v.col_from), 0);
+    kit.play_seq(cx, kTocColours, closing ? kSeqColOut : kSeqColIn, c, false);
+    const bool open = !closing && c >= lens.col_in;
+    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
+    const int model = v.current_model();
+    const int visible = std::min(v.colour_count - v.colour_win, kVisibleColours);
+
+    cx.ov[{kTocColours, 62u}][kPropAlpha] = 0.0; // end caps hidden
+    if (const UiComp* hl = children(kit, kTocColours, 63u)) {
+        for (uint32_t i = 0; i < hl->n; ++i) {
+            const int ci = v.colour_win + static_cast<int>(i);
+            cx.ov[{kTocColours, hl->first + i}][kPropAlpha] =
+                (open && static_cast<int>(i) < visible && ci == v.colour) ? bl : 0.0;
+        }
+    }
+    if (const UiComp* discs = children(kit, kTocColours, 64u)) {
+        for (uint32_t i = 0; i < discs->n; ++i) {
+            const uint32_t slot_part = discs->first + i;
+            if (static_cast<int>(i) >= visible) {
+                cx.ov[{kTocColours, slot_part}][kPropAlpha] = 0.0;
+                continue;
+            }
+            const int ci = v.colour_win + static_cast<int>(i);
+            if (const UiComp* pair = children(kit, kTocColours, slot_part)) {
+                for (uint32_t k = 0; k < std::min<uint32_t>(pair->n, 2u); ++k) {
+                    cx.colour_ov[{kTocColours, pair->first + k}] = game::paint_colour(model, ci, static_cast<int>(k), data.car_db);
+                }
+            }
+        }
+    }
+    kit.walk(cx, kTocColours, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+}
+
+void DayShopArt::draw_price(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int32_t price_k, bool current_mark) {
+    if (!current_mark) cx.ov[{kTocPrice, 0u}][kPropAlpha] = 0.0;
+    cx.ov[{kTocPrice, 4u}][kPropAlpha] = 0.0;
+    kit.walk(cx, kTocPrice, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    put_price_box(kit, cx, kTocPrice, 2u, price_k);
+}
+
+void DayShopArt::draw_payment(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
+                              const SeqLens& lens) {
+    const bool closing = v.panel_out >= 0;
+    const int64_t c = std::max<int64_t>(L - (closing ? v.panel_out : v.panel_from), 0);
+    kit.play_seq(cx, kTocPayment, closing ? kSeqPayOut : kSeqPayIn, c, false);
+    const bool open = !closing && c >= lens.pay_in;
+    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
+    for (int i = 0; i < 3; ++i) {
+        const uint32_t u = static_cast<uint32_t>(i);
+        cx.ov[{kTocPayment, 12u + u}][kPropAlpha] = (open && i == v.pay_cursor) ? bl : 0.0;
+    }
+    kit.walk(cx, kTocPayment, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!open) return;
+
+    const int model = v.current_model();
+    const TextArg mk = InfoText::message(kit, static_cast<uint32_t>(v.current_maker()));
+    const TextArg full = InfoText::message(kit, 0x16u + static_cast<uint32_t>(model));
+    const TextArg shrt = InfoText::message(kit, 0x142u + static_cast<uint32_t>(model));
+    put_centred_lines(kit, cx, kTocPayment, 44u, InfoText::message(kit, kMsgPayTitle, {mk, full, shrt}));
+    put_msg(kit, cx, kTocPayment, 0u, kMsgCash);
+    put_msg(kit, cx, kTocPayment, 1u, kMsgTrade, {}, 0, v.has_owned ? 128 : 38);
+    put_msg(kit, cx, kTocPayment, 2u, kMsgCancel);
+}
+
+void DayShopArt::draw_trade_choice(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
+                                   const SeqLens& lens) {
+    const bool closing = v.panel_out >= 0;
+    const int64_t c = std::max<int64_t>(L - (closing ? v.panel_out : v.panel_from), 0);
+    kit.play_seq(cx, kTocTrade, closing ? kSeqTradeOut : kSeqTradeIn, c, false);
+    const bool open = !closing && c >= lens.trade_in;
+    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
+    if (const UiComp* hl = children(kit, kTocTrade, 0x40u)) {
+        for (uint32_t i = 0; i < hl->n; ++i) {
+            cx.ov[{kTocTrade, hl->first + i}][kPropAlpha] = (open && static_cast<int>(i) == v.trade_choice_cursor) ? bl : 0.0;
+        }
+    }
+    kit.walk(cx, kTocTrade, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!open) return;
+
+    put_msg(kit, cx, kTocTrade, 0u, kMsgTradeTitle);
+    put_msg(kit, cx, kTocTrade, 1u, kMsgPriceWord);
+    put_msg(kit, cx, kTocTrade, 3u, kMsgTradeAll);
+    put_msg(kit, cx, kTocTrade, 4u, kMsgTradeCarOnly);
+    put_msg(kit, cx, kTocTrade, 5u, kMsgStateCar);
+    put_price_box(kit, cx, kTocTrade, 2u, v.base_price_k);
+    put_price_box(kit, cx, kTocTrade, 6u, v.trade_val_all_k);
+    put_price_box(kit, cx, kTocTrade, 7u, v.trade_val_car_k);
+    put_price_box(kit, cx, kTocTrade, 8u, v.base_price_k - v.trade_val_all_k);
+    put_price_box(kit, cx, kTocTrade, 9u, v.base_price_k - v.trade_val_car_k);
+}
+
+void DayShopArt::draw_trade_confirm(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
+                                    const SeqLens& lens) {
+    const bool closing = v.panel_out >= 0;
+    const int64_t c = std::max<int64_t>(L - (closing ? v.panel_out : v.panel_from), 0);
+    kit.play_seq(cx, kTocConfirm, closing ? kSeqConfOut : kSeqConfIn, c, false);
+    const bool open = !closing && c >= lens.conf_in;
+    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
+    if (const UiComp* hl = children(kit, kTocConfirm, 0x24u)) {
+        for (uint32_t i = 0; i < hl->n; ++i) {
+            cx.ov[{kTocConfirm, hl->first + i}][kPropAlpha] = (open && static_cast<int>(i) == v.trade_confirm_cursor) ? bl : 0.0;
+        }
+    }
+    kit.walk(cx, kTocConfirm, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!open) return;
+
+    const int new_model = v.current_model();
+    int old_model = 0;
+    if (const uint8_t* rec = game::owned_car_record(kit.save(), v.trade_car_cursor)) {
+        old_model = static_cast<int>(rec[0x08] | (rec[0x09] << 8));
+    }
+    const TextArg old_name = InfoText::message(kit, 0x16u + static_cast<uint32_t>(old_model));
+    const TextArg new_name = InfoText::message(kit, 0x16u + static_cast<uint32_t>(new_model));
+    put_centred_lines(kit, cx, kTocConfirm, 0x21u, InfoText::message(kit, kMsgTradeConfirm, {old_name, new_name}));
+    put_msg(kit, cx, kTocConfirm, 0x22u, kMsgYes);
+    put_msg(kit, cx, kTocConfirm, 0x23u, kMsgNo);
+}
+
+void DayShopArt::draw_notice(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
+                             const SeqLens& lens, uint32_t mid) {
+    const bool closing = v.panel_out >= 0;
+    const int64_t c = std::max<int64_t>(L - (closing ? v.panel_out : v.panel_from), 0);
+    kit.play_seq(cx, kTocNotice, closing ? kSeqNoticeOut : kSeqNoticeIn, c, false);
+    kit.walk(cx, kTocNotice, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!closing && c >= lens.notice_in) {
+        put_centred_lines(kit, cx, kTocNotice, kNoticeText, InfoText::message(kit, mid));
+    }
+}
+
+void DayShopArt::draw_ask(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
+                          const SeqLens& lens, uint32_t mid) {
+    const bool closing = v.panel_out >= 0;
+    const int64_t c = std::max<int64_t>(L - (closing ? v.panel_out : v.panel_from), 0);
+    kit.play_seq(cx, kTocAsk, closing ? kSeqAskOut : kSeqAskIn, c, false);
+    const bool texts = !closing && c >= lens.ask_in;
+    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
+    for (int i = 0; i < 2; ++i) {
+        cx.ov[{kTocAsk, 8u + static_cast<uint32_t>(i)}][kPropAlpha] = (texts && v.fade_out_at < 0 && v.ask_cursor == i) ? bl : 0.0;
+    }
+    kit.walk(cx, kTocAsk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (texts) {
+        TestRunArt::Boxes boxes;
+        TestRunArt::collect_boxes(kit, kTocAsk, -1, 0.0, 0.0, boxes);
+        TestRunArt::text_at(kit, cx, kTocAsk, boxes, 0, kMsgYes, kFontLatin);
+        TestRunArt::text_at(kit, cx, kTocAsk, boxes, 1, kMsgNo, kFontLatin);
+        put_centred_lines(kit, cx, kTocAsk, kAskText, InfoText::message(kit, mid));
+    }
+}
+
+void DayShopArt::draw(const home::HomeArt& kit, int64_t L, const DayShop& v, const game::DealerData& data,
+                      const SeqLens& lens, const game::CarStats* show_stats, const GpuTexture& fb,
+                      std::vector<GsDraw>& out) {
+    if (L < v.first) return;
+    home::HomeArt::Ctx cx;
+    cx.L = L;
+    cx.show = true;
+    cx.car_pkid = 19305;
+    cx.cp_add = v.unshown_k;
+    cx.fb = &fb;
+    cx.out = &out;
+
+    if (v.mode == Mode::kMenu) {
+        draw_menu(kit, cx, L, v, lens);
+    } else if (v.state == DealerState::kMakers) {
+        draw_makers(kit, cx, L, v, lens);
+    } else {
+        // States 1..0xB: 2D elements drawn over the 3D car layer.
+        const bool in_trade_list = (v.state == DealerState::kTradeCar || v.state == DealerState::kTradeChoice ||
+                                    v.state == DealerState::kTradeConfirm || v.state == DealerState::kNoMoneyTrade);
+        const int shown_model = in_trade_list
+            ? [&]() {
+                  const uint8_t* rec = game::owned_car_record(kit.save(), v.trade_car_cursor);
+                  return rec ? static_cast<int>(rec[0x08] | (rec[0x09] << 8)) : v.current_model();
+              }()
+            : v.current_model();
+
+        cx.frame_ov[{kTocCarName, 0u}] = static_cast<uint32_t>(shown_model);
+        kit.play_seq(cx, kTocCarName, kSeqName, std::max<int64_t>(L - v.logo_name_from, 0), false);
+        cx.ov[{kTocCarName, 1u}][kPropAlpha] = 0.0;
+        kit.walk(cx, kTocCarName, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        if (v.state == DealerState::kCars || v.dots_out >= 0) {
+            draw_car_list(kit, cx, L, v.model_cursor, static_cast<int>(v.models.size()),
+                          v.dots_from >= 0 ? v.dots_from : v.entry_from, v.dots_out, v.blink_from,
+                          v.state == DealerState::kCars);
+        } else if (v.state == DealerState::kTradeCar) {
+            draw_car_list(kit, cx, L, v.trade_car_cursor, std::max(1, kit.save().owned_cars()),
+                          v.dots_from >= 0 ? v.dots_from : v.entry_from, -1, v.blink_from, true);
+        }
+
+        if (v.state == DealerState::kColours || v.col_out >= 0) {
+            draw_colours(kit, cx, L, v, data, lens);
+        }
+
+        cx.car_index = in_trade_list ? v.trade_car_cursor : -1;
+        kit.car_block(cx, show_stats, false);
+
+        const int32_t price_shown = in_trade_list
+            ? game::trade_value(game::owned_car_record(kit.save(), v.trade_car_cursor), true, data)
+            : v.car_price(&kit.save(), data);
+        const bool is_cur = in_trade_list && v.trade_car_cursor == kit.save().current_index();
+        if (v.state != DealerState::kChangeCar && v.state != DealerState::kNumberPlate) draw_price(kit, cx, price_shown, is_cur);
+    }
+
+    // Panels (19588, 19589, 19590) lie over everything except the header and the help bar.
+    if (v.mode == Mode::kNewCar) {
+        switch (v.state) {
+        case DealerState::kPayment: draw_payment(kit, cx, L, v, lens); break;
+        case DealerState::kTradeChoice: draw_trade_choice(kit, cx, L, v, lens); break;
+        case DealerState::kTradeConfirm: draw_trade_confirm(kit, cx, L, v, lens); break;
+        default: break;
+        }
+    }
+
+    // Header (day) and help bar.
+    kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.cp_text(cx);
+    kit.help_panel(cx);
+    cx.ov[{kTocHelp, 0u}][kPropBank] = 2.0; // SELECT / SHORT CUT MENU greyed
+    kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    const uint32_t help = v.help_msg();
+    if (help != 0 && help != 0x32Eu) {
+        int pen = kHelpX;
+        for (uint32_t code : kit.msg(help)) {
+            kit.emit_glyph(cx, kit.cell_texture(kFontKanji, code, 0), pen, kHelpY, 128);
+            pen += code < 130 ? 11 : 22;
+        }
+    }
+
+    // Modal popups / dialogs (19306, 19307) drawn over header and help bar.
+    if (v.mode == Mode::kNewCar) {
+        switch (v.state) {
+        case DealerState::kNoMoney: draw_notice(kit, cx, L, v, lens, kMsgNoMoney); break;
+        case DealerState::kGarageFull: draw_notice(kit, cx, L, v, lens, kMsgGarageFull); break;
+        case DealerState::kNoMoneyTrade: draw_notice(kit, cx, L, v, lens, kMsgNoMoneyTrade); break;
+        case DealerState::kChangeCar: draw_ask(kit, cx, L, v, lens, kMsgChangeCar); break;
+        case DealerState::kNumberPlate: draw_ask(kit, cx, L, v, lens, kMsgPlate); break;
+        default: break;
+        }
+    }
+
+    // Fade overlays.
+    if (v.fade_out_at >= 0) {
+        const int64_t k = std::clamp<int64_t>(L - v.fade_out_at, 0, kFadeOut);
+        kit.emit_black(cx, static_cast<int>(128 * k / kFadeOut));
+    } else if (v.fade_in_from >= 0) {
+        const int64_t c = L - v.fade_in_from;
+        if (c >= 0 && c < kFadeInLen) kit.emit_black(cx, static_cast<int>(128 * (kFadeInLen - c) / kFadeInLen));
+    }
+}
+
+}  // namespace dayshop

@@ -395,23 +395,7 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         raw_picture(r, fx, 0, lamp_pics_[kPicGlow]);
     }
 
-    // Environment layer A: the room picture (TOC 0xB28 + env, env 1 day / 2 night), 256 x 256 PSMT8 + CLUT.
-    {
-        modelpkg::Package room;
-        if (!read_package(toc, game, cardb::room_toc(save.night() ? 2 : 1), room, nullptr, err)) return false;
-        if (room.textures.blocks.empty() || !room.textures.blocks[0].has_pixels) {
-            err = "room package has no texture";
-            return false;
-        }
-        const modelpkg::TexBlock& tb = room.textures.blocks[0];
-        // The GS reads the CLUT alpha as stored (As = A / 128, up to 178 here); the TIM2 decoder scales it to 0..255 and
-        // clamps, which doubled As for this layer.
-        std::vector<uint8_t> px = tb.rgba;
-        if (tb.alpha_raw.size() == static_cast<size_t>(tb.width) * tb.height) {
-            for (size_t i = 0; i < tb.alpha_raw.size(); ++i) px[4 * i + 3] = tb.alpha_raw[i];
-        }
-        if (!r.create_texture(tb.width, tb.height, px.data(), env_a_, err)) return false;
-    }
+    if (!use_room(r, toc, game, save.night() ? kRoomNight : kRoomDay, err)) return false;
     // Environment layer B: the Phong sphere map (FUN_001a22e0), 128 x 128 RGBA.
     {
         std::vector<uint8_t> px;
@@ -503,6 +487,7 @@ void Garage3D::release_car(Renderer& r) {
 void Garage3D::unload(Renderer& r) {
     loaded_ = false;
     env_built_ = false;
+    room_ = 0;
     muffler_loaded_ = false;
     muffler_env_built_ = false;
     muffler_pass_ = ModelPass{};
@@ -745,11 +730,37 @@ void Garage3D::build_passes(double yaw_deg, bool car, const View* cam) {
     else built_view_ = View{};
 }
 
+bool Garage3D::use_room(Renderer& r, const BuildToc& toc, const IFileSource& game, int room_id, std::string& err) {
+    if (room_id == room_) return true;
+    // Environment layer A: the room picture (TOC 0xB28 + room), 256 x 256 PSMT8 + CLUT.
+    modelpkg::Package room;
+    if (!read_package(toc, game, cardb::room_toc(room_id), room, nullptr, err)) return false;
+    if (room.textures.blocks.empty() || !room.textures.blocks[0].has_pixels) {
+        err = "room package has no texture";
+        return false;
+    }
+    const modelpkg::TexBlock& tb = room.textures.blocks[0];
+    // The GS reads the CLUT alpha as stored (As = A / 128, up to 178 here); the TIM2 decoder scales it to 0..255 and
+    // clamps, which doubled As for this layer.
+    std::vector<uint8_t> px = tb.rgba;
+    if (tb.alpha_raw.size() == static_cast<size_t>(tb.width) * tb.height) {
+        for (size_t i = 0; i < tb.alpha_raw.size(); ++i) px[4 * i + 3] = tb.alpha_raw[i];
+    }
+    GpuTexture t;
+    if (!r.create_texture(tb.width, tb.height, px.data(), t, err)) return false;
+    if (room_ != 0) r.release_texture(env_a_);
+    env_a_ = t;
+    room_ = room_id;
+    room_gain_ = room_id == kRoomShop ? 0.5f : 1.0f;   // third column of 0x3CAAC0
+    env_built_ = false;
+    return true;
+}
+
 void Garage3D::build_env(GsBatch& gs, const GpuTexture& target, bool flip_a) {
     // G5 / G6 (and G8 / G10): clear E, add layer A (v flipped when flip_a) and layer B x 2 (flipped when not flip_a).
     gs.clear_target(target, 0, 0, 0, 0);
-    env_quad(gs, target, env_a_, flip_a, 128.0f);
-    env_quad(gs, target, env_b_, !flip_a, 255.0f);
+    env_quad(gs, target, env_a_, flip_a, 128.0f * room_gain_);
+    env_quad(gs, target, env_b_, !flip_a, 255.0f * room_gain_);
 }
 
 void Garage3D::env_for_view(const View* view, bool muffler) {

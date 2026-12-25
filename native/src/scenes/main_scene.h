@@ -55,7 +55,8 @@ private:
     // kGarage: GARAGE placeholder (black, home.md 10.7): entered from HOME at OK label + 53, after the OK-fade.
     // kNameEntry: NEW GAME / ADVANCE NEW GAME name entry screen (screen 0x00).
     // kNewGameFilm: 02_CNQOP.PSS after YES on name entry; kNewGameBlack: black wait before day HOME.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kTheater, kOption, kNameEntry, kNewGameFilm, kNewGameBlack };
+    // kDayShop: day HOME SHOP menu (0x27) and NEW CAR DEALER (0x14), hosted by GarageScene.
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kTheater, kOption, kNameEntry, kNewGameFilm, kNewGameBlack };
 
     int home_song() const;    // music of HOME and GARAGE
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame

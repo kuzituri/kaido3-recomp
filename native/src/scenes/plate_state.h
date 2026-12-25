@@ -62,7 +62,7 @@ struct SeqLens {
 struct PlateEdit {
     enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kLeave };
 
-    void open(int64_t from, const saveio::SaveData* save, const SeqLens& lens);
+    void open(int64_t from, const saveio::SaveData* save, const SeqLens& lens, bool from_dealer = false);
     void update(int64_t L, const SeqLens& lens);
     Event tick(int64_t L, uint16_t edges, saveio::SaveData* save, const SeqLens& lens);
 
@@ -104,6 +104,8 @@ struct PlateEdit {
     int kb_col = 0;           // scr+0xCC: 0..12 (row 3: 0..10)
     int pos = 0;              // scr+0xD0: 0..5
     std::array<uint8_t, kChars> glyphs = {kBlankGlyph, kBlankGlyph, kBlankGlyph, kBlankGlyph, kBlankGlyph, kBlankGlyph};
+    bool from_dealer = false; // entered from a car dealer: edits last owned car, CANCEL refused on first page
+    int target_car_index = -1;
     int written = 0;
 
 private:

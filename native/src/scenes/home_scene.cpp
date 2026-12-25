@@ -54,9 +54,9 @@ void HomeScene::start(int64_t first_label, int cursor) {
     end_game_log_ = {};
     end_game_log_.keep(first_label - 1, end_game_);
     ev_popup_.clear();
-    if (!night && save_ && save_->usable() && (save_->u32(0xCE40) & 1u) == 0 && no_car) {
-        save_->set_s32(0xCE40, static_cast<int32_t>(save_->u32(0xCE40) | 1u));
-        ev_popup_.enqueue(0, 0);  // welcome popup (0xA02..0xA04)
+    if (!night && save_ && save_->usable()) {
+        if (const game::DayTables* t = game::day_tables(*game_)) game::home_events(save_->sys, *t);
+        for (const auto& [index, param] : game::popup_events(*save_)) ev_popup_.enqueue(index, param);
     }
     ev_log_ = {};
     ev_log_.keep(first_label - 1, ev_popup_);
@@ -130,6 +130,7 @@ void HomeScene::tick() {
     }
     if (ev_popup_.active()) {
         if (ev_popup_.update(L, ev_lens_)) {
+            game::remove_event(*save_, 10);
             tl_.reset_blink(L);  // all event popups closed: cursor light starts fresh
             if (log_) log_info("home: event popup finished tick=%llu (label %lld)",
                                static_cast<unsigned long long>(clock_), static_cast<long long>(L));

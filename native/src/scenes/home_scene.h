@@ -33,6 +33,7 @@ public:
     void set_clock(uint64_t t) { clock_ = t; }
     // First HOME draw label (CONTINUE select label + first_delay_from_select()). Set once, when HOME takes the screen.
     void start(int64_t first_label, int cursor = 0);
+    // Requests the first-car popup (event popup index 1: 0xA05..0xA08) on the next start() of day HOME.
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);
 
@@ -52,6 +53,7 @@ public:
     }
     bool theater() const { return end_game_.leave_at < 0 && tl_.theater(); }   // that screen is KAIDO THEATER, otherwise GARAGE
     bool option() const { return end_game_.leave_at < 0 && tl_.option(); }     // that screen is OPTION
+    bool day_shop() const { return end_game_.leave_at < 0 && tl_.day_shop(); } // that screen is day SHOP (0x27)
     bool end_game() const { return end_game_.leave_at >= 0; }                  // leaving to mode select (END GAME -> NO)
     HomeArt& kit() { return art_; }
 

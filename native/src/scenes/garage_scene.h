@@ -13,6 +13,7 @@
 #include "formats/save_data.h"
 #include "formats/toc.h"
 #include "game/car_physics.h"
+#include "game/dealer.h"
 #include "game/drive_input.h"
 #include "game/driver_view.h"
 #include "game/course_collision.h"
@@ -22,6 +23,7 @@
 #include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "scenes/car_select_state.h"
+#include "scenes/day_shop_state.h"
 #include "scenes/course_preview.h"
 #include "scenes/garage3d.h"
 #include "scenes/garage_art.h"
@@ -65,6 +67,11 @@ public:
     // First GARAGE draw label E (HOME OK label + 53, or HOME's next_label()). Starts the timeline with the cursor
     // on item 0 (coming from HOME, garage.md 11.2).
     void start(int64_t enter_label);
+    // Day HOME SHOP menu (screen 0x27) and NEW CAR DEALER (screen 0x14), hosted using GarageScene's 3D layer & plate editor.
+    void start_day_shop(int64_t first_label);
+    bool day_shop_on() const { return day_shop_on_; }
+    int64_t day_shop_exit_label() const { return day_shop_.exit_label(); }
+    bool day_shop_first_car() const { return day_shop_.exit_to_home_first_car(); }
     // Label at which HOME is rebuilt after CANCEL, or -1 while no CANCEL is pending (garage.md 11.6).
     int64_t exit_label() const { return tl_.exit_label(); }
     bool started() const { return started_; }
@@ -128,6 +135,13 @@ private:
     void tick_doll(int64_t L, const PadFrame& in);
     // NUMBER PLATE (screen 0x15, number_plate.md): input while it is open.
     void tick_plate(int64_t L, const PadFrame& in);
+    // Day HOME SHOP (0x27) and NEW CAR DEALER (0x14).
+    void tick_day_shop(int64_t L, const PadFrame& in);
+    void draw_day_shop(int64_t L, GsBatch& gs);
+    void load_dealer_car(int64_t L, bool owned, bool silent, int64_t min_wait);
+    void update_dealer_car(int64_t L);
+    void reflect_room(bool shop);   // the picture the car reflects: of the shops, or of GARAGE by day / night
+    void restore_dealer_special();
     uint32_t garage_mask() const;
     // Loads the race that was asked for; its first draw label is `first`.
     void start_race(int64_t L, int64_t first);
@@ -207,6 +221,22 @@ private:
     PadRepeat plate_pad_;
     bool plate_on_ = false;
     int64_t plate_fade_ = -1;
+    dayshop::SeqLens day_shop_lens_;
+    dayshop::DayShop day_shop_;
+    dayshop::DayShopLog day_shop_log_;
+    game::DealerData dealer_data_;
+    PadRepeat day_shop_pad_;
+    bool day_shop_on_ = false;
+    std::array<uint8_t, 0xD8> dealer_saved_special_{};
+    bool dealer_saved_special_ok_ = false;
+    std::future<std::shared_ptr<CarFiles>> dealer_silent_load_;
+    int64_t dealer_car_wait_until_ = -1;
+    bool dealer_car_is_owned_ = false;
+    int dealer_car_index_ = -1;
+    int64_t dealer_turn_from_ = -1;
+    int64_t dealer_ring_from_ = -1;
+    bool dealer_ring_first_ = false;
+    int64_t dealer_ring_ready_ = -1;
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request
     // (OK on the popup, T0 = oracle F4067, press label L = 4081) and shown from L + kRaceShowAfterPress (black until

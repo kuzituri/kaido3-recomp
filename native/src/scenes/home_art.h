@@ -69,6 +69,10 @@ namespace shop {
 class ShopArt;
 }
 
+namespace dayshop {
+class DayShopArt;
+}
+
 namespace plateedit {
 class PlateArt;
 }
@@ -112,6 +116,7 @@ class HomeArt {
     friend class partslib::PartsArt;
     friend class doll::DollArt;
     friend class shop::ShopArt;
+    friend class dayshop::DayShopArt;
     friend class plateedit::PlateArt;
     friend class dayres::DayResultArt;
     friend class evpopup::EventPopupArt;
@@ -148,6 +153,7 @@ private:
         bool night = true;                     // taken from the save at draw time
         bool show = false;                     // texts and car panel: c >= 60
         uint32_t car_pkid = 19304;             // car panel package of the stats texts (19304 HOME, 19305 GARAGE)
+        int32_t cp_add = 0;      // added to the money of the save for the header
         int car_index = INT_MIN;               // owned car of the stats block, INT_MIN = the current one
         std::map<std::pair<uint32_t, uint32_t>, std::map<int, double>> ov;
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> frame_ov;
@@ -189,7 +195,7 @@ private:
     int glyph_adv(uint32_t code, bool big) const;   // glyph fonts 19069 (16 px) and 19068 (22 px)
     void texts_19329(Ctx& cx) const;
     void texts_icons(Ctx& cx) const;
-    void car_block(Ctx& cx, const game::CarStats* override_stats = nullptr) const;   // the stats block: badges, names and numbers
+    void car_block(Ctx& cx, const game::CarStats* override_stats = nullptr, bool marks = true) const;   // the stats block: badges, names and numbers
     struct CarInfo {
         uint32_t car_id = 0;
         game::CarStats stats;

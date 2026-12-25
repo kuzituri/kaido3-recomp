@@ -746,6 +746,14 @@ void HomeArt::texts_19329(Ctx& cx) const {
     for (char ch : fan) digits.push_back(static_cast<uint32_t>(1 + (ch - '0')));
     std::vector<int> dadv(digits.size(), 8);
     line(cx, digits, dadv, box(kTocBackdrop, kPartFan), 16, 16, kTextDy, 0, 0);
+    // New information, new mail, new BBS posts: each line only when there are some (day_night.md 4.5).
+    const std::array<int, 3> news = game::notice_counts(sv);
+    for (uint32_t i = 0; i < 3; ++i) {
+        if (news[i] == 0) continue;
+        const uint32_t part = 31 + i;
+        garage::InfoText::put(*this, cx, kTocBackdrop, part, 0.0, 0.0, garage::InfoText::message(*this, 0x9FD + i, {news[i]}, 0),
+                              garage::InfoText::font_of(*this, kTocBackdrop, part), 128);
+    }
 }
 
 void HomeArt::texts_icons(Ctx& cx) const {
@@ -782,7 +790,7 @@ const HomeArt::CarInfo& HomeArt::car(int index) const {
 }
 
 // FUN_00222AF0.
-void HomeArt::car_block(Ctx& cx, const game::CarStats* override_stats) const {
+void HomeArt::car_block(Ctx& cx, const game::CarStats* override_stats, bool marks) const {
     const CarInfo& c = car(cx.car_index == INT_MIN ? save().current_index() : cx.car_index);
     const game::CarStats& s = override_stats ? *override_stats : c.stats;
     cx.frame_ov[{cx.car_pkid, 0}] = static_cast<uint32_t>(s.drive_icon);
@@ -812,7 +820,7 @@ void HomeArt::car_block(Ctx& cx, const game::CarStats* override_stats) const {
     small_row(cx, 15, {108, 24}, kCpBank);
     small_row(cx, 16, {107}, kCpBank);
     small_row(cx, 17, {107}, kCpBank);
-    if (override_stats == nullptr || !s.known) return;
+    if (override_stats == nullptr || !s.known || !marks) return;
     // Up (0x313) or down (0x314) marks against the car as it is; a lighter car is the better one (FUN_00222AF0).
     const auto mark = [&](uint32_t part, double now, double then, bool less_is_better) {
         if (now == then) return;
@@ -836,7 +844,7 @@ void HomeArt::help_text(Ctx& cx) const {
 
 void HomeArt::cp_text(Ctx& cx) const {
     // "{:,}".format(cp) + ",000": digits as 1 + d, comma = atlas cell 21, "CP" ligature = cell 33 (bank 4)
-    const int64_t cp = save().cp_k();
+    const int64_t cp = save().cp_k() + cx.cp_add;
     std::string s = std::to_string(cp < 0 ? -cp : cp);
     std::string grouped;
     for (size_t i = 0; i < s.size(); ++i) {

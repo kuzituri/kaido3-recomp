@@ -1,6 +1,6 @@
 # GO DAY TIME / GO NIGHT TIME and the day HOME (screen 0x0C)
 
-Static analysis (no emulator run). FACT = read in the decompiled code or the ELF/disc data; GUESS = inferred meaning; OPEN = not followed.
+Static analysis; the RAM advance and the popup queueing are also checked byte for byte against PCSX2_ref RAM dumps (what is and is not covered: day_advance.md). Python reference: `build/native_ref/re/day/advance.py` (not in git). FACT = read in the decompiled code or the ELF/disc data; GUESS = inferred meaning; OPEN = not followed.
 `sys` = payload of `BISLPM-66022-SYS.00` (FORMATS.md 8b). Night HOME = screen 0x0D (home.md, ported); day HOME = screen 0x0C (not ported).
 
 ## 1. The two directions (FACT)
@@ -44,17 +44,70 @@ GUESS: where the wandering rivals are on each course that night.
 | b | inline | each owned car (count s16 `+0xE44`, head s16 `+0xE40`, next `+0xD74+4n`, record index `+0xD76+4n`): s32 `+0xF18+0xD8*r` (record+0xD0) += 1; if s32 `+0x387C` == -1: `+0x3950` += 1 | no |
 | c | inline | `+0x5254` = 0 (today's list count) | no |
 | d | inline | event queue `+0xD0B8` emptied (32 nodes of 0x1C from +0x8C; links from +2; `+0xD134/0xD13A/0xD13C/0xD13E` = -1, `+0xD138/0xD140` = 0) | no |
-| e | FUN_002374D0(sys, 0x50-bit mask, 0x1E-bit mask) | unlock/flag rules (0x3BA rules, FUN_0031F760; conditions PTR_003C67D0; set by FUN_00235AC0), repeated until nothing new. OPEN: the rules are not listed | OPEN |
-| f | FUN_0022D7C0 | story rival `+0x566C..` (grade byte +0, state +1 = 0..8, flags +0x14 = `+0x5680`, `+0x5670/72/73`); starts when course level >= 2, grade from the win ratio of +0x24/+0x26 (>=1: 0, >=0.8: 1, else 2); state 1->2 when s16 `+0x60` > 0 or FUN_00352F70(sys+0xB90,0) > 0; sends mail (FUN_0033F910 into `+0x8EA8` or `+0xAE74`, date = day, bit grade+0x73/0x76/0x79 of bitset `+0x8E98`; FUN_0022E4B0 for 1->2); clears bit 3 of byte+2 of older mail. FUN_00231D50 may be called (empty) | yes |
-| g | FUN_00237C70 | used-car market: 7 slots, timers s32 `+0x4254+4i` -1; a due slot gets timer (rand&3)+3 (slot 6: 2) and a new listing at `+0x3C28` (stride 0xDC), car pool `+0x3BE0` (slot 6 `+0x3C04`), owned-parts mask `+0x45EC`, random mileage/parts (1/300 rare); queues a type-6 event for special kinds | yes |
+| e | FUN_002374D0(sys, all 0x50 condition types, all 0x1E action types) | unlock rules (section 3.3), passes repeated until nothing fires | no |
+| f | FUN_0022D7C0 | story rival `+0x566C..` (section 3.5), its mails, weekly gossip mail (FUN_00231D50, not empty) | yes |
+| g | FUN_00237C70 | used-car market, 7 slots (section 3.6); type-6 events | yes |
 | h | FUN_002378F0 | `+0x4270..0x4289`: 4 entries refilled from the table of FUN_0031F930((level-1)*4+0x1FB+i) | no |
-| i | FUN_0022E6B0(sys, `+0x52D0+course*0x54+slot*0x1C`, course, slot), 11 x 3 | lineup of up to 5 rivals per course and slot; story rival forced in when course == `+0x566F` and state != 8 (record+0x18 = s16 `+0x567A`) | yes |
-| j | FUN_0022CF70(sys, 0x1F) | bit0: story-rival event type 3/2; bit1: type-2 events from course records `+0x49CC` (0x165 x 6 bytes; table DAT_003D7E80, 3 entries); bit3: type-7 dealer news (FUN_00230600); **if min(day,999)%15 == 0**: income = sum of FUN_0031F910(i)+4 over bits i<0x28 of `+0xCE54` (sponsors under contract), `+0xD70` += income (cap 999999999; unit 1,000 CP), type-10 event msg index 0xB, value = income | OPEN |
+| i | FUN_0022E6B0(sys, `+0x52D0+course*0x54+slot*0x1C`, course, slot), 11 x 3 | 7 words (course-record indices, -1 = none), filled from index 4 down with random picks among the records of the course (byte +0x48): slot 2 (if a kind-2 rival drives there) flag 0x100, slot 1 flag 0x80, then flag 0x40. Story rival: if slot != 0, course == `+0x566F` and state != 8, word 6 = s16 `+0x567A` and only 4 others | yes |
+| j | FUN_0022CF70(sys, 0x1F) | bit0: story-rival event type 3/2; bit1: type-2 events from course records `+0x49CC` (0x165 x 6 bytes; table DAT_003D7E80, 3 entries); bit3: type-7 dealer news (FUN_00230600); **if min(day,999)%15 == 0**: (after the type-7 events) income = sum of FUN_0031F910(i)+4 over bits i<0x28 of `+0xCE54` (sponsors under contract), `+0xD70` += income (cap 999999999; unit 1,000 CP), type-10 event msg index 0xB, value = income. Story event: state 5/7 -> type 3; state 4/6 and `+0x5670` != 2 -> type 2 | no |
 | k | FUN_0032B550(sys+0x575C) | s32 `+0x5840` = 0 | no |
 | l | if (day-1)%7 == 0: FUN_0023A9B0, then FUN_00352E60(sys+0xBC0) | `+0x19/+0x1A` = old `+0x17/+0x18`; new nickname words `+0x17/+0x18` from the weekly stats (`+0xBC8..0xC80`, course records), random inside groups; then `+0xBC0..0xC47` cleared | yes |
 | m | FUN_00352EF0(sys+0x58) (always) | today's stats `+0x58..0xBBF` cleared | no |
 
-The order of the RNG calls is the order of the rows (weather first), so the port needs all of them to reproduce a day.
+The order of the RNG calls is the order of the rows (weather first), so the port needs all of them to reproduce a day. RNG state: u32 at RAM 0x3955F0, `state = state*0x41C64E6D+0x3039`, value `(state>>16)&0x7FFF`.
+
+### 3.3 Unlock rules, FUN_002374D0 (FACT)
+
+954 rules, TOC 3135: u32 count, u32 offsets; rule = u32 nCond, nAct, formula, then {u32 type, s32 v} x (nCond + nAct). A rule whose actions are all done is skipped. Each condition is 1/0 (unused inputs are 1); `formula` picks a boolean function from table 0x3C67D0 (20 entries: true, ANDs of 2..9, ORs of 2..4, mixed forms; written out in advance.py `formula`). If true, every action not yet done is applied. "Group k" = 8-byte entries {u8 state, -, u32 day} at `+0x6AE0 + off[k]` (FUN_0033FE50; offsets in advance.py).
+
+| Condition type (FUN_00236150) | True when |
+|---|---|
+| 0x01..0x14 / 0x15..0x28 | group (type-1 / type-0x15) entry v: state > 1 / == 3 |
+| 0x29..0x3B | s32 `+0xD18 + 4*(type-0x29)` >= v (days since that course opened) |
+| 0x3C | min(day,999) >= v |
+| 0x3D, 0x3E, 0x3F, 0x45, 0x46 | bit v of `+0xD04C`, `+0xD054`, `+0xD058`, `+0xCE4C`, `+0xD03C` |
+| 0x41 / 0x43 | s16 `+0x49CE+6v` / `+0x49CC+6v` != 0 |
+| 0x42 | no course record i < 0x211 with s32 +0x178 == v has s16 `+0x49CE+6i` == 0 |
+| 0x44 | a mail in `+0x8EA8` with message id v and byte0 == 2 |
+| 0x47 | rank - 1 >= v; rank from s32 `+0xD0B4` and the thresholds at 0x3D7DF4 |
+| 0x48 / 0x49 | fans `+0xD6C` >= v / number of set bits among the 0x28 at `+0xD03C` >= v |
+| 0x4A | `+0x5838` / 21 >= v |
+| 0x4B | bit 0 or 1 of `+0xC88+4v` |
+| 0x40, 0x4C..0x4F | never |
+
+| Action type | Done test (FUN_00235590) | Action (FUN_00235AC0) |
+|---|---|---|
+| 0x01..0x14 | group entry state != 0 | state = 1, day |
+| 0x15 | byte `+0x49D0+6v` != 0 | set 1 (event open) |
+| 0x16 | bit `+0xCE44` | set it; v < 0x14 also `+0xCE4C` |
+| 0x17 | bit `+0x6AB8` | gift log: 16-byte entry at `+0x5844+16n` {sec, min, hour, day, month, year from the console clock (BCD decoded), 2 bytes kept, u32 0, u32 v}, n = s32 `+0x6AB4`, then n += 1 |
+| 0x18 | bit `+0x8E98` | mail v (box `+0x8EA8` if header flag 0x40, else `+0xAE74`) |
+| 0x19 | bit `+0x3BBC` (car id) | FUN_002396A0: bit; unless (car db +0x2E0 == 2 and owned) also pool `+0x3C04` (db +0x2E4 != 0) or `+0x3BE0` |
+| 0x1A / 0x1C / 0x1D | bit `+0x45EC` / `+0xD044` / `+0xD048` | set it (parts, rival kinds 1/2) |
+| 0x1B | course bit `+0x49C4` | set it, `+0xD18+4v` = 1 |
+
+Mail box: s16 free head +0x1FC, used head +0x200, count +0x204, nodes {next, data} from +0, records of 0x3C from +0x208 {u8 0, u8 nArgs, u8 flags, -, u32 day, u32 msg, 3 x {u32 line, u32 v[3]}}; newest first; at 120 the last mail with byte0 != 0 is dropped (else the last).
+
+### 3.4 Event queue `+0xD0B8` (FACT)
+
+32 list nodes {s16 next, s16 data} at +0; free head `+0xD138`, used head `+0xD13C`, count `+0xD140`; records of 0x1C from `+0xD144` = {u8 type, 3 bytes not written, u32 w[6]}. Appended at the end (FUN_0022CDE0). w0 and w2 are always 1.
+
+| Type | w1, w3, w4, w5 |
+|---|---|
+| 2 | course event: value of table 0x3D7E80, course record index, 0, 0. Story rival waits: 0 if `+0x5670` == 1 else 2, car record index, 0, 0 |
+| 3 | course `+0x566E`, 1 if `+0x5670` == 2 else 0, 1, car record index `+0x567A` |
+| 6 | listing kind, market slot, 0, 0 |
+| 7 | rival byte +0x54, rival index, 0, 0 |
+| 10 | popup index, parameter, 0, 0 |
+
+### 3.5 Story rival, `s` = `+0x566C` (FACT; names GUESS)
+
+s+0 grade, +1 state, +2 course, +3 lineup course, +4 kind (0..2), +5/+6/+7 counters, +8..+0xA last gossip lines, +0xC s16 part, +0xE s16 course record of the car, +0x10 cars left (bits), +0x14 flags, +0x18 car record (0xD8). Any of bits 0..2 of `+0xCD4` with state 2..5: close mail grade+0x76, state 6, new car, move, mail. State 0: level >= 2 -> grade, state 1. State 1: s16 `+0x60` > 0 or s32 `+0xB90` > 0 -> first meeting (FUN_0022E4B0, mail grade+0x73), state 2. State 2: challenge (mail grade+0x79, state 3) if the flags allow and s+6 == 0; else it may fall into state 3. State 3: s+7 == 0 -> move (FUN_0032B5C0), state 4, else 2. States 4, 5 -> 2 when s+7 == 0. States 6..8 stay. After states 2..5: FUN_0032B9D0 counts down; when s+5 runs out: gossip mail grade+0x7C (3 lines). Exact tests: advance.py `story_rival`.
+
+### 3.6 Used-car market (FACT)
+
+Every slot draws the timer ((rand&3)+3; slot 6: 2, pool `+0x3C04`) and the car from the pool, due or not; a car with db +0x2E0 == 2 ends the slot there. Rules of TOC 3136 (actions 1: 1/10 chance of kind 2; 2: fixed car and days from TOC 3127, kind 4) come next. Without a kind the s32 `+0x4254+4i` is decremented and the slot is due below 1. Due: wear and mileage (slots 0..5), 1/300 rare tune (kind += 1), else some random owned parts by level; the record goes into the list at `+0x3C28` (records of 0xDC from +0x28, +0xD8 kind, +0xD9 slot), sorted by slot at the end. Type-6 event unless kind is 0, 4 or 6.
+
 
 ## 4. Day HOME (screen 0x0C)
 
@@ -142,6 +195,7 @@ The ctor also calls FUN_002370C0(sys) (eligibility evaluator: it sets bits in `s
 
 Entered from state 0 when a type-10 event is queued and no transition runs: `scr+0x53C` = message index (event+8), `scr+0x540` = parameter, page `scr+0x544` = 0.
 Text object 0x12 of package 0x57, msg = page + base of table 0x3D8600.
+Queued by FUN_002370C0 (below) and by the advance (index 11).
 
 | Index | Base msg | Pages (0x3D8710) | Content (GUESS from text) | Argument |
 |---|---|---|---|---|
@@ -160,7 +214,15 @@ Text object 0x12 of package 0x57, msg = page + base of table 0x3D8600.
 
 OK (cue 0): next page (state toggles 1<->2). On the last page the type-10 event is removed (FUN_002338F0 / 233860); if another type-10 remains it is loaded (state toggles), else state 0. The page/event bookkeeping is in the leave hook 23FC10.
 
-Who queues them (FACT, FUN_002370C0): each newly met condition id sets bit id of `sys+0xCE40` (shown once) and queues (index, param): ids 0..3 -> (0..3, 0); 4, 5 -> (4, 0/1); 6..16 -> (5, 0..10); 17 -> (6, 0); 18..20 -> (7, 0..2); 21..28 -> (8, 0..7); 29 -> (9, 0); 30 -> (10, 0). Index 11 comes from the advance (3.2 j). OPEN: the conditions (FUN_00236DB0).
+Who queues them (FACT, FUN_002370C0, from the day HOME constructor): the 138 rules of TOC 3136 (format of 3.3, formulas in table 0x3C6820) with action type 3; each gives an id: set bit id of `+0xCE40` (conditions test it, so shown once) and queue (index, param): ids 0..3 -> (0..3, 0); 4, 5 -> (4, 0/1); 6..16 -> (5, 0..10); 17 -> (6, 0); 18..20 -> (7, 0..2); 21..28 -> (8, 0..7); 29 -> (9, 0); 30 -> (10, 0). The result buffer holds 16 actions (more would overwrite its count). The ctor copies the queue into the screen before this call (OPEN: which copy state 0 looks at).
+
+| Condition type (FUN_002351E0) | True when |
+|---|---|
+| 1 / 2 | course level == v / day of the 28-day month == v |
+| 3 / 4 | bit v of `+0xCE40` / s16 `+0x49CE+6v` != 0 |
+| 5 / 6 | owned cars `+0xE44` >= v / `+0xD14` == v |
+| 7 / 8 | bit v of `+0x8E98` / course bit v of `+0x49C4` |
+| 9..0x13 | group (type-8) entry v has state != 0 |
 
 ### 4.7 News (states 3/4, FUN_00240500)
 
@@ -191,4 +253,4 @@ Both directions change the clock in RAM only (no card write); the user allowed G
 | Day HOME cursor states | RIGHT through the icons | help lines, mask |
 | Day -> night | cursor on GO NIGHT TIME, OK | |
 
-OPEN: rules of FUN_002374D0 and FUN_002370C0; news message ids; FUN_00243A40 layout details; the post-race caller 0x210BB0.
+OPEN: news message ids; FUN_00243A40 layout details; the post-race caller 0x210BB0.

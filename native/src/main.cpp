@@ -4,8 +4,10 @@
 #include <SDL3/SDL_main.h>
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -27,6 +29,8 @@ extern "C" __declspec(dllimport) int __stdcall SetWindowPos(void *hwnd, void *in
 #include "formats/model_selftest.h"
 #include "formats/save_data.h"
 #include "formats/toc.h"
+#include "game/day_advance.h"
+#include "game/new_game.h"
 #include "input/input_script.h"
 #include "input/live_input.h"
 #include "input/pad_state.h"
@@ -282,9 +286,129 @@ static bool start_renderer(App& app, std::string& err) {
     return true;
 }
 
+// --check-day FILE...: compares game::advance_day (and optionally game::home_events) against a DAY1 dump.
+// File format: 'DAY1', u32 rng_before, u32 rng_after, 12 bytes, sys_before (0x21E24), sys_after (0x21E24).
+bool run_check_day(const IFileSource& game, const std::vector<std::string>& files, std::string& err) {
+    game::DayTables tables;
+    if (!game::load_day_tables(game, tables, err)) return false;
+
+    constexpr size_t kDumpSys = 0x21E24;
+    constexpr size_t kFullSys = 0x21E28;
+    constexpr size_t kHeader = 24;
+    bool all_ok = true;
+
+    auto report = [&](const std::string& label, int k, const std::vector<uint8_t>& got, const uint8_t* want) {
+        size_t diff = 0;
+        std::vector<size_t> first;
+        for (size_t i = 0; i < kDumpSys; ++i) {
+            if (got[i] != want[i]) {
+                if (first.size() < 20) first.push_back(i);
+                ++diff;
+            }
+        }
+        std::printf("%s k=%d differing=%zu\n", label.c_str(), k, diff);
+        for (size_t off : first) {
+            std::printf("  0x%05zx: got 0x%02x want 0x%02x\n", off, got[off], want[off]);
+        }
+        if (k < 0 || diff != 0) all_ok = false;
+    };
+
+    for (const std::string& path : files) {
+        if (path.rfind("new:", 0) == 0) {   // new:FILE = NEW GAME with the default name against a payload after it
+            std::ifstream nf(path.substr(4), std::ios::binary);
+            const std::vector<uint8_t> want((std::istreambuf_iterator<char>(nf)), std::istreambuf_iterator<char>());
+            game::NameCells name;
+            const game::NameCell typed[] = {{0, 10}, {4, 11}, {3, 6}, {2, 0}, {3, 4}, {3, 1}};
+            std::copy(std::begin(typed), std::end(typed), name.begin());
+            saveio::SaveData save;
+            uint32_t rng = 1;
+            game::start_new_game(save, name, false, rng, game);
+            for (size_t i = 0; i < want.size() && i < save.sys.size(); ++i)
+                if (want[i] != save.sys[i]) std::printf("0x%zX %02X %02X\n", i, save.sys[i], want[i]);
+            continue;
+        }
+        std::ifstream f(path, std::ios::binary);
+        if (!f) {
+            std::printf("%s error=cannot open\n", path.c_str());
+            all_ok = false;
+            continue;
+        }
+        std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (buf.size() < kHeader + 2 * kDumpSys || std::memcmp(buf.data(), "DAY1", 4) != 0) {
+            std::printf("%s error=bad format\n", path.c_str());
+            all_ok = false;
+            continue;
+        }
+        auto rd32 = [&](size_t off) {
+            return static_cast<uint32_t>(buf[off]) | (static_cast<uint32_t>(buf[off + 1]) << 8) |
+                   (static_cast<uint32_t>(buf[off + 2]) << 16) | (static_cast<uint32_t>(buf[off + 3]) << 24);
+        };
+        const uint32_t rng_before = rd32(4);
+        const uint32_t rng_after = rd32(8);
+        const uint8_t* before = buf.data() + kHeader;
+        const uint8_t* after = buf.data() + kHeader + kDumpSys;
+
+        uint32_t seed = rng_before;
+        int found_k = -1;
+        std::vector<uint8_t> sys(kFullSys, 0);
+        std::vector<uint8_t> first_sys(kFullSys, 0);
+        for (int k = 0; k <= 600; ++k) {
+            std::memcpy(sys.data(), before, kDumpSys);
+            std::memset(sys.data() + kDumpSys, 0, kFullSys - kDumpSys);
+            uint32_t rng = seed;
+            game::advance_day(sys, rng, tables);
+            if (k == 0) first_sys = sys;
+            if (rng == rng_after) {
+                found_k = k;
+                break;
+            }
+            seed = seed * 0x41C64E6Du + 0x3039u;
+        }
+        const std::vector<uint8_t>& base_got = found_k >= 0 ? sys : first_sys;
+        report(path, found_k, base_got, after);
+        if (after[0xD14] == 0) {
+            std::vector<uint8_t> with_ev = base_got;
+            game::home_events(with_ev, tables);
+            report(path + " +home_events", found_k, with_ev, after);
+        }
+    }
+    return all_ok;
+}
+
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     auto* app = new App();
     *appstate = app;
+
+    {
+        bool check_day = false;
+        std::string game_arg;
+        std::vector<std::string> check_files;
+        for (int i = 1; i < argc; ++i) {
+            const std::string a = argv[i];
+            if (a == "--check-day") {
+                check_day = true;
+            } else if (a == "--game" && i + 1 < argc) {
+                game_arg = argv[++i];
+            } else if (check_day) {
+                check_files.push_back(a);
+            }
+        }
+        if (check_day) {
+            std::string err;
+            const std::string game_path = game_arg.empty() ? find_default_game_folder() : game_arg;
+            auto game = game_path.empty() ? nullptr : open_game_source(game_path, err);
+            if (!game || check_files.empty()) {
+                std::printf("check-day error=%s\n", err.empty() ? "missing game folder or files" : err.c_str());
+                return SDL_APP_FAILURE;
+            }
+            const bool ok = run_check_day(*game, check_files, err);
+            if (!err.empty()) {
+                std::printf("check-day error=%s\n", err.c_str());
+                return SDL_APP_FAILURE;
+            }
+            return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+        }
+    }
 
     std::string err;
     if (!parse_options(argc, argv, app->opt, err)) {

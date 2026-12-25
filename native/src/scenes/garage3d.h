@@ -61,6 +61,9 @@ public:
     float axle_x(bool front) const;
     // Place (body y offset included) where carparts::add_wing puts the wing; false without a wing.
     bool wing_place(float& x, float& y) const;
+    // Room whose picture the car reflects (table 0x3CAAC0): GARAGE by day and at night, the car dealers.
+    static constexpr int kRoomDay = 1, kRoomNight = 2, kRoomShop = 3;
+    bool use_room(Renderer& r, const BuildToc& toc, const IFileSource& game, int room, std::string& err);
     // Muffler preview model (TOC 2871 + room 2862 as env layer A), loaded once on demand.
     bool load_muffler(Renderer& r, const IFileSource& game, std::string& err);
     void emit_muffler(GsBatch& gs, const View& view, int cls, int mesh, const std::function<void()>& backdrop);
@@ -139,6 +142,8 @@ private:
                        const modelxf::Mat4* race_proj = nullptr, const float* wheel_spin = nullptr,
                        float race_steer = 0.0f, const float* wheel_susp = nullptr,
                        const float* wheel_omega = nullptr, const View* cam = nullptr) const;
+    int room_ = 0;            // picture in env_a_ (0 = none)
+    float room_gain_ = 1.0f;
     void build_env(GsBatch& gs, const GpuTexture& target, bool flip_a);
     void floor_quad(ModelPass& pass) const;
 

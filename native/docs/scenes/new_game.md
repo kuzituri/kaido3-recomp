@@ -131,7 +131,8 @@ OPEN: the dealer screens themselves (buying the first car, where the type-9 even
 - On the first day the cursor is on SHOP (measured).
 - Loads: 24 labels black before the film, 125 after it, 19 back to the mode select.
 - Compared with PCSX2_ref: 42 dB or better at rest, films 46 dB or better, except the last picture row of the name entry (row 447 repeats the colour of row 0 in the original as on the LOAD page: the even field is 32.7 dB with it).
-- Not built: 3.2 step 3 (unlock rules, used-car market, line-ups, wandering rivals), FUN_0032B030, SHOP and the dealers. ADVANCE NEW GAME runs, but is not compared.
+- 3.2 step 3 (unlock rules, used-car market, line-ups, wandering rivals) is built (`game/day_*.cpp`, day_advance.md); the first car is bought in the NEW CAR DEALER (dealers.md).
+- Not built: FUN_0032B030. ADVANCE NEW GAME runs, but is not compared.
 
 ## 6. Captures (PCSX2_ref only)
 

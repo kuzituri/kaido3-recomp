@@ -1,0 +1,74 @@
+#pragma once
+// Dealer data, pricing, car record creation, and in-memory owned-car list mutations (dealers.md 3, 6).
+// Never writes to a memory card file.
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "formats/save_data.h"
+#include "game/part_list.h"
+#include "vfs/file_source.h"
+
+namespace game {
+
+constexpr int kDealerMaxModels = 264;
+constexpr int kDealerMaxMakers = 18;
+constexpr int kDealerGarageCap = 50;
+constexpr size_t kCarRecSize = 0xD8;
+
+struct DealerData {
+    bool valid = false;
+    std::vector<uint8_t> car_db;      // BUILD.TOC 2870 (264 * 0x1C00 bytes)
+    std::vector<uint32_t> part_price; // BUILD.TOC 3134 (u32 per part id, units of 1,000 CP)
+    std::array<float, 21> trade_tbl{}; // ELF 0x3C75A0 (mode 5 mileage depreciation)
+    PartList parts;
+};
+
+// Loads car DB (TOC 2870), part prices (TOC 3134), ELF depreciation table (0x3C75A0) and PartList.
+bool load_dealer_data(const IFileSource& game, DealerData& out, std::string& err);
+
+// Cars on sale for `maker` (bit set sys+0x3BE0, cardb+0x2F5 == maker), ascending model id.
+std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std::vector<uint8_t>& car_db);
+
+// Makers (0..17) with at least one car on sale in sys+0x3BE0, ascending maker id.
+std::vector<int> makers_on_sale(const saveio::SaveData& save, const std::vector<uint8_t>& car_db);
+
+// Number of paint colours for `model` (cardb byte 0x1BC4).
+int colour_count(int model, const std::vector<uint8_t>& car_db);
+
+// Paint swatch RGB (packed 0xBBGGRR for GsDraw colour_ov) for `model`, `colour`, half `k` (0 upper, 1 lower).
+uint32_t paint_colour(int model, int colour, int k, const std::vector<uint8_t>& car_db);
+
+// New car price in units of 1,000 CP (value mode 1, dealers.md 6).
+int32_t new_car_price(const saveio::SaveData& save, int model, const std::vector<uint8_t>& car_db);
+
+// Trade-in value in units of 1,000 CP (value mode 5, dealers.md 6).
+int32_t trade_value(const uint8_t* record, bool with_parts, const DealerData& data);
+
+// Builds a new 0xD8-byte car record for `model` and `colour` (dealers.md 3.5).
+std::array<uint8_t, kCarRecSize> new_car_record(int model, int colour, const std::vector<uint8_t>& car_db);
+
+// Returns a pointer to owned car record `index` in `save`, or nullptr if out of range.
+const uint8_t* owned_car_record(const saveio::SaveData& save, int index);
+
+// Adds `record` to the tail of the owned list (FUN_00290170 / FUN_00239310).
+// Returns false if the garage is full or the save is unusable.
+bool add_car(saveio::SaveData& save, const std::array<uint8_t, kCarRecSize>& record, bool make_current,
+             const std::vector<uint8_t>& car_db);
+
+// Removes owned car `index` from the list (FUN_002390F0).
+bool remove_car(saveio::SaveData& save, int index, const std::vector<uint8_t>& car_db);
+
+// Trades owned car `old_index` for `new_record` (FUN_0028FA30).
+// When `!all`, non-stock fitted parts go to the store via game::take_off_all.
+bool trade_car(saveio::SaveData& save, const std::array<uint8_t, kCarRecSize>& new_record, int old_index,
+               bool make_current, bool all, const DealerData& data);
+
+// Deducts `price_k` (units of 1,000 CP) from sys+0xD70, clamped at >= 0 (negative adds, no upper cap).
+void pay(saveio::SaveData& save, int32_t price_k);
+
+// Removes all events of `type` from sys+0xD0B8 (forwards to game::remove_event in new_game.cpp).
+bool remove_dealer_event(saveio::SaveData& save, int32_t type);
+
+}  // namespace game
