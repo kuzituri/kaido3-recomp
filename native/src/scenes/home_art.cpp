@@ -492,7 +492,9 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     const double w = sp.w * sx * gsx;
     double h = sp.h * sy * gsy;
     if (w <= 0 || h <= 0) return;
-    double uv[4] = {fr.u0 * pp.width, fr.v0 * pp.height, fr.u1 * pp.width, fr.v1 * pp.height};
+    // Whole texels: the EE cuts the fraction off, and its products are never rounded up (0.175f * 320 gives 55).
+    const auto texel = [](float t, int size) { return std::floor(static_cast<double>(t) * size); };
+    double uv[4] = {texel(fr.u0, pp.width), texel(fr.v0, pp.height), texel(fr.u1, pp.width), texel(fr.v1, pp.height)};
     // The lower edge of a wipe, a line of the screen (sequence 0x214 of the shop).
     const auto wipe = P.find(kPropWipe);
     if (wipe != P.end() && top + h > wipe->second) {

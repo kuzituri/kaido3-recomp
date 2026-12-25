@@ -69,7 +69,7 @@ private:
                               nvrhi::GraphicsPipelineHandle& out, std::string& err);
     bool make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandle& out, std::string& err);
     nvrhi::IGraphicsPipeline* model_pipeline(const ModelDraw& d);
-    bool make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program,
+    bool make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program, bool keep_alpha,
                              nvrhi::GraphicsPipelineHandle& out, std::string& err);
 
     nvrhi::IFramebuffer* get_color_fb(TexObj* t, std::string& err);
@@ -132,7 +132,7 @@ private:
     nvrhi::GraphicsPipelineHandle pipe_swap_;
     nvrhi::GraphicsPipelineHandle pipe_movie_;
     nvrhi::GraphicsPipelineHandle pipe_gs_[kGsBlendCount];
-    nvrhi::GraphicsPipelineHandle pipe_model_[static_cast<int>(ModelBlend::kCount)][3][3];
+    nvrhi::GraphicsPipelineHandle pipe_model_[static_cast<int>(ModelBlend::kCount)][3][3][2];
     nvrhi::GraphicsPipelineHandle pipe_course_[static_cast<int>(ModelBlend::kCount)][3][3];   // [ModelBlend][ModelDepth][ModelCull]
 
     // Samplers.

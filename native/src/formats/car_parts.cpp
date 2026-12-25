@@ -5,14 +5,14 @@
 #include <cstring>
 
 #include "formats/car_db.h"
+#include "formats/cutting_sheet.h"
 #include "formats/tim2.h"
 #include "platform/log.h"
 
 namespace carparts {
 namespace {
 
-constexpr uint32_t kTocCarbon = 16, kTocStickers = 19;
-constexpr size_t kCarbonBytes = 0x17800;       // carbon pictures of all LODs; the first is the one of LOD0
+constexpr uint32_t kTocStickers = 19;
 constexpr uint32_t kMudFlapColours = 0x397520;   // float[4] per colour
 
 const modelpkg::Mesh* find(const modelpkg::Package& p, uint32_t index) {
@@ -102,6 +102,7 @@ Look look_of(const saveio::SaveData& save) {
     k.mud_flap = r(0x34);
     k.carbon_bonnet = r(0x32) == 1;
     k.carbon_boot = r(0x33) == 1;
+    game::read_sheets(save.car_record(), k.sheets);
     for (size_t i = 0; i < 16; ++i) k.sticker[i] = r(0x6C + i);
     return k;
 }
@@ -168,19 +169,68 @@ bool set_mud_flaps(const IFileSource& game, modelpkg::Package& pkg, const Look& 
     return true;
 }
 
-bool fill_pictures(const BuildToc& toc, const IFileSource& game, modelpkg::Package& lod0, const Look& look, std::string& err) {
-    std::vector<modelpkg::TexBlock>& blocks = lod0.textures.blocks;
-    std::vector<uint8_t> d;
-    std::vector<Tim2Picture> pics;
-    if (look.carbon_bonnet && blocks.size() > 1) {
-        if (!toc.read_stored(game, kTocCarbon, 0, kCarbonBytes, d, err)) return false;
+bool fill_pictures(const BuildToc& toc, const IFileSource& game, modelpkg::Package& pkg, const Look& look,
+                   std::string& err, int lod) {
+    std::vector<modelpkg::TexBlock>& blocks = pkg.textures.blocks;
+    // LOD0 and LOD1 use pic 0 (256x256 bonnet, 512x256 sides); LOD2 uses pic 1; LOD3 uses pic 2.
+    const int lod_pic = lod >= 2 ? (lod - 1) : 0;
+
+    // Block 1 (bonnet): carbon fibre (rec+0x32 == 1) underneath, then side 0 cutting sheet layers.
+    const bool want_bonnet = look.carbon_bonnet || game::side_has_sheet(look.sheets[0]);
+    if (want_bonnet && blocks.size() > 1) {
+        sheets::Picture carbon;
+        const sheets::Picture* carbon_ptr = nullptr;
+        if (look.carbon_bonnet) {
+            if (!sheets::load_carbon_picture(game, toc, lod_pic, carbon, err)) return false;
+            carbon_ptr = &carbon;
+        }
+        sheets::Picture layer_pics[game::kSheetLayers];
+        std::array<const sheets::Picture*, game::kSheetLayers> ptrs{};
+        for (int l = 0; l < game::kSheetLayers; ++l) {
+            const int id = look.sheets[0].layer[l].id;
+            if (id < 0) continue;
+            if (!sheets::load_picture(game, toc, 0, id, lod_pic, layer_pics[l], err)) {
+                log_info("car: bonnet sheet %d: %s", id, err.c_str());
+                err.clear();
+                continue;
+            }
+            ptrs[l] = &layer_pics[l];
+        }
         modelpkg::TexBlock& b = blocks[1];
-        if (!parse_tim2(d, pics, err) || !tim2_decode_rgba(d, pics[0], b.rgba, err, &b.alpha_raw)) return false;
-        b.width = pics[0].width;
-        b.height = pics[0].height;
-        b.has_pixels = true;
+        int w = 0, h = 0;
+        if (sheets::compose(0, look.sheets[0], ptrs, carbon_ptr, w, h, b.rgba, b.alpha_raw)) {
+            b.width = static_cast<uint16_t>(w);
+            b.height = static_cast<uint16_t>(h);
+            b.has_pixels = true;
+        }
     }
-    if (look.has_stickers() && blocks.size() > 5) {
+
+    // Block 2 (sides): side 1 cutting sheet layers (no carbon underneath).
+    if (game::side_has_sheet(look.sheets[1]) && blocks.size() > 2) {
+        sheets::Picture layer_pics[game::kSheetLayers];
+        std::array<const sheets::Picture*, game::kSheetLayers> ptrs{};
+        for (int l = 0; l < game::kSheetLayers; ++l) {
+            const int id = look.sheets[1].layer[l].id;
+            if (id < 0) continue;
+            if (!sheets::load_picture(game, toc, 1, id, lod_pic, layer_pics[l], err)) {
+                log_info("car: side sheet %d: %s", id, err.c_str());
+                err.clear();
+                continue;
+            }
+            ptrs[l] = &layer_pics[l];
+        }
+        modelpkg::TexBlock& b = blocks[2];
+        int w = 0, h = 0;
+        if (sheets::compose(1, look.sheets[1], ptrs, nullptr, w, h, b.rgba, b.alpha_raw)) {
+            b.width = static_cast<uint16_t>(w);
+            b.height = static_cast<uint16_t>(h);
+            b.has_pixels = true;
+        }
+    }
+
+    if (lod == 0 && look.has_stickers() && blocks.size() > 5) {
+        std::vector<uint8_t> d;
+        std::vector<Tim2Picture> pics;
         constexpr int kTileW = 128, kTileH = 32, kW = 256, kH = 256;
         if (!toc.read_entry(game, kTocStickers, d, err) || !parse_tim2(d, pics, err)) return false;
         modelpkg::TexBlock& b = blocks[5];

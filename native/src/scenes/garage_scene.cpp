@@ -21,6 +21,7 @@
 #include "scenes/tuning_dealer_art.h"
 #include "scenes/used_dealer_art.h"
 #include "scenes/parts_shop_art.h"
+#include "scenes/dress_up_art.h"
 #include "scenes/doll_art.h"
 #include "scenes/parts_art.h"
 #include "scenes/plate_art.h"
@@ -67,8 +68,12 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     dayshop::TuningDealerArt::fill_lengths(art_.kit(), day_shop_lens_);
     if (!partsshop::PartsShopArt::load(art_.kit(), *game_, err)) return false;
     partsshop::PartsShopArt::fill_lengths(art_.kit(), parts_shop_lens_);
+    if (!dressup::DressUpArt::load(art_.kit(), *game_, err)) return false;
+    dressup::DressUpArt::fill_lengths(art_.kit(), dress_up_lens_);
     std::string ed;
     if (!game::load_dealer_data(*game_, dealer_data_, ed)) log_info("day_shop: dealer data not loaded: %s", ed.c_str());
+    std::string edu;
+    if (!game::load_dress_up_presets(*game_, dress_up_presets_, edu)) log_info("dress_up: presets not loaded: %s", edu.c_str());
     // The 3D layer: when it cannot load (no car data) the GARAGE still shows the 2D screen.
     std::string e3;
     g3d_ok_ = toc_.load(*game_, e3) && g3d_.load(r, *game_, *save_, e3);
@@ -166,6 +171,10 @@ void GarageScene::tick() {
     }
     if (parts_shop_on_) {
         tick_parts_shop(L, in);
+        return;
+    }
+    if (dress_up_on_) {
+        tick_dress_up(L, in);
         return;
     }
     if (day_shop_on_) {
@@ -1289,9 +1298,12 @@ void GarageScene::load_used_car(int64_t L, bool owned, int owned_index,
 }
 
 void GarageScene::reflect_room(bool shop) {
+    use_reflection(shop ? Garage3D::kRoomShop : save_ && save_->night() ? Garage3D::kRoomNight : Garage3D::kRoomDay);
+}
+
+void GarageScene::use_reflection(int room) {
     if (!r_ || !game_) return;
     std::string err;
-    const int room = shop ? Garage3D::kRoomShop : save_ && save_->night() ? Garage3D::kRoomNight : Garage3D::kRoomDay;
     if (!g3d_.use_room(*r_, toc_, *game_, room, err) && log_) log_info("garage: no room picture %d: %s", room, err.c_str());
 }
 
@@ -1356,6 +1368,18 @@ void GarageScene::tick_day_shop(int64_t L, const PadFrame& in) {
         parts_shop_log_ = {};
         parts_shop_log_.keep(L - 1, parts_shop_);
         parts_shop_log_.keep(L, parts_shop_);
+        day_shop_pad_.reset();
+        return;
+    }
+    if (day_shop_.consume_enter_dress_up()) {
+        day_shop_on_ = false;
+        dress_up_on_ = true;
+        dealer_ring_from_ = dealer_ring_ready_ = dealer_turn_from_ = dealer_car_wait_until_ = -1;
+        dress_up_.default_colour = [this](int side, int id) { return sheets::default_colour(*game_, toc_, side, id); };
+        dress_up_.open(L, save_.get(), dealer_data_, dress_up_presets_, dress_up_lens_);
+        dress_up_log_ = {};
+        dress_up_log_.keep(L - 1, dress_up_);
+        dress_up_log_.keep(L, dress_up_);
         day_shop_pad_.reset();
         return;
     }
@@ -1768,6 +1792,94 @@ void GarageScene::tick_parts_shop(int64_t L, const PadFrame& in) {
     }
 }
 
+void GarageScene::tick_dress_up(int64_t L, const PadFrame& in) {
+    using Event = dressup::DressUp::Event;
+    const int64_t ex = dress_up_.exit_label();
+    if (ex >= 0 && L >= ex) {
+        dress_up_on_ = false;
+        day_shop_.return_from_used_dealer(L, save_.get(), day_shop_lens_, 4);
+        day_shop_log_ = {};
+        day_shop_log_.keep(L - 1, day_shop_);
+        day_shop_log_.keep(L, day_shop_);
+        day_shop_on_ = true;
+        art_.kit().cars_changed();
+        load_menu_car(L);
+        return;
+    }
+    const bool car_shown = dress_up_.shows_car();
+    dress_up_.update(L, save_.get(), dealer_data_, dress_up_presets_, dress_up_lens_);
+    if (dress_up_.shows_car() && !car_shown) load_menu_car(L);   // read again with the sheets of the record
+    const Event e = dress_up_.tick(L, day_shop_pad_.edges(in), save_.get(), dealer_data_, dress_up_presets_, dress_up_lens_);
+    dress_up_log_.keep(L, dress_up_);
+    switch (e) {
+    case Event::kNone: break;
+    case Event::kMove: audio::sound().cue(audio::kCueMove); break;
+    case Event::kCategory: audio::sound().cue(3); break;
+    case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;
+    case Event::kOk: audio::sound().cue(audio::kCueOk); break;
+    case Event::kCancel: audio::sound().cue(audio::kCueCancel); break;
+    case Event::kExitShop: audio::sound().cue(audio::kCueCancel); break;
+    case Event::kWrite:
+        audio::sound().cue(audio::kCueOk);
+        art_.kit().cars_changed();
+        break;
+    case Event::kEnterColour:
+    case Event::kEnterSticker:
+        audio::sound().cue(audio::kCueBlocked);
+        break;
+    }
+}
+
+void GarageScene::draw_dress_up(int64_t L, GsBatch& gs) {
+    const dressup::DressUp& v = dress_up_log_.at(L);
+    std::vector<GsDraw> ui;
+    const auto sheet = [&](home::HomeArt::Ctx& cx, std::vector<GsDraw>& out, bool second) {
+        (void)cx;
+        if (!second) {
+            sheet_preview_.sync(*r_, *game_, toc_, v.current_side(), v.placing_side(), v.work_side(v.current_side()),
+                                v.state == dressup::State::kInspectSheet);
+        }
+        sheet_preview_.draw(out, fb_, second);
+    };
+    size_t under = dressup::DressUpArt::draw(art_.kit(), L, v, dress_up_lens_, fb_, ui, sheet);
+    if (v.shows_car()) {
+        update_dealer_car(L);
+        const bool ready = dealer_ring_ready_ >= 0 && L >= dealer_ring_ready_;
+        const auto backdrop = [&]() {
+            for (size_t i = 0; i < under; ++i) {
+                GsDraw d = ui[i];
+                d.target = &g3d_.target();
+                emit_draw(d, gs);
+            }
+        };
+        if (g3d_ok_ && car_ok_ && ready) {
+            use_reflection(Garage3D::kRoomDressUp);
+            g3d_.emit(gs, modelxf::turntable_yaw_deg(static_cast<int>(L - dealer_turn_from_)), kStageAll, backdrop);
+            composite_3d(gs);
+        } else {
+            gs.clear_target(fb_);
+            for (size_t i = 0; i < under; ++i) emit_draw(ui[i], gs);
+        }
+        if (dealer_ring_from_ >= 0) {
+            std::vector<GsDraw> ring;
+            art_.car_select().loading(art_.kit(), L, dealer_ring_from_, dealer_ring_ready_, fb_, ring, false, dealer_ring_first_);
+            for (const GsDraw& d : ring) emit_draw(d, gs);
+        }
+    } else if (under > 0 && g3d_ok_) {   // the full-height stage goes through the vertical filter of the field copy
+        gs.clear_target(g3d_.target());
+        for (size_t i = 0; i < under; ++i) {
+            GsDraw d = ui[i];
+            d.target = &g3d_.target();
+            emit_draw(d, gs);
+        }
+        composite_3d(gs);
+    } else {
+        under = 0;
+        gs.clear_target(fb_);
+    }
+    for (size_t i = under; i < ui.size(); ++i) emit_draw(ui[i], gs);
+}
+
 void GarageScene::draw_parts_shop(int64_t L, GsBatch& gs) {
     const partsshop::PartsShop& v = parts_shop_log_.at(L);
     const bool show_3d = g3d_ok_ && r_ && v.uses_3d_preview();
@@ -2131,6 +2243,8 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             draw_tuning_dealer(L, gs);
         } else if (parts_shop_on_) {
             draw_parts_shop(L, gs);
+        } else if (dress_up_on_) {
+            draw_dress_up(L, gs);
         } else if (day_shop_on_) {
             draw_day_shop(L, gs);
         } else if (parts_on_ && L >= parts_.first && (parts_.leave < 0 || L < parts_.leave + partslib::kFadeOut)) {

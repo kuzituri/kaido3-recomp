@@ -73,6 +73,7 @@ add_executable(kaido_native
     src/formats/car_db.cpp
     src/formats/car_parts.cpp
     src/formats/car_setup.cpp
+    src/formats/cutting_sheet.cpp
     src/formats/plate.cpp
     src/formats/car_material.cpp
     src/formats/tyre_rewrite.cpp
@@ -96,6 +97,7 @@ add_executable(kaido_native
     src/game/part_list.cpp
     src/game/part_change.cpp
     src/game/parts_shop.cpp
+    src/game/dress_up.cpp
     src/game/drive_input.cpp
     src/game/race_smoke.cpp
     src/game/race_skid.cpp
@@ -129,6 +131,9 @@ add_executable(kaido_native
     src/scenes/parts_preview.cpp
     src/scenes/parts_shop_state.cpp
     src/scenes/parts_shop_art.cpp
+    src/scenes/dress_up_state.cpp
+    src/scenes/dress_up_art.cpp
+    src/scenes/sheet_preview.cpp
     src/scenes/doll_state.cpp
     src/scenes/doll_art.cpp
     src/scenes/shop_state.cpp

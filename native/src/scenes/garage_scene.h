@@ -14,6 +14,7 @@
 #include "formats/toc.h"
 #include "game/car_physics.h"
 #include "game/dealer.h"
+#include "game/dress_up.h"
 #include "game/drive_input.h"
 #include "game/driver_view.h"
 #include "game/course_collision.h"
@@ -24,6 +25,8 @@
 #include "render/renderer.h"
 #include "scenes/car_select_state.h"
 #include "scenes/day_shop_state.h"
+#include "scenes/dress_up_state.h"
+#include "scenes/sheet_preview.h"
 #include "scenes/parts_shop_state.h"
 #include "scenes/tuning_dealer_state.h"
 #include "scenes/used_dealer_state.h"
@@ -72,7 +75,7 @@ public:
     void start(int64_t enter_label);
     // Day HOME SHOP menu (screen 0x27) and NEW CAR DEALER (screen 0x14), hosted using GarageScene's 3D layer & plate editor.
     void start_day_shop(int64_t first_label);
-    bool day_shop_on() const { return day_shop_on_ || used_dealer_on_ || tuning_dealer_on_ || parts_shop_on_; }
+    bool day_shop_on() const { return day_shop_on_ || used_dealer_on_ || tuning_dealer_on_ || parts_shop_on_ || dress_up_on_; }
     int64_t day_shop_exit_label() const {
         if (used_dealer_on_) return used_dealer_.exit_to_home_first_car() ? used_dealer_.exit_label() : -1;
         if (tuning_dealer_on_) return tuning_dealer_.exit_to_home_first_car() ? tuning_dealer_.exit_label() : -1;
@@ -155,12 +158,15 @@ private:
     void draw_tuning_dealer(int64_t L, GsBatch& gs);
     void tick_parts_shop(int64_t L, const PadFrame& in);
     void draw_parts_shop(int64_t L, GsBatch& gs);
+    void tick_dress_up(int64_t L, const PadFrame& in);
+    void draw_dress_up(int64_t L, GsBatch& gs);
     void load_menu_car(int64_t L);
     void load_dealer_car(int64_t L, bool owned, bool silent, int64_t min_wait);
     void load_used_car(int64_t L, bool owned, int owned_index, const std::array<uint8_t, game::kCarRecSize>* record,
                        int64_t min_wait, bool silent = false);
     void update_dealer_car(int64_t L);
-    void reflect_room(bool shop);   // the picture the car reflects: of the shops, or of GARAGE by day / night
+    void reflect_room(bool shop);
+    void use_reflection(int room);   // the picture the car reflects: of the shops, or of GARAGE by day / night
     void restore_dealer_special();
     uint32_t garage_mask() const;
     // Loads the race that was asked for; its first draw label is `first`.
@@ -251,12 +257,18 @@ private:
     partsshop::SeqLens parts_shop_lens_;
     partsshop::PartsShop parts_shop_;
     partsshop::PartsShopLog parts_shop_log_;
+    dressup::SeqLens dress_up_lens_;
+    dressup::DressUp dress_up_;
+    dressup::DressUpLog dress_up_log_;
+    sheets::Preview sheet_preview_;
+    game::DressUpPresets dress_up_presets_;
     game::DealerData dealer_data_;
     PadRepeat day_shop_pad_;
     bool day_shop_on_ = false;
     bool used_dealer_on_ = false;
     bool tuning_dealer_on_ = false;
     bool parts_shop_on_ = false;
+    bool dress_up_on_ = false;
     bool plate_from_used_ = false;
     bool plate_from_tuning_ = false;
     std::array<uint8_t, 0xD8> dealer_saved_special_{};

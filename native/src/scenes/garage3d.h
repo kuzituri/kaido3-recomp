@@ -62,7 +62,7 @@ public:
     // Place (body y offset included) where carparts::add_wing puts the wing; false without a wing.
     bool wing_place(float& x, float& y) const;
     // Room whose picture the car reflects (table 0x3CAAC0): GARAGE by day and at night, the car dealers.
-    static constexpr int kRoomDay = 1, kRoomNight = 2, kRoomShop = 3;
+    static constexpr int kRoomDay = 1, kRoomNight = 2, kRoomShop = 3, kRoomDressUp = 5;
     bool use_room(Renderer& r, const BuildToc& toc, const IFileSource& game, int room, std::string& err);
     // Muffler preview model (TOC 2871 + room 2862 as env layer A), loaded once on demand.
     bool load_muffler(Renderer& r, const IFileSource& game, std::string& err);

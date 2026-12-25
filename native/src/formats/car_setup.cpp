@@ -7,6 +7,7 @@
 
 #include "formats/car_db.h"
 #include "formats/toc.h"
+#include "game/dress_up.h"
 
 namespace carsetup {
 namespace {
@@ -148,6 +149,22 @@ bool load_car_setup(const IFileSource& game, uint32_t car_id, const saveio::Save
     const TyreParams stock[2] = {tyre_at(rec, kFrontTyre), tyre_at(rec, kRearTyre)};
     out.carbon_bonnet = save.car_u8(0x32) == 1;
     out.carbon_boot = save.car_u8(0x33) == 1;
+    {
+        game::SheetSide sheets[game::kSheetSides];
+        game::read_sheets(save.car_record(), sheets);
+        auto scan = [](const game::SheetSide& s, bool& has_any, bool& luster) {
+            has_any = false;
+            luster = false;
+            for (int l = 0; l < game::kSheetLayers; ++l) {
+                if (s.layer[l].id >= 0) {
+                    has_any = true;
+                    if ((s.luster & (1u << l)) != 0) luster = true;
+                }
+            }
+        };
+        scan(sheets[0], out.sheet_bonnet, out.luster_bonnet);
+        scan(sheets[1], out.sheet_sides, out.luster_sides);
+    }
     // FUN_00360CF0 / FUN_00361BC0. Wheel record (0x2C bytes): name, rim colours at +8 (two of hue u16, sat, value; then the gloss), tyre
     // colours at +0x14, tyre id at +0x20, rim number at +0x28.
     constexpr size_t kWheelRec = 0x2C;

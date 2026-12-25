@@ -9,6 +9,7 @@
 #include "formats/model_pkg.h"
 #include "formats/save_data.h"
 #include "formats/toc.h"
+#include "game/dress_up.h"
 
 namespace carparts {
 
@@ -24,6 +25,7 @@ struct Look {
     uint8_t s10 = 0;              // mesh 0x33 (roof)
     uint8_t mud_flap = 0;         // colour of mesh 10
     bool carbon_bonnet = false, carbon_boot = false;
+    game::SheetSide sheets[game::kSheetSides]{};  // rec+0x7C..0xBB (side 0 bonnet, side 1 sides)
     uint8_t sticker[16] = {};     // window sticker tiles, 0xFF = none
     bool has_stickers() const;
     uint32_t exhaust_node() const;   // first of the pipe nodes of the shared package
@@ -36,7 +38,9 @@ void add_wing(modelpkg::Package& pkg, const std::vector<uint8_t>& raw, const Loo
 void add_exhaust(modelpkg::Package& pkg, const Look& look);
 // Colour of the mud flaps (mesh 10), from the game's table.
 bool set_mud_flaps(const IFileSource& game, modelpkg::Package& pkg, const Look& look, std::string& err);
-// Pictures of the LOD0 package that the game fills in: block 1 = carbon, block 5 = the window stickers.
-bool fill_pictures(const BuildToc& toc, const IFileSource& game, modelpkg::Package& lod0, const Look& look, std::string& err);
+// Pictures of a car LOD package that the game fills in: block 1 = bonnet (carbon + side 0 sheets),
+// block 2 = sides (side 1 sheets), block 5 = window stickers (LOD0 only).
+bool fill_pictures(const BuildToc& toc, const IFileSource& game, modelpkg::Package& pkg, const Look& look,
+                   std::string& err, int lod = 0);
 
 }  // namespace carparts

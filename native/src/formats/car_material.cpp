@@ -44,6 +44,10 @@ PaintTable PaintTable::from_setup(const carsetup::CarSetup& s) {
     static constexpr uint32_t kRecordSlot[9] = {0x1, 0x2, 0x4, 0x8, 0x10, 0x40, 0x80, 0x100, 0x200};
     PaintTable t;
     t.carbon = (s.carbon_bonnet ? 0x10u : 0u) | (s.carbon_boot ? 0x20u : 0u);
+    t.sheet_bonnet = s.sheet_bonnet;
+    t.sheet_sides = s.sheet_sides;
+    t.luster_bonnet = s.luster_bonnet;
+    t.luster_sides = s.luster_sides;
     t.bit[0] = t.carbon;
     t.rec[0] = s.paint[4];
     for (int i = 0; i < 9; ++i) {
@@ -119,10 +123,27 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     // FUN_00178C60 gives every reflecting sub of the body slots its class by the paint mask alone (header +8: 4 = A, 2 = B). An untextured
     // sub without a mask reflects at full strength (the canards of the Mazda FC3S). Other packages: the rule read from their draws.
     s.env_dst_alpha = rt.body ? (s.mask & 0x3C0) == 0 : s.textured && s.qw53w == 0.0f;
-    if ((s.flags & 0x80) && (s.mask & paint.carbon)) {
-        s.carbon = true;
-        s.carbon_bank = h[0x75];
-        s.carbon_block = static_cast<uint16_t>(h[0x76] | (h[0x77] << 8));
+    if (s.flags & 0x80) {
+        if (s.mask & 0x20) {
+            if (paint.carbon & 0x20) {
+                s.carbon = true;
+                s.carbon_bank = h[0x75];
+                s.carbon_block = static_cast<uint16_t>(h[0x76] | (h[0x77] << 8));
+                s.sheet_luster = false;
+            }
+        } else if (s.mask & 0x10) {
+            if (paint.sheet_bonnet || (paint.carbon & 0x10)) {
+                s.carbon = true;
+                s.carbon_bank = h[0x75];
+                s.carbon_block = static_cast<uint16_t>(h[0x76] | (h[0x77] << 8));
+                s.sheet_luster = paint.sheet_bonnet && paint.luster_bonnet;
+            }
+        } else if ((s.mask & 0x7) && paint.sheet_sides) {
+            s.carbon = true;
+            s.carbon_bank = h[0x75];
+            s.carbon_block = static_cast<uint16_t>(h[0x76] | (h[0x77] << 8));
+            s.sheet_luster = paint.luster_sides;
+        }
     }
     if (s.flags & 0x80000) {   // FUN_00199F50
         s.env_ref = true;

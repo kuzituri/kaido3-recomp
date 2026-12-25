@@ -98,39 +98,7 @@ Category c of side s = ids [B[c], B[c+1]). Category names = msg 0xC0F + c.
   g=1..3 -> 0xC26, 0xC35, 0xC36; g=4 -> 0xC37 SLASHER (side 1, j=3: 0xC62); g=5..7 -> 0xC38..0xC3A; g=8 -> 0xC3B;
   g=9 -> 0xC3C; g=10 -> 0xC3D R OF S (side 1, j=0: 0xC63); g=11..19 -> 0xC6D..0xC75. Two-number names ("1-1") and
   the index skips inside groups 4, 8, 10, 12: OPEN (copy the arithmetic of FUN_0025A4D0 when implementing).
-- MAKER-1/2: base msg 0xC3E + m plus number (0xC4F = m 17 "5ZIGEN"). Sub-series for some makers (tables 0x3D8DE0..
-  0x3D8E98, msgs 0xC5F, 0xC66..0xC6C) and maker 22: OPEN, same function.
-
-### 2.5 Presets (state 6, "SET n", name msg 0xC29 + number)
-Side 0: 41 presets, table 0x3D9240; side 1: 48 presets, table 0x3D93E0. Entry = 5 s16 sheet ids (layers 0..4, -1 = none),
-all with the default colour. Read the tables from the executable at run time (FUN_00263C80).
-
-"Apply preset to side" (FUN_00263200(work[side], placing, clear)): for each layer, if placing has a sheet copy it,
-else if `clear` set the layer's id to -1 (otherwise keep the old sheet).
-
-## 3. Cursors, keys, cues
-Button words: 1 UP, 2 DOWN, 4 LEFT, 8 RIGHT, 0x10 OK, 0x20 CANCEL, 0x200 L1, 0x1000 R1, 0x400 L2, 0x2000 R2 (L2/R2
-GUESS), 0x40 and 0x80 = **START and SELECT (GUESS which is which; "SELECT SHORT CUT MENU" art suggests 0x80 = SELECT)**.
-
-| Cursor | State | Keys | Range |
-| --- | --- | --- | --- |
-| main (0x2D1) | 0 | LEFT/RIGHT | 3 |
-| editor menu (0x2D2) | 1 | UP/DOWN | 4 |
-| sticker menu (0x465) | 2 | UP/DOWN | 2 |
-| colour menu (0x464) | 3 | UP/DOWN | 3 |
-| layer (0x31C) | 5 | LEFT/RIGHT, wraps | 5 |
-| sheet id | 5, 7 | UP = previous, DOWN = next, over unlocked ids, wraps through NO SHEET (-1) | |
-| preset (0x320) | 6 | UP/DOWN, wraps | 41 / 48 |
-| category (0x31D) | 5, 7 | L1 / R1, wraps (cue 3) | 11 / 13 |
-| side (0x33C) | 5, 6, 7 | R2 -> side 1, L2 -> side 0 (cue 3, nothing if already there) | 2 |
-| picker row (0x2D5) | 9 | UP/DOWN | H, S, V, DEFAULT |
-| H / S / V | 9 | LEFT/RIGHT step 1; H wraps 0..359, S and V clamp 0..255 | |
-| strip menu (0x2D3 / 0x2D4) | 0xB / 0x14 | UP/DOWN | 4 / 2 |
-| NORMAL/LUSTER (0x2D6) | 0xC, 0x16 | UP/DOWN | 2 |
-| OVERWRITE/REATTACH (0x2D7) | 0x15 | UP/DOWN | 2 |
-| YES/NO (0x2D0, shared) | dialogs | 0 = YES | |
-
-Sheet cursor after a change:
+- MAKER-1/2, series numbers and the ART sub-numbers: FUN_0025A4D0, ported in `game/dress_up.cpp` (`sheet_name`). Maker 22 = C-WEST and DRFT.
 - category (L1/R1): state 5 -> NO SHEET; state 7 -> first id of the category.
 - layer (state 5): an attached layer opens on its sheet and category; an empty one on the category remembered for that
   side+layer, cursor on NO SHEET.
@@ -287,7 +255,7 @@ S = 0..255 and of object 8 V = 0..255 (the other two components current), writte
 3. Sheet rendering on the car (not analysed at all): static reading of FUN_0020F230 commands 0-6, then captures of one
    sheet per category, a recoloured one, LUSTER.
 4. Box positions, list scrolling, where the car block sits: captures of 0, 1, 3, 5, 6, 9, 0xB, 0xC, 0xD.
-5. Digits of sheet names and the maker sub-series: capture ART and MAKER-1 lists; finish from FUN_0025A4D0.
+5. (done) Digits of sheet names and the maker sub-series: FUN_0025A4D0.
 6. States 2 and 0xA seem unreachable: confirm that OK on STICKER TUNE goes straight to screen 7.
 7. Screens 6 (body colour) and 7 (sticker): prices and writes; separate analysis.
 8. Badge object 7/3 of the side panels and the scroll direction of the layer strip: captures of 5 and 7.
@@ -303,3 +271,37 @@ From day HOME: move to SHOP, OK; RIGHT x4 to DRESS UP SHOP; OK. Current car must
 7. State 1: DOWN, OK (6): DOWN x2, OK; OK again (0x15): DOWN; CANCEL; CANCEL; YES.
 8. State 1: INSPECT SHEET (R1 through all categories on layer page), CANCEL, INSPECT BODY, CANCEL, CANCEL.
 9. State 0: BODY COLOR CHANGE -> OK (3), DOWN x2, CANCEL; STICKER TUNE -> OK (popup or screen 7).
+
+## 10. Seen on the real screen (wins over the rest)
+Car: any owned car with `rec+0xC4` other than 2/3 (item 4 of the SHOP menu is greyed otherwise).
+- **0x40 = START ("STAMP", finish), 0x80 = SELECT ("STAMP MENU")**; L2 = side 0, R2 = side 1. Side 0 = bonnet, side 1 = both body sides.
+- State 0: opens on CUTTING SHEET TUNE; OK in state 1 / 3 as in 4.1. State 3 shows PRICE 150,000CP right of the label bar.
+- The editor preview is flat, there is no 3D car: side 0 two square boxes side by side (left = sheet under the cursor, right = work),
+  side 1 two wide boxes one above the other. A yellow arrow from the first to the second. Each attach plays option 0x316 / 0x319 (frame and
+  arrow flash). States 6 and 7 the same; state 7 has one box only, centred, the badge under it.
+- Badge "ART FACTORY GRAPHICS" at the upper left corner of the first box: STRIPE, BRUSH and presets have it, ART 1 (HAKONE) and NO SHEET do not.
+- Sheet list: 10 rows. More than 10 entries: cyclic view, NO SHEET is the entry before the first, it opens with the cursor on the first row
+  (rows: NO SHEET, 1, 2, ...). 10 or fewer: rows 1..n, then NO SHEET, the cursor on that row, empty rows below. DOWN on the last row scrolls
+  by one row and the cursor stays on that row; UP moves the cursor first (list_view.h, `cyclic`).
+- Counter "n/total": total counts NO SHEET, NO SHEET is the last ("15/15"), first sheet "1/15". State 7 has no NO SHEET ("1/14"). State 6 has no counter.
+- An E disc stands left of the counter and left of the row of the sheet that is attached to this side + layer.
+- LAYER row: the selected layer is the leftmost tab, the others follow in ring order. RIGHT = next.
+- L1 on category 0 of layer 5 goes to MAKER-2, once more MAKER-1, once more ART (125 of 125 with NO SHEET on this save).
+- Category name on screen comes from the message ("TRIVAL-1").
+- Names: "TRIVAL1-1" = category 2 index 0, "STRIPE1" = index 0, "SET1" = preset 0; ART 0.. = HAKONE, HIROSHIMA, HARUNA, AKAGI,
+  OMOTE-ROKKO, URA-ROKKO, SHIGAKUSATSU, NIKKO, ZAO; MAKER-1 of ALFA ROMEO "ALFA ROMEO1-1", "ALFA ROMEO1-2"; MAKER-2: 5ZIGEN1, 5ZIGEN2, ADVAN,
+  ALPINE, BOMEX, BLITZ, C-WEST, DRFT, ENDLESS (no number when a maker has one sheet).
+- State 9: the help pad picture at the bottom goes away, the picker is at the bottom right; cursor starts on H; H/S/V of STRIPE1 = 300/149/152.
+- State 0xB: title STAMP MENU, the editor behind it is darkened blue, help bar at the bottom. After YES on STRIP the menu comes back with STRIP
+  and STRIP ALL greyed and the cursor on the first enabled row (INITIALIZE). The cursor can stand on greyed rows (cue 4 on OK).
+- State 0xC: popup with NORMAL / LUSTER, the editor stays visible (help pad too). 0xD: "O or X STAMP" top right, CHANGE VIEW pad picture bottom right,
+  header with money, empty help bar; loading ring until the car is there, the car turns like in the GARAGE.
+- 0x12 dialog text over the car; YES leads to state 1 with the cursor on the item that was used.
+- State 0x15: OVERWRITE / REATTACH at the bottom left, description to the right, in place of the pad picture.
+
+## 11. Native state (compared with PCSX2_ref)
+- Editor, picker, strip menus, popups, SET STAMP, INSPECT SHEET: 37..53 dB; the car with its sheets 41..45 dB (reflection = room picture 5, table 0x3CAAC0 entry 3).
+- Picker: group 24 = dark frames, group 23 = light frame of the cursor row (sequence 0x2C1), its marker blinks with sequence 0. The S and V bars are 256 x 8.
+- Strip menus: the cursor wraps; back from a dialog it stays, or goes to the first enabled row when its own is greyed now.
+- 19675, 19679, 19680 (layers 14, 15) are drawn into the full-height stage and go through the vertical filter of the field copy; the figures of states 0..4 are package 19304.
+- The 0x3D8CF0 boxes of section 6 are initialised data (cutting_sheets.md 4.2).

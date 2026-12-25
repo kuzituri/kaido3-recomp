@@ -245,7 +245,8 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
     d.fogged = (m.prim & 0x20) != 0;
     pass.draws.push_back(d);
 
-    // Carbon weave (header +0x70): the same triangles, white, over the black paint; ALPHA 0x98, TEST 0x5040B (alpha >= 0x40).
+    // Cutting sheet / carbon pass (header +0x70, PRIM 0x3C, TEST 0x5040B): opaque, alpha test A >= 0x40, white
+    // material, same lights. NORMAL keeps destination alpha; LUSTER writes texel alpha (GS alpha 0x80 = 1.0).
     if (m.carbon && !spec.force_shadow) {
         const GpuTexture* t = m.carbon_bank < 3 && banks.bank[m.carbon_bank] ? banks.bank[m.carbon_bank]->block_texture(m.carbon_block) : nullptr;
         if (!t && m.carbon_bank == 2 && banks.bank[1]) t = banks.bank[1]->block_texture(m.carbon_block);
@@ -253,8 +254,9 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
             ModelDraw c = d;
             c.first_index = s.carbon_index;
             c.tex = t->tex;
-            c.blend = ModelBlend::kDstAlpha;
-            c.sampler = 3;
+            c.blend = ModelBlend::kOpaque;
+            c.keep_alpha = !m.sheet_luster;
+            c.sampler = (m.mask & 0x20) ? 3 : 1;   // boot carbon repeats; bonnet/side sheets clamp
             const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
             fill_model_uniforms(c.vs, spec, m.qw56, white, s.family, s.scale, false, 0.0f);
             c.ps.flags[0] = 1.0f;

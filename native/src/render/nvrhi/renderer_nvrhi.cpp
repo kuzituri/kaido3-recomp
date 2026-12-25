@@ -436,12 +436,13 @@ bool NvrhiRenderer::make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandl
 }
 
 nvrhi::IGraphicsPipeline* NvrhiRenderer::model_pipeline(const ModelDraw& d) {
+    const int ka = (d.program != 1 && d.keep_alpha) ? 1 : 0;
     nvrhi::GraphicsPipelineHandle& slot =
         d.program == 1 ? pipe_course_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)]
-                       : pipe_model_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)];
+                       : pipe_model_[static_cast<int>(d.blend)][static_cast<int>(d.depth)][static_cast<int>(d.cull)][ka];
     if (!slot) {
         std::string err;
-        if (!make_model_pipeline(d.blend, d.depth, d.cull, d.program, slot, err)) {
+        if (!make_model_pipeline(d.blend, d.depth, d.cull, d.program, ka != 0, slot, err)) {
             log_error("nvrhi model pipeline: %s", err.c_str());
             return nullptr;
         }
@@ -449,7 +450,7 @@ nvrhi::IGraphicsPipeline* NvrhiRenderer::model_pipeline(const ModelDraw& d) {
     return slot.Get();
 }
 
-bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program,
+bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program, bool keep_alpha,
                                         nvrhi::GraphicsPipelineHandle& out, std::string& err) {
     nvrhi::BlendState::RenderTarget rt;
     rt.blendEnable = blend != ModelBlend::kOpaque;
@@ -491,7 +492,9 @@ bool NvrhiRenderer::make_model_pipeline(ModelBlend blend, ModelDepth depth, Mode
     rt.srcBlendAlpha = nvrhi::BlendFactor::One;
     rt.destBlendAlpha = nvrhi::BlendFactor::Zero;
     rt.blendOpAlpha = nvrhi::BlendOp::Add;
-    rt.colorWriteMask = nvrhi::ColorMask::All;
+    rt.colorWriteMask = keep_alpha
+                            ? (nvrhi::ColorMask::Red | nvrhi::ColorMask::Green | nvrhi::ColorMask::Blue)
+                            : nvrhi::ColorMask::All;
 
     nvrhi::GraphicsPipelineDesc desc;
     desc.primType = nvrhi::PrimitiveType::TriangleList;
@@ -1155,7 +1158,9 @@ void NvrhiRenderer::shutdown() {
     for (auto& p : pipe_gs_) p = nullptr;
     for (auto& plane : pipe_model_) {
         for (auto& row : plane) {
-            for (auto& p : row) p = nullptr;
+            for (auto& pair : row) {
+                for (auto& p : pair) p = nullptr;
+            }
         }
     }
     for (auto& kind : pipe_course_)

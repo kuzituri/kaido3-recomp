@@ -248,6 +248,8 @@ void DayShop::return_from_used_dealer(int64_t L, const saveio::SaveData* save, c
     enter_tuning_ready = false;
     enter_parts_shop_pending = false;
     enter_parts_shop_ready = false;
+    enter_dress_up_pending = false;
+    enter_dress_up_ready = false;
     enter_menu(L, false, cursor, save, lens);
 }
 
@@ -266,6 +268,12 @@ bool DayShop::consume_enter_tuning() {
 bool DayShop::consume_enter_parts_shop() {
     if (!enter_parts_shop_ready) return false;
     enter_parts_shop_ready = false;
+    return true;
+}
+
+bool DayShop::consume_enter_dress_up() {
+    if (!enter_dress_up_ready) return false;
+    enter_dress_up_ready = false;
     return true;
 }
 
@@ -311,6 +319,13 @@ void DayShop::update(int64_t L, saveio::SaveData* save, const game::DealerData& 
         if (enter_parts_shop_pending) {
             enter_parts_shop_pending = false;
             enter_parts_shop_ready = true;
+            pending_mode_at = -1;
+            fade_out_at = -1;
+            return;
+        }
+        if (enter_dress_up_pending) {
+            enter_dress_up_pending = false;
+            enter_dress_up_ready = true;
             pending_mode_at = -1;
             fade_out_at = -1;
             return;
@@ -434,7 +449,12 @@ DayShop::Event DayShop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, 
                 start_fade(L, shop_to_used_delay(), Mode::kMenu, DealerState::kMakers);
                 return Event::kOk;
             }
-            if (menu_cursor != 0) return Event::kBlocked; // item 4 not built
+            if (menu_cursor == 4) {
+                enter_dress_up_pending = true;
+                start_fade(L, shop_to_used_delay(), Mode::kMenu, DealerState::kMakers);
+                return Event::kOk;
+            }
+            if (menu_cursor != 0) return Event::kBlocked;
             const auto mk = (save && save->usable()) ? game::makers_on_sale(*save, data.car_db) : std::vector<int>{};
             if (mk.empty()) return Event::kBlocked;
             start_fade(L, shop_to_dealer_delay(), Mode::kNewCar, DealerState::kMakers);

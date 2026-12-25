@@ -70,6 +70,8 @@ struct CarSetup {
         Paint rim[2], tyre[2];   // slot masks 1 and 2
     } kind[2];
     bool carbon_bonnet = false, carbon_boot = false;
+    bool sheet_bonnet = false, sheet_sides = false;   // cutting sheets present on side 0 / side 1
+    bool luster_bonnet = false, luster_sides = false; // any non-empty layer on side 0 / side 1 has its luster bit
 };
 
 // Reads the car record of `car_id`, the save's ride / camber / toe steps and the paint records of the save's car.

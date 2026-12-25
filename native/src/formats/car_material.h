@@ -26,9 +26,10 @@ struct SubMat {
     bool textured = false;         // PRIM TME
     bool mmag_linear = false;      // +0x40 bit 0x800000
     bool fbmsk_alpha = false;      // +0x40 bit 0x8000000: the alpha byte of the frame is not written
-    bool carbon = false;           // second layer (header +0x70): the carbon weave over the black bonnet or boot lid
+    bool carbon = false;           // second layer (header +0x70): carbon weave or cutting sheet
     uint8_t carbon_bank = 0;
     uint16_t carbon_block = 0;
+    bool sheet_luster = false;     // second layer writes texel alpha (LUSTER); false keeps destination alpha (NORMAL)
     bool env_ref = false;          // the header names the picture that is reflected (header +0x70)
     uint8_t env_bank = 0;
     uint16_t env_block = 0;
@@ -40,6 +41,10 @@ struct SubMat {
 struct PaintTable {
     static constexpr int kN = 10;
     uint32_t carbon = 0;           // masks of the carbon parts (0x10 bonnet, 0x20 boot lid)
+    bool sheet_bonnet = false;     // side 0 has a cutting sheet
+    bool sheet_sides = false;      // side 1 has a cutting sheet
+    bool luster_bonnet = false;    // side 0 luster flag
+    bool luster_sides = false;     // side 1 luster flag
     uint32_t bit[kN] = {};
     carsetup::Paint rec[kN];
     static PaintTable from_setup(const carsetup::CarSetup& s);

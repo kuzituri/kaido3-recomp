@@ -81,6 +81,7 @@ struct ModelDraw {
     ModelDepth depth = ModelDepth::kWrite;
     ModelCull cull = ModelCull::kBack;   // upright: back faces culled, mirror pass: front faces (audit 11.7)
     uint8_t sampler = 0;                  // bit 0: magnification linear (else nearest), bit 1: repeat (else clamp)
+    bool keep_alpha = false;              // RGB-only write mask (NORMAL cutting sheet pass preserves destination alpha)
     bool fogged = false;                  // PRIM.FGE of the packet: the race view fills vs.fog / ps.fogc
     ModelVsUniform vs{};
     ModelPsUniform ps{};

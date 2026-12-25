@@ -208,7 +208,8 @@ std::shared_ptr<CarFiles> Garage3D::read_car(const BuildToc& toc, const IFileSou
     if (!read_package(toc, game, c.ids.lod[4], c.far, nullptr, err)) return nullptr;
     if (!read_package(toc, game, c.ids.shared, c.shared, &shared_raw, err)) return nullptr;
     carparts::add_exhaust(c.shared, c.look);
-    if (!carparts::fill_pictures(toc, game, c.lod[0], c.look, err)) return nullptr;
+    if (!carparts::fill_pictures(toc, game, c.lod[0], c.look, err, 0)) return nullptr;
+    if (!carparts::fill_pictures(toc, game, c.lod[1], c.look, err, 1)) return nullptr;
     // Rear licence plate (FUN_0017A720): the game rewrites car bank 0 block 2 every frame from the disc and the car record;
     // those inputs do not change, so the picture is composed once here.
     if (c.shared.textures.blocks.size() > 2) {
