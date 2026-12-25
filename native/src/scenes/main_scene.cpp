@@ -40,7 +40,7 @@ bool MainScene::load(Renderer& r, std::string& err) {
     if (save_->usable()) audio::sound().set_levels(save_->u8(0x21D6C), save_->u8(0x21D6D));
     garage_ = std::make_unique<garage::GarageScene>(flow_.log_events, *game_, save_, flow_.input_vsync_offset,
                                                     flow_.log_phys);
-    home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, save_);
+    home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, save_, flow_.fixed_step);
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
     option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_, flow_.memcard, flow_.game_dir);
@@ -147,7 +147,15 @@ void MainScene::flow_tick(uint64_t t) {
             home_->set_pad(p);
             home_->set_clock(t);
             const bool still = home_->next_label() < 0;
+            const bool day_still = home_->day_switch_label() < 0;
             home_->tick();
+            if (day_still && home_->day_switch_label() >= 0) {
+                const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+                const int next_song = (garage_ && garage_->rival_waits()) ? audio::kSongRivalWaits
+                                    : (save_ && save_->usable() && save_->u8(0xD14) == 0) ? audio::kSongHomeNight
+                                    : audio::kSongHomeDay;
+                audio::sound().music(next_song, kHomeMusicStop, static_cast<int>(home_->day_switch_label() - L) + kMenuMusicDelay);
+            }
             if (still && home_->next_label() >= 0 && home_->theater()) audio::sound().music(audio::kSongNone, kHomeMusicStop);   // KAIDO THEATER has no music of its own
             if (still && home_->next_label() >= 0 && home_->end_game()) {
                 audio::sound().music(audio::kSongTitle, kHomeMusicStop,

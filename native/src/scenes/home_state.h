@@ -33,21 +33,26 @@ public:
     static int64_t option_at() { return load_waits::frames(62, kFadeLen + 1); }   // the same of OPTION
     static int64_t shop_at() { return kFadeLen + load_waits::frames(10, 1); }     // the same of MYSTERIOUS SHOP
     static int64_t end_game_at() { return kFadeLen + load_waits::frames(6, 1); }   // the mode select after END GAME
+    static int64_t night_at() { return kFadeLen + load_waits::frames(6, 1); }      // GO NIGHT TIME load wait
     static int64_t garage_at() { return load_waits::frames(53, kFadeLen + 1); }   // first GARAGE draw, from Lp
 
     enum class Cmd { kLeft, kRight, kCancel, kOk };
 
     // blink_origin < 0: default origin first + 62 (the unlock label).
-    void reset(int64_t first, bool n8, int cursor0 = 0, int64_t blink_origin = -1);
+    void reset(int64_t first, bool n8, int cursor0 = 0, int64_t blink_origin = -1, bool night = true);
     void reset_blink(int64_t Lp) { origins_.push_back(Lp); }
     // Applies a press with label Lp (edge press, one per tick). Returns true when the press changed the state.
     bool press(int64_t Lp, Cmd cmd);
     HomeState state(int64_t L) const;
 
     bool fading() const { return fade_ >= 0; }
+    bool night() const { return night_; }
     int64_t fade_label() const { return fade_; }                                     // -1 = no fade
-    int64_t next_label() const { return fade_ >= 0 ? fade_ + (theater() ? theater_at() : option() ? option_at() : shop() ? shop_at() : garage_at()) : -1; }   // first label of the item's screen, -1 = no fade
-    bool shop() const { return cursor() == 1; }                                        // MYSTERIOUS SHOP
+    int64_t next_label() const { return fade_ >= 0 ? fade_ + (theater() ? theater_at() : option() ? option_at() : shop() ? shop_at() : day_switch() ? night_at() : garage_at()) : -1; }   // first label of the item's screen, -1 = no fade
+    bool shop() const { return night_ && cursor() == 1; }                              // MYSTERIOUS SHOP (night only)
+    bool day_blocked() const { return !night_ && (cursor() == 1 || cursor() == 3); }   // SHOP / TIE-UP SPONSOR (not built)
+    bool day_result() const { return night_ && cursor() == 4; }                        // GO DAY TIME -> TODAY'S RESULT
+    bool day_switch() const { return !night_ && cursor() == 4; }                       // GO NIGHT TIME -> night HOME
     bool theater() const { return n8_ && cursor() == 6; }                              // KAIDO THEATER
     bool option() const { return cursor() == 5; }                                      // OPTION
     bool end_game() const { return cursor() == (n8_ ? 7 : 6); }                        // END GAME (last icon)
@@ -63,6 +68,7 @@ private:
 
     int64_t first_ = 0;
     bool n8_ = true;
+    bool night_ = true;
     int cur0_ = 0;
     std::vector<Move> moves_;
     std::vector<int64_t> origins_;

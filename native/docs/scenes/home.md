@@ -733,3 +733,19 @@ state0 per vsync V (after unlock, c_home >= 61), pad cmd at V:
 * Trace request A (oracle, cheap, no save risk; same base script): after HOME unlock press `left` once at V 9000 (LEFT on GARAGE), then `right` at V 9180 and again at V 9183 (3 vsync apart), then hold `right` (pad mask pulses) for 90 vsync from V 9360. Env: `PS2X_TRACE_CALLS=2454B0,23CC30,220E50,220330,20CFD0,2221F0,227760,201B90` windows V 8998..9004, 9178..9200, 9358..9380; `PS2X_TRACE_WATCH` the cursor word `0xD6CC7C`, `0xCDD5D0` (`P[0]`), `0xCDD5D4` (`P[1]`). Answers: wrap LEFT result, no input lock, art restart pop, auto-repeat timing.
 * Trace request B (OK window only, V0 - 2 .. V0 + 6 around the `garage_a1` OK at V 11880): `PS2X_TRACE_CALLS=246E30,220CE0,220E50,220330,20B750,20B730,20B820`; confirms the highlight hide at V0 + 1 and the skipped blink step at V0; GS draw counts at L V0 + 1, V0 + 2 (expect 375 -> 374).
 * Meaning of the unknown widget at `scr+0x224` (`vtable+0x44` called every frame by FUN_002454B0) and `FUN_00229A70(scr+0x2BC)`: not read (no visible effect in the traces).
+
+## TODAY'S RESULT data
+
+FACT (FUN_00245A30; compared with PCSX2_ref, 46 dB or better, text included). Offsets in `sys`, 16 bit unless noted:
+
+| Offset | Value | Text part of 19579 |
+|---|---|---|
+| +0x24 / +0x26 | wins / losses in all | 0x4B / 0x4D, percentage 0x4F |
+| +0x60 / +0x62 | wins / losses today | 0x4A / 0x4C, percentage 0x4E |
+| +0x64 + 4i (s32) | rival number of entry i | name = message 0x6C0 + number, part 2 + 3 x row |
+| +0x5F8 (s32) | number of entries | |
+| +0x5FC + 4 x rival | losses, then (+2) wins against this rival today | parts 4 + 3 x row, 3 + 3 x row |
+
+- TODAY / TOTAL (0x48, 0x49) use CLUT bank 4. The nickname is message 0x330 in the big font.
+- Five rows show. The sixth row (group 13, part 49) is only used while the list moves (sequences 0x20A / 0x20B, more than 5 entries); the native list jumps by one row instead (not compared: the save has 2 entries).
+- Loading behind the black picture: 22 labels to the day HOME, 6 to the night HOME.

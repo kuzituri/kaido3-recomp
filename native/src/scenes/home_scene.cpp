@@ -1,8 +1,10 @@
 #include "scenes/home_scene.h"
 
+#include <chrono>
 #include <vector>
 
 #include "audio/sound_system.h"
+#include "game/day_advance.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
 #include "scenes/mode_select_scene.h"
@@ -14,11 +16,21 @@ namespace home {
 bool HomeScene::load(Renderer& r, std::string& err) {
     if (!art_.load(r, *game_, save_, err)) return false;
     if (!shop::ShopArt::load(art_, *game_, err)) return false;
+    if (!dayres::DayResultArt::load(art_, *game_, err)) return false;
     shop::ShopArt::fill_lengths(art_, shop_lens_);
+    dayres::DayResultArt::fill_lengths(art_, result_lens_);
     end_game_.reset(shop_lens_.ask_in, shop_lens_.ask_out);
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
     out_ = r.output_target();
     return true;
+}
+
+void HomeScene::ensure_rng(int64_t L) {
+    if (rng_seeded_) return;
+    rng_seeded_ = true;
+    rng_ = fixed_step_ ? static_cast<uint32_t>(L)
+                       : static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    if (rng_ == 0) rng_ = 1u;
 }
 
 void HomeScene::unload(Renderer& r) {
@@ -30,7 +42,8 @@ void HomeScene::start(int64_t first_label, int cursor) {
     started_ = true;
     unlock_logged_ = false;
     first_ = first_label;
-    tl_.reset(first_label, art_.eight_icons(), cursor);  // CONTINUE: the cursor starts on GARAGE (item 0)
+    const bool night = save_ && save_->usable() && save_->night();
+    tl_.reset(first_label, art_.eight_icons(), cursor, -1, night);  // CONTINUE: the cursor starts on GARAGE (item 0)
     end_game_.reset(shop_lens_.ask_in, shop_lens_.ask_out);
     end_game_log_ = {};
     end_game_log_.keep(first_label - 1, end_game_);
@@ -40,6 +53,24 @@ void HomeScene::start(int64_t first_label, int cursor) {
 void HomeScene::tick() {
     if (!started_) return;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
+    if (day_result_open_) {
+        using Event = dayres::DayResult::Event;
+        const Event e = result_.tick(L, pad().triggered, result_lens_);
+        result_log_.keep(L, result_);
+        if (e == Event::kOk) audio::sound().cue(audio::kCueOk);
+        else if (e == Event::kMove) audio::sound().cue(audio::kCueMove);
+        const int64_t ex = result_.exit_label();
+        if (ex >= 0 && L >= ex) {
+            ensure_rng(L);
+            if (save_) game::advance_day(*save_, rng_, *game_);
+            day_result_open_ = false;
+            day_result_returning_ = true;
+            start(ex, 0);  // day HOME starts with cursor on GARAGE
+            if (log_) log_info("home: TODAY'S RESULT -> day HOME tick=%llu (label %lld)",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(ex));
+        }
+        return;
+    }
     if (shop_open_) {
         using Event = shop::Shop::Event;
         shop_.update(L, save_.get(), shop_lens_);
@@ -110,6 +141,23 @@ void HomeScene::tick() {
                                static_cast<unsigned long long>(clock_), static_cast<long long>(L));
             break;
         }
+        if (b.cmd == HomeTimeline::Cmd::kOk && tl_.day_result() && input_open(L) && !tl_.fading()) {
+            audio::sound().cue(audio::kCueOk);
+            day_result_open_ = true;
+            day_result_returning_ = false;
+            result_.open(L, save_.get());
+            result_log_ = {};
+            result_log_.keep(L - 1, result_);
+            if (log_) log_info("home: GO DAY TIME -> TODAY'S RESULT tick=%llu (label %lld)",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+            break;
+        }
+        if (b.cmd == HomeTimeline::Cmd::kOk && tl_.day_blocked() && input_open(L) && !tl_.fading()) {
+            audio::sound().cue(audio::kCueBlocked);
+            if (log_) log_info("home: day item %d blocked (not built) tick=%llu (label %lld)", tl_.cursor(),
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(L));
+            break;
+        }
         const int before = tl_.cursor();
         const bool changed = tl_.press(L, b.cmd);
         if (changed) audio::sound().cue(b.cmd == HomeTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == HomeTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
@@ -128,6 +176,17 @@ void HomeScene::tick() {
         }
     }
     end_game_log_.keep(L, end_game_);
+    if (tl_.day_switch()) {
+        const int64_t nl = tl_.next_label();
+        if (nl >= 0 && L >= nl) {
+            ensure_rng(L);
+            if (save_) game::advance_day(*save_, rng_, *game_);
+            start(nl, 0);  // night HOME starts with cursor on GARAGE
+            if (log_) log_info("home: GO NIGHT TIME -> night HOME tick=%llu (label %lld)",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(nl));
+            return;
+        }
+    }
     if (tl_.shop()) {
         const int64_t sl = tl_.next_label();
         if (sl >= 0 && L >= sl) {
@@ -151,11 +210,16 @@ void HomeScene::draw_gs(GsBatch& gs, uint64_t frame) {
     list.push_back(clear);
     if (started_) {
         const int64_t L = static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
-        if ((shop_open_ && L >= shop_.first) || (shop_returning_ && L < first_)) {
-            shop::ShopArt::draw(art_, L, shop_log_.at(L), shop_lens_, fb_, list);
+        if ((day_result_open_ && L >= result_.first) || (day_result_returning_ && L < first_)) {
+            dayres::DayResultArt::draw(art_, L, result_log_.at(L), result_lens_, fb_, list);
         } else {
-            if (shop_returning_ && L >= first_) shop_returning_ = false;
-            art_.label_draws(L, first_, tl_.state(L), fb_, list, &end_game_log_.at(L));
+            if (day_result_returning_ && L >= first_) day_result_returning_ = false;
+            if ((shop_open_ && L >= shop_.first) || (shop_returning_ && L < first_)) {
+                shop::ShopArt::draw(art_, L, shop_log_.at(L), shop_lens_, fb_, list);
+            } else {
+                if (shop_returning_ && L >= first_) shop_returning_ = false;
+                art_.label_draws(L, first_, tl_.state(L), fb_, list, &end_game_log_.at(L));
+            }
         }
     }
     for (const GsDraw& d : list) emit_draw(d, gs);

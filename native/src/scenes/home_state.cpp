@@ -4,9 +4,10 @@
 
 namespace home {
 
-void HomeTimeline::reset(int64_t first, bool n8, int cursor0, int64_t blink_origin) {
+void HomeTimeline::reset(int64_t first, bool n8, int cursor0, int64_t blink_origin, bool night) {
     first_ = first;
     n8_ = n8;
+    night_ = night;
     cur0_ = cursor0;
     moves_.clear();
     origins_.assign(1, blink_origin >= 0 ? blink_origin : first + kUnlock);
@@ -14,7 +15,7 @@ void HomeTimeline::reset(int64_t first, bool n8, int cursor0, int64_t blink_orig
 }
 
 int HomeTimeline::step(int cur, int d) const {
-    const uint32_t mask = n8_ ? 0xF7u : 0x77u;  // bits of the item mask (TIE-UP SPONSOR, bit 3, is clear)
+    const uint32_t mask = night_ ? (n8_ ? 0xF7u : 0x77u) : (n8_ ? 0xFFu : 0x7Fu);  // night clears bit 3 (TIE-UP SPONSOR)
     int n = cur;
     for (int i = 0; i < 32; ++i) {
         n = (n + d + 32) % 32;
@@ -32,8 +33,8 @@ bool HomeTimeline::press(int64_t Lp, Cmd cmd) {
     case Cmd::kRight: next = step(cur, +1); break;
     case Cmd::kCancel: next = n8_ ? 7 : 6; break;  // jumps to END GAME
     case Cmd::kOk:
-        if (cur == 0 || shop() || theater() || option()) {
-            fade_ = Lp;  // GARAGE, MYSTERIOUS SHOP, OPTION, KAIDO THEATER: 40-frame fade-out, then their screen (other items: nothing)
+        if (cur == 0 || shop() || day_switch() || theater() || option()) {
+            fade_ = Lp;  // GARAGE, MYSTERIOUS SHOP, GO NIGHT TIME, OPTION, KAIDO THEATER: 40-frame fade-out
             return true;
         }
         return false;

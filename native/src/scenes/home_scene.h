@@ -10,6 +10,7 @@
 #include "formats/save_data.h"
 #include "render/gs_batch.h"
 #include "render/renderer.h"
+#include "scenes/day_result.h"
 #include "scenes/home_art.h"
 #include "scenes/home_state.h"
 #include "scenes/scene.h"
@@ -19,8 +20,8 @@ namespace home {
 
 class HomeScene : public Scene {
 public:
-    HomeScene(bool log_events, const IFileSource& game, std::shared_ptr<saveio::SaveData> save)
-        : log_(log_events), game_(&game), save_(std::move(save)) {}
+    HomeScene(bool log_events, const IFileSource& game, std::shared_ptr<saveio::SaveData> save, bool fixed_step = false)
+        : log_(log_events), game_(&game), save_(std::move(save)), fixed_step_(fixed_step) {}
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
     void tick() override;
@@ -39,10 +40,14 @@ public:
     bool input_open(int64_t L) const { return started_ && L >= first_ + kInputUnlockC + 1; }
     int64_t first() const { return first_; }
     // First label of the screen that OK opens (OK label + 53), or -1 while no OK-fade is running.
-    // MYSTERIOUS SHOP is run inside HomeScene so HOME's music keeps playing.
+    // MYSTERIOUS SHOP and GO NIGHT TIME / TODAY'S RESULT are run inside HomeScene.
     int64_t next_label() const {
         if (end_game_.leave_at >= 0) return end_game_.exit_label();
-        return tl_.shop() ? -1 : tl_.next_label();
+        return (tl_.shop() || tl_.day_switch()) ? -1 : tl_.next_label();
+    }
+    int64_t day_switch_label() const {
+        if (day_result_open_) return result_.exit_label();
+        return tl_.day_switch() ? tl_.next_label() : -1;
     }
     bool theater() const { return end_game_.leave_at < 0 && tl_.theater(); }   // that screen is KAIDO THEATER, otherwise GARAGE
     bool option() const { return end_game_.leave_at < 0 && tl_.option(); }     // that screen is OPTION
@@ -50,17 +55,27 @@ public:
     HomeArt& kit() { return art_; }
 
 private:
+    void ensure_rng(int64_t L);
+
     bool log_;
     const IFileSource* game_;
     std::shared_ptr<saveio::SaveData> save_;
+    bool fixed_step_ = false;
+    uint32_t rng_ = 0;
+    bool rng_seeded_ = false;
     HomeArt art_;
     bool started_ = false;
     bool unlock_logged_ = false;
     bool shop_open_ = false;
     bool shop_returning_ = false;
+    bool day_result_open_ = false;
+    bool day_result_returning_ = false;
     HomeTimeline tl_;  // cursor / art / blink / OK-fade timeline (home_state.h)
     EndGamePopup end_game_;
     EndGameLog end_game_log_;
+    dayres::DayResult result_;
+    dayres::DayResultLog result_log_;
+    dayres::SeqLens result_lens_;
     shop::Shop shop_;
     shop::ShopLog shop_log_;
     shop::SeqLens shop_lens_;

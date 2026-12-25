@@ -73,6 +73,10 @@ namespace plateedit {
 class PlateArt;
 }
 
+namespace dayres {
+class DayResultArt;
+}
+
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
@@ -99,6 +103,7 @@ class HomeArt {
     friend class doll::DollArt;
     friend class shop::ShopArt;
     friend class plateedit::PlateArt;
+    friend class dayres::DayResultArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err);
@@ -126,6 +131,7 @@ private:
         int cursor = 0;
         uint32_t ip = 0;                       // icon package (TOC id of the row)
         bool n8 = true;
+        bool night = true;                     // taken from the save at draw time
         bool show = false;                     // texts and car panel: c >= 60
         uint32_t car_pkid = 19304;             // car panel package of the stats texts (19304 HOME, 19305 GARAGE)
         int car_index = INT_MIN;               // owned car of the stats block, INT_MIN = the current one

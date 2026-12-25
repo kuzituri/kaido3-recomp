@@ -43,10 +43,16 @@ constexpr int kSeqArt = 903;                                       // art cross-
 
 const uint32_t kArtFrame8[8] = {2, 10, 4, 5, 6, 7, 9, 8};
 const uint32_t kArtFrame7[7] = {2, 10, 4, 5, 6, 7, 8};
+const uint32_t kArtFrameDay8[8] = {2, 3, 4, 5, 6, 7, 9, 8};
+const uint32_t kArtFrameDay7[7] = {2, 3, 4, 5, 6, 7, 8};
 const uint32_t kLabelMsg8[8] = {974, 980, 976, 977, 979, 997, 981, 982};
 const uint32_t kLabelMsg7[7] = {974, 980, 976, 977, 979, 997, 982};
+const uint32_t kLabelMsgDay8[8] = {0x3CE, 0x3CF, 0x3D0, 0x3D1, 0x3D2, 0x3E5, 0x3D5, 0x3D6};
+const uint32_t kLabelMsgDay7[7] = {0x3CE, 0x3CF, 0x3D0, 0x3D1, 0x3D2, 0x3E5, 0x3D6};
 const uint32_t kHelpMsg8[8] = {0x9EE, 0x9F5, 0x9F0, 0x9F1, 0x9F6, 0x9F3, 0x9F4, 0x9F8};
 const uint32_t kHelpMsg7[7] = {0x9EE, 0x9F5, 0x9F0, 0x9F1, 0x9F6, 0x9F3, 0x9F8};
+const uint32_t kHelpMsgDay8[8] = {0x9EE, 0x9EF, 0x9F0, 0x9F1, 0x9F2, 0x9F3, 0x9F4, 0x9F8};
+const uint32_t kHelpMsgDay7[7] = {0x9EE, 0x9EF, 0x9F0, 0x9F1, 0x9F2, 0x9F3, 0x9F8};
 const uint32_t kWeekdayFrame[7] = {33, 37, 38, 36, 32, 34, 35};
 
 // GS geometry of the fb0 stage (as mode_select_art.cpp)
@@ -172,8 +178,9 @@ void HomeArt::overrides(Ctx& cx) const {
     play_seq(cx, bd, kSeqBuild, c, false, true);
     play_seq(cx, bd, kSeqIdle, c, true);
     play_seq(cx, ip, cx.n8 ? kSeqIcons8 : kSeqIcons7, c, false, true);
-    cx.ov[{bd, kBackdropCurtainA}][kPropBank] = 1.0;     // FUN_002461C0: CLUT bank 1 of the curtain sprites
-    cx.ov[{bd, kBackdropCurtainB}][kPropBank] = 1.0;
+    const double curtain_bank = cx.night ? 1.0 : 0.0;  // FUN_002461C0 night bank 1, day_night.md 4.5 day bank 0
+    cx.ov[{bd, kBackdropCurtainA}][kPropBank] = curtain_bank;
+    cx.ov[{bd, kBackdropCurtainB}][kPropBank] = curtain_bank;
     const uint32_t n = cx.n8 ? 8 : 7;
     for (uint32_t i = 0; i < n; ++i) cx.ov[{ip, kIconHighlight0 + i}][kPropAlpha] = 0.0;
     // highlight blink of the cursor icon: sequence 0 from label first + 1 + 61 (the reference's low point 0.3 gives v)
@@ -185,10 +192,12 @@ void HomeArt::overrides(Ctx& cx) const {
         const double v = seqs_.at(kSeqBlink).value(0, kPropAlpha, k, 1.0);
         cx.ov[{ip, kIconHighlight0 + static_cast<uint32_t>(cx.cursor)}][kPropAlpha] = 1.0 - (1.0 - v) * (1.0 - 0.30) / 0.7;
     }
-    // greyed icon: TIE-UP SPONSOR (alpha multiplied by the current value)
-    auto& dis = cx.ov[{ip, kIconDisabledPart}];
-    const double cur = dis.count(kPropAlpha) ? dis[kPropAlpha] : 1.0;
-    dis[kPropAlpha] = kDisabledAlpha * cur;
+    // greyed icon at night only: TIE-UP SPONSOR (enabled by day)
+    if (cx.night) {
+        auto& dis = cx.ov[{ip, kIconDisabledPart}];
+        const double cur = dis.count(kPropAlpha) ? dis[kPropAlpha] : 1.0;
+        dis[kPropAlpha] = kDisabledAlpha * cur;
+    }
 }
 
 // ------------------------------------------------------------------ object walk (home_scene._walk)
@@ -198,7 +207,8 @@ bool HomeArt::frame_of(uint32_t pkid, uint32_t p, uint32_t sp_id, const HomeStat
     if (pkid == kTocBackdrop && (p == kBackdropCursorA || p == kBackdropCursorB)) {
         // cmd 49 = picture of the cursor item; cmd 48 = the picture before the last move (cross-fade old layer)
         const int item = (p == kBackdropCursorA && st.art_from >= 0) ? st.art_from : st.cursor;
-        fidx = (n8_ ? kArtFrame8 : kArtFrame7)[item];
+        const uint32_t* frames = night ? (n8_ ? kArtFrame8 : kArtFrame7) : (n8_ ? kArtFrameDay8 : kArtFrameDay7);
+        fidx = frames[item];
         return true;
     }
     if (pkid == kTocHeader) {
@@ -723,7 +733,8 @@ void HomeArt::texts_19329(Ctx& cx) const {
 }
 
 void HomeArt::texts_icons(Ctx& cx) const {
-    const uint32_t mid = (cx.n8 ? kLabelMsg8 : kLabelMsg7)[cx.cursor];
+    const uint32_t* labels = cx.night ? (cx.n8 ? kLabelMsg8 : kLabelMsg7) : (cx.n8 ? kLabelMsgDay8 : kLabelMsgDay7);
+    const uint32_t mid = labels[cx.cursor];
     const std::vector<uint32_t> codes = msg(mid);
     std::vector<int> advs;
     for (uint32_t c : codes) advs.push_back(adv(c));
@@ -798,7 +809,8 @@ void HomeArt::car_block(Ctx& cx, const game::CarStats* override_stats) const {
 }
 
 void HomeArt::help_text(Ctx& cx) const {
-    const uint32_t mid = (cx.n8 ? kHelpMsg8 : kHelpMsg7)[cx.cursor];
+    const uint32_t* helps = cx.night ? (cx.n8 ? kHelpMsg8 : kHelpMsg7) : (cx.n8 ? kHelpMsgDay8 : kHelpMsgDay7);
+    const uint32_t mid = helps[cx.cursor];
     int pen = kHelpX;
     for (uint32_t code : msg(mid)) {
         emit_glyph(cx, cell_texture(1, code, 0), pen, kHelpY, 128);
@@ -849,6 +861,7 @@ void HomeArt::label_draws(int64_t L, int64_t first, const HomeState& st, const G
     cx.cursor = st.cursor;
     cx.ip = icons_pkg_;
     cx.n8 = n8_;
+    cx.night = save().night();
     cx.show = (L - first - 1) >= kTextShowC;
     cx.fb = &fb;
     cx.out = &out;
