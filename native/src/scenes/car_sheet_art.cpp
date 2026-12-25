@@ -356,7 +356,7 @@ void CarPagesArt::draw_spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, 
         const auto put = [&](uint32_t p, const Glyphs& g) { InfoText::put(kit, cx, kTocSpare, part + p, x, row, g, InfoText::font_of(kit, kTocSpare, part + p)); };
         put(0, text.name(e->part));
         put(1, text.value(e->part));
-        put(2, e->count == 0 ? text.msg(0x345) : InfoText::message(kit, kMsgNumber, {e->count}));
+        if (s.show_count) put(2, e->count == 0 ? text.msg(0x345) : InfoText::message(kit, kMsgNumber, {e->count}));
     }
     group(kIcons, 3);
     group(kColumn, 2);

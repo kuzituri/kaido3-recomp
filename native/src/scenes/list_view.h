@@ -23,7 +23,8 @@ struct ListView {
         scroll = -1;
         // The window as it was left, with the cursor in it.
         if (cyclic) return;
-        if (total - lines < cursor - line) line = lines - (total - cursor);
+        const int last_top = std::max(total - lines, 0);   // a list shorter than the window stands at its top
+        if (last_top < cursor - line) line = cursor - last_top;
         else if (cursor < line) line = cursor;
     }
     int first() const { return cursor - line; }

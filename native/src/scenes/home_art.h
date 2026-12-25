@@ -61,6 +61,10 @@ namespace partslib {
 class PartsArt;
 }
 
+namespace partsshop {
+class PartsShopArt;
+}
+
 namespace doll {
 class DollArt;
 }
@@ -116,6 +120,7 @@ class HomeArt {
     friend class setting::SettingArt;
     friend class romset::RomArt;
     friend class partslib::PartsArt;
+    friend class partsshop::PartsShopArt;
     friend class doll::DollArt;
     friend class shop::ShopArt;
     friend class dayshop::DayShopArt;

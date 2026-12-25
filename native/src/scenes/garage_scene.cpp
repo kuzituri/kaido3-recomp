@@ -20,6 +20,7 @@
 #include "scenes/day_shop_art.h"
 #include "scenes/tuning_dealer_art.h"
 #include "scenes/used_dealer_art.h"
+#include "scenes/parts_shop_art.h"
 #include "scenes/doll_art.h"
 #include "scenes/parts_art.h"
 #include "scenes/plate_art.h"
@@ -64,6 +65,8 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     dayshop::UsedDealerArt::fill_lengths(art_.kit(), day_shop_lens_);
     if (!dayshop::TuningDealerArt::load(art_.kit(), *game_, err)) return false;
     dayshop::TuningDealerArt::fill_lengths(art_.kit(), day_shop_lens_);
+    if (!partsshop::PartsShopArt::load(art_.kit(), *game_, err)) return false;
+    partsshop::PartsShopArt::fill_lengths(art_.kit(), parts_shop_lens_);
     std::string ed;
     if (!game::load_dealer_data(*game_, dealer_data_, ed)) log_info("day_shop: dealer data not loaded: %s", ed.c_str());
     // The 3D layer: when it cannot load (no car data) the GARAGE still shows the 2D screen.
@@ -159,6 +162,10 @@ void GarageScene::tick() {
     }
     if (tuning_dealer_on_) {
         tick_tuning_dealer(L, in);
+        return;
+    }
+    if (parts_shop_on_) {
+        tick_parts_shop(L, in);
         return;
     }
     if (day_shop_on_) {
@@ -1164,6 +1171,7 @@ void GarageScene::start_day_shop(int64_t first_label) {
     day_shop_on_ = true;
     used_dealer_on_ = false;
     tuning_dealer_on_ = false;
+    parts_shop_on_ = false;
     plate_from_used_ = false;
     plate_from_tuning_ = false;
     plate_on_ = false;
@@ -1336,6 +1344,18 @@ void GarageScene::tick_day_shop(int64_t L, const PadFrame& in) {
         tuning_dealer_log_ = {};
         tuning_dealer_log_.keep(L - 1, tuning_dealer_);
         tuning_dealer_log_.keep(L, tuning_dealer_);
+        day_shop_pad_.reset();
+        return;
+    }
+    if (day_shop_.consume_enter_parts_shop()) {
+        day_shop_on_ = false;
+        parts_shop_on_ = true;
+        parts_preview_.reset();
+        dealer_ring_from_ = dealer_ring_ready_ = dealer_turn_from_ = dealer_car_wait_until_ = -1;
+        parts_shop_.open(L, save_.get(), dealer_data_, parts_shop_lens_);
+        parts_shop_log_ = {};
+        parts_shop_log_.keep(L - 1, parts_shop_);
+        parts_shop_log_.keep(L, parts_shop_);
         day_shop_pad_.reset();
         return;
     }
@@ -1716,6 +1736,84 @@ void GarageScene::draw_tuning_dealer(int64_t L, GsBatch& gs) {
     for (const GsDraw& d : ui) emit_draw(d, gs);
 }
 
+void GarageScene::tick_parts_shop(int64_t L, const PadFrame& in) {
+    using Event = partsshop::PartsShop::Event;
+    const int64_t ex = parts_shop_.exit_label();
+    if (ex >= 0 && L >= ex) {
+        parts_shop_on_ = false;
+        parts_preview_.reset();
+        day_shop_.return_from_used_dealer(L, save_.get(), day_shop_lens_, 3);
+        day_shop_log_ = {};
+        day_shop_log_.keep(L - 1, day_shop_);
+        day_shop_log_.keep(L, day_shop_);
+        day_shop_on_ = true;
+        art_.kit().cars_changed();
+        load_menu_car(L);
+        return;
+    }
+    parts_shop_.update(L, save_.get(), dealer_data_, parts_shop_lens_);
+    const Event e = parts_shop_.tick(L, day_shop_pad_.edges(in), save_.get(), dealer_data_, parts_shop_lens_);
+    parts_shop_log_.keep(L, parts_shop_);
+    switch (e) {
+    case Event::kNone: break;
+    case Event::kMove: audio::sound().cue(audio::kCueMove); break;
+    case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;
+    case Event::kOk: audio::sound().cue(audio::kCueOk); break;
+    case Event::kCancel: audio::sound().cue(audio::kCueCancel); break;
+    case Event::kExitShop: audio::sound().cue(audio::kCueCancel); break;
+    case Event::kWrite:
+        audio::sound().cue(audio::kCueOk);
+        art_.kit().cars_changed();
+        break;
+    }
+}
+
+void GarageScene::draw_parts_shop(int64_t L, GsBatch& gs) {
+    const partsshop::PartsShop& v = parts_shop_log_.at(L);
+    const bool show_3d = g3d_ok_ && r_ && v.uses_3d_preview();
+    if (show_3d) {
+        // Hand the preview record (hovered part fitted) to the existing PARTS LIBRARY preview path.
+        partslib::Parts pv;
+        pv.entry = 2;   // 10 dress-up rows (0x1D..0x26), matching game::shop_row_to_cat
+        pv.rec = v.preview_rec();
+        pv.selected_part = v.hovered_id();
+        pv.preview_view = v.wheel_view;
+        pv.cat = v.g;
+        pv.row = v.row;
+        pv.side = v.side;
+        pv.opt_cursor[0] = v.opt_cursor[0];
+        pv.opt_cursor[1] = v.opt_cursor[1];
+        pv.opt_cursor[2] = v.opt_cursor[2];
+        pv.page = v.g == 6 ? partslib::Parts::Page::kWheelList : partslib::Parts::Page::kDressPreview;
+        pv.under = pv.page;
+        if (!parts_data_.valid) {
+            std::string perr;
+            partslib::load_data(*game_, *save_, parts_data_, perr);
+        }
+        parts_preview_.sync(*r_, g3d_, toc_, *game_, *save_, pv, parts_data_);
+        parts_preview_.step(L, pv, g3d_, parts_data_);
+    }
+    std::vector<GsDraw> ui;
+    const size_t under = partsshop::PartsShopArt::draw(art_.kit(), L, v, dealer_data_, parts_shop_lens_,
+                                                       game_, save_.get(), fb_, ui);
+    if (show_3d && parts_preview_.ready()) {
+        const garage::Garage3D::View view = parts_preview_.view();
+        reflect_room(false);
+        g3d_.emit(gs, parts_preview_.yaw_deg(), kStageAll, [&]() {
+            for (size_t i = 0; i < under; ++i) {
+                GsDraw d = ui[i];
+                d.target = &g3d_.target();
+                emit_draw(d, gs);
+            }
+        }, true, &view);
+        composite_3d(gs);
+        for (size_t i = under; i < ui.size(); ++i) emit_draw(ui[i], gs);
+    } else {
+        gs.clear_target(fb_);
+        for (const GsDraw& d : ui) emit_draw(d, gs);
+    }
+}
+
 void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
     struct Button {
         uint16_t bit;
@@ -2015,6 +2113,8 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             draw_used_dealer(L, gs);
         } else if (tuning_dealer_on_) {
             draw_tuning_dealer(L, gs);
+        } else if (parts_shop_on_) {
+            draw_parts_shop(L, gs);
         } else if (day_shop_on_) {
             draw_day_shop(L, gs);
         } else if (parts_on_ && L >= parts_.first && (parts_.leave < 0 || L < parts_.leave + partslib::kFadeOut)) {

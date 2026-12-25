@@ -24,6 +24,7 @@
 #include "render/renderer.h"
 #include "scenes/car_select_state.h"
 #include "scenes/day_shop_state.h"
+#include "scenes/parts_shop_state.h"
 #include "scenes/tuning_dealer_state.h"
 #include "scenes/used_dealer_state.h"
 #include "scenes/course_preview.h"
@@ -71,7 +72,7 @@ public:
     void start(int64_t enter_label);
     // Day HOME SHOP menu (screen 0x27) and NEW CAR DEALER (screen 0x14), hosted using GarageScene's 3D layer & plate editor.
     void start_day_shop(int64_t first_label);
-    bool day_shop_on() const { return day_shop_on_ || used_dealer_on_ || tuning_dealer_on_; }
+    bool day_shop_on() const { return day_shop_on_ || used_dealer_on_ || tuning_dealer_on_ || parts_shop_on_; }
     int64_t day_shop_exit_label() const {
         if (used_dealer_on_) return used_dealer_.exit_to_home_first_car() ? used_dealer_.exit_label() : -1;
         if (tuning_dealer_on_) return tuning_dealer_.exit_to_home_first_car() ? tuning_dealer_.exit_label() : -1;
@@ -152,6 +153,8 @@ private:
     void draw_used_dealer(int64_t L, GsBatch& gs);
     void tick_tuning_dealer(int64_t L, const PadFrame& in);
     void draw_tuning_dealer(int64_t L, GsBatch& gs);
+    void tick_parts_shop(int64_t L, const PadFrame& in);
+    void draw_parts_shop(int64_t L, GsBatch& gs);
     void load_menu_car(int64_t L);
     void load_dealer_car(int64_t L, bool owned, bool silent, int64_t min_wait);
     void load_used_car(int64_t L, bool owned, int owned_index, const std::array<uint8_t, game::kCarRecSize>* record,
@@ -245,11 +248,15 @@ private:
     dayshop::UsedDealerLog used_dealer_log_;
     dayshop::TuningDealer tuning_dealer_;
     dayshop::TuningDealerLog tuning_dealer_log_;
+    partsshop::SeqLens parts_shop_lens_;
+    partsshop::PartsShop parts_shop_;
+    partsshop::PartsShopLog parts_shop_log_;
     game::DealerData dealer_data_;
     PadRepeat day_shop_pad_;
     bool day_shop_on_ = false;
     bool used_dealer_on_ = false;
     bool tuning_dealer_on_ = false;
+    bool parts_shop_on_ = false;
     bool plate_from_used_ = false;
     bool plate_from_tuning_ = false;
     std::array<uint8_t, 0xD8> dealer_saved_special_{};

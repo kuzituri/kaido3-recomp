@@ -38,6 +38,7 @@ public:
     std::vector<Spare> spares(const saveio::SaveData& s, const uint8_t* record) const;
 
     int wheel_brand(int id) const { return id > 0 && id <= static_cast<int>(brand_.size()) ? brand_[static_cast<size_t>(id - 1)] : 0; }
+    int wheel_maker(int id) const { return id > 0 && id <= static_cast<int>(maker_.size()) ? maker_[static_cast<size_t>(id - 1)] : 0; }
     int wheel_number(int id) const;                    // 1.. within its brand
 
 private:
@@ -47,6 +48,7 @@ private:
     };
     std::array<Row, 0x28> rows_{};
     std::vector<int> brand_;                           // of wheel id 1..
+    std::vector<int> maker_;                           // of wheel id 1.. (0.. in order of first two file name letters)
 };
 
 }  // namespace game

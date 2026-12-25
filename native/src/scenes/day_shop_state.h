@@ -127,6 +127,7 @@ struct DayShop {
     void return_from_used_dealer(int64_t L, const saveio::SaveData* save, const SeqLens& lens, int cursor = 1);
     bool consume_enter_used();
     bool consume_enter_tuning();
+    bool consume_enter_parts_shop();
 
     bool menu_ready(int64_t L, const SeqLens& lens) const { return mode == Mode::kMenu && L >= entry_from + lens.menu_ui_in; }
     bool steady(int64_t L, const SeqLens& lens) const;
@@ -160,6 +161,8 @@ struct DayShop {
     bool enter_used_ready = false;
     bool enter_tuning_pending = false;
     bool enter_tuning_ready = false;
+    bool enter_parts_shop_pending = false;
+    bool enter_parts_shop_ready = false;
 
     int64_t blink_from = 0;
     int32_t unshown_k = 0;   // price just paid: the header shows the old amount until the picture is black

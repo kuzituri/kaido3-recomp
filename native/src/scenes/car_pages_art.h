@@ -28,6 +28,7 @@ public:
         bool active = true;         // light and arrows enabled (false under a popup)
         bool show_fitted = true;    // "Equip" badge column
         bool show_title = true;     // package 19432 title (CAR PARTS only)
+        bool show_count = true;     // count column (false for PARTS SHOP sell list 5)
     };
 
     bool load(const IFileSource& game, std::string& err) { return catalog_.load(game, err); }

@@ -29,10 +29,19 @@ bool PartList::load(const IFileSource& game, std::string& err) {
     BuildToc toc;
     if (!toc.load(game, err) || !toc.read_entry(game, carsetup::kWheelListToc, wheels, err)) return false;
     brand_.clear();
+    maker_.clear();
+    int cur_maker = -1;
+    uint8_t prev_prefix[2] = {};
     for (size_t at = 0; at + kWheelBytes <= wheels.size(); at += kWheelBytes) {
         int32_t b;
         std::memcpy(&b, &wheels[at + kWheelBrand], sizeof b);
         brand_.push_back(b);
+        if (cur_maker < 0 || wheels[at] != prev_prefix[0] || wheels[at + 1] != prev_prefix[1]) {
+            ++cur_maker;
+            prev_prefix[0] = wheels[at];
+            prev_prefix[1] = wheels[at + 1];
+        }
+        maker_.push_back(cur_maker);
     }
     return true;
 }

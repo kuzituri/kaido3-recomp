@@ -6,6 +6,7 @@
 
 #include "game/part_change.h"
 #include "scenes/car_pages_art.h"
+#include "scenes/day_shop_art.h"
 #include "scenes/test_run_art.h"
 
 namespace partslib {
@@ -100,30 +101,9 @@ Glyphs blue(Glyphs g) {
     return g;
 }
 
-// Entry in line `c` of a list whose window moves from `prev` to `top`; the line after the window is the one that comes in.
-int entry_at(int c, int lines, int top, int prev, bool moving) {
-    if (!moving) return c < lines ? top + c : -1;
-    return top < prev && c == lines ? top : prev + c;
-}
-
+// Helper for computing visible row index during scrolling.
 int part_picture_index(const Parts& v, int row_cat) {
-    if (v.cat == 0) return v.row + (v.rec[0x0A] == 3 ? 6 : 3);
-    if (v.cat == 5) return 14;
-    switch (row_cat) {
-    case 5: return 17;
-    case 6: return 9;
-    case 7: return 16;
-    case 8: return 0;
-    case 0xC: return 2;
-    case 0xD: return 12;
-    case 0xE: return 15;
-    case 0xF: return 1;
-    case 0x10: return 10;
-    case 0x14: return 13;
-    case 0x16: return 11;
-    case 0x17: return 18;
-    default: return -1;
-    }
+    return PartsArt::part_pic_index(v.cat, v.row, row_cat, v.rec.data());
 }
 
 // Simple cache so game::car_stats does not reload TOC 2870 on every frame.
@@ -137,31 +117,8 @@ struct StatsCache {
 };
 
 const game::CarStats* hovered_car_stats(const Parts& v, const PartsData& data, int part_id) {
-    static StatsCache cache;
-    if (!data.valid || !data.game || part_id < 0) return nullptr;
-    const uint32_t cid = v.car_id();
-    if (cache.valid && cache.car_id == cid && cache.part_id == part_id &&
-        cache.opt[0] == v.opt_cursor[0] && cache.opt[1] == v.opt_cursor[1] && cache.opt[2] == v.opt_cursor[2] &&
-        cache.rec == v.rec) {
-        return &cache.stats;
-    }
-    std::array<uint8_t, game::kSaveCarBytes> tmp = v.rec;
-    const game::Part p = data.parts.part(part_id);
-    if (p.cat != 0) {
-        data.parts.fit(tmp.data(), p);
-    }
-    game::CarStats st;
-    std::string err;
-    if (!game::car_stats(*data.game, cid, tmp.data(), st, err)) return nullptr;
-    cache.valid = true;
-    cache.car_id = cid;
-    cache.part_id = part_id;
-    cache.opt[0] = v.opt_cursor[0];
-    cache.opt[1] = v.opt_cursor[1];
-    cache.opt[2] = v.opt_cursor[2];
-    cache.rec = v.rec;
-    cache.stats = st;
-    return &cache.stats;
+    if (!data.valid) return nullptr;
+    return PartsArt::preview_car_stats(data.game, v.car_id(), v.rec.data(), part_id, v.opt_cursor, data.parts);
 }
 
 Glyphs offset_text(const home::HomeArt& kit, int k) {   // FUN_00319020
@@ -199,12 +156,83 @@ Glyphs option_row_text(const home::HomeArt& kit, const Parts& v, int idx) {
 }
 
 Glyphs part_value_for_list(const home::HomeArt& kit, const PartsData& data, const game::Part& p) {
-    if (p.cat >= 1 && p.cat <= 3) return CarPagesArt::engine_part_value(kit, data.parts, p.cat, p.maker, p.level);
-    if (p.cat >= 6 && p.cat <= 8) return CarPagesArt::turbo_part_value(kit, data.parts, p.cat, p.maker, p.level);
-    return CarPagesArt::part_value(kit, data.parts, p);
+    return PartsArt::part_value_for_list(kit, data.parts, p);
 }
 
 }  // namespace
+
+int PartsArt::entry_at(int c, int lines, int top, int prev, bool moving) {
+    if (!moving) return c < lines ? top + c : -1;
+    return top < prev && c == lines ? top : prev + c;
+}
+
+int PartsArt::part_pic_index(int cat, int row, int row_cat, const uint8_t* rec) {
+    if (cat == 0) return row + (rec && rec[0x0A] == 3 ? 6 : 3);
+    if (cat == 5) return 14;
+    switch (row_cat) {
+    case 5: return 17;
+    case 6: return 9;
+    case 7: return 16;
+    case 8: return 0;
+    case 0xC: return 2;
+    case 0xD: return 12;
+    case 0xE: return 15;
+    case 0xF: return 1;
+    case 0x10: return 10;
+    case 0x14: return 13;
+    case 0x16: return 11;
+    case 0x17: return 18;
+    default: return -1;
+    }
+}
+
+void PartsArt::draw_part_picture(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int cat, int row, int row_cat,
+                                 const uint8_t* rec, int64_t from) {
+    const int pic = part_pic_index(cat, row, row_cat, rec);
+    if (pic < 0) return;
+    kit.play_seq(cx, kTocPartPic, kSeqPartPicIn, cx.L - from, false, true);
+    cx.frame_ov[{kTocPartPic, 0u}] = static_cast<uint32_t>(pic);
+    kit.walk(cx, kTocPartPic, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+}
+
+const game::CarStats* PartsArt::preview_car_stats(const IFileSource* game, uint32_t car_id, const uint8_t* rec,
+                                                  int part_id, const int opt[3], const game::PartList& parts) {
+    static StatsCache cache;
+    if (!game || !rec || part_id < 0) return nullptr;
+    const int o0 = opt ? opt[0] : 0;
+    const int o1 = opt ? opt[1] : 0;
+    const int o2 = opt ? opt[2] : 0;
+    std::array<uint8_t, game::kSaveCarBytes> cur{};
+    std::copy_n(rec, cur.size(), cur.begin());
+    if (cache.valid && cache.car_id == car_id && cache.part_id == part_id &&
+        cache.opt[0] == o0 && cache.opt[1] == o1 && cache.opt[2] == o2 &&
+        cache.rec == cur) {
+        return &cache.stats;
+    }
+    std::array<uint8_t, game::kSaveCarBytes> tmp = cur;
+    const game::Part p = parts.part(part_id);
+    if (p.cat != 0) {
+        parts.fit(tmp.data(), p);
+    }
+    game::CarStats st;
+    std::string err;
+    if (!game::car_stats(*game, car_id, tmp.data(), st, err)) return nullptr;
+    cache.valid = true;
+    cache.car_id = car_id;
+    cache.part_id = part_id;
+    cache.opt[0] = o0;
+    cache.opt[1] = o1;
+    cache.opt[2] = o2;
+    cache.rec = cur;
+    cache.stats = st;
+    return &cache.stats;
+}
+
+Glyphs PartsArt::part_value_for_list(const home::HomeArt& kit, const game::PartList& parts, const game::Part& p) {
+    if (p.cat >= 1 && p.cat <= 3) return CarPagesArt::engine_part_value(kit, parts, p.cat, p.maker, p.level);
+    if (p.cat >= 6 && p.cat <= 8) return CarPagesArt::turbo_part_value(kit, parts, p.cat, p.maker, p.level);
+    return CarPagesArt::part_value(kit, parts, p);
+}
 
 Glyphs PartsArt::full_part_name(const home::HomeArt& kit, const Parts& v, const PartsData& data) {
     if (!data.valid) return {};
@@ -265,67 +293,74 @@ void PartsArt::icon_and_row_page(const home::HomeArt& kit, home::HomeArt::Ctx& c
     }
 }
 
-void PartsArt::category_subpage(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data,
-                                bool on_rows, bool under_dlg) {
+void PartsArt::draw_category_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CategoryPageParams& p) {
     const int64_t L = cx.L;
-    const bool is_to = v.entry == 2;
-    const int ci = std::clamp(v.cat, 0, 7);
-    const uint32_t pk = is_to ? kPagePkgTo[ci] : kPagePkgEq[ci];
-    const int seq_in = (is_to && ci == 6) ? 0x284 : kPageSeqIn[ci];
-    const int64_t pt = L - v.page_from;
-    const int64_t text_ready = v.page_from + v.row_text_len(data);
+    const bool is_to = p.is_to;
+    const int ci = std::clamp(p.cat, 0, 7);
+    const uint32_t pk = p.pk;
+    const int seq_in = p.seq_in;
+    const int64_t pt = L - p.page_from;
+    const int64_t text_ready = p.text_ready;
+    const bool on_rows = p.on_rows;
+    const bool under_dlg = p.under_dlg;
 
     kit.play_seq(cx, pk, seq_in, pt, false, true);
 
     // Slot 3 "R1 HELP" label on ENGINE (19339) and TURBO (19341) when on rows (not from help).
     if (!is_to && (ci == 0 || ci == 1)) {
         const uint32_t r1_part = ci == 0 ? 0x26u : 0x3Cu;
-        if (on_rows && v.r1_from >= 0) {
-            kit.play_seq(cx, pk, ci == 0 ? 0x51 : 0x55, L - v.r1_from, false, true);
+        if (on_rows && p.r1_from >= 0) {
+            kit.play_seq(cx, pk, ci == 0 ? 0x51 : 0x55, L - p.r1_from, false, true);
         } else if (!on_rows) {
             cx.ov[{pk, r1_part}][kPropAlpha] = 0.0;
         }
     }
 
     // Dress-up scroll (19347) and up/down arrows (0 / 1).
-    const bool dress_scroll = ci == 7 && v.dress_scrolling(L, data);
+    const bool dress_scroll = ci == 7 && p.dress_scrolling;
     if (dress_scroll) {
-        kit.play_seq(cx, pk, v.row_scroll_dir > 0 ? kSeqDressDown : kSeqDressUp, L - v.row_scroll_from, false, true);
+        kit.play_seq(cx, pk, p.row_scroll_dir > 0 ? kSeqDressDown : kSeqDressUp, L - p.row_scroll_from, false, true);
     }
     const bool show_texts = L >= text_ready;
-    const int total_rows = Parts::cat_row_count(v.entry, ci);
+    const int total_rows = p.total_rows;
     if (ci == 7) {
-        const double abl = blink(kit, kSeqArrows, 2, L - v.arrow_from);
-        cx.ov[{pk, 0u}][kPropAlpha] = (on_rows && !under_dlg && show_texts && v.row_top > 0) ? abl : 0.0;
-        cx.ov[{pk, 1u}][kPropAlpha] = (on_rows && !under_dlg && show_texts && v.row_top + kDressVisible < total_rows) ? abl : 0.0;
+        const double abl = blink(kit, kSeqArrows, 2, L - p.arrow_from);
+        cx.ov[{pk, 0u}][kPropAlpha] = (on_rows && !under_dlg && show_texts && p.row_top > 0) ? abl : 0.0;
+        cx.ov[{pk, 1u}][kPropAlpha] = (on_rows && !under_dlg && show_texts && p.row_top + kDressVisible < total_rows) ? abl : 0.0;
     }
 
     // Engine / Turbo set badges (CRITICAL !! / GOOD): result 2 -> id 8, 1 -> id 9, else hidden.
-    if (ci == 0 || ci == 1) {
-        const int match = game::parts_match(v.rec.data(), ci == 1);
+    if ((ci == 0 || ci == 1) && p.rec != nullptr) {
+        const int match = game::parts_match(p.rec, ci == 1);
         const uint32_t badge_obj = ci == 0 ? 0x28u : 0x40u;
         if (match == 0 || !show_texts) cx.ov[{pk, badge_obj}][kPropAlpha] = 0.0;
         else cx.frame_ov[{pk, badge_obj}] = match == 2 ? 8u : 9u;
     }
 
     // Row light (only on row page, allowed on dimmed rows).
-    const int active_row = (on_rows && !under_dlg && show_texts) ? (ci == 7 ? v.row - v.row_top : v.row) : -1;
-    light_children(kit, cx, pk, kPageLight[ci], active_row, blink(kit, kSeqBlink, 0, L - v.blink_from));
+    const int active_row = (on_rows && !under_dlg && show_texts) ? (ci == 7 ? p.row - p.row_top : p.row) : -1;
+    light_children(kit, cx, pk, kPageLight[ci], active_row, blink(kit, kSeqBlink, 0, L - p.blink_from));
 
-    if (ci == 1) hide_child(kit, cx, pk, 62u, 4);   // the page has a fifth plate that TURBO TUNE does not use
+    if (ci == 1 && !p.shop_mode) {
+        hide_child(kit, cx, pk, 62u, 4);   // the page has a fifth plate that TURBO TUNE in PARTS LIBRARY does not use
+    } else if (ci == 1 && p.shop_mode) {
+        // Object 0x3B alpha 1.0 when bolt-on turbo can be removed, 0.3 otherwise (parts_shop.md 8.1).
+        cx.ov[{pk, 0x3Bu}][kPropAlpha] = p.bolt_on_turbo ? 1.0 : 0.3;
+    }
     if (ci == 7) {
         for (int k = 0; k <= kDressVisible; ++k) {
-            const int idx = entry_at(k, kDressVisible, v.row_top, v.row_prev_top, dress_scroll);
+            const int idx = entry_at(k, kDressVisible, p.row_top, p.row_prev_top, dress_scroll);
             if (idx < 0 || idx >= total_rows) hide_child(kit, cx, pk, 75u, k);
         }
     }
 
     kit.walk(cx, pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    if (!show_texts || !data.valid) return;
+    if (!show_texts || !p.valid || !p.rec || !p.parts) return;
 
-    const uint8_t* r = v.rec.data();
+    const uint8_t* r = p.rec;
+    const game::PartList& parts = *p.parts;
     const auto row_alpha = [&](int idx) {
-        return ((v.rows_enabled >> idx) & 1u) != 0 ? 128 : kDimAlpha;
+        return ((p.rows_enabled >> idx) & 1u) != 0 ? 128 : kDimAlpha;
     };
 
     const auto side_label = [&](uint32_t side) {   // FRONT TIRE, REAR WHEEL
@@ -337,19 +372,31 @@ void PartsArt::category_subpage(const home::HomeArt& kit, home::HomeArt::Ctx& cx
         for (int k = 0; k < 3; ++k) {
             const uint32_t u = static_cast<uint32_t>(k);
             put_glyphs(kit, cx, pk, 2u * u, blue(concat(CarPagesArt::engine_prefix(kit, r[0x0A]), InfoText::message(kit, 0x967u + u))), row_alpha(k));
-            put_glyphs(kit, cx, pk, 2u * u + 1u, CarPagesArt::engine_part_value(kit, data.parts, 1 + k, r[0x0C + 2 * k], r[0x0B + 2 * k]));
+            put_glyphs(kit, cx, pk, 2u * u + 1u, CarPagesArt::engine_part_value(kit, parts, 1 + k, r[0x0C + 2 * k], r[0x0B + 2 * k]));
         }
     } else if (ci == 1) {
         for (int k = 0; k < 4; ++k) {
             const uint32_t u = static_cast<uint32_t>(k);
             put_msg(kit, cx, pk, 2u * u, 0x96Bu + u, {}, kLabelBank, row_alpha(k));
             const Glyphs val = k == 0 ? CarPagesArt::part_level(kit, 5, r[0x12])
-                                      : CarPagesArt::turbo_part_value(kit, data.parts, 5 + k, r[0x12 + 2 * k], r[0x11 + 2 * k]);
+                                      : CarPagesArt::turbo_part_value(kit, parts, 5 + k, r[0x12 + 2 * k], r[0x11 + 2 * k]);
             put_glyphs(kit, cx, pk, 2u * u + 1u, val);
+        }
+        if (p.shop_mode) {
+            // Row 4: TAKE AWAY TURBO (box 8 = 0xD67 label, box 9 = 150 cost; alpha 1.0 bolt-on / 0.3).
+            const int a4 = p.bolt_on_turbo ? 128 : kDimAlpha;
+            put_msg(kit, cx, pk, 8u, 0xD67u, {}, kLabelBank, a4);
+            const size_t from = cx.out->size();
+            dayshop::DayShopArt::put_price_box(kit, cx, pk, 9u, p.turbo_remove_k);
+            if (a4 != 128) {
+                for (size_t i = from; i < cx.out->size(); ++i) {
+                    for (GsVtx& vtx : (*cx.out)[i].verts) vtx.a = static_cast<int32_t>(std::floor(vtx.a * 0.3 + 0.5));
+                }
+            }
         }
     } else if (ci == 2) {
         put_glyphs(kit, cx, pk, 0u, blue(concat(CarPagesArt::engine_prefix(kit, r[0x19]), InfoText::message(kit, 0x96Fu))), row_alpha(0));
-        put_glyphs(kit, cx, pk, 1u, CarPagesArt::muffler_value(kit, data.parts, r[0x1A], r[0x1B]));
+        put_glyphs(kit, cx, pk, 1u, CarPagesArt::muffler_value(kit, parts, r[0x1A], r[0x1B]));
         put_msg(kit, cx, pk, 2u, 0x972u, {}, kLabelBank, row_alpha(1));
         put_glyphs(kit, cx, pk, 3u, CarPagesArt::part_level(kit, 0x0C, r[0x1E]));
         put_msg(kit, cx, pk, 4u, 0x973u, {}, kLabelBank, row_alpha(2));
@@ -359,7 +406,7 @@ void PartsArt::category_subpage(const home::HomeArt& kit, home::HomeArt::Ctx& cx
         const Glyphs vals[5] = {
             CarPagesArt::part_level(kit, 0x0E, r[0x20]),
             CarPagesArt::part_level(kit, 0x0F, r[0x21]),
-            CarPagesArt::lsd_value(kit, data.parts, r[0x22], r[0x23]),
+            CarPagesArt::lsd_value(kit, parts, r[0x22], r[0x23]),
             CarPagesArt::part_level(kit, 0x14, r[0x24]),
             CarPagesArt::part_level(kit, 0x15, r[0x25]),
         };
@@ -376,39 +423,72 @@ void PartsArt::category_subpage(const home::HomeArt& kit, home::HomeArt::Ctx& cx
     } else if (ci == 5) {
         put_glyphs(kit, cx, pk, 0u, side_label(0u), row_alpha(0));
         put_glyphs(kit, cx, pk, 1u, side_label(1u), row_alpha(1));
-        put_glyphs(kit, cx, pk, 2u, CarPagesArt::tyre_value(kit, data.parts, r[0x29], r[0x2A]));
+        put_glyphs(kit, cx, pk, 2u, CarPagesArt::tyre_value(kit, parts, r[0x29], r[0x2A]));
         put_glyphs(kit, cx, pk, 3u, side_label(2u), row_alpha(2));
-        put_glyphs(kit, cx, pk, 4u, CarPagesArt::tyre_value(kit, data.parts, r[0x2D], r[0x2E]));
+        put_glyphs(kit, cx, pk, 4u, CarPagesArt::tyre_value(kit, parts, r[0x2D], r[0x2E]));
     } else if (ci == 6) {
         if (!is_to) {
             put_glyphs(kit, cx, pk, 0u, side_label(1u));
-            put_glyphs(kit, cx, pk, 1u, CarPagesArt::wheel_value(kit, data.parts, r[0x2B]));
+            put_glyphs(kit, cx, pk, 1u, CarPagesArt::wheel_value(kit, parts, r[0x2B]));
             put_glyphs(kit, cx, pk, 2u, offset_text(kit, r[0x2C]));
             put_glyphs(kit, cx, pk, 3u, side_label(2u));
-            put_glyphs(kit, cx, pk, 4u, CarPagesArt::wheel_value(kit, data.parts, r[0x2F]));
+            put_glyphs(kit, cx, pk, 4u, CarPagesArt::wheel_value(kit, parts, r[0x2F]));
             put_glyphs(kit, cx, pk, 5u, offset_text(kit, r[0x30]));
         } else {
             put_glyphs(kit, cx, pk, 0u, side_label(0u), row_alpha(0));
             put_glyphs(kit, cx, pk, 1u, side_label(1u), row_alpha(1));
-            put_glyphs(kit, cx, pk, 2u, CarPagesArt::wheel_value(kit, data.parts, r[0x2B]));
+            put_glyphs(kit, cx, pk, 2u, CarPagesArt::wheel_value(kit, parts, r[0x2B]));
             put_glyphs(kit, cx, pk, 3u, offset_text(kit, r[0x2C]));
             put_glyphs(kit, cx, pk, 4u, side_label(2u), row_alpha(2));
-            put_glyphs(kit, cx, pk, 5u, CarPagesArt::wheel_value(kit, data.parts, r[0x2F]));
+            put_glyphs(kit, cx, pk, 5u, CarPagesArt::wheel_value(kit, parts, r[0x2F]));
             put_glyphs(kit, cx, pk, 6u, offset_text(kit, r[0x30]));
         }
     } else if (ci == 7) {
         static constexpr uint8_t kDressEqOff[8] = {0x31, 0x32, 0x33, 0x34, 0x35, 0x37, 0x39, 0x3D};
         static constexpr uint8_t kDressToOff[10] = {0x31, 0x32, 0x33, 0x34, 0x35, 0x37, 0x38, 0x39, 0x3D, 0x3F};
         for (int k = 0; k <= kDressVisible; ++k) {
-            const int idx = entry_at(k, kDressVisible, v.row_top, v.row_prev_top, dress_scroll);
+            const int idx = entry_at(k, kDressVisible, p.row_top, p.row_prev_top, dress_scroll);
             if (idx < 0 || idx >= total_rows) continue;
-            const int c = Parts::row_to_cat(v.entry, 7, idx);
-            const uint8_t off = is_to ? kDressToOff[idx] : kDressEqOff[idx];
+            const int c = Parts::row_to_cat(p.entry_mode, 7, idx);
+            const uint8_t off = (is_to || p.entry_mode == 2) ? kDressToOff[idx] : kDressEqOff[idx];
             const uint32_t u = static_cast<uint32_t>(k);
             put_msg(kit, cx, pk, 2u + 2u * u, kMsgKindBase + static_cast<uint32_t>(c), {}, kLabelBank, row_alpha(idx));
             put_glyphs(kit, cx, pk, 3u + 2u * u, CarPagesArt::part_level(kit, c, r[off]));
         }
     }
+}
+
+void PartsArt::category_subpage(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data,
+                                bool on_rows, bool under_dlg) {
+    const int64_t L = cx.L;
+    const bool is_to = v.entry == 2;
+    const int ci = std::clamp(v.cat, 0, 7);
+    CategoryPageParams p;
+    p.cat = ci;
+    p.pk = is_to ? kPagePkgTo[ci] : kPagePkgEq[ci];
+    p.seq_in = (is_to && ci == 6) ? 0x284 : kPageSeqIn[ci];
+    p.page_from = v.page_from;
+    p.text_ready = v.page_from + v.row_text_len(data);
+    p.is_to = is_to;
+    p.on_rows = on_rows;
+    p.under_dlg = under_dlg;
+    p.shop_mode = false;
+    p.row = v.row;
+    p.row_top = v.row_top;
+    p.row_prev_top = v.row_prev_top;
+    p.row_scroll_dir = v.row_scroll_dir;
+    p.row_scroll_from = v.row_scroll_from;
+    p.dress_scrolling = ci == 7 && v.dress_scrolling(L, data);
+    p.total_rows = Parts::cat_row_count(v.entry, ci);
+    p.rows_enabled = v.rows_enabled;
+    p.r1_from = v.r1_from;
+    p.blink_from = v.blink_from;
+    p.arrow_from = v.arrow_from;
+    p.rec = v.rec.data();
+    p.parts = &data.parts;
+    p.valid = data.valid;
+    p.entry_mode = v.entry;
+    draw_category_page(kit, cx, p);
 }
 
 void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data,
@@ -608,7 +688,7 @@ void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
                     const game::Part p = data.parts.part(v.list_ids[static_cast<size_t>(idx)]);
                     const Glyphs txt = (v.cat == 5 && active == Parts::Page::kPartList)
                                            ? CarPagesArt::part_level(kit, p.cat, p.level)
-                                           : part_value_for_list(kit, data, p);
+                                           : part_value_for_list(kit, data.parts, p);
                     put_glyphs(kit, cx, kTocList19367, 8u + static_cast<uint32_t>(c), txt);
                 } else {
                     const int a = (v.cat == 5 && active == Parts::Page::kOptionList && ((v.tyre_type_mask >> idx) & 1u) == 0) ? kDimAlpha : 128;
@@ -636,9 +716,10 @@ void PartsArt::list_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const
     }
 }
 
-void PartsArt::help_overlay(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data) {
+void PartsArt::draw_help_overlay(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool is_turbo, int help_page,
+                                 int help_prev, int64_t help_enter_from, int64_t help_out_from, int64_t help_turn_from,
+                                 int64_t help_in_len, int64_t help_turn_len) {
     const int64_t L = cx.L;
-    const bool is_turbo = v.cat == 1;
     const uint32_t pk = is_turbo ? kTocHelpTurbo : kTocHelpEngine;
     const int seq_in = is_turbo ? 0x44 : 0x4A;
     const int seq_loop = is_turbo ? 0x45 : 0x4B;
@@ -646,24 +727,24 @@ void PartsArt::help_overlay(const home::HomeArt& kit, home::HomeArt::Ctx& cx, co
     const int lines_per_page = is_turbo ? 10 : 9;
     const uint32_t msg_base = is_turbo ? 0xCACu : 0xCF2u;
 
-    const bool closing = v.help_out_from >= 0;
-    const bool turning = !closing && v.help_turning(L, data);
-    const int64_t et = L - v.help_enter_from;
+    const bool closing = help_out_from >= 0;
+    const bool turning = !closing && help_turn_from >= 0 && L >= help_turn_from && L < help_turn_from + help_turn_len;
+    const int64_t et = L - help_enter_from;
     kit.play_seq(cx, pk, seq_in, et, false, true);
     kit.play_seq(cx, pk, seq_loop, et, true, true);
     // The picture: page 1 of ENGINE (it leaves with the first turn), page 2 of TURBO (FUN_002A01E0).
-    const int64_t turn_t = v.help_turn_from >= 0 ? L - v.help_turn_from : 0;
+    const int64_t turn_t = help_turn_from >= 0 ? L - help_turn_from : 0;
     const int64_t gone = 1000;
     if (is_turbo) {
-        if (v.help_page >= 1) kit.play_seq(cx, pk, kSeqHelpPicIn, v.help_page == 1 ? std::min<int64_t>(turn_t, 19) : 19, false, true);   // stops one label early
-        if (v.help_page >= 2) kit.play_seq(cx, pk, kSeqHelpPicOut, v.help_page == 2 ? turn_t : gone, false, true);
-    } else if (v.help_page >= 1) {
-        kit.play_seq(cx, pk, kSeqHelpEnginePicOut, v.help_page == 1 ? turn_t : gone, false, true);
+        if (help_page >= 1) kit.play_seq(cx, pk, kSeqHelpPicIn, help_page == 1 ? std::min<int64_t>(turn_t, 19) : 19, false, true);   // stops one label early
+        if (help_page >= 2) kit.play_seq(cx, pk, kSeqHelpPicOut, help_page == 2 ? turn_t : gone, false, true);
+    } else if (help_page >= 1) {
+        kit.play_seq(cx, pk, kSeqHelpEnginePicOut, help_page == 1 ? turn_t : gone, false, true);
     }
-    if (closing) kit.play_seq(cx, pk, seq_out, L - v.help_out_from, false, true);
+    if (closing) kit.play_seq(cx, pk, seq_out, L - help_out_from, false, true);
     kit.walk(cx, pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
-    if (closing || L < v.help_enter_from + data.len.help_in[is_turbo ? 1 : 0]) return;
+    if (closing || L < help_enter_from + help_in_len) return;
 
     // Turning: the old page and the next one move up by one screen.
     const double dy = turning ? kit.seqs_.at(kSeqHelpTurn).value(32u, kPropY, turn_t, 0.0) : 0.0;
@@ -674,11 +755,17 @@ void PartsArt::help_overlay(const home::HomeArt& kit, home::HomeArt::Ctx& cx, co
         }
     };
     if (turning) {
-        draw_page_lines(v.help_prev, 0u);
-        draw_page_lines(v.help_page, 13u);
+        draw_page_lines(help_prev, 0u);
+        draw_page_lines(help_page, 13u);
     } else {
-        draw_page_lines(v.help_page, 0u);
+        draw_page_lines(help_page, 0u);
     }
+}
+
+void PartsArt::help_overlay(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data) {
+    const bool is_turbo = v.cat == 1;
+    draw_help_overlay(kit, cx, is_turbo, v.help_page, v.help_prev, v.help_enter_from, v.help_out_from,
+                      v.help_turn_from, data.len.help_in[is_turbo ? 1 : 0], data.len.help_turn);
 }
 
 void PartsArt::dialog_19306(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Parts& v, const PartsData& data) {
