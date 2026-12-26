@@ -374,7 +374,7 @@ void Option::update(int64_t L, const saveio::SaveData* save) {
                     save_write_started = true;
                     save_need_write = true;
                 }
-                if (load_read_done && L >= load_state_from + kSaveWriteWait) {
+                if (load_read_done && L >= load_state_from + load_waits::frames(kSaveWriteWait, kSaveWriteShort)) {
                     load_state_from = L;
                     blink_from = L;
                     if (save_write_ok) {

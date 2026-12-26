@@ -30,7 +30,7 @@ struct Option {
     static constexpr int64_t kDlgIn = 28, kDlgOut = 26, kNoticeIn = 19, kNoticeOut = 17;
     static constexpr int64_t kLoadIn = 30, kLoadOut = 30;
     static constexpr int64_t kLoadCheckWait = 35, kLoadReadWait = 55;
-    static constexpr int64_t kSaveCheckWait = 60, kSaveWriteDelay = 10, kSaveWriteWait = 60;
+    static constexpr int64_t kSaveCheckWait = 32, kSaveWriteDelay = 10, kSaveWriteWait = 151, kSaveWriteShort = 60;   // measured in PCSX2_ref (option.md 11.7)
     static constexpr uint32_t kMsgNoFile = 0x418, kMsgBadData = 0x429;
     static constexpr uint32_t kMsgSaveNew = 0x41D, kMsgSaveOverwrite = 0x41E, kMsgSaveBroken = 0x41F, kMsgSaveFailed = 0x427;
 

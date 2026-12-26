@@ -225,4 +225,7 @@ States that write change the card: they need the user's permission and a disposa
 - Folder: `<game folder>/mc0`. A folder given with `--memcard`, and any scripted run, is written only with `--memcard-write`; a `save_snapshot` folder never. The old save folder is first copied to `mc0_backup/<time>/` next to `mc0` and compared; if that fails nothing is written and the page ends in 0x19. New files are written beside the old ones, read back, then renamed over them.
 - `sys+0x21E24` counts one per tick from the first mode select on.
 - Checked on copies: an unchanged `sys` gives the same three files byte for byte; backup impossible, no permission and a write-protected file leave the old save as it was; a save made after buying and painting a car was put on a throwaway card and loaded by the game in PCSX2: HOME and the END GAME question 42 to 47 dB, GARAGE with the painted car 40.8 to 41.7 dB on frames where the turntable angle matches (33.7 where it is half a step off).
-- Not compared with a picture: the SAVE pages themselves (question, saving, done). Left out: unformatted card, no card, card full. The delay before the write (10 labels) is a guess.
+- Compared with PCSX2_ref (2026-12-27, SAVE from OPTION on throwaway copies of the card): checking, question NO / YES, saving with the dots, done, panel in and out,
+  NO and OK back to OPTION: 45 to 48 dB in both fields, with the native input 8 to 14 frames earlier than the pad of the reference. Checking text 32 labels, saving 151 labels
+  (the time of the memory card; a normal run waits only 60). The saved files are the same byte for byte except the play time and its checksum.
+- Left out: unformatted card, no card, card full. The END GAME way in uses the same page (its fade was not captured with YES).

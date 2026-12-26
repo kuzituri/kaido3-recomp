@@ -253,8 +253,9 @@ def main():
                 time.sleep(.01)
             time.sleep(.06)          # GS thread and display settle, the game is spinning
             old = os.path.getmtime(STATE) if os.path.exists(STATE) else 0
-            p.save(SLOT); e = time.time() + 10
+            p.save(SLOT); e = time.time() + 30; again = time.time() + 2
             while time.time() < e:
+                if time.time() > again: p.save(SLOT); again += 2   # refused while the game writes to the memory card
                 try:
                     if os.path.getmtime(STATE) != old: gs = member('GS.bin'); break
                 except Exception: pass
