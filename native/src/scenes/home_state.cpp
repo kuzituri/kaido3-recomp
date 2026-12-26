@@ -135,8 +135,8 @@ EndGamePopup::Event EndGamePopup::tick(int64_t L, uint16_t edges) {
     }
     // State::kAsk2 ("save?")
     if (ok) {
-        if (cursor == 0) return Event::kBlocked;  // saving is not built
-        leave_at = L;  // Q2 NO: popup stays without light, 40-label fade to mode select
+        save = (cursor == 0);
+        leave_at = L;  // Q2 YES: 40-label fade to save screen; Q2 NO: 40-label fade to mode select
         return Event::kOk;
     }
     if (cancel) {

@@ -28,6 +28,7 @@ extern "C" __declspec(dllimport) int __stdcall SetWindowPos(void *hwnd, void *in
 #include "formats/tim2.h"
 #include "formats/model_selftest.h"
 #include "formats/save_data.h"
+#include "formats/save_writer.h"
 #include "formats/toc.h"
 #include "game/day_advance.h"
 #include "game/new_game.h"
@@ -458,6 +459,18 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         const bool is_dir = !game_path.empty() && std::filesystem::is_directory(game_path);
         return run_dump_save(app->opt, is_dir ? game_path : std::string()) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
+    if (app->opt.selftest_save_write) {   // only into a folder given with --memcard DIR --memcard-write, never the game folder's mc0
+        std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
+        const bool is_dir = !game_path.empty() && std::filesystem::is_directory(game_path);
+        auto game = game_path.empty() ? nullptr : open_game_source(game_path, err);
+        saveio::SaveData save;
+        std::string backup;
+        const std::string root = app->opt.memcard.empty() ? std::string() : saveio::save_root(app->opt.memcard, app->opt.memcard_write, {});
+        const bool ok = game && saveio::load_save(app->opt.memcard, is_dir ? game_path : std::string(), save, err) &&
+                        saveio::write_save(root, *game, save, backup, err);
+        log_info("save write selftest: %s %s backup=%s", ok ? "OK" : "FAILED", err.c_str(), backup.c_str());
+        return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+    }
     if (app->opt.selftest_model >= 0 || app->opt.selftest_car) {  // model decoder self-test: JSON, no window
         std::string game_path = app->opt.game_path.empty() ? find_default_game_folder() : app->opt.game_path;
         const bool is_dir = !game_path.empty() && std::filesystem::is_directory(game_path);
@@ -590,6 +603,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         flow.enabled = app->opt.enable_mode_select;
         flow.log_events = app->opt.log_scene;
         flow.memcard = app->opt.memcard;
+        flow.memcard_write = app->opt.memcard_write || (app->opt.memcard.empty() && !automated(app->opt));   // a scripted run never writes the player's save
         flow.game_dir = std::filesystem::is_directory(game_path) ? game_path : std::string();
         flow.input_vsync_offset = app->opt.input_vsync_offset;
         flow.log_phys = app->opt.log_phys;

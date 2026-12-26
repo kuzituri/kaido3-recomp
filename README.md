@@ -32,10 +32,11 @@ The repository has two parts:
 | TUNE UP (0x2C) -> TEST RUN (0x2A): course select, direction / weather, shift-assist popup, fade | done, within 35 dB |
 | TEST COURSE (race 0x34): course and car, START YOUR ENGINE / countdown / GO, HUD (speed, gear, tachometer, TIRE and BRAKE gauges) | start view within 35 dB; driving works |
 | Driving on the TEST COURSE: engine, gearbox (MT), throttle / brake / ABS, steering, tyre forces, suspension, road surface, wall collision, tyre smoke, skid marks, dirt, brake glow | in progress: translated from the game's code and checked against oracle traces; a few constants are still fitted |
-| Everything else (other courses, races against rivals, shops, saving, ...) | not started |
+| Everything else (other courses, races against rivals, shops, ...) | not started |
 
 - Up to HOME it runs at 60 fps on the development PC with a few percent of one CPU core (3D scenes not measured yet); Direct3D 12 and Vulkan output match.
-- No BGM or sound effects yet (only the opening movie has sound; the sound driver is not ported), and no memory-card writes (the save is read only).
+- Saving goes to `<game folder>/mc0` (the previous save is copied to `<game folder>/mc0_backup/<time>/` first); a folder given with `--memcard` is only written with `--memcard-write`.
+- No BGM or sound effects yet (only the opening movie has sound; the sound driver is not ported).
 
 Acceptance per screen: PSNR of at least 35 dB against the oracle's frames (interlace handled on the comparison side; text areas are checked by eye). Details: [native/docs/DESIGN.md](native/docs/DESIGN.md), formats in [native/docs/FORMATS.md](native/docs/FORMATS.md), per-screen specs in [native/docs/scenes/](native/docs/scenes/).
 
@@ -72,7 +73,8 @@ build\native\Release\kaido_native.exe --game game --memcard <folder with your me
 | Option | Meaning |
 |---|---|
 | `--game <folder-or-iso>` | game files: an extracted folder or an ISO image (if omitted, a game folder is searched for) |
-| `--memcard DIR` | memory card folder; the save is read, never written |
+| `--memcard DIR` | memory card folder (read-only unless `--memcard-write` is given) |
+| `--memcard-write` | allow saving to the folder given with `--memcard` (without `--memcard`, saving goes to `<game folder>/mc0`; the previous save is copied to `<game folder>/mc0_backup/<time>/` first) |
 | `--driver direct3d12\|vulkan` | GPU API; default `direct3d12` |
 | `--show-fps` | FPS overlay (F3 toggles) |
 | `--fixed-step --frames N --capture-dir DIR [--capture-from F]` | deterministic run that writes frames for comparison |

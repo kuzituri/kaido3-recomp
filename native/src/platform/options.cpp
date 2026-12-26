@@ -100,6 +100,10 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.log_scene = true;
         } else if (a == "--selftest-mode-select") {
             out.selftest_mode_select = true;
+        } else if (a == "--memcard-write") {
+            out.memcard_write = true;
+        } else if (a == "--selftest-save-write") {
+            out.selftest_save_write = true;
         } else if (a == "--memcard") {
             if (!next(out.memcard)) return false;
         } else if (a == "--dump-save") {
@@ -161,6 +165,7 @@ const char* usage_text() {
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"
-           "                    [--selftest-model TOC | --selftest-car [--car-id N]] [--memcard DIR] [--out FILE]\n"
+           "                    [--selftest-model TOC | --selftest-car [--car-id N]] [--memcard DIR [--memcard-write]] [--out FILE]\n"
+           "                    [--selftest-save-write]\n"
            "                    [--road-filter] [--field-phase-odd] [--log-phys FILE] [--dev-garage3d [--dev-garage3d-n N] [--dev-garage3d-stages MASK] [--dev-garage3d-ui 0|1] [--dump-xform FILE]] [--dev-car N]\n                    [--dev-race | --dev-race-raw]\n";
 }

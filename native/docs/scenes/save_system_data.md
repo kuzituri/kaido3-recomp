@@ -218,3 +218,11 @@ States that write change the card: they need the user's permission and a disposa
 - New-card question 0x0F (empty card); no card (9); full card (0x1E); unformatted (0x0E); broken save (0x11).
 - Title picture frame 21, cue sounds.
 - A file comparison of the written folder against a native write from the same `sys` (all three files).
+
+## Native state (2026-12-26)
+
+- Files: `formats/save_writer.*` (slot check, backup, write), `scenes/option_*` (the page, shared with LOAD), `home_state` / `main_scene` (END GAME, question 2 = YES).
+- Folder: `<game folder>/mc0`. A folder given with `--memcard`, and any scripted run, is written only with `--memcard-write`; a `save_snapshot` folder never. The old save folder is first copied to `mc0_backup/<time>/` next to `mc0` and compared; if that fails nothing is written and the page ends in 0x19. New files are written beside the old ones, read back, then renamed over them.
+- `sys+0x21E24` counts one per tick from the first mode select on.
+- Checked on copies: an unchanged `sys` gives the same three files byte for byte; backup impossible, no permission and a write-protected file leave the old save as it was; a save made after buying and painting a car was put on a throwaway card and loaded by the game in PCSX2: HOME and the END GAME question 42 to 47 dB, GARAGE with the painted car 40.8 to 41.7 dB on frames where the turntable angle matches (33.7 where it is half a step off).
+- Not compared with a picture: the SAVE pages themselves (question, saving, done). Left out: unformatted card, no card, card full. The delay before the write (10 labels) is a guess.

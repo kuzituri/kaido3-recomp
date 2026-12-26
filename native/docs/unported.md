@@ -19,15 +19,15 @@
 セーブデータ（sys）を変えるだけなので、保存先を決めなくても作れる。アプリを閉じると変更は消える。作る順:
 
 1. HOME の GO DAY TIME: 画面（TODAY'S RESULT、昼の HOME、GO NIGHT TIME）は実装済み。日付が進むときのデータの変化も実装済み（`docs/scenes/day_advance.md`）。残りは昼の HOME のニュースの画面（種類 6 と 7）
-2. OPTION と GAME OPTION: 画面は実装済み（`docs/scenes/option.md`）。設定はレースにも反映済み（`docs/scenes/race_options.md`）。LOAD も実装済み（SAVE は作らない。ハンドルの調整は対象外）
+2. OPTION と GAME OPTION: 画面は実装済み（`docs/scenes/option.md`）。設定はレースにも反映済み（`docs/scenes/race_options.md`）。LOAD と SAVE も実装済み（`docs/scenes/save_system_data.md`。ハンドルの調整は対象外）
 3. TUNE UP の SETTING と ROM SETTING は実装済み（`docs/scenes/setting.md`、`docs/scenes/rom_setting.md`）
 4. TUNE UP の PARTS LIBRARY（0x17、EQUIPMENT、SCRAP PARTS、TAKE OFF PARTS）: 実装済み（`docs/scenes/parts_library.md`）
 5. NUMBER PLATE、GARAGE の DOLL: 実装済み
 6. SPONSOR INFO の契約の解除、RIVAL INFO のプロフィールでの決定（車をもらう）: 実装済み
 7. HOME の MYSTERIOUS SHOP（買い物）: 実装済み
-8. HOME の END GAME（セーブの質問に NO と答える道だけ）: 実装済み
+8. HOME の END GAME: 実装済み（セーブの質問の YES も）
 9. NEW GAME と ADVANCE NEW GAME: 名前の入力から最初の昼の HOME まで実装済み（`docs/scenes/new_game.md`）
-10. 昼の SHOP: メニューと 3 つの CAR DEALER は実装済み（`docs/scenes/dealers.md`。DEMONSTRATION MODEL、STATE CAR、R1 の一覧は未実装）。PARTS SHOP も実装済み（`docs/scenes/parts_shop.md`。LIGHT のページで点くライトの光は未実装）。残りは DRESS UP SHOP（カッティングシートの編集が画面 8、ステッカーが画面 7、ボディーカラーが画面 6。画面 8 は仕様書だけある: `docs/scenes/dress_up_shop.md`。シートを車に描く処理と画面 6、7 は未解析）と、昼の TIE-UP SPONSOR
+10. 昼の SHOP: メニューと 3 つの CAR DEALER は実装済み（`docs/scenes/dealers.md`。DEMONSTRATION MODEL、STATE CAR、R1 の一覧は未実装）。PARTS SHOP も実装済み（`docs/scenes/parts_shop.md`。LIGHT のページで点くライトの光は未実装）。DRESS UP SHOP も実装済み（`docs/scenes/dress_up_shop.md`、`body_color.md`、`sticker_tune.md`）。残りは昼の TIE-UP SPONSOR
 
 GARAGE の CONNECTION NET は元のサービスの状態を含めて未調査。
 
@@ -37,4 +37,4 @@ libmc の書き込みの関数を呼ぶのは FUN_0014D3C0 だけで、そこへ
 - 画面 0x01（FUN_00369180）。書き込みになるのは依頼が 1 のとき: OPTION（0x16）の SAVE、HOME（0x0C / 0x0D）の END GAME でセーブの質問に YES、
   画面 0x1B と 0x1E（モード選択の別のモード）の終了でセーブの質問に YES。
 - レースのあとのリプレイの保存（FUN_001D8770）。セーブとは別のファイル（RCQ、RTA、RCA、REC、T、C）に書く。
-どちらも保存先が決まるまで作らない。NEW GAME にはセーブを書く道がない。
+画面 0x01 は実装済み（2026-12-26。`<ゲームのフォルダー>/mc0` に書き、直前のセーブを `mc0_backup/<日時>/` に残す）。リプレイの保存は未実装。NEW GAME にはセーブを書く道がない。

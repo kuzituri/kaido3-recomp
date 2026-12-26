@@ -29,6 +29,14 @@ void OptionScene::start(int64_t first_label, int64_t back_wait) {
     log_of_.keep(first_label - 1, now_);
 }
 
+void OptionScene::start_save(int64_t first_label) {
+    back_wait_ = kWaitHome;
+    now_.open_save(first_label, save_.get());
+    repeat_.reset();
+    log_of_ = {};
+    log_of_.keep(first_label - 1, now_);
+}
+
 void OptionScene::tick() {
     using Event = Option::Event;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
@@ -36,9 +44,31 @@ void OptionScene::tick() {
     now_.update(L, save_.get());
     if (now_.page == Option::Page::kLoadCard && now_.page_out < 0) {
         if (now_.load_need_check) {
-            const bool exists = saveio::save_exists(memcard_, game_dir_);
-            if (log_) log_info("option: card check at label %lld: %s", static_cast<long long>(L), exists ? "found" : "missing");
-            now_.finish_check(L, exists);
+            if (now_.card_mode == Option::CardMode::kSave) {
+                const std::string root = saveio::save_root(memcard_, memcard_write_, game_dir_);
+                const saveio::SlotState st = root.empty() ? saveio::SlotState::kNew : saveio::inspect_slot(root, *game_);
+                if (log_) {
+                    log_info("option: save slot check at label %lld: %s", static_cast<long long>(L),
+                             root.empty() ? "no folder" : st == saveio::SlotState::kNew ? "new"
+                             : st == saveio::SlotState::kValid ? "valid" : "broken");
+                }
+                now_.finish_save_check(L, st);
+            } else {
+                const bool exists = saveio::save_exists(memcard_, game_dir_);
+                if (log_) log_info("option: card check at label %lld: %s", static_cast<long long>(L), exists ? "found" : "missing");
+                now_.finish_check(L, exists);
+            }
+        } else if (now_.save_need_write) {
+            now_.save_need_write = false;
+            const std::string root = saveio::save_root(memcard_, memcard_write_, game_dir_);
+            std::string backup, err;
+            const bool ok = saveio::write_save(root, *game_, *save_, backup, err);
+            if (ok) {
+                log_info("save: written to %s, backup %s", root.c_str(), backup.empty() ? "(none)" : backup.c_str());
+            } else {
+                log_info("save: FAILED (%s)", err.c_str());
+            }
+            now_.finish_write(ok);
         } else if (now_.load_need_read) {
             std::string err;
             const saveio::ReloadResult res = saveio::reload_save(memcard_, game_dir_, *save_, err);

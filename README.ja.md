@@ -32,10 +32,11 @@ KAIDO-峠の伝説-（`SLPM_660.22`）を、エミュレーターより軽く Wi
 | TUNE UP（0x2C）→ TEST RUN（0x2A）: コースの選択、向き・天候、シフトアシストの確認、フェード | 完成、35dB 以上 |
 | TEST COURSE（レース 0x34）: コースと車、START YOUR ENGINE・カウントダウン・GO、HUD（速度、ギア、回転計、TIRE と BRAKE のゲージ） | スタートの画面は 35dB 以上。走行できる |
 | TEST COURSE の走行: エンジン、ギア（MT）、アクセル・ブレーキ・ABS、ステアリング、タイヤの力、サスペンション、路面、壁との衝突、タイヤスモーク、スキッドマーク、土ぼこり、ブレーキの赤熱 | 作業中: ゲームのコードから書き起こし、オラクルの追跡ログと照合。一部の定数はまだ合わせ込み |
-| それ以外（ほかのコース、ライバルとのレース、ショップ、セーブなど） | 未着手 |
+| それ以外（ほかのコース、ライバルとのレース、ショップなど） | 未着手 |
 
 - HOME までは、開発機で 60fps、CPU は 1 コアの数 % で動きます（3D の場面は未計測）。Direct3D 12 と Vulkan の出力は一致します。
-- BGM と効果音はまだありません（音が出るのはオープニングムービーだけで、サウンドドライバーは移植していません）。メモリーカードへの書き込みもしません（セーブは読むだけ）。
+- セーブは `<game フォルダー>/mc0` に書かれます（以前のセーブは先に `<game フォルダー>/mc0_backup/<時刻>/` へ複製されます）。`--memcard` で指定したフォルダーは、`--memcard-write` を付けたときだけ書き込まれます。
+- BGM と効果音はまだありません（音が出るのはオープニングムービーだけで、サウンドドライバーは移植していません）。
 
 画面ごとの合格基準は、オラクルのフレームに対して PSNR 35dB 以上です（インターレースは比べる側で扱い、文字の部分は目視で確かめます）。詳しくは [native/docs/DESIGN.md](native/docs/DESIGN.md)、形式は [native/docs/FORMATS.md](native/docs/FORMATS.md)、画面ごとの仕様は [native/docs/scenes/](native/docs/scenes/) にあります。
 
@@ -72,7 +73,8 @@ build\native\Release\kaido_native.exe --game game --memcard <メモリーカー�
 | オプション | 意味 |
 |---|---|
 | `--game <フォルダーまたは ISO>` | ゲームのファイル。抜き出したフォルダーか ISO イメージ（省略するとゲームのフォルダーを探す） |
-| `--memcard DIR` | メモリーカードのフォルダー。セーブは読むだけで書かない |
+| `--memcard DIR` | メモリーカードのフォルダー（`--memcard-write` がないときは読むだけ） |
+| `--memcard-write` | `--memcard` で指定したフォルダーへのセーブを許可する（`--memcard` なしのときは `<game フォルダー>/mc0` に書き、以前のセーブは先に `<game フォルダー>/mc0_backup/<時刻>/` へ複製される） |
 | `--driver direct3d12\|vulkan` | GPU の API。既定は `direct3d12` |
 | `--show-fps` | FPS の表示（F3 で切り替え） |
 | `--fixed-step --frames N --capture-dir DIR [--capture-from F]` | 比較用にフレームを書き出す、決まった進み方の実行 |

@@ -12,7 +12,7 @@ Static analysis (no emulator run). FACT = read in the decompiled code or the ELF
 | Q1 | OK on YES | -> 3 | -> 6 | question 2, cursor = **YES** |
 | Q2 | OK on NO | screen 0x0F | screen 0x0F | mode select, no save |
 | Q2 | CANCEL | back to Q1 | back to Q1 (also clears `scr+0x54C`) | **Q1 comes back with the cursor on YES** on both HOMEs (the byte was reset to 0 = YES on entering Q2; the night HOME does not restore it) |
-| Q2 | OK on YES | screen 0x01 | screen 0x01 | **save** entry point: FUN_0031CE40(1) (byte `*0x500220+0x19` = 1) + FUN_0020B7D0(menu,1,1). Not specified here |
+| Q2 | OK on YES | screen 0x01 | screen 0x01 | **save** entry point: FUN_0031CE40(1) (byte `*0x500220+0x19` = 1) + FUN_0020B7D0(menu,1,1). See save_system_data.md (ported) |
 
 Warning for scripted runs: Q2 opens on YES, so a second OK after Q1's YES writes the memory card. Never script two OKs. After a CANCEL at Q2, Q1 is on YES, so there too OK, OK saves.
 

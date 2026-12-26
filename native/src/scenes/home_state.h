@@ -92,7 +92,8 @@ struct EndGamePopup {
     State dlg_next = State::kNone;
     int next_cursor = 1;
     int64_t blink_from = 0;
-    int64_t leave_at = -1;     // Q2 OK on NO: 40-label fade to mode select
+    int64_t leave_at = -1;     // Q2 OK: 40-label fade to mode select (NO) or save screen (YES)
+    bool save = false;         // true when Q2 answered YES (fade to save screen)
     int64_t ask_in = 26;       // 19307 seq 0xA length
     int64_t ask_out = 24;      // 19307 seq 0xB length
 

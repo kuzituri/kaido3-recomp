@@ -19,7 +19,7 @@ constexpr uint32_t kTocGame = 19658, kTocSound = 19659, kTocView = 19660, kTocCt
 constexpr uint32_t kTocNotice = 19306, kTocAsk = 19307, kTocCard = 19669;
 
 constexpr int kSeqBlink = 0, kSeqPopupIn = 0xA, kSeqPopupOut = 0xB, kSeqNoticeIn = 8, kSeqNoticeOut = 9;
-constexpr int kSeqCardIn = 0x2FA, kSeqCardOut = 0x2FB, kSeqCardDots = 0x2FD, kSeqCardDotsIn = 0x396;
+constexpr int kSeqCardIn = 0x2FA, kSeqCardOut = 0x2FB, kSeqSaveDots = 0x2FC, kSeqCardDots = 0x2FD, kSeqCardDotsIn = 0x396;
 constexpr uint32_t kNoticeText = 17;   // text box of 19306
 constexpr int kSeqBackIn = 0x2EB, kSeqBack = 0x2EC;
 constexpr int kSeqMenuIn = 0x321, kSeqMenuTitle = 0x322, kSeqMenuOut = 0x323;
@@ -40,6 +40,7 @@ constexpr int kHelpX = 24, kHelpY = 393, kHelpFont = 1, kLatin = 2;
 // Messages
 constexpr uint32_t kMsgNumber = 0x326, kMsgOn = 0x31E, kMsgOff = 0x31F, kMsgYes = 0x2C7, kMsgNo = 0x2C8, kMsgOk = 0x318;
 constexpr uint32_t kMsgKaido = 0x432, kMsgCardCheck = 0x413, kMsgCardAsk = 0x41A, kMsgCardLoad = 0x420, kMsgCardDone = 0x421;
+constexpr uint32_t kMsgSaveWrite = 0x425, kMsgSaveDone = 0x426, kMsgSaveFailed = 0x427;
 constexpr uint32_t kMsgItem = 0xA9F, kMsgItemHelp = 0xAA6;
 constexpr uint32_t kMsgGameLabel = 0xAAD, kMsgAt = 0xAB7, kMsgMt = 0xAB8, kMsgMan = 0xAB9, kMsgGameHelp = 0xABC;
 constexpr uint32_t kMsgAsk = 0xAE5, kMsgDone = 0xAE6;
@@ -440,11 +441,14 @@ void OptionArt::load_card(const home::HomeArt& kit, home::HomeArt::Ctx& cx, cons
     const bool show_ok = open && (v.load_state == Option::LoadState::kDone || v.load_state == Option::LoadState::kError);
     const bool show_dots = open && v.load_state == Option::LoadState::kLoading;
 
+    const bool save = v.card_mode == Option::CardMode::kSave;
+    cx.frame_ov[{kTocCard, 61}] = save ? 21u : 20u;   // title picture: 20 = LOAD, 21 = SAVE
+
     cx.ov[{kTocCard, 60}][kPropAlpha] = show_dots ? 1.0 : 0.0;
     if (show_dots) {
         const int64_t dt = std::max<int64_t>(L - v.load_state_from, 0);
         kit.play_seq(cx, kTocCard, kSeqCardDotsIn, dt, false, true);
-        kit.play_seq(cx, kTocCard, kSeqCardDots, dt, true, true);
+        kit.play_seq(cx, kTocCard, save ? kSeqSaveDots : kSeqCardDots, dt, true, true);
         // Properties 76, 92, 108 of the dot shapes (28, 30, 32, 34, 36, 38) set R, G, B (0..255).
         const UiPackage& pk = kit.pkg(kTocCard);
         for (uint32_t dp : {28u, 30u, 32u, 34u, 36u, 38u}) {
@@ -496,10 +500,10 @@ void OptionArt::load_card(const home::HomeArt& kit, home::HomeArt::Ctx& cx, cons
     uint32_t mid = kMsgCardCheck;
     switch (v.load_state) {
     case Option::LoadState::kChecking: mid = kMsgCardCheck; break;
-    case Option::LoadState::kQuestion: mid = kMsgCardAsk; break;
-    case Option::LoadState::kLoading: mid = kMsgCardLoad; break;
-    case Option::LoadState::kDone: mid = kMsgCardDone; break;
-    case Option::LoadState::kError: mid = v.load_error_msg; break;
+    case Option::LoadState::kQuestion: mid = save ? v.card_msg : kMsgCardAsk; break;
+    case Option::LoadState::kLoading: mid = save ? kMsgSaveWrite : kMsgCardLoad; break;
+    case Option::LoadState::kDone: mid = save ? kMsgSaveDone : kMsgCardDone; break;
+    case Option::LoadState::kError: mid = save ? kMsgSaveFailed : v.load_error_msg; break;
     }
     const InfoText::Glyphs prefix = InfoText::message(kit, kMsgKaido);
     std::vector<garage::TextArg> args;

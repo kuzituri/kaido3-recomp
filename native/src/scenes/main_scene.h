@@ -25,7 +25,8 @@ using modesel::ModeSelectScene;
 struct FlowOptions {
     bool enabled = false;     // --enable-mode-select: the skip path and the ModeSelectScene are live
     bool log_events = false;  // --log-scene: print the flow and select-screen events with their ticks
-    std::string memcard;      // --memcard DIR: root of the memory card for the HOME save (read-only)
+    std::string memcard;      // --memcard DIR: root of the memory card (read-only unless memcard_write)
+    bool memcard_write = false; // --memcard-write: allow saving to the folder given with --memcard
     std::string game_dir;     // folder of the game data (empty for an ISO): default save locations
     int input_vsync_offset = 16;  // tick + offset = oracle vsync equivalent
     std::string log_phys;         // --log-phys FILE
@@ -79,6 +80,7 @@ private:
     uint64_t skip_tick_ = 0;  // P, the skip tick
     bool skip_title_ = false; // the skip was pressed on the title (01_TITLE), not on 00_OP
     bool option_from_select_ = false;   // where OPTION was opened from (true = mode select, false = HOME)
+    bool select_reached_ = false;       // play-time counter sys+0x21E24 runs once mode select has been reached
     std::shared_ptr<saveio::SaveData> save_;
     std::unique_ptr<ModeSelectScene> select_;
     std::unique_ptr<home::HomeScene> home_;

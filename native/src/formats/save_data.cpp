@@ -28,17 +28,6 @@ uint32_t le32(const uint8_t* p) {
     return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }
 
-uint16_t crc16_ccitt(const uint8_t* data, size_t len) {
-    uint16_t crc = 0xFFFFu;
-    for (size_t i = 0; i < len; ++i) {
-        crc ^= static_cast<uint16_t>(data[i]) << 8;
-        for (int b = 0; b < 8; ++b) {
-            crc = (crc & 0x8000u) ? static_cast<uint16_t>((crc << 1) ^ 0x1021u) : static_cast<uint16_t>(crc << 1);
-        }
-    }
-    return crc;
-}
-
 std::string find_save_path(const std::string& memcard, const std::string& game_dir) {
     std::vector<std::string> roots;
     if (!memcard.empty()) {
@@ -59,6 +48,17 @@ std::string find_save_path(const std::string& memcard, const std::string& game_d
     return {};
 }
 }  // namespace
+
+uint16_t crc16_ccitt(const uint8_t* data, size_t len) {
+    uint16_t crc = 0xFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= static_cast<uint16_t>(data[i]) << 8;
+        for (int b = 0; b < 8; ++b) {
+            crc = (crc & 0x8000u) ? static_cast<uint16_t>((crc << 1) ^ 0x1021u) : static_cast<uint16_t>(crc << 1);
+        }
+    }
+    return crc;
+}
 
 SaveData SaveData::zeroed() {
     SaveData s;

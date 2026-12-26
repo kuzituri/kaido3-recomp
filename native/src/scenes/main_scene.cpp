@@ -36,7 +36,7 @@ bool MainScene::load(Renderer& r, std::string& err) {
     if (!r.create_texture(1, 1, white, white_, err)) return false;
     select_ = std::make_unique<ModeSelectScene>(flow_.log_events, *game_);
     if (!select_->load(r, err)) return false;
-    // HOME: the save is read once here (read-only); without a save HOME shows zeroed values.
+    // HOME: the save is read once here; saving goes to <game folder>/mc0 (or --memcard with --memcard-write).
     save_ = std::make_shared<saveio::SaveData>();
     std::string save_err;
     if (!saveio::load_save(flow_.memcard, flow_.game_dir, *save_, save_err)) {
@@ -50,7 +50,7 @@ bool MainScene::load(Renderer& r, std::string& err) {
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, save_, flow_.fixed_step);
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
-    option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_, flow_.memcard, flow_.game_dir);
+    option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_, flow_.memcard, flow_.memcard_write, flow_.game_dir);
     name_entry_ = std::make_unique<nameentry::NameEntryScene>(flow_.log_events, *game_, home_->kit());
     if (!theater_->load(r, err) || !option_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;
     renderer_ = &r;
@@ -160,7 +160,13 @@ void MainScene::tick() {
     // must not run under the black and the select screen.
     if (!flow_.enabled || phase_ == Phase::kMovie || phase_ == Phase::kSkipFade) movie_.tick();
     const uint64_t t = ticks_++;
-    if (flow_.enabled) flow_tick(t);
+    if (flow_.enabled) {
+        if (select_reached_ && save_ && save_->usable()) {
+            const uint32_t frames = save_->u32(0x21E24);
+            save_->set_s32(0x21E24, static_cast<int32_t>(frames + 1u));
+        }
+        flow_tick(t);
+    }
 }
 
 void MainScene::leave(Phase to, uint64_t t) {
@@ -254,7 +260,12 @@ void MainScene::flow_tick(uint64_t t) {
             // of the oracle is at V 11933 = OK V + 53). Before that the HOME frame is black (k > 40), so the switch is not visible.
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const int64_t gl = home_->next_label();
-            if (gl >= 0 && L >= gl && home_->end_game()) {
+            if (gl >= 0 && L >= gl && home_->end_game_save()) {
+                option_from_select_ = false;
+                leave(Phase::kOption, t);
+                option_->start_save(gl);
+                if (flow_.log_events) log_info("flow: SAVE (END GAME) tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
+            } else if (gl >= 0 && L >= gl && home_->end_game()) {
                 leave(Phase::kSelect, t);
                 select_->reopen(gl, 0);   // FUN_0023EE80: cursor on CONQUEST MODE when returning from HOME
                 if (flow_.log_events) log_info("flow: mode-select rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
@@ -318,11 +329,24 @@ void MainScene::flow_tick(uint64_t t) {
         } else if (phase_ == Phase::kOption) {
             option_->set_pad(p);
             option_->set_clock(t);
+            const bool still = option_->exit_label() < 0;
             option_->tick();
+            if (still && option_->exit_label() >= 0 && option_->save_to_select()) {
+                audio::sound().music(audio::kSongTitle, kHomeMusicStop,
+                                     static_cast<int>(home::HomeTimeline::end_game_at()) + kMenuMusicDelay);
+            }
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const int64_t ex = option_->exit_label();
             if (ex >= 0 && L >= ex) {
-                if (option_from_select_) {
+                if (option_->save_to_select()) {
+                    leave(Phase::kSelect, t);
+                    select_->reopen(ex, 0);   // FUN_0023EE80: cursor on CONQUEST MODE after saving from END GAME
+                    if (flow_.log_events) log_info("flow: mode-select rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
+                } else if (option_->direct_save()) {
+                    leave(Phase::kHome, t);
+                    home_->start(ex, home_->end_game_item());
+                    if (flow_.log_events) log_info("flow: HOME rebuilt (END GAME) tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
+                } else if (option_from_select_) {
                     leave(Phase::kSelect, t);
                     select_->reopen(ex, modesel::kOptionEntry);
                     if (flow_.log_events) log_info("flow: mode-select rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
@@ -383,7 +407,10 @@ void MainScene::flow_tick(uint64_t t) {
         log_info("flow: screen request 0xF tick=%llu (P+%d)", static_cast<unsigned long long>(t), request);
     }
     if (k >= ctor) {
-        if (k >= kFadeEnd) phase_ = Phase::kSelect;
+        if (k >= kFadeEnd) {
+            phase_ = Phase::kSelect;
+            select_reached_ = true;
+        }
         if (k == ctor && flow_.log_events) {
             log_info("flow: mode-select constructor tick=%llu (C = P+%lld)", static_cast<unsigned long long>(t), static_cast<long long>(ctor));
         }

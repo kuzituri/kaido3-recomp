@@ -126,7 +126,7 @@ ALL DEFAULT (OK in state 10) writes all of the above into `sys` for both players
 This screen has no screen-position row and none of the functions read touches `sys+0xCE0` (manual rank).
 
 ## 5. LOAD and SAVE
-OK on item 4 / 5 calls screen 1 with `scr+0x1F9` = 4 (load request) / 5 (save request, FUN_00369180). **Not to be built: SAVE.** Both keep state 0 on the stack. `FUN_0020DAB0()+0x204/+0x208` are read by the screen 1 constructor (section 11.1); where OPTION fills them was not read (GUESS: the screen switch).
+OK on item 4 / 5 calls screen 1 with `scr+0x1F9` = 4 (load request) / 5 (save request, FUN_00369180). SAVE is ported too (save_system_data.md). Both keep state 0 on the stack. `FUN_0020DAB0()+0x204/+0x208` are read by the screen 1 constructor (section 11.1); where OPTION fills them was not read (GUESS: the screen switch).
 
 ## 6. Packages, draw order, sequences
 
@@ -215,7 +215,7 @@ All texts are messages; the key tables are code (section 4.5).
 - State 6: button pictures, "1P" / "2P" and the device title stand from the first frame on; both DEFAULT hints blink together with 0x3A7.
 - From the mode select (GAME OPTION): first picture 57 frames after OK, back 40 + 12 frames after CANCEL, with the cursor on GAME OPTION.
 
-Not in the native version: state 7 (calibration, needs a wheel), SAVE. GT FORCE pages are built from the packages and not compared with a picture.
+Not in the native version: state 7 (calibration, needs a wheel). GT FORCE pages are built from the packages and not compared with a picture.
 
 ## 11. LOAD (screen 0x01, read only)
 

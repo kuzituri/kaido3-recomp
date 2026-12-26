@@ -1,7 +1,7 @@
 #pragma once
-// Read-only reader of the KAIDO3 system save (memory card file BISLPM-66022-SYS.00) for the HOME screen.
-// Port of native/tools/kaido_save.py; layout in native/docs/FORMATS.md section 8b. The file is opened with
-// std::ios::binary and only read; nothing is written and no save bytes are kept beyond the in-memory payload.
+// Reader of the KAIDO3 system save (memory card file BISLPM-66022-SYS.00) for the HOME screen.
+// Port of native/tools/kaido_save.py; layout in native/docs/FORMATS.md section 8b. Writing is done by save_writer.{h,cpp}
+// (to <game folder>/mc0 with a backup in <game folder>/mc0_backup/<time>/; --memcard only with --memcard-write).
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -14,6 +14,9 @@ constexpr const char* kSysName = "BISLPM-66022-SYS.00";
 struct HeaderStrip {
     int days = 0, month = 1, week = 1, weekday = 0;
 };
+
+// CRC-16/CCITT of the save files (poly 0x1021, start 0xFFFF, high bit first).
+uint16_t crc16_ccitt(const uint8_t* data, size_t len);
 
 class SaveData {
 public:

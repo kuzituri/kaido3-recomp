@@ -115,13 +115,16 @@ void HomeScene::tick() {
             else if (e == EndGamePopup::Event::kOk) audio::sound().cue(audio::kCueOk);
             else if (e == EndGamePopup::Event::kCancel) audio::sound().cue(audio::kCueCancel);
             if (log_ && e != EndGamePopup::Event::kNone) {
-                if (e == EndGamePopup::Event::kBlocked) {
-                    log_info("home: END GAME Q2 YES blocked (saving is not built) tick=%llu (label %lld)",
-                             static_cast<unsigned long long>(clock_), static_cast<long long>(L));
-                } else if (end_game_.leave_at >= 0) {
-                    log_info("home: END GAME Q2 NO tick=%llu (label %lld): fade to mode select at %lld",
-                             static_cast<unsigned long long>(clock_), static_cast<long long>(L),
-                             static_cast<long long>(end_game_.exit_label()));
+                if (end_game_.leave_at >= 0) {
+                    if (end_game_.save) {
+                        log_info("home: END GAME Q2 YES tick=%llu (label %lld): fade to save screen at %lld",
+                                 static_cast<unsigned long long>(clock_), static_cast<long long>(L),
+                                 static_cast<long long>(end_game_.exit_label()));
+                    } else {
+                        log_info("home: END GAME Q2 NO tick=%llu (label %lld): fade to mode select at %lld",
+                                 static_cast<unsigned long long>(clock_), static_cast<long long>(L),
+                                 static_cast<long long>(end_game_.exit_label()));
+                    }
                 }
             }
         }

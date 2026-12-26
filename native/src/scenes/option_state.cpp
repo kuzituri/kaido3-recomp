@@ -265,10 +265,16 @@ void Option::enter(int64_t from, Page from_page, const saveio::SaveData* save) {
         load_state_from = from + kLoadIn;
         load_cursor = 1;
         load_error_msg = 0;
+        card_msg = 0;
         load_need_check = false;
+        load_check_done = false;
         load_need_read = false;
+        save_write_started = false;
+        save_need_write = false;
         load_read_done = false;
         load_read_result = saveio::ReloadResult::kOk;
+        save_write_ok = false;
+        save_saved = false;
         break;
     }
 }
@@ -284,6 +290,7 @@ void Option::reload_from_save(const saveio::SaveData* save) {
 
 void Option::finish_check(int64_t L, bool exists) {
     load_need_check = false;
+    load_check_done = true;
     load_state_from = L;
     blink_from = L;
     if (exists) {
@@ -295,10 +302,28 @@ void Option::finish_check(int64_t L, bool exists) {
     }
 }
 
+void Option::finish_save_check(int64_t L, saveio::SlotState st) {
+    load_need_check = false;
+    load_check_done = true;
+    load_state_from = L;
+    blink_from = L;
+    load_state = LoadState::kQuestion;
+    load_cursor = 1;
+    if (st == saveio::SlotState::kNew) card_msg = kMsgSaveNew;
+    else if (st == saveio::SlotState::kValid) card_msg = kMsgSaveOverwrite;
+    else card_msg = kMsgSaveBroken;
+}
+
 void Option::finish_read(saveio::ReloadResult res) {
     load_need_read = false;
     load_read_done = true;
     load_read_result = res;
+}
+
+void Option::finish_write(bool ok) {
+    save_need_write = false;
+    load_read_done = true;
+    save_write_ok = ok;
 }
 
 void Option::open(int64_t from, const saveio::SaveData* save) {
@@ -307,6 +332,16 @@ void Option::open(int64_t from, const saveio::SaveData* save) {
     reset_defaults();
     page = Page::kMenu;
     enter(from, Page::kMenu, save);
+}
+
+void Option::open_save(int64_t from, const saveio::SaveData* save) {
+    *this = Option{};
+    first = back_from = from;
+    reset_defaults();
+    card_mode = CardMode::kSave;
+    card_from_home = true;
+    page = Page::kLoadCard;
+    enter(from, Page::kLoadCard, save);
 }
 
 void Option::turn(int64_t L, Page to) {
@@ -330,9 +365,25 @@ void Option::update(int64_t L, const saveio::SaveData* save) {
     }
     if (page_out < 0) {
         if (page == Page::kLoadCard) {
-            if (load_state == LoadState::kChecking && !load_need_check &&
-                L >= load_state_from + load_waits::frames(kLoadCheckWait, 1)) {
+            const int64_t check_wait = load_waits::frames(card_mode == CardMode::kSave ? kSaveCheckWait : kLoadCheckWait, 1);
+            if (load_state == LoadState::kChecking && !load_check_done && !load_need_check &&
+                L >= load_state_from + check_wait) {
                 load_need_check = true;
+            } else if (load_state == LoadState::kLoading && card_mode == CardMode::kSave) {
+                if (!save_write_started && L >= load_state_from + kSaveWriteDelay) {
+                    save_write_started = true;
+                    save_need_write = true;
+                }
+                if (load_read_done && L >= load_state_from + kSaveWriteWait) {
+                    load_state_from = L;
+                    blink_from = L;
+                    if (save_write_ok) {
+                        load_state = LoadState::kDone;
+                    } else {
+                        load_state = LoadState::kError;
+                        load_error_msg = kMsgSaveFailed;
+                    }
+                }
             } else if (load_state == LoadState::kLoading && load_read_done &&
                        L >= load_state_from + load_waits::frames(kLoadReadWait, 1)) {
                 load_state_from = L;
@@ -375,8 +426,16 @@ Option::Event Option::tick(int64_t L, uint16_t edges, saveio::SaveData* save) {
             case kSoundConfig: turn(L, Page::kSound); return Event::kOk;
             case kKeyConfig: turn(L, Page::kDevice); return Event::kOk;
             case kViewConfig: turn(L, Page::kView); return Event::kOk;
-            case kLoad: turn(L, Page::kLoadCard); return Event::kOk;
-            case kSave: return Event::kBlocked;
+            case kLoad:
+                card_mode = CardMode::kLoad;
+                card_from_home = false;
+                turn(L, Page::kLoadCard);
+                return Event::kOk;
+            case kSave:
+                card_mode = CardMode::kSave;
+                card_from_home = false;
+                turn(L, Page::kLoadCard);
+                return Event::kOk;
             case kAllDefault:
                 page = Page::kAsk;
                 ask_cursor = 0;
@@ -609,22 +668,46 @@ Option::Event Option::tick(int64_t L, uint16_t edges, saveio::SaveData* save) {
             }
             if (ok) {
                 if (load_cursor == 1) {
-                    turn(L, Page::kMenu);
+                    if (card_from_home) {
+                        save_saved = false;
+                        leave = L;
+                    } else {
+                        turn(L, Page::kMenu);
+                    }
                 } else {
                     load_state = LoadState::kLoading;
                     load_state_from = L + 1;
-                    load_need_read = true;
                     load_read_done = false;
+                    if (card_mode == CardMode::kSave) {
+                        // FUN_0036A4F0: sys+0xC14 = 1 is set on YES even if the save then fails.
+                        if (save && save->usable()) save->set_s32(0xC14, 1);
+                        save_write_started = false;
+                        save_need_write = false;
+                        save_write_ok = false;
+                    } else {
+                        load_need_read = true;
+                    }
                 }
                 return Event::kOk;
             }
             if (cancel) {
-                turn(L, Page::kMenu);
+                if (card_mode == CardMode::kSave) {
+                    // save_system_data.md 2.3: CANCEL only moves the cursor to NO (cue 2).
+                    if (load_cursor != 1) blink_from = L;
+                    load_cursor = 1;
+                } else {
+                    turn(L, Page::kMenu);
+                }
                 return Event::kCancel;
             }
         } else if (load_state == LoadState::kDone || load_state == LoadState::kError) {
             if (ok) {
-                turn(L, Page::kMenu);
+                if (card_from_home) {
+                    save_saved = (load_state == LoadState::kDone);
+                    leave = L;
+                } else {
+                    turn(L, Page::kMenu);
+                }
                 return Event::kOk;
             }
         }

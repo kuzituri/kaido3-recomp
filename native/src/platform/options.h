@@ -48,8 +48,11 @@ struct Options {
     bool log_scene = false;           // --log-scene: print flow and select-screen events with their ticks
     bool selftest_mode_select = false;  // --selftest-mode-select: check the select-screen logic, then exit
     // HOME screen save (native/docs/scenes/home_cpp_port.md): --memcard DIR overrides the memory-card root the save
-    // is read from (read-only); --dump-save prints the HOME fields of the save and exits.
+    // is read from; --dump-save prints the HOME fields of the save and exits. Saving goes to <game folder>/mc0; a folder
+    // given with --memcard is only written with --memcard-write. --selftest-save-write saves once without a window, then exits.
     std::string memcard;
+    bool memcard_write = false;
+    bool selftest_save_write = false;
     bool dump_save = false;
     // Model decoder self-test (native/src/formats/model_selftest.h): --selftest-model TOC writes the JSON summary of a
     // package; --selftest-car writes the car choice (car id from --car-id, else from the save). Output goes to --out

@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "formats/save_data.h"
+#include "formats/save_writer.h"
 #include "scenes/load_waits.h"
 
 namespace option {
@@ -19,6 +20,7 @@ inline int64_t leave_delay(int64_t wait) { return kFadeOut + load_waits::frames(
 
 struct Option {
     enum class Page { kMenu, kGame, kSound, kDevice, kController, kWheel, kButtons, kView, kAsk, kDone, kLoadCard };
+    enum class CardMode { kLoad, kSave };
     enum class LoadState { kChecking, kQuestion, kLoading, kDone, kError };
     enum Item { kGameConfig, kSoundConfig, kKeyConfig, kViewConfig, kLoad, kSave, kAllDefault, kItems };
     enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kLeave, kVolume, kDefault };
@@ -28,13 +30,18 @@ struct Option {
     static constexpr int64_t kDlgIn = 28, kDlgOut = 26, kNoticeIn = 19, kNoticeOut = 17;
     static constexpr int64_t kLoadIn = 30, kLoadOut = 30;
     static constexpr int64_t kLoadCheckWait = 35, kLoadReadWait = 55;
+    static constexpr int64_t kSaveCheckWait = 60, kSaveWriteDelay = 10, kSaveWriteWait = 60;
     static constexpr uint32_t kMsgNoFile = 0x418, kMsgBadData = 0x429;
+    static constexpr uint32_t kMsgSaveNew = 0x41D, kMsgSaveOverwrite = 0x41E, kMsgSaveBroken = 0x41F, kMsgSaveFailed = 0x427;
 
     void open(int64_t from, const saveio::SaveData* save);
+    void open_save(int64_t from, const saveio::SaveData* save);
     void update(int64_t L, const saveio::SaveData* save);
     Event tick(int64_t L, uint16_t edges, saveio::SaveData* save);
     void finish_check(int64_t L, bool exists);
+    void finish_save_check(int64_t L, saveio::SlotState st);
     void finish_read(saveio::ReloadResult res);
+    void finish_write(bool ok);
     void reload_from_save(const saveio::SaveData* save);
 
     int64_t length_in() const;
@@ -75,14 +82,22 @@ struct Option {
     int view = 0;                            // 0 DRIVER'S, 1 BEHIND
     int view_point = 2;                      // 0..4 (shown as 1..5)
 
+    CardMode card_mode = CardMode::kLoad;
+    bool card_from_home = false;             // opened directly from END GAME (no OPTION list)
+    bool save_saved = false;                 // END GAME save ended in state 0x18 (written)
     LoadState load_state = LoadState::kChecking;
     int64_t load_state_from = 0;
     int load_cursor = 1;                     // 0 YES, 1 NO (starts on NO)
-    uint32_t load_error_msg = 0;             // 0x418 or 0x429
+    uint32_t load_error_msg = 0;             // 0x418, 0x429 or 0x427
+    uint32_t card_msg = 0;                   // question message in save mode (0x41D / 0x41E / 0x41F)
     bool load_need_check = false;
+    bool load_check_done = false;
     bool load_need_read = false;
+    bool save_write_started = false;
+    bool save_need_write = false;
     bool load_read_done = false;
     saveio::ReloadResult load_read_result = saveio::ReloadResult::kOk;
+    bool save_write_ok = false;
 
     int64_t blink_from = 0;
 
