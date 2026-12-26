@@ -22,6 +22,8 @@ struct CourseInfo {
 
     // `courses` = the open courses (save): bits 0..10 LONG, 11..18 SHORT.
     void open(int64_t first, uint32_t courses);
+    // From the parking area (FUN_0024A640, previous screen 9): only the map of the race against the rival, from point `from` to `to`.
+    void open_battle(int64_t first, int list, int from, int to, bool ca);
     // `edges` as from PadRepeat.
     Event tick(int64_t L, uint16_t edges);
     void update(int64_t L);
@@ -44,10 +46,10 @@ struct CourseInfo {
     bool film(int64_t L) const;
     int64_t film_from() const { return page == Page::kList || page == Page::kDirection ? back_from : next_from(); }
     // The map comes out of its cover from this label on.
-    int64_t map_from() const { return page_from + load_waits::frames(tab_change(before, page) ? 32 : 20); }
+    int64_t map_from() const { return page_from + load_waits::frames(tab_change(before, page) ? 32 : battle ? 2 : 20); }
     int shown_section(int64_t L) const { return section_step != 0 && L < section_move + kSectionMove ? section_before : section; }
-    int start() const { return dir != 0 ? 0 : is_short() ? 1 : 9; }
-    int goal() const { return dir == 0 ? 0 : is_short() ? 1 : 9; }
+    int start() const { return battle ? from_point : dir != 0 ? 0 : is_short() ? 1 : 9; }
+    int goal() const { return battle ? to_point : dir == 0 ? 0 : is_short() ? 1 : 9; }
 
     Page page = Page::kTiles, before = Page::kTiles, next = Page::kTiles;
     bool again = false;          // the first page has been there before
@@ -63,6 +65,10 @@ struct CourseInfo {
     int section = 0, section_before = 0, section_step = 0;   // 0 = FULL
     int64_t section_move = 0;
     std::vector<CourseMap::Move> camera;
+    bool battle = false;         // opened from the parking area: one tab, OK and CANCEL both leave
+    bool leave_ok = false;       // left with OK
+    int from_point = 0, to_point = 0;
+    uint32_t sections = 0x3FF;   // the sections that LEFT / RIGHT go through, bit 0 = FULL
 
 private:
     int next_course(int step) const;

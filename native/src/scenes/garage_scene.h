@@ -154,6 +154,8 @@ private:
     // GO PASS (0x0B) and parking area (0x09).
     void tick_go_pass(int64_t L, const PadFrame& in);
     void tick_parking(int64_t L, const PadFrame& in);
+    void open_course_data(int64_t L);
+    void tick_course_data(int64_t L, const PadFrame& in);
     void draw_go_pass(int64_t L, GsBatch& gs);
     void draw_parking(int64_t L, GsBatch& gs);
     // SETTING (screen 0x26, setting.md): input while it is open.
@@ -244,7 +246,9 @@ private:
     ParkingArt parking_art_;   // GO PASS (0x0B) and parking area (0x09) 2D art
     Parking3D parking_3d_;     // parking area 3D backdrop and up to 6 rival cars
     GoPassState go_pass_;
+    StateLog<GoPassState> go_pass_log_;
     ParkingState parking_;
+    StateLog<ParkingState> parking_log_;
     bool go_pass_on_ = false;
     bool parking_on_ = false;
     bool parking_battle_ = false;

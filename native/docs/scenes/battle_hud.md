@@ -125,7 +125,7 @@ Part 44 = track (24,200) 16x224; 40/41 = markers; 42/43 = 16x16 fills scaled ver
   TEST RUN: level 0.25, direction from the rival to our car (FIT), fading with angle and distance (GUESS). OPEN: the same light on our car
   from a rival behind; its warm tint.
 - Spectators (records without flag 0x200 of the course): square of side `size` standing on the place, picture mirrored, colour 128 = 1 (**SEEN**).
-- Native against PCSX2_ref (whole screen, gp2): 4700 33.7 dB (rest: phase of the big digit), 4800 35.3 dB, 4900 37.0 dB.
+- Native against PCSX2_ref (whole screen, gp2): 4700 37.5 dB, 4800 37.6 dB, 4900 37.0 dB.
 
 ## 5. End of the race and CONCLUDE
 

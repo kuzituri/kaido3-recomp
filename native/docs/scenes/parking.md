@@ -359,5 +359,13 @@ Implemented in `ParkingArt::rival_sheet`; compared with PCSX2_ref: profile 38.37
 - The rows and messages are those of RIVAL INFORMATION (`InfoArt::profile`); the heading of 19529 is 0x333 + hillclimb, its first label 0xE42.
 - In 19529 the wins and losses take one place less than in 19533 and the slash is white (measured; the message was not found).
 - 19533: the words of the balloon are not drawn; UP/DOWN move the text one line, four lines show. Part 44 (emblem) is hidden for a rival without a team (GUESS).
-- Open: course information (submenu item 2) still answers with the refused sound. In the reference it opens the map page of COURSE INFORMATION for the battle course;
-  leaving it returns to the submenu with the cursor on item 2, and CANCEL there went straight to the card.
+- COURSE DATA (submenu item 2) opens screen 4 (FUN_0024A640) with previous screen 9: the map page of COURSE INFORMATION for the race
+  against this rival. **FACT**
+  - Battle kind (record +0x30) 1 or 6: CA map page, others: SECTION map page. Start and goal: record +0x2C / +0x2E; start <= goal is HILLCLIMB.
+  - LEFT / RIGHT go through FULL and the sections between start and goal (courses 11..: FULL only, refused sound). L1 / R1 do nothing.
+    Parts 23, 24 of 19625 are hidden and only the plate of the page (21 or 22) is there.
+  - OK and CANCEL both leave, with the 40-frame fade, back to the submenu with the cursor on item 2. CANCEL there goes straight to the card
+    (submenu and talk leave together, 20 frames), not to the talk.
+  - Rival kinds 2 / 3 (ids 0x1BF.. / 0x20F..) and the circuit page (record +0x48 = 0x14) are not done: OPEN.
+  - Native against PCSX2_ref (gp6, whole screen, even rows): map page 49 to 50 dB, opening 43 to 52, closing 47 to 51, back to the card 35 to 38.
+    The first second after coming back is lower (22.7): the reference shows the loading ring in place of the 3D while it reads the cars again.

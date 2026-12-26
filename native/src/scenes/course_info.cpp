@@ -64,6 +64,24 @@ void CourseInfo::open(int64_t first, uint32_t courses) {
     blink = input_from();
 }
 
+void CourseInfo::open_battle(int64_t first, int list, int from, int to, bool ca) {
+    *this = CourseInfo{};
+    battle = true;
+    course = list;
+    tile = list >= kLong ? 1 : 0;
+    from_point = from;
+    to_point = to;
+    dir = from <= to ? 1 : 0;
+    before = Page::kDirection;   // the page comes out of the black
+    page = ca ? Page::kCaMap : Page::kMap;
+    page_from = back_from = first;
+    blink = input_from();
+    camera = {{0, first - 1000}};
+    sections = 1;
+    if (!is_short())
+        for (int i = std::min(from, to); i < std::max(from, to) && i + 1 < kSections; ++i) sections |= 2u << i;
+}
+
 int64_t CourseInfo::entry() const {
     switch (page) {
         case Page::kTiles: return again ? 21 : 60;
@@ -118,6 +136,10 @@ CourseInfo::Event CourseInfo::tick(int64_t L, uint16_t edges) {
     if (!ready(L)) return Event::kNone;
     const auto pressed = [&](uint16_t b) { return (edges & b) != 0; };
     const int step = pressed(pad::kRight) ? 1 : pressed(pad::kLeft) ? -1 : 0;
+    if (battle && (pressed(pad::kTriangle) || pressed(pad::kCross))) {
+        leave_ok = !pressed(pad::kTriangle);
+        return Event::kLeave;
+    }
     if (pressed(pad::kTriangle)) {
         if (page == Page::kTiles) return Event::kLeave;
         leave_for(page == Page::kList ? Page::kTiles : page == Page::kDirection ? Page::kList : Page::kDirection, L);
@@ -131,7 +153,7 @@ CourseInfo::Event CourseInfo::tick(int64_t L, uint16_t edges) {
         leave_for(page == Page::kTiles ? Page::kList : page == Page::kDirection ? Page::kMap : Page::kDirection, L);
         return Event::kOk;
     }
-    if (map() && (pressed(pad::kL1) || pressed(pad::kR1))) {
+    if (map() && !battle && (pressed(pad::kL1) || pressed(pad::kR1))) {
         const Page to = pressed(pad::kL1) ? Page::kCaMap : Page::kMap;
         if (to == page) return Event::kBlocked;
         if (L < map_from()) return Event::kNone;
@@ -156,9 +178,10 @@ CourseInfo::Event CourseInfo::tick(int64_t L, uint16_t edges) {
         blink = L + kListMove;
         return Event::kMove;
     }
-    if (is_short()) return Event::kBlocked;
+    if (is_short() || (sections & ~1u) == 0) return Event::kBlocked;
     section_before = section;
-    section = (section + step + kSections) % kSections;
+    do section = (section + step + kSections) % kSections;
+    while ((sections >> section & 1u) == 0);
     section_step = step;
     section_move = L;
     blink = L + kSectionMove;
@@ -195,6 +218,11 @@ size_t InfoArt::course(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const C
         }
         if (CourseInfo::tab_change(v.before, v.page)) kit.play_seq(cx, kTocMap, v.page == Page::kMap ? kSeqToSection : kSeqToCa, 5, false);
         if (slides) kit.play_seq(cx, kTocMap, v.next == Page::kMap ? kSeqToSection : kSeqToCa, gone, false);
+        if (v.battle) {   // the tabs cannot be changed: only the plate of the page is there
+            alpha(kTocMap, 23, 0.0);
+            alpha(kTocMap, 24, 0.0);
+            alpha(kTocMap, v.page == Page::kMap ? 21 : 22, 0.0);
+        }
         const bool moving = v.section_step != 0 && L < v.section_move + CourseInfo::kSectionMove;
         if (moving) kit.play_seq(cx, kTocMap, v.section_step > 0 ? kSeqNext : kSeqPrevious, L - v.section_move, false);
         const auto prop = [&](uint32_t part, int p) {

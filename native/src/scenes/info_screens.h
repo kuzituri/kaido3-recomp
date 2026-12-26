@@ -53,7 +53,7 @@ struct InfoView {
     const RivalInfo& rival_at(int64_t L) const { return logged < 0 ? rival : rival_log[static_cast<size_t>(std::clamp(L, logged - 15, logged) & 15)]; }
     const SponsorInfo& sponsor_at(int64_t L) const { return logged < 0 ? sponsor : sponsor_log[static_cast<size_t>(std::clamp(L, logged - 15, logged) & 15)]; }
     bool active() const { return item >= 0; }
-    int64_t end() const { return leave < 0 ? -1 : leave + kCancelFade + info_close_delay(); }   // first label of GARAGE
+    int64_t end() const { return leave < 0 ? -1 : leave + kCancelFade + (course.battle ? load_waits::frames(65, 1) : info_close_delay()); }   // first label of GARAGE (of the parking area)
 };
 
 class InfoArt {

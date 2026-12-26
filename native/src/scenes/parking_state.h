@@ -123,6 +123,19 @@ struct ParkingBattleRequest {
     bool shift_assist = false;
 };
 
+// The picture shows the state of a few labels ago: what the last ticks left, by label.
+template <class T>
+struct StateLog {
+    std::array<T, 16> kept{};
+    int64_t last = -1;
+    void keep(int64_t L, const T& now) {
+        if (last < 0 || L != last + 1) kept.fill(now);
+        kept[static_cast<size_t>(L & 15)] = now;
+        last = L;
+    }
+    const T& at(int64_t L, const T& now) const { return last < 0 ? now : kept[static_cast<size_t>(std::clamp(L, last - 15, last) & 15)]; }
+};
+
 struct ParkingState {
     enum class State { kMap = 0, kCard = 1, kCard2 = 2, kTalk = 3, kData = 4, kSubmenu = 6, kProfile = 0xB, kShiftAssist = 0xF };
     enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kAreaChanged, kSlotChanged, kBackToGoPass, kStartBattle, kCourseData };
@@ -153,6 +166,8 @@ struct ParkingState {
     int64_t exit_at = -1;       // closing sequence start
     State exit_to = State::kMap;
     int64_t fade_out_at = -1;
+    int64_t info_at = -1;       // COURSE DATA: press that opens the map; the card view fades to black
+    bool from_info = false;     // back from it: CANCEL in the submenu goes straight to the card
     bool fade_to_battle = false;
     ParkingBattleRequest battle_req;
 
@@ -164,6 +179,7 @@ struct ParkingState {
 
     void open_from_go_pass(int64_t first_L, int course_idx, const saveio::SaveData& save);
     void open_after_battle(int64_t first_L, int course_idx, int prev_area, const saveio::SaveData& save);
+    void back_from_info(int64_t first_L);   // screen 4 -> submenu with the cursor on item 2
     void update(int64_t L, const saveio::SaveData& save, const RivalTable& rivals);
     Event tick(int64_t L, uint16_t edges, saveio::SaveData& save, const RivalTable& rivals);
 

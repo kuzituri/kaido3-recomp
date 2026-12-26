@@ -155,6 +155,7 @@ void GarageScene::start_dev_battle(int rival_id, int64_t first_label) {
 void GarageScene::start_go_pass(int64_t first_label) {
     started_ = true;
     go_pass_on_ = true;
+    go_pass_log_ = {};
     parking_on_ = false;
     parking_battle_ = false;
     battle_rival_id_ = -1;
@@ -188,10 +189,12 @@ void GarageScene::tick() {
     }
     if (go_pass_on_) {
         tick_go_pass(L, in);
+        go_pass_log_.keep(L, go_pass_);
         return;
     }
     if (parking_on_) {
         tick_parking(L, in);
+        parking_log_.keep(L, parking_);
         return;
     }
     if (setting_on_) {
@@ -423,6 +426,7 @@ void GarageScene::finish_battle(bool win, int64_t L) {
         leave_race(L);
         const int64_t first = L + load_waits::frames(107, modesel::kDisplayLag + 2) - modesel::kDisplayLag - 1;
         parking_on_ = true;
+        parking_log_ = {};
         parking_.open_after_battle(first, ret_course, ret_area, *save_);
         if (log_) log_info("parking: battle finished win=%d, returning to parking area %d from label %lld",
                            win ? 1 : 0, ret_area, static_cast<long long>(first));
@@ -2336,6 +2340,7 @@ void GarageScene::tick_go_pass(int64_t L, const PadFrame& in) {
         if (go_pass_.fade_to_parking) {
             go_pass_on_ = false;
             parking_on_ = true;
+            parking_log_ = {};
             if (parking_rng_ == 0) {
                 parking_rng_ = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
                 if (parking_rng_ == 0) parking_rng_ = 1u;
@@ -2366,18 +2371,25 @@ void GarageScene::tick_parking(int64_t L, const PadFrame& in) {
     if (ex >= 0 && L >= ex && !parking_.fade_to_battle) {
         parking_on_ = false;
         go_pass_on_ = true;
+        go_pass_log_ = {};
         go_pass_.open_from_parking(ex, *save_, parking_.course);
         if (r_) parking_3d_.unload(*r_);
         if (log_) log_info("parking: back to GO PASS course=%d (label %lld)", parking_.course, static_cast<long long>(ex));
         return;
     }
+    if (parking_.info_at >= 0) {
+        tick_course_data(L, in);
+        return;
+    }
     const Event e = parking_.tick(L, in.triggered, *save_, art_.info().rivals());
     if (e == Event::kOk && parking_.state == ParkingState::State::kProfile)
         parking_.text_steps = std::max(InfoArt::profile_lines(art_.kit(), parking_.current_rival(*save_)) - kProfileLines + 1, 0);
-    if (e == Event::kCourseData) audio::sound().cue(audio::kCueBlocked);
     switch (e) {
     case Event::kNone: break;
-    case Event::kCourseData: break;
+    case Event::kCourseData:
+        audio::sound().cue(audio::kCueOk);
+        open_course_data(L);
+        break;
     case Event::kMove:
     case Event::kSlotChanged: audio::sound().cue(audio::kCueMove); break;
     case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;
@@ -2394,28 +2406,60 @@ void GarageScene::tick_parking(int64_t L, const PadFrame& in) {
     }
 }
 
+// COURSE DATA of the parking area: the map page of COURSE INFO for the race against this rival (FUN_0024A640).
+void GarageScene::open_course_data(int64_t L) {
+    const int id = parking_.current_rival(*save_);
+    const RivalTable::BattleParams bp = art_.info().rivals().battle_params(id);
+    info_ = {};
+    info_.item = kCourseInfoItem;
+    info_.first = L + kCancelFade + load_waits::frames(41, 1);
+    info_.course.open_battle(info_.first, parking_.course, static_cast<int16_t>(bp.start_pos[0]), static_cast<int16_t>(bp.start_pos[1]),
+                             bp.battle_kind == 1 || bp.battle_kind == 6);
+    info_.keep(L);
+    info_pad_.reset();
+    if (log_) log_info("parking: COURSE DATA of rival %d, course %d, points %d to %d (label %lld)", id, parking_.course, info_.course.start(),
+                       info_.course.goal(), static_cast<long long>(L));
+}
+
+void GarageScene::tick_course_data(int64_t L, const PadFrame& in) {
+    const uint16_t edges = info_pad_.edges(in);
+    if (info_.leave >= 0) {
+        if (L >= info_.end()) parking_.back_from_info(info_.end());   // the original reads the cars again
+        return;
+    }
+    const CourseInfo::Event e = info_.course.tick(L, edges);
+    info_.keep(L);
+    if (e == CourseInfo::Event::kNone) return;
+    const bool left = e == CourseInfo::Event::kLeave;
+    audio::sound().cue(e == CourseInfo::Event::kMove ? audio::kCueMove : e == CourseInfo::Event::kBlocked ? audio::kCueBlocked
+                       : left && info_.course.leave_ok ? audio::kCueOk : audio::kCueCancel);
+    if (left) info_.leave = L;
+}
+
 void GarageScene::draw_go_pass(int64_t L, GsBatch& gs) {
-    if (r_) preview_.update(*r_, *game_, true, go_pass_.black(L), go_pass_.course, go_pass_.night, go_pass_.frame_first, L);
+    const GoPassState& now = go_pass_log_.at(L, go_pass_);
+    if (r_) preview_.update(*r_, *game_, true, now.black(L), now.course, now.night, now.frame_first, L);
     std::vector<GsDraw> ui;
     GsDraw clear;
     clear.clear = true;
     clear.target = &fb_;
     ui.push_back(clear);
     GsDraw film;
-    const bool has_film = !go_pass_.black(L) && preview_.picture(fb_, film);
-    parking_art_.draw_go_pass(art_.kit(), L, go_pass_, fb_, ui, has_film ? &film : nullptr);
+    const bool has_film = !now.black(L) && preview_.picture(fb_, film);
+    parking_art_.draw_go_pass(art_.kit(), L, now, fb_, ui, has_film ? &film : nullptr);
     for (const GsDraw& d : ui) emit_draw(d, gs);
 }
 
 void GarageScene::draw_parking(int64_t L, GsBatch& gs) {
+    const ParkingState& now = parking_log_.at(L, parking_);
     if (r_) preview_.close(*r_);
     std::vector<GsDraw> ui;
-    const bool card_view = (parking_.state != ParkingState::State::kMap);
+    const bool card_view = (now.state != ParkingState::State::kMap);
     if (card_view && g3d_ok_ && r_) {
         std::string e3;
-        parking_3d_.load_env(*r_, toc_, *game_, parking_.env_group, parking_.night, parking_.weather, parking_.area, e3);
-        parking_3d_.load_area_cars(*r_, toc_, *game_, *save_, art_.info().rivals(), parking_.area);
-        parking_3d_.emit(gs, g3d_.target(), g3d_.depth(), parking_, L);
+        parking_3d_.load_env(*r_, toc_, *game_, now.env_group, now.night, now.weather, now.area, e3);
+        parking_3d_.load_area_cars(*r_, toc_, *game_, *save_, art_.info().rivals(), now.area);
+        parking_3d_.emit(gs, g3d_.target(), g3d_.depth(), now, L);
         composite_3d(gs);
     } else {
         GsDraw clear;
@@ -2423,7 +2467,7 @@ void GarageScene::draw_parking(int64_t L, GsBatch& gs) {
         clear.target = &fb_;
         ui.push_back(clear);
     }
-    parking_art_.draw_parking(art_.kit(), L, parking_, *save_, art_.info().rivals(), fb_, ui);
+    parking_art_.draw_parking(art_.kit(), L, now, *save_, art_.info().rivals(), fb_, ui);
     for (const GsDraw& d : ui) emit_draw(d, gs);
 }
 

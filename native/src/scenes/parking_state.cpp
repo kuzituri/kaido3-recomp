@@ -525,7 +525,17 @@ int64_t ParkingState::input_from() const {
     return first;
 }
 
+void ParkingState::back_from_info(int64_t first_L) {
+    info_at = -1;
+    from_info = true;
+    state = State::kSubmenu;
+    submenu = 2;
+    first = sub_first = map_frame_first = first_L;
+    blink_origin = first_L + kLenPkSubIn;
+}
+
 int ParkingState::a128(int64_t L) const {
+    if (info_at >= 0) return static_cast<int>(128 * std::clamp<int64_t>(L - info_at, 0, kGoPassFadeLen) / kGoPassFadeLen);
     if (fade_out_at >= 0) {
         const int64_t k = L - fade_out_at;
         if (k >= kGoPassFadeLen) return 128;
@@ -541,7 +551,7 @@ void ParkingState::update(int64_t L, const saveio::SaveData& save, const RivalTa
     if (exit_at >= 0) {
         int64_t len = 0;
         if (state == State::kTalk) len = kLenPkTalkOut;
-        else if (state == State::kSubmenu) len = kLenPkSubOut;
+        else if (state == State::kSubmenu) len = exit_to == State::kCard ? kLenPkTalkOut : kLenPkSubOut;
         else if (state == State::kData) len = kLenPkDataOut;
         else if (state == State::kProfile) len = kLenPkProfileOut;
         else if (state == State::kShiftAssist) len = kLenPkPopupOut;
@@ -550,7 +560,7 @@ void ParkingState::update(int64_t L, const saveio::SaveData& save, const RivalTa
             state = exit_to;
             first = L;
             if (state == State::kSubmenu) sub_first = L;
-            if (state == State::kCard || state == State::kCard2) card_first = L;
+            if (state == State::kCard || state == State::kCard2) first = card_first;   // the card has been there all the time
             blink_origin = input_from();
             if (state == State::kCard || state == State::kCard2) {
                 (void)rivals;
@@ -566,7 +576,7 @@ void ParkingState::update(int64_t L, const saveio::SaveData& save, const RivalTa
 
 ParkingState::Event ParkingState::tick(int64_t L, uint16_t edges, saveio::SaveData& save, const RivalTable& rivals) {
     update(L, save, rivals);
-    if (fade_out_at >= 0 || exit_at >= 0 || L < input_from()) return Event::kNone;
+    if (fade_out_at >= 0 || info_at >= 0 || exit_at >= 0 || L < input_from()) return Event::kNone;
     const bool left = (edges & pad::kLeft) != 0;
     const bool right = (edges & pad::kRight) != 0;
     const bool up = (edges & pad::kUp) != 0;
@@ -708,7 +718,11 @@ ParkingState::Event ParkingState::tick(int64_t L, uint16_t edges, saveio::SaveDa
                 blink_origin = L + kLenPkProfileIn;
                 return Event::kOk;
             }
-            if (submenu == 2) return Event::kCourseData;
+            if (submenu == 2) {
+                if (current_rival(save) < 0) return Event::kBlocked;
+                info_at = L;
+                return Event::kCourseData;
+            }
             const int id = current_rival(save);
             if (id < 0) return Event::kBlocked;
             const auto& r = rivals.rival(id);
@@ -733,7 +747,8 @@ ParkingState::Event ParkingState::tick(int64_t L, uint16_t edges, saveio::SaveDa
         }
         if (cancel) {
             exit_at = L;
-            exit_to = State::kTalk;
+            exit_to = from_info ? State::kCard : State::kTalk;
+            from_info = false;
             return Event::kCancel;
         }
         return Event::kNone;

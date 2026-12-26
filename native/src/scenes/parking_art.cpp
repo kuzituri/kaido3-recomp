@@ -1054,7 +1054,8 @@ void ParkingArt::draw_parking(const home::HomeArt& kit, int64_t L, const Parking
         // Talk silhouette + balloon (19445) in states 3, 6, 0xF (parking.md 3.3).
         if (st.state == ParkingState::State::kTalk || st.state == ParkingState::State::kSubmenu ||
             st.state == ParkingState::State::kProfile || st.state == ParkingState::State::kShiftAssist) {
-            const bool leaving = (st.state == ParkingState::State::kTalk && st.exit_at >= 0);
+            const bool leaving = st.exit_at >= 0 && (st.state == ParkingState::State::kTalk ||
+                                                     (st.state == ParkingState::State::kSubmenu && st.exit_to == ParkingState::State::kCard));
             kit.play_seq(cx, kTocPkTalk, leaving ? kSeqPkTalkOut : kSeqPkTalkIn,
                          leaving ? (L - st.exit_at) : std::max<int64_t>(L - st.talk_first, 0), false);
             const uint8_t* raw = rivals.raw_row(rid);
@@ -1094,9 +1095,10 @@ void ParkingArt::draw_parking(const home::HomeArt& kit, int64_t L, const Parking
     // Submenu 19532 (state 6).
     if (st.state == ParkingState::State::kSubmenu || st.state == ParkingState::State::kShiftAssist) {
         // The menu is gone under the question (SEEN gp1 4300); that it leaves while the question opens is a GUESS.
-        const bool asked = st.state == ParkingState::State::kShiftAssist, leaving = asked || st.exit_at >= 0;
+        const bool asked = st.state == ParkingState::State::kShiftAssist, leaving = asked || st.exit_at >= 0 || st.info_at >= 0;
+        const int64_t left = asked ? st.popup_first : st.info_at >= 0 ? st.info_at : st.exit_at;
         kit.play_seq(cx, kTocPkSub, leaving ? kSeqPkSubOut : kSeqPkSubIn,
-                     leaving ? std::max<int64_t>(L - (asked ? st.popup_first : st.exit_at), 0) : std::max<int64_t>(L - st.sub_first, 0), false);
+                     leaving ? std::max<int64_t>(L - left, 0) : std::max<int64_t>(L - st.sub_first, 0), false);
         for (uint32_t i = 0; i < 3; ++i) {
             if (((st.submenu_mask >> i) & 1u) == 0) cx.ov[{kTocPkSub, 2u + i}][kPropAlpha] = kDisabledAlpha;
             cx.ov[{kTocPkSub, 5u + i}][kPropAlpha] = 0.0;   // cursor
