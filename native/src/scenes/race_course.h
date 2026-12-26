@@ -282,7 +282,7 @@ private:
     std::vector<GlareVertex> glare_;
     ModelDrawSpec::RaceLight car_light_{};   // sun at full strength
     float sun_level_ = 0.0f;                    // light of the sun on the car, this frame
-    void set_car_light(garage::Garage3D& g, const float* shade);
+    void set_car_light(garage::Garage3D& g, const float* shade, float glow = 0.0f, const float* from = nullptr);
     void update_env(const RaceCamera& cam);
     void set_glow(const RaceCamera& cam);
     GpuTexture headlight_tex_;                  // beam of the headlights, raw alpha

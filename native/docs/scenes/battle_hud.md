@@ -120,7 +120,12 @@ Part 44 = track (24,200) 16x224; 40/41 = markers; 42/43 = 16x16 fills scaled ver
   the sequence ends. **FACT**
 - 19198 (names, "0.000m", clock 00'00"000, bars), the map with "1.77 km" and the S..G bar are shown during the countdown.
   **SEEN** (gp2 p_04700).
-  picture at gp2 p_04700).
+- Words on parts 9 / 10 / 11 of 19191: pictures 17 PREPARE, 18 FOR (**SEEN**), 19 STRUGGLE (GUESS); TEST RUN has 30 RUN, 18 FOR, 31 TRIAL.
+- The brake lamps of the rival are dark until GO (**SEEN**). Our headlights light the rival through the second car light, which is dark in
+  TEST RUN: level 0.25, direction from the rival to our car (FIT), fading with angle and distance (GUESS). OPEN: the same light on our car
+  from a rival behind; its warm tint.
+- Spectators (records without flag 0x200 of the course): square of side `size` standing on the place, picture mirrored, colour 128 = 1 (**SEEN**).
+- Native against PCSX2_ref (whole screen, gp2): 4700 33.7 dB (rest: phase of the big digit), 4800 35.3 dB, 4900 37.0 dB.
 
 ## 5. End of the race and CONCLUDE
 

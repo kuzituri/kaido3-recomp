@@ -47,6 +47,8 @@ constexpr uint32_t kGlowSize = 128;   // the glow map of the road (view 3)
 constexpr double kEnvEyeUp = 0.5, kEnvTargetDown = 1.57, kEnvFocal = 32.0, kEnvSkyFocal = kFocalX / 5.0;
 // Sun glare of the map: a half sphere (TOC 2857, radius 10) seen with focal length 1000 so that it fills the map, black material, specular only.
 constexpr size_t kEntryGlare = 2857;
+constexpr float kHeadlightOnCar = 0.25f;
+constexpr float kHeadlightReach = 20.0f;
 constexpr size_t kEntryHeadlight = 2867;   // beam of the headlights
 constexpr double kGlareRadius = 10.0, kGlareFocal = 1000.0;
 constexpr double kCarPitch = 0.00242;
@@ -1714,11 +1716,15 @@ void RaceCourse::update_env(const RaceCamera& cam) {
 }
 
 // The sun reaches the car as far as the road under it is brighter than the ambient light; the light from above follows the road.
-void RaceCourse::set_car_light(garage::Garage3D& g, const float* shade) {
+void RaceCourse::set_car_light(garage::Garage3D& g, const float* shade, float glow, const float* from) {
     const float road = shade ? (shade[0] + shade[1] + shade[2]) / 3.0f : 1.0f;
     ModelDrawSpec::RaceLight l = car_light_;
     l.col[0] *= std::max(0.0f, road - l.amb);
     l.col[2] *= road;
+    if (from) {
+        l.col[1] = glow;
+        std::copy(from, from + 3, l.dir[1]);
+    }
     sun_level_ = l.col[0];
     g.set_race_light(l);
 }
@@ -1979,7 +1985,21 @@ void RaceCourse::append_rival_car(garage::Garage3D& rival_g, const double pos[3]
         v.shadow_alpha = std::clamp(0.587f * shade[0] + 0.114f * shade[1] + 0.29f * shade[2], dark ? 0.7f : 0.5f, dark ? 1.0f : 0.9f);
     }
     if (lamps.night) lamp_shadows(v);
-    set_car_light(rival_g, shade);
+    // The second light of a car, dark in a test run: here our headlights (GUESS), level and fading are a FIT.
+    float glow = 0.0f, from[3] = {1.0f, 0.0f, 0.0f};
+    if (last_race_view_.lamps.head > 0.0f) {
+        const modelxf::Mat4& own = last_race_view_.car;
+        float len = 0.0f, ahead = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            from[i] = own.m[3][i] - v.car.m[3][i];
+            len += from[i] * from[i];
+            ahead -= from[i] * own.m[0][i];
+        }
+        len = std::max(std::sqrt(len), 0.1f);
+        for (float& x : from) x /= len;
+        glow = kHeadlightOnCar * last_race_view_.lamps.head * std::clamp(2.0f * ahead / len, 0.0f, 1.0f) * std::min(1.0f, kHeadlightReach / len);
+    }
+    set_car_light(rival_g, shade, glow, from);
     rival_g.race_draws(v, car_pass_.draws);
 }
 
@@ -2205,11 +2225,11 @@ void RaceCourse::draw_spectators(const garage::Garage3D::RaceView& v) {
             const float sy = (k & 2) ? -h : h;
             ModelVertex mv{};
             mv.pos[0] = s.pos[0] + sx * rx;
-            mv.pos[1] = s.pos[1] + sy;
+            mv.pos[1] = s.pos[1] + sy + h;   // the place is on the ground
             mv.pos[2] = s.pos[2] + sx * rz;
-            mv.uv[0] = (k & 1) ? 1.0f : 0.0f;
+            mv.uv[0] = (k & 1) ? 0.0f : 1.0f;
             mv.uv[1] = (k & 2) ? 1.0f : 0.0f;
-            for (int i = 0; i < 3; ++i) mv.col[i] = static_cast<uint8_t>(std::clamp(s.col[i] * 255.0f / 128.0f, 0.0f, 255.0f));
+            for (int i = 0; i < 3; ++i) mv.col[i] = static_cast<uint8_t>(std::clamp(s.col[i], 0.0f, 255.0f));
             mv.col[3] = 255;
             mv.spare = 1.0f;
             verts.push_back(mv);

@@ -575,7 +575,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
             }
             battle_hud_state_.ended = sp.ended;
             battle_hud_state_.player_won = sp.player_won;
-            const bool r_brake = !go || sp.ended || battle_.last_ai_output().input.brake > 0.0f || rst.held;
+            const bool r_brake = go && (sp.ended || battle_.last_ai_output().input.brake > 0.0f || rst.held);   // dark while it waits for GO (SEEN gp2)
             rival_lamps_.brake = std::clamp(rival_lamps_.brake + (r_brake ? 0.2f : -0.2f), 0.0f, 1.0f);
             rival_lamps_.reverse = std::clamp(rival_lamps_.reverse + (rst.gear < 0 ? 0.2f : -0.2f), 0.0f, 1.0f);
         }
@@ -2700,7 +2700,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             const int64_t n = sc ? sc->n : Lr - race_first_;
             if (hud_ready_ && show_hud) {
                 std::vector<GsDraw> cd_draws;
-                race_hud_.draw_countdown(art_.kit(), n, fb_, cd_draws);
+                race_hud_.draw_countdown(art_.kit(), n, battle_on_, fb_, cd_draws);
                 if (sc) race_hud_.draw_pause(art_.kit(), sc->pause, fb_, cd_draws);
                 for (const GsDraw& d : cd_draws) emit_draw(d, gs);
             }

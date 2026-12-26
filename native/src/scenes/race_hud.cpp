@@ -424,7 +424,7 @@ void RaceHud::draw_pause(const home::HomeArt& kit, const game::PauseView& v, con
     text(8, kit.msg(kMsgOff), v.vibration ? kBlack : kRed);
 }
 
-void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, const GpuTexture& fb,
+void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, bool battle, const GpuTexture& fb,
                              std::vector<GsDraw>& out) const {
     if (!loaded_ || n < 2) return;
     const auto sit = hud_seqs_.find(kSeqCountdown);
@@ -437,10 +437,10 @@ void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, const GpuTextu
     cx.fb = &fb;
     cx.out = &out;
 
-    // Mode 10 (test run): words RUN / FOR / TRIAL on parts 9 / 10 / 11.
-    cx.frame_ov[{kTocCountdown, 9}] = 30u;
+    // Words on parts 9 / 10 / 11: RUN / FOR / TRIAL in a test run, PREPARE / FOR / STRUGGLE in a battle (the third is a GUESS: the next picture).
+    cx.frame_ov[{kTocCountdown, 9}] = battle ? 17u : 30u;
     cx.frame_ov[{kTocCountdown, 10}] = 18u;
-    cx.frame_ov[{kTocCountdown, 11}] = 31u;
+    cx.frame_ov[{kTocCountdown, 11}] = battle ? 19u : 31u;
 
     // ms counter (part 13 children 1..3): ".000" for n < 32, countdown for 32 <= n <= 210, hold ".016" from n = 211.
     if (n >= 32) {

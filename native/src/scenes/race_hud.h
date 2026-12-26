@@ -67,7 +67,7 @@ public:
 
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out, bool battle = false) const;
     // Race-start countdown overlay (package 19191, motion bank 19077 seq 27 at c_seq = n - 2).
-    void draw_countdown(const home::HomeArt& kit, int64_t n, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_countdown(const home::HomeArt& kit, int64_t n, bool battle, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
     // The menu of the START button over everything else.
     void draw_pause(const home::HomeArt& kit, const game::PauseView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;

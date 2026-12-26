@@ -679,7 +679,7 @@ void BattleHud::draw_map(const home::HomeArt& kit, const BattleHudState& st, con
             const double rz = dx * fx + dz * fz;   // ahead
             const double sx = kCentreX + rx * kScaleX;
             const double sy = kCentreY - rz * kScaleY;
-            dr.verts.push_back(GsVtx{kOfx + gs_q16(sx - 0.5), kOfyFb0 + gs_q16(sy + dy), 0, 0, r, g, b, 128});
+            dr.verts.push_back(GsVtx{kOfx + gs_q16(sx - 1.0), kOfyFb0 + gs_q16(sy + dy), 0, 0, r, g, b, 128});
         }
         out.push_back(dr);
     };
