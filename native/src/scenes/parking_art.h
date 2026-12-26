@@ -72,7 +72,25 @@ private:
     std::array<Garage3D, kParkingSlots> cars_{};
     std::array<bool, kParkingSlots> car_ok_{};
     ModelDrawSpec::RaceLight light_{};
-    void env_draws(ModelPass& pass, const ModelDrawSpec& spec, const TextureBanks& banks) const;
+    struct Lamp {   // street lamp: a glow that faces the camera, and a shadow of the cars near it
+        float pos[3], size, col[3];
+        uint32_t pic;
+    };
+    std::vector<Lamp> lamps_;
+    // Reflection map: darkening and glare of the light, from the same scene table as the light of the cars.
+    float map_keep_ = 0.5f, glare_ = 0.0f, scene_light_ = 0.0f;
+    int glare_squares_ = 3;
+    struct Fog {
+        float draw = 300.0f, near = 0.0f, far = 0.0f, col[3] = {0, 0, 0};
+    };
+    Fog fog_[2];   // main view, reflection map
+    struct GlareVertex {
+        float x, y, n[3];
+    };
+    std::vector<GlareVertex> glare_mesh_;
+    void draw_glare(GsBatch& gs, const float fwd[3]) const;
+    void draw_lamps(GsBatch& gs, const GpuTexture& target, const modelxf::Mat4& view, float fx, float fy) const;
+    void env_draws(ModelPass& pass, const ModelDrawSpec& spec, const TextureBanks& banks, bool map) const;
 
     void light_ground(ModelPass& pass, const ParkingState& st) const;
     modelxf::Mat4 car_matrix(int slot) const;

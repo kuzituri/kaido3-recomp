@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "formats/car_db.h"
 #include "formats/toc.h"
 #include "platform/log.h"
 #include "scenes/info_text.h"
@@ -395,6 +396,89 @@ bool Parking3D::load_env(Renderer& r, const BuildToc& toc, const IFileSource& ga
         light_.col[2] = level(36);
     }
 
+    // The cars have a light of their own (0x364500): table of scenes at 0x3CA880, 0x34 bytes per area.
+    {
+        const uint32_t scene = group < 4 ? static_cast<uint32_t>(group * 12 + night * 6 + weather) : group == 4 ? 0x30u : 0x31u;
+        uint8_t ptr[4], rec[0x34];
+        std::string e;
+        if (cardb::elf_read(game, 0x3CA880 + 4 * scene, ptr, 4, e) && cardb::elf_read(game, le32(ptr) + 0x34 * static_cast<uint32_t>(area), rec, sizeof rec, e)) {
+            float len = 0.0f;
+            for (int i = 0; i < 3; ++i) len += lef32(rec + 12 + 4 * i) * lef32(rec + 12 + 4 * i);
+            len = std::sqrt(std::max(len, 1e-6f));
+            const auto level = [&](size_t o) { return static_cast<float>(rec[o] + rec[o + 1] + rec[o + 2]) / (3.0f * 255.0f); };
+            for (int i = 0; i < 3; ++i) {
+                light_.dir[0][i] = lef32(rec + 12 + 4 * i) / len;
+                light_.dir[1][i] = -light_.dir[0][i];
+            }
+            light_.amb = level(0x28);
+            light_.col[0] = level(0x2C);
+            light_.col[2] = level(0x30);
+            scene_light_ = light_.col[0];
+            map_keep_ = static_cast<float>(std::min(le32(rec), 128u)) / 128.0f;
+            for (uint32_t k = 0; k < 2; ++k) {   // draw distance, -, colour, fog from / to
+                uint8_t w[20];
+                if (!cardb::elf_read(game, le32(ptr) + 0x10C + 20 * k, w, sizeof w, e)) break;
+                fog_[k].draw = lef32(w);
+                for (int c = 0; c < 3; ++c) fog_[k].col[c] = w[10 - c];
+                fog_[k].near = lef32(w + 12);
+                fog_[k].far = std::max(lef32(w + 16), 1.1f * fog_[k].draw);
+            }
+            uint8_t glare[8];
+            if (cardb::elf_read(game, le32(ptr) + 0x104, glare, 8, e)) {
+                glare_ = lef32(glare + 4);
+                glare_squares_ = 0;   // as in RaceCourse: the program squares while 2 + 4 + 8 + .. stays below the exponent
+                for (int left = static_cast<int>(le32(glare)) - 2, step = 4; left > 0 && step < 1 << 16; step *= 2, ++glare_squares_) left -= step;
+            }
+        } else {
+            log_info("parking: no light of the cars: %s", e.c_str());
+        }
+    }
+
+    if (glare_mesh_.empty()) {   // half sphere of the glare (RaceCourse, race_start.md 28)
+        std::vector<uint8_t> d;
+        std::string e;
+        modelpkg::Package pkg;
+        if (toc.read_entry(game, 2857, d, e) && modelpkg::parse_package(d, pkg, e)) {
+            constexpr double kRadius = 10.0, kFocal = 1000.0, kHalf = 0.5 * kMapSize;
+            const double dist = std::hypot(kRadius * kFocal / kHalf, kRadius);
+            std::vector<uint32_t> tris;
+            for (const modelpkg::Mesh& me : pkg.model.meshes)
+                for (const modelpkg::SubPart& sp : me.subs)
+                    for (const modelpkg::Batch& b : sp.batches) {
+                        modelpkg::strip_to_list(b, tris, false);
+                        for (uint32_t t : tris) {
+                            const modelpkg::Vertex& p = b.verts[t];
+                            const double q = kFocal / (dist - p.pos[2]);
+                            glare_mesh_.push_back({static_cast<float>(kHalf - p.pos[0] * q), static_cast<float>(kHalf + p.pos[1] * q),
+                                                   {p.nrm16[0] / 32768.0f, p.nrm16[1] / 32768.0f, p.nrm16[2] / 32768.0f}});
+                        }
+                    }
+        }
+    }
+
+    // Sub-entry 2: groups of lamps, as in the class packages of a course (RaceCourse, race_courses.md 7).
+    lamps_.clear();
+    size_t lp_off = 0, lp_sz = 0;
+    if (sub_slice(2, lp_off, lp_sz) && lp_sz > 0x10) {
+        size_t p = lp_off + 0x10;
+        const size_t end = lp_off + lp_sz;
+        for (uint32_t n = le32(raw.data() + lp_off); n > 0 && p + 0x60 <= end; --n) {
+            const uint32_t flags = le32(raw.data() + p), pic = le32(raw.data() + p + 4) >> 16, places = le32(raw.data() + p + 0x30);
+            p += 0x60;
+            for (uint32_t k = 0; k < places && p + 0x30 <= end; ++k, p += 0x30) {
+                if ((flags & 0x201) != 0x201) continue;
+                Lamp l{};
+                for (int i = 0; i < 3; ++i) {
+                    l.pos[i] = lef32(raw.data() + p + 4 * i);
+                    l.col[i] = lef32(raw.data() + p + 0x10 + 4 * i);
+                }
+                l.size = lef32(raw.data() + p + 12);
+                l.pic = pic;
+                lamps_.push_back(l);
+            }
+        }
+    }
+
     // Sub-entry 0 (model "0IVX") + sub-entry 1 (TIM2 textures).
     size_t m_off = 0, m_sz = 0, t_off = 0, t_sz = 0;
     env_has_model_ = false;
@@ -478,24 +562,62 @@ void Parking3D::unload(Renderer& r) {
     env_toc_ = 0;
 }
 
-// The sky dome (bit 27 without bit 24 of the second header word: only part 11 of a pack) is nearer than the hills: it goes first and leaves no depth.
-void Parking3D::env_draws(ModelPass& pass, const ModelDrawSpec& spec, const TextureBanks& banks) const {
-    size_t sky = env_model_.subs().size();
-    for (size_t i = 0; i < env_model_.subs().size(); ++i) {
-        if ((env_model_.subs()[i].mat.place & 0x0F000000u) == 0x08000000u) sky = i;
-    }
-    if (sky < env_model_.subs().size()) {
+// Byte 3 of the header word +8 says where a part is drawn: bit 0 the main view, bit 3 the reflection map of the cars.
+void Parking3D::env_draws(ModelPass& pass, const ModelDrawSpec& spec, const TextureBanks& banks, bool map) const {
+    const uint32_t view = map ? 0x08000000u : 0x01000000u;
+    for (const ModelGpu::SubDraw& sub : env_model_.subs()) {
+        if (!(sub.mat.place & view)) continue;
         const size_t first = pass.draws.size();
-        env_model_.append(pass, spec, env_model_.subs()[sky], banks);
-        for (size_t i = first; i < pass.draws.size(); ++i) pass.draws[i].depth = ModelDepth::kTestOnly;
-    }
-    for (size_t i = 0; i < env_model_.subs().size(); ++i) {
-        if (i == sky) continue;
-        const size_t first = pass.draws.size();
-        env_model_.append(pass, spec, env_model_.subs()[i], banks);
+        env_model_.append(pass, spec, sub, banks);
+        const Fog& fog = fog_[map ? 1 : 0];
+        for (size_t k = first; k < pass.draws.size() && fog.far > fog.near; ++k) {
+            ModelDraw& d = pass.draws[k];
+            d.vs.fog[0] = fog.far;
+            d.vs.fog[1] = 255.0f / (fog.far - fog.near);
+            d.vs.fog[2] = 1.0f;
+            for (int c = 0; c < 3; ++c) d.ps.fogc[c] = spec.sub_alpha && d.blend == ModelBlend::kSubAlpha ? 0.0f : fog.col[c];
+        }
         // Trees and bushes (flag 0x10 is off): TEST GEQUAL 0x40 (the pictures hold 0x80 as 255).
-        if (!(env_model_.subs()[i].mat.flags & 0x10))
+        if (!(sub.mat.flags & 0x10))
             for (size_t k = first; k < pass.draws.size(); ++k) pass.draws[k].ps.flags[1] = 127.0f;
+    }
+}
+
+// RaceCourse::update_env: colour = light x (R . V)^(2^squares), V = forward of the main camera.
+void Parking3D::draw_glare(GsBatch& gs, const float fw[3]) const {
+    const float* l = light_.dir[0];
+    float rt[3] = {-fw[2], 0.0f, fw[0]};
+    const float n = std::max(std::hypot(rt[0], rt[2]), 1e-6f);
+    for (float& x : rt) x /= n;
+    const float up[3] = {rt[1] * fw[2] - rt[2] * fw[1], rt[2] * fw[0] - rt[0] * fw[2], rt[0] * fw[1] - rt[1] * fw[0]};
+    const auto dot = [&](const float* a) { return l[0] * a[0] + l[1] * a[1] + l[2] * a[2]; };
+    const float lx = -dot(rt), ly = -dot(up), lv = dot(fw);
+    for (size_t i = 0; i + 2 < glare_mesh_.size(); i += 3) {
+        GsVertex t[3];
+        for (size_t k = 0; k < 3; ++k) {
+            const GlareVertex& g = glare_mesh_[i + k];
+            const float d = lx * g.n[0] + ly * g.n[1] - lv * g.n[2];
+            float s = d > 0.0f ? std::max(0.0f, lv + 2.0f * d * g.n[2]) * std::min(1.0f, 1000.0f * d) : 0.0f;
+            for (int j = 0; j < glare_squares_; ++j) s *= s;
+            const float c = 255.0f * std::min(1.0f, scene_light_ * glare_ * s);
+            t[k] = {g.x, g.y, 0, 0, c, c, c, 128, 0};
+        }
+        gs.add_triangle(map_color_, nullptr, GsBlend::kAdd, t);
+    }
+}
+
+void Parking3D::draw_lamps(GsBatch& gs, const GpuTexture& target, const modelxf::Mat4& view, float fx, float fy) const {
+    for (const Lamp& l : lamps_) {
+        const GpuTexture* t = env_model_.block_texture(l.pic);
+        float c[3];
+        for (int k = 0; k < 3; ++k) c[k] = l.pos[0] * view.m[0][k] + l.pos[1] * view.m[1][k] + l.pos[2] * view.m[2][k] + view.m[3][k];
+        if (!t || !t->tex || c[2] < 1.0f) continue;
+        const float x = 0.5f * modelxf::kTargetW + fx * c[0] / c[2], y = 0.5f * modelxf::kTargetH + fy * c[1] / c[2];
+        const float w = 0.5f * l.size * fx / c[2], h = 0.5f * l.size * fy / c[2];
+        const auto v = [&](float sx, float sy) { return GsVertex{x + sx * w, y + sy * h, 0.5f + 0.5f * sx, 0.5f + 0.5f * sy, 2.0f * l.col[0], 2.0f * l.col[1], 2.0f * l.col[2], 255.0f, 1.0f}; };   // the glow of a race lamp: colour 128 = full light, alpha of the disc
+        const GsVertex a[3] = {v(-1, -1), v(1, -1), v(-1, 1)}, b[3] = {v(1, -1), v(1, 1), v(-1, 1)};
+        gs.add_triangle(target, t, GsBlend::kAdd, a);
+        gs.add_triangle(target, t, GsBlend::kAdd, b);
     }
 }
 
@@ -592,10 +714,12 @@ void Parking3D::emit(GsBatch& gs, const GpuTexture& target, const GpuTexture& de
         TextureBanks banks;
         banks.bank[0] = &env_model_;
         spec.sub_alpha = true;
-        env_draws(env_pass, spec, banks);
+        env_draws(env_pass, spec, banks, false);
         light_ground(env_pass, st);
     }
     gs.add_model(env_pass);
+
+    draw_lamps(gs, target, view, proj.m[0][0], proj.m[1][1]);
 
     // Reflection map of the car the camera looks at, as in a race (race_start.md 28): the surroundings from above the body toward the eye.
     if (env_has_model_ && map_color_.tex) {
@@ -616,6 +740,7 @@ void Parking3D::emit(GsBatch& gs, const GpuTexture& target, const GpuTexture& de
         p.m[2][3] = 1.0f;
         p.m[3][2] = proj.m[3][2];
         spec.mv = look_at(from, to);
+        for (int i = 0; i < 4; ++i) spec.mv.m[i][0] = -spec.mv.m[i][0];   // mirrored
         spec.screen = modelxf::mul(spec.mv, p);
         spec.rot = modelxf::identity();
         spec.cull = ModelCull::kBack;
@@ -623,14 +748,16 @@ void Parking3D::emit(GsBatch& gs, const GpuTexture& target, const GpuTexture& de
         spec.sub_alpha = true;
         TextureBanks banks;
         banks.bank[0] = &env_model_;
-        env_draws(map, spec, banks);
+        env_draws(map, spec, banks, true);
         gs.add_model(map);
-        {   // darkened, as the race darkens its map (FIT)
+        {   // darkened, then the glare of the light added (FUN_00162350)
             const float w = kMapSize;
-            const auto v = [&](float x, float y) { GsVertex q{}; q.x = x; q.y = y; q.a = 64.0f; return q; };
+            const auto v = [&](float x, float y) { GsVertex q{}; q.x = x; q.y = y; q.a = 128.0f * (1.0f - map_keep_); return q; };
             const GsVertex t0[3] = {v(0, 0), v(w, 0), v(0, w)}, t1[3] = {v(w, 0), v(w, w), v(0, w)};
             gs.add_triangle(map_color_, nullptr, GsBlend::kNormal, t0);
             gs.add_triangle(map_color_, nullptr, GsBlend::kNormal, t1);
+            const float fwd[3] = {view.m[0][2], view.m[1][2], view.m[2][2]};
+            draw_glare(gs, fwd);
         }
     }
 
@@ -647,10 +774,22 @@ void Parking3D::emit(GsBatch& gs, const GpuTexture& target, const GpuTexture& de
         rv.near = kNear;
         rv.width = modelxf::kTargetW;
         rv.height = modelxf::kTargetH;
+        rv.draw = fog_[0].draw;
         rv.lamps.night = (st.night != 0);
         rv.lamps.head = st.night ? 1.0f : 0.0f;
         rv.lamps.tail = 0.0f;   // a parked car has only its headlights on (SEEN gp3: the small front lamps, same lens slot, are dark)
         rv.lamps.brake = 0.0f;
+        // The three nearest lamps give the shadows of the night, as in a race (RaceCourse::lamp_shadows).
+        std::vector<std::pair<float, const Lamp*>> near;
+        for (const Lamp& l : lamps_) near.push_back({std::hypot(l.pos[0] - pl.pos[0], l.pos[2] - pl.pos[2]), &l});
+        std::sort(near.begin(), near.end());
+        for (size_t i = 0; i < std::min<size_t>(near.size(), 3); ++i) {
+            constexpr float kReach = 18.0f;
+            Garage3D::RaceView::LampShadow sh{};
+            for (int k = 0; k < 3; ++k) sh.dir[k] = pl.pos[k] - near[i].second->pos[k];
+            sh.alpha = (kReach - std::hypot(sh.dir[0], sh.dir[1], sh.dir[2])) / kReach;
+            if (st.night != 0 && sh.alpha > 0.0f) rv.lamp_shadows.push_back(sh);
+        }
         ModelPass& car_pass = car_pass_[s];
         car_pass = ModelPass{};
         car_pass.color = &target;
@@ -664,8 +803,7 @@ void Parking3D::emit(GsBatch& gs, const GpuTexture& target, const GpuTexture& de
         cars_[s].set_race_light(light);
         cars_[s].set_env_gain(std::min(place, 1.0f));   // GUESS: the map is as dark as the place
         if (map_color_.tex) rv.env = &map_color_;
-        std::fill(rv.window_rgb, rv.window_rgb + 3, 0.1f);   // FIT, like the size of the lamp glows
-        rv.draw = 60.0f;
+        std::fill(rv.window_rgb, rv.window_rgb + 3, 0.1f);   // FIT
         cars_[s].ensure_env(gs);
         cars_[s].race_draws(rv, car_pass.draws);
         gs.add_model(car_pass);

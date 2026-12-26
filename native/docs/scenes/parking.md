@@ -335,16 +335,21 @@ PRACTICE and TIRE EXCHANGE are not implemented.
 - Camera: field of view from top to bottom = atan2(f7, f6) = 39.64 degrees (SEEN: lamp post and car of a capture fall on the same pixels).
   The order of the arguments in section 4 is the other way round.
 - Car: yaw +pi/2 in the matrices of the port (front to the camera), its place is on the ground, so the body is lifted by its ride height.
-- Sub-entry 5 is read as light direction, ambient, light, light from above (GUESS by the order of the scene record), darkened by the place.
-- Sky dome (header +0x08 = 0x08......) lies nearer than the hills: drawn first, without depth. Shadows on the ground: ALPHA 0x42 (Cd - Cs As).
-  Trees: TEST GEQUAL 0x40.
+- **Scene table 0x3CA880** (index as in section 4, 0x150 bytes per scene; FACT, 0x364500, 0x363FE0, 0x35EF30): 5 areas of 0x34 bytes {darkening of the
+  reflection map / 128, second value for view 3, flag, direction to the light xyz, four floats, colours: ambient, light, light from above}; +0x104 exponent
+  and +0x108 strength of the glare in the map; +0x10C three records of 0x14 bytes {draw distance, -, fog colour, fog near, fog far} for the main view, the
+  reflection map and another view. The cars take their light from it, darkened by the place. Sub-entry 5 of the pack is not used by the port (use OPEN).
+- Byte 3 of the header word +0x08 of a part: bit 0 = main view, bit 3 = reflection map. The sky dome (0x08......) is only in the map. Shadows on the
+  ground: ALPHA 0x42 (Cd - Cs As). Trees: TEST GEQUAL 0x40.
+- Sub-entry 2: street lamps as in the class packages of a course (race_courses.md): glow picture, and shadows of the cars away from the three nearest.
 - Headlights: the beam of a race (TOC 2867, race_courses.md) over all opaque textured parts, only for the car the camera looks at (GUESS).
-- Reflection map: the race camera (race_start.md 28) with the surroundings of the parking area, darkened to 0.5 (FIT). Window colour 0.1 and
-  the size of the lamp glows (draw distance 60) are FITs too. Only the headlights are on, not the tail lamps and small front lamps (SEEN).
+- Headlight glow (FUN_00182BE0): mesh and picture 0..3 of TOC 18 by the HEAD LIGHT level (record +0x3D), palette by its colour (+0x3E). Its size also
+  follows the focal length (FUN_00180420).
+- Reflection map: as in a race (race_start.md 28), mirrored, darkened, then the glare half sphere added. Window colour 0.1 is a FIT.
+  Only the headlights are on, not the tail lamps and small front lamps (SEEN).
 - The submenu is gone under the shift-assist question (SEEN); its leave animation starts with the question (GUESS).
-- Against PCSX2_ref: submenu 35.3 dB, shift-assist question 37.7 dB, rival card 32.4 dB (whole screen). D3D12 = Vulkan.
-- OPEN: rays of the headlight glow lie at another angle, seats are not seen through the glass, the side of the body is darker than the
-  reference, painted lines on the ground are fainter.
+- Against PCSX2_ref: submenu 35.3 dB, shift-assist question 37.7 dB, rival card 35.7 dB (whole screen). D3D12 = Vulkan.
+- OPEN: seats are not seen through the glass, painted lines on the ground are fainter.
 
 ## Rival data (state 4, R1) and rival profile (state 0xB)
 

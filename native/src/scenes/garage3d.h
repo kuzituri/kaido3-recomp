@@ -161,8 +161,9 @@ private:
     bool car_ready_ = false;
     ModelGpu lod0_, lod1_, lod1r_, shared_;
     ModelGpu race_textures_;   // LOD2 pictures only: the race draws the LOD1 body with them
-    enum { kPicLens, kPicGlow, kLampPics };
+    enum { kPicLens, kPicGlow, kPicHead, kLampPics };
     GpuTexture lamp_pics_[kLampPics];   // with the alpha of the disc (128 = 1.0)
+    int head_kind_ = 0;   // level of the HEAD LIGHT part: picture and size of the headlight glow
     ModelGpu lamp_fx_;   // TOC 18: lamp glows and the headlight picture on the road
     ModelGpu lod4_;   // the coarsest model, for race_reflection
     TextureBanks banks_;

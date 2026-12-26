@@ -406,9 +406,26 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
     {
         modelpkg::Package fx;
         std::string e;
-        if (!read_package(toc, game, kTocLampFx, fx, nullptr, e) || !lamp_fx_.build(r, fx, 0.0f, carmat::PaintTable{}, carmat::Runtime{}, e))
+        std::vector<uint8_t> raw;
+        if (!read_package(toc, game, kTocLampFx, fx, &raw, e) || !lamp_fx_.build(r, fx, 0.0f, carmat::PaintTable{}, carmat::Runtime{}, e))
             log_info("garage3d: no lamp effects: %s", e.c_str());
         raw_picture(r, fx, 0, lamp_pics_[kPicGlow]);
+        // Headlights: mesh and picture 0..3 by the level of the HEAD LIGHT part, one of 4 palettes by its colour (record +0x3D, +0x3E).
+        const uint8_t* rec = save.usable() ? save.car_record() : nullptr;
+        head_kind_ = rec ? std::min<int>(rec[0x3D], 3) : 0;
+        const size_t kind = static_cast<size_t>(head_kind_), bank = rec && rec[0x3D] ? rec[0x3E] & 3u : 0u;
+        if (kind < fx.textures.blocks.size() && fx.chunks.size() > 1) {
+            const modelpkg::TexBlock& b = fx.textures.blocks[kind];
+            const size_t at = fx.chunks[1].offset + b.offset, n = static_cast<size_t>(b.width) * b.height, pal = at + b.total - b.clut_size + 1024 * bank;
+            if (n != 0 && b.clut_size >= 1024 * (bank + 1) && b.img_size == n && at + b.total <= raw.size()) {
+                std::vector<uint8_t> px(4 * n);
+                for (size_t i = 0; i < n; ++i) {
+                    const uint32_t c = raw[at + b.hdr_size + i];
+                    std::memcpy(&px[4 * i], &raw[pal + 4 * ((c & 0xE7u) | (c & 8u) << 1 | (c & 16u) >> 1)], 4);
+                }
+                if (!r.create_texture(b.width, b.height, px.data(), lamp_pics_[kPicHead], e)) log_info("garage3d: headlight picture: %s", e.c_str());
+            }
+        }
     }
 
     if (!use_room(r, toc, game, save.night() ? kRoomNight : kRoomDay, err)) return false;
@@ -490,6 +507,7 @@ void Garage3D::release_car(Renderer& r) {
     lod4_.release(r);
     shared_.release(r);
     r.release_texture(lamp_pics_[kPicLens]);
+    r.release_texture(lamp_pics_[kPicHead]);
     for (auto& w : wheels_) {
         if (!w) continue;
         w->parts.release(r);
@@ -900,7 +918,8 @@ void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const model
         // Car object +0x474: 0.5 by day, 0.6 at night, for the tail (+0x484) and the brake lamps (+0x488).
         const float level = p.kind == 'h' ? v.lamps.head : (p.kind == 't' ? v.lamps.tail : v.lamps.brake) * (v.lamps.night ? 0.6f : 0.5f);
         const float face = p.kind == 'h' ? -ahead * ahead * ahead : ahead;
-        if (!lamp_pics_[kPicGlow].tex || level <= 0.0f || face <= 0.0f) continue;
+        const GpuTexture& pic = lamp_pics_[p.kind == 'h' ? kPicHead : kPicGlow];
+        if (!pic.tex || level <= 0.0f || face <= 0.0f) continue;
         float at[3], to[3], len = 0.0f, depth = v.view.m[3][2], down = v.view.m[3][1];
         for (int i = 0; i < 3; ++i) {
             at[i] = p.pos[0] * v.car.m[0][i] + p.pos[1] * v.car.m[1][i] + p.pos[2] * v.car.m[2][i] + v.car.m[3][i];
@@ -911,7 +930,7 @@ void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const model
         }
         len = std::sqrt(len);
         if (len < 1.0f || depth < v.near) continue;
-        const float size = face * std::max(1.0f, 1.0f + 10.0f * depth / v.draw);
+        const float size = face * std::max(1.0f, 0.96049f * v.width / v.fx * (1.0f + 10.0f * depth / v.draw));
         // FUN_001412A0 with the x axis of the view: the rays lean by the angle at which the lamp lies below the eye.
         const float ray = std::sqrt(down * down + depth * depth), s = down / ray, c = depth / ray;
         modelxf::Mat4 obj = modelxf::identity();
@@ -921,9 +940,9 @@ void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const model
             obj.m[2][i] = (v.view.m[i][0] * c + v.view.m[i][1] * s) * size;
             obj.m[3][i] = at[i] + 0.5f * to[i] / len;
         }
-        // Mesh 6 = tail and brake lamps; meshes 0..3 = kinds of headlights (GUESS: 0).
+        // Mesh 6 = tail and brake lamps; meshes 0..3 = levels of the headlights.
         const float red[4] = {0.5f, 0.0f, 0.0f, level}, white[4] = {0.5f, 0.5f, 0.5f, level};
-        append_lamp_fx(pass, lamp_fx_, banks_, p.kind == 'h' ? 0 : 6, lamp_pics_[kPicGlow], obj, v.view, proj, p.kind == 'h' ? white : red);
+        append_lamp_fx(pass, lamp_fx_, banks_, p.kind == 'h' ? static_cast<uint32_t>(head_kind_) : 6u, pic, obj, v.view, proj, p.kind == 'h' ? white : red);
     }
 }
 
