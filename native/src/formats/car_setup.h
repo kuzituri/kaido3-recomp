@@ -72,7 +72,11 @@ struct CarSetup {
     bool carbon_bonnet = false, carbon_boot = false;
     bool sheet_bonnet = false, sheet_sides = false;   // cutting sheets present on side 0 / side 1
     bool luster_bonnet = false, luster_sides = false; // any non-empty layer on side 0 / side 1 has its luster bit
+    bool maziora = false;                             // rec+0 == -1: MAZIORA body paint (FUN_003617C0)
 };
+
+// Paint records of a car record (`car_rec` = 0xD8 bytes) using its car DB record (`db_rec` = 0x1C00 bytes).
+void build_paint_records(const uint8_t* db_rec, const uint8_t* car_rec, Paint out[9], bool& maziora);
 
 // Reads the car record of `car_id`, the save's ride / camber / toe steps and the paint records of the save's car.
 bool load_car_setup(const IFileSource& game, uint32_t car_id, const saveio::SaveData& save, CarSetup& out,

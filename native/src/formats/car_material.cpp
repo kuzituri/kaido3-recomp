@@ -30,14 +30,13 @@ bool is_transparent(uint32_t flags) {
     return (flags & 0x4000000) != 0 || (flags & 0x100000) != 0;
 }
 
+}  // namespace
+
 // FUN_00178500: the slots of the body package that take the body paints: the body, roof, bonnet, boot, side and wing meshes. The others keep
 // the colour of the header even where a sub-part has a paint mask (the tail lamps of the Audi RS6, mesh 14).
-constexpr uint32_t kBodyPaints = 0x23F;
 bool is_painted(uint32_t mesh) {
     return mesh == 0 || (mesh >= 4 && mesh <= 6) || mesh == 0x33 || mesh == 0x34 || mesh == 0x37 || mesh == 0x38 || mesh >= 0x100;
 }
-
-}  // namespace
 
 // Paint slot masks of the records (FUN_00185EB0 order, model_material.py SLOT_OF_RECORD).
 PaintTable PaintTable::from_setup(const carsetup::CarSetup& s) {
@@ -48,6 +47,7 @@ PaintTable PaintTable::from_setup(const carsetup::CarSetup& s) {
     t.sheet_sides = s.sheet_sides;
     t.luster_bonnet = s.luster_bonnet;
     t.luster_sides = s.luster_sides;
+    t.maziora = s.maziora;
     t.bit[0] = t.carbon;
     t.rec[0] = s.paint[4];
     for (int i = 0; i < 9; ++i) {
@@ -79,6 +79,9 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
         }
         if (!(s.mask & 0x1000)) alpha = pv.alpha;
         if (!(s.mask & 0x800)) refl = pv.refl;
+        // FUN_00178500: MAZIORA applies to body slot masks 0x1..0x8 (excluding carbon bonnet/boot matched at i == 0)
+        // when the sub-part uses the reflective-paint program (state bit 0x400).
+        if (paint.maziora && (paint.bit[i] & 0xFu) != 0 && (s.vi09 & 0x400u) != 0) s.maziora = true;
         break;
     }
     // Window tints (FUN_00181C00 case 0x16): alpha = 1 - (1 - f) * k with f = 0 in the upright pass and f = 1 in the

@@ -34,6 +34,7 @@ struct SubMat {
     uint8_t env_bank = 0;
     uint16_t env_block = 0;
     bool env_dst_alpha = false;   // reflection with the strength of the destination alpha (class A), else qw53.w (class B)
+    bool maziora = false;         // FUN_00178500 state bit 8: MAZIORA normal-driven colour in model_vs.hlsl
 };
 
 // Paint slots of the car: slot mask -> paint record (FUN_0017C970 looks up the first matching entry). Order and rule of
@@ -45,10 +46,15 @@ struct PaintTable {
     bool sheet_sides = false;      // side 1 has a cutting sheet
     bool luster_bonnet = false;    // side 0 luster flag
     bool luster_sides = false;     // side 1 luster flag
+    bool maziora = false;          // rec+0 == -1: MAZIORA body paint
     uint32_t bit[kN] = {};
     carsetup::Paint rec[kN];
     static PaintTable from_setup(const carsetup::CarSetup& s);
 };
+
+// FUN_00178500: body paint mask bits and meshes that receive body paints.
+constexpr uint32_t kBodyPaints = 0x23F;
+bool is_painted(uint32_t mesh);
 
 struct Runtime {
     float fade = 0.0f;              // FUN_00181C00 window fade f (0 in the GARAGE upright pass)

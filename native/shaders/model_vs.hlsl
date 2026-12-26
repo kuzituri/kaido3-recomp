@@ -16,7 +16,7 @@ cbuffer ModelVsParams : register(b0)
     row_major float4x4 mv;         // object x view of this pass (reflection packet normal)
     float4 light0;                 // direction toward light 0 (xyz)
     float4 light1;                 // direction toward light 1 (xyz)
-    float4 amb;                    // x = qw56 (ambient factor)
+    float4 amb;                    // x = qw56 (ambient factor), y = 1: MAZIORA paint (rec+0 == -1)
     float4 mat;                    // qw54 rgba
     float4 family;                 // x = program family (0 lit normal, 1 lit x vcol, 2 unlit vcol, 3 mirror), y = qw218 scale,
                                    // z = 1: reflection packet (env draw), w = qw53.w
@@ -71,9 +71,26 @@ float4 vertex_colour(float3 nrm, float4 vcolf)
     float4 c;
     if (fam == 0)
     {
-        // lit by normal: trunc(light * qw218 * qw54), clamped to 255; alpha = trunc(128 * qw54.w), clamped to 128
-        c.rgb = min(float3(255.0, 255.0, 255.0), trunc(light * scale * mat.rgb));
-        c.a = min(128.0, trunc(128.0 * mat.a));
+        if (amb.y > 0.5)
+        {
+            // MAZIORA (rec+0 == -1): replace material colour by a function of the view-space normal n (not renormalised).
+            const float3 vn = mul(float4(nrm, 0.0), mv).xyz;
+            const float mz = min(vn.z, 0.0);
+            const float mz2 = mz * mz;
+            const float m = mz2 * mz2 * mz;
+            const float nx2 = vn.x * vn.x;
+            const float ny2 = vn.y * vn.y;
+            const float q = nx2 * nx2 + ny2 * ny2;
+            const float3 mc = float3(40.0 * (1.0 + m), 40.0 * (q - m), 40.0 * (1.0 - q));
+            c.rgb = min(float3(255.0, 255.0, 255.0), trunc(light * mc));
+            c.a = 128.0;
+        }
+        else
+        {
+            // lit by normal: trunc(light * qw218 * qw54), clamped to 255; alpha = trunc(128 * qw54.w), clamped to 128
+            c.rgb = min(float3(255.0, 255.0, 255.0), trunc(light * scale * mat.rgb));
+            c.a = min(128.0, trunc(128.0 * mat.a));
+        }
     }
     else if (fam == 1)
     {

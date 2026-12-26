@@ -27,6 +27,13 @@ public:
     static size_t draw(const home::HomeArt& kit, int64_t L, const DressUp& v, const SeqLens& lens,
                        const GpuTexture& fb, std::vector<GsDraw>& out, const SheetCallback& sheet = {});
 
+    // Shared helpers reused by BodyColorArt (same widget rules, groups and sequences).
+    static void draw_header_and_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool with_header,
+                                     bool with_help, bool with_strip, uint32_t help);
+    static void draw_hsv_picker(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, uint32_t pk_id,
+                                int seq_in, int seq_out, int64_t len_in, int64_t t, bool leaving,
+                                int row, int h, int s, int val, int64_t blink_from);
+
 private:
     struct Util;
     static void draw_menus(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L,

@@ -25,6 +25,8 @@
 #include "render/renderer.h"
 #include "scenes/car_select_state.h"
 #include "scenes/day_shop_state.h"
+#include "scenes/body_color_state.h"
+#include "scenes/sticker_tune_state.h"
 #include "scenes/dress_up_state.h"
 #include "scenes/sheet_preview.h"
 #include "scenes/parts_shop_state.h"
@@ -75,7 +77,7 @@ public:
     void start(int64_t enter_label);
     // Day HOME SHOP menu (screen 0x27) and NEW CAR DEALER (screen 0x14), hosted using GarageScene's 3D layer & plate editor.
     void start_day_shop(int64_t first_label);
-    bool day_shop_on() const { return day_shop_on_ || used_dealer_on_ || tuning_dealer_on_ || parts_shop_on_ || dress_up_on_; }
+    bool day_shop_on() const { return day_shop_on_ || used_dealer_on_ || tuning_dealer_on_ || parts_shop_on_ || dress_up_on_ || body_color_on_ || sticker_tune_on_; }
     int64_t day_shop_exit_label() const {
         if (used_dealer_on_) return used_dealer_.exit_to_home_first_car() ? used_dealer_.exit_label() : -1;
         if (tuning_dealer_on_) return tuning_dealer_.exit_to_home_first_car() ? tuning_dealer_.exit_label() : -1;
@@ -160,6 +162,11 @@ private:
     void draw_parts_shop(int64_t L, GsBatch& gs);
     void tick_dress_up(int64_t L, const PadFrame& in);
     void draw_dress_up(int64_t L, GsBatch& gs);
+    void tick_body_color(int64_t L, const PadFrame& in);
+    void draw_body_color(int64_t L, GsBatch& gs);
+    void repaint_body_color(const bodycolor::BodyColor& v);
+    void tick_sticker_tune(int64_t L, const PadFrame& in);
+    void draw_sticker_tune(int64_t L, GsBatch& gs);
     void load_menu_car(int64_t L);
     void load_dealer_car(int64_t L, bool owned, bool silent, int64_t min_wait);
     void load_used_car(int64_t L, bool owned, int owned_index, const std::array<uint8_t, game::kCarRecSize>* record,
@@ -260,6 +267,20 @@ private:
     dressup::SeqLens dress_up_lens_;
     dressup::DressUp dress_up_;
     dressup::DressUpLog dress_up_log_;
+    bodycolor::SeqLens body_color_lens_;
+    bodycolor::BodyColor body_color_;
+    bodycolor::BodyColorLog body_color_log_;
+    bool body_color_on_ = false;
+    bool body_color_paint_dirty_ = false;
+    stickertune::BonusTable sticker_bonus_;
+    stickertune::SeqLens sticker_tune_lens_;
+    stickertune::StickerTune sticker_tune_;
+    stickertune::StickerTuneLog sticker_tune_log_;
+    bool sticker_tune_on_ = false;
+    float sticker_cam_yaw_ = 0.0f;
+    bool sticker_cam_snapped_ = false;
+    int64_t sticker_cam_label_ = -1;
+    int sticker_tex_written_ = 0;
     sheets::Preview sheet_preview_;
     game::DressUpPresets dress_up_presets_;
     game::DealerData dealer_data_;

@@ -301,9 +301,11 @@ void DressUpArt::draw_menus(const home::HomeArt& kit, home::HomeArt::Ctx& cx, in
         const int64_t tt = std::max<int64_t>(L - (leaving ? v.state_out : v.state_from), 0);
         if (leaving) {
             kit.play_seq(cx, kTocTop, kSeqTopOut, tt, false, true);
-        } else if (v.prev == State::kSheetMenu || v.prev == State::kColourMenu) {
-            kit.play_seq(cx, kTocTop, kSeqTopReturn, tt, false, true);
         } else {
+            // 0x76 (title and label bar) plays with 0x75 (cards) when a sub menu closes.
+            if (v.prev == State::kSheetMenu || v.prev == State::kColourMenu) {
+                kit.play_seq(cx, kTocTop, kSeqTopReturn, tt, false, true);
+            }
             kit.play_seq(cx, kTocTop, kSeqTopIn, tt, false, true);
         }
         const bool open = !leaving && (under_dlg || tt >= lens.top_in);
@@ -544,63 +546,67 @@ size_t DressUpArt::draw_editor(const home::HomeArt& kit, home::HomeArt::Ctx& cx,
     return under;
 }
 
-void DressUpArt::draw_picker(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L,
-                             const DressUp& v, const SeqLens& lens) {
-    const bool leaving = v.state == State::kPicker && v.state_out >= 0;
-    const int64_t t = std::max<int64_t>(L - (leaving ? v.state_out : v.state_from), 0);
-    kit.play_seq(cx, kTocPicker, leaving ? kSeqPickerOut : kSeqPickerIn, t, false, true);
-    const bool show = !leaving && t >= lens.picker_in;
-    const int row = std::clamp(v.picker_row_index(), 0, 3);
+void DressUpArt::draw_header_and_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool with_header,
+                                      bool with_help, bool with_strip, uint32_t help) {
+    Util::draw_header_and_help(kit, cx, with_header, with_help, with_strip, help);
+}
+
+void DressUpArt::draw_hsv_picker(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, uint32_t pk_id,
+                                 int seq_in, int seq_out, int64_t len_in, int64_t t, bool leaving,
+                                 int row, int h, int s, int val, int64_t blink_from) {
+    kit.play_seq(cx, pk_id, leaving ? seq_out : seq_in, t, false, true);
+    const bool show = !leaving && t >= len_in;
+    row = std::clamp(row, -1, 3);   // -1: no row is lit (a question is open)
+    h = std::clamp(h, 0, 359);
+    s = std::clamp(s, 0, 255);
+    val = std::clamp(val, 0, 255);
 
     // Group 24 = dark frames of all rows, group 23 = light frame over the cursor row (sequence 0x2C1); its marker blinks too.
-    PartsArt::light_children(kit, cx, kTocPicker, 23u, show ? row : -1,
-                             PartsArt::blink(kit, kSeqRowPulse, 23u, L - v.blink_from));
-    if (show && row < 3) {
-        cx.ov[{kTocPicker, static_cast<uint32_t>(row)}][kPropAlpha] = PartsArt::blink(kit, kSeqBlink, 0, L - v.blink_from);
+    PartsArt::light_children(kit, cx, pk_id, 23u, show ? row : -1,
+                             PartsArt::blink(kit, kSeqRowPulse, 23u, L - blink_from));
+    if (show && row >= 0 && row < 3) {
+        cx.ov[{pk_id, static_cast<uint32_t>(row)}][kPropAlpha] = PartsArt::blink(kit, kSeqBlink, 0, L - blink_from);
     }
 
     // Shift markers 0, 1, 2 by H*248/360, (S*248)>>8, (V*248)>>8.
-    const int h = std::clamp(v.picker_hue(), 0, 359);
-    const int s = std::clamp(v.picker_sat(), 0, 255);
-    const int val = std::clamp(v.picker_val(), 0, 255);
     const double marker_dx[3] = {
         h * 248.0 / 360.0,
         static_cast<double>((s * 248) >> 8),
         static_cast<double>((val * 248) >> 8),
     };
     const auto prop_of = [&](uint32_t part, int prop) {
-        const auto it = cx.ov.find({kTocPicker, part});
+        const auto it = cx.ov.find({pk_id, part});
         if (it != cx.ov.end()) {
             const auto pit = it->second.find(prop);
             if (pit != it->second.end()) return pit->second;
         }
-        return kit.node_default(kTocPicker, part, prop);
+        return kit.node_default(pk_id, part, prop);
     };
     double marker_x[3] = {};
     for (uint32_t i = 0; i < 3; ++i) {
         marker_x[i] = prop_of(i, kPropX) + marker_dx[i];
-        cx.ov[{kTocPicker, i}][kPropX] = marker_x[i];
+        cx.ov[{pk_id, i}][kPropX] = marker_x[i];
     }
 
     // Save alpha of sprites 7 & 8 and hide them so we replace them with dynamic gradients.
     const double g7_alpha = prop_of(7u, kPropAlpha);
     const double g8_alpha = prop_of(8u, kPropAlpha);
-    cx.ov[{kTocPicker, 7u}][kPropAlpha] = 0.0;
-    cx.ov[{kTocPicker, 8u}][kPropAlpha] = 0.0;
+    cx.ov[{pk_id, 7u}][kPropAlpha] = 0.0;
+    cx.ov[{pk_id, 8u}][kPropAlpha] = 0.0;
 
     // Hide markers during the main walk so we draw them on top of the gradient bars.
     double m_alpha[3] = {};
     for (uint32_t i = 0; i < 3; ++i) {
         m_alpha[i] = prop_of(i, kPropAlpha);
-        cx.ov[{kTocPicker, i}][kPropAlpha] = 0.0;
+        cx.ov[{pk_id, i}][kPropAlpha] = 0.0;
     }
 
-    kit.walk(cx, kTocPicker, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.walk(cx, pk_id, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
     // S and V bars: shapes 7 and 8 of group 22, a 256 x 8 quad 4 lines down in their row.
-    const UiPackage& pk = kit.pkg(kTocPicker);
+    const UiPackage& pk = kit.pkg(pk_id);
     double gx = 0.0, gy = 0.0;
-    PartsArt::origin(kit, cx, kTocPicker, 6u, -1, gx, gy);
+    PartsArt::origin(kit, cx, pk_id, 6u, -1, gx, gy);
     constexpr double bar_w = 256.0, bar_h = 8.0;
     const double panel_alpha = prop_of(22u, kPropAlpha);
     int s0[3], s1[3], v0[3], v1[3];
@@ -620,17 +626,25 @@ void DressUpArt::draw_picker(const home::HomeArt& kit, home::HomeArt::Ctx& cx, i
         pk.part(i, ti, idxi);
         if (ti != 0 || idxi >= pk.sprites.size()) continue;
         double mx = 0.0, my = 0.0;
-        PartsArt::origin(kit, cx, kTocPicker, i, -1, mx, my);
-        const std::map<int, double> P = cx.ov[{kTocPicker, i}];
-        kit.emit_sprite(cx, kTocPicker, i, pk.sprites[idxi], P, marker_x[i], prop_of(i, kPropY),
+        PartsArt::origin(kit, cx, pk_id, i, -1, mx, my);
+        const std::map<int, double> P = cx.ov[{pk_id, i}];
+        kit.emit_sprite(cx, pk_id, i, pk.sprites[idxi], P, marker_x[i], prop_of(i, kPropY),
                         prop_of(i, kPropSx), prop_of(i, kPropSy), panel_alpha * m_alpha[i], mx, my, 1.0, 1.0);
     }
 
     if (show) {
-        PartsArt::put_msg(kit, cx, kTocPicker, 3u, kMsgNumber, {h});
-        PartsArt::put_msg(kit, cx, kTocPicker, 4u, kMsgNumber, {s});
-        PartsArt::put_msg(kit, cx, kTocPicker, 5u, kMsgNumber, {val});
+        PartsArt::put_msg(kit, cx, pk_id, 3u, kMsgNumber, {h});
+        PartsArt::put_msg(kit, cx, pk_id, 4u, kMsgNumber, {s});
+        PartsArt::put_msg(kit, cx, pk_id, 5u, kMsgNumber, {val});
     }
+}
+
+void DressUpArt::draw_picker(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L,
+                             const DressUp& v, const SeqLens& lens) {
+    const bool leaving = v.state == State::kPicker && v.state_out >= 0;
+    const int64_t t = std::max<int64_t>(L - (leaving ? v.state_out : v.state_from), 0);
+    draw_hsv_picker(kit, cx, L, kTocPicker, kSeqPickerIn, kSeqPickerOut, lens.picker_in, t, leaving,
+                    v.picker_row_index(), v.picker_hue(), v.picker_sat(), v.picker_val(), v.blink_from);
 }
 
 void DressUpArt::draw_strip_menu(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L,

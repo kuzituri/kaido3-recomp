@@ -361,6 +361,30 @@ bool Garage3D::use_car(Renderer& r, const CarFiles& c, std::string& err) {
     return true;
 }
 
+void Garage3D::repaint(const carmat::PaintTable& paint) {
+    if (!car_ready_) return;
+    lod0_.repaint(paint, true);
+    lod1_.repaint(paint, true);
+    lod1r_.repaint(paint, true);
+    shared_.repaint(paint, false);
+    lod4_.repaint(paint, true);
+    built_yaw_ = -1e9;
+}
+
+bool Garage3D::set_stickers(Renderer& r, const BuildToc& toc, const IFileSource& game, const uint8_t sticker[16],
+                            std::string& err) {
+    if (!car_ready_) return false;
+    std::memcpy(look_.sticker, sticker, sizeof(look_.sticker));
+    if (look_.has_stickers() && lod0_.block_count() > 5) {
+        int w = 0, h = 0;
+        std::vector<uint8_t> rgba, alpha_raw;
+        if (!carparts::compose_stickers(toc, game, look_.sticker, w, h, rgba, alpha_raw, err)) return false;
+        if (!lod0_.set_block_texture(r, 5, w, h, rgba.data(), err)) return false;
+    }
+    built_yaw_ = -1e9;
+    return true;
+}
+
 // A picture with the alpha of the disc (128 = 1.0) instead of the scaled one.
 void Garage3D::raw_picture(Renderer& r, const modelpkg::Package& p, size_t block, GpuTexture& out) {
     if (block >= p.textures.blocks.size()) return;

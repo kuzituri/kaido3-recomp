@@ -37,8 +37,17 @@ const GpuTexture* ModelGpu::block_texture(uint32_t block) const {
     return (block < textures_.size() && textures_[block].tex) ? &textures_[block] : nullptr;
 }
 
+bool ModelGpu::set_block_texture(Renderer& r, uint32_t block, int w, int h, const uint8_t* rgba, std::string& err) {
+    if (block >= textures_.size()) return false;
+    GpuTexture next;
+    if (!r.create_texture(w, h, rgba, next, err)) return false;
+    r.release_texture(textures_[block]);
+    textures_[block] = next;
+    return true;
+}
+
 void fill_model_uniforms(ModelVsUniform& vs, const ModelDrawSpec& spec, float amb56, const float mat[4], int family,
-                         float scale, bool env, float refl) {
+                         float scale, bool env, float refl, bool maziora) {
     static const modelxf::Lights lights = modelxf::default_lights();
     flatten(spec.screen, vs.screen);
     flatten(spec.rot, vs.rot);
@@ -48,7 +57,8 @@ void fill_model_uniforms(ModelVsUniform& vs, const ModelDrawSpec& spec, float am
         vs.light[k][3] = 0.0f;
     }
     vs.amb[0] = amb56;
-    vs.amb[1] = vs.amb[2] = vs.amb[3] = 0.0f;
+    vs.amb[1] = maziora ? 1.0f : 0.0f;
+    vs.amb[2] = vs.amb[3] = 0.0f;
     for (int k = 0; k < 4; ++k) vs.mat[k] = mat[k];
     vs.family[0] = static_cast<float>(family);
     vs.family[1] = scale;
@@ -193,6 +203,26 @@ void ModelGpu::release(Renderer& r) {
     vcount_ = icount_ = 0;
 }
 
+void ModelGpu::repaint(const carmat::PaintTable& paint, bool body) {
+    for (SubDraw& s : subs_) {
+        carmat::SubMat& m = s.mat;
+        const uint32_t paints = body && !carmat::is_painted(s.mesh) ? m.mask & ~carmat::kBodyPaints : m.mask;
+        for (int i = 0; i < carmat::PaintTable::kN; ++i) {
+            if (!(paints & paint.bit[i])) continue;
+            if ((paint.bit[i] & 0xFu) != 0) {
+                const carsetup::Paint& pv = paint.rec[i];
+                if (!(m.mask & 0x400u)) {
+                    for (int k = 0; k < 3; ++k) m.qw54[k] = pv.rgb[k];
+                }
+                if (!(m.mask & 0x1000u)) m.qw54[3] = pv.alpha;
+                if (!(m.mask & 0x800u)) m.qw53w = pv.refl;
+                m.maziora = paint.maziora && (m.vi09 & 0x400u) != 0;
+            }
+            break;
+        }
+    }
+}
+
 void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw& s, const TextureBanks& banks) const {
     const carmat::SubMat& m = s.mat;
     float qw54[4] = {m.qw54[0], m.qw54[1], m.qw54[2], m.qw54[3]};
@@ -239,7 +269,7 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
         const float boost = 1.35f;
         for (int k = 0; k < 3; ++k) qw54[k] = qw54[k] * boost > 1.0f ? 1.0f : qw54[k] * boost;
     }
-    fill_model_uniforms(d.vs, spec, m.qw56, qw54, s.family, s.scale, false, refl);
+    fill_model_uniforms(d.vs, spec, m.qw56, qw54, s.family, s.scale, false, refl, m.maziora && !spec.force_shadow);
     d.ps.flags[0] = d.tex ? 1.0f : 0.0f;
     d.ps.flags[1] = aref;
     d.fogged = (m.prim & 0x20) != 0;

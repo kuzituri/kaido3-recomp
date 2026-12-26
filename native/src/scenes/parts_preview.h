@@ -19,6 +19,8 @@ namespace partslib {
 
 // Camera preset B at rest (view row 0, with its horizontal shift), used by the DAY SHOP menu.
 garage::Garage3D::View preset_b_view();
+// Camera preset A orbit (parts_library.md 8.2), used by STICKER TUNE (views 1..4).
+garage::Garage3D::View preset_a_view(float pitch, float yaw, float dolly, float pan_x, float pan_y);
 
 class PartsPreview {
 public:

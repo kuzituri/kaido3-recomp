@@ -222,7 +222,7 @@ void DayShopArt::put_price_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx,
     double gx = 0.0, gy = 0.0;
     origin(kit, pk, part, -1, gx, gy);
     const home::HomeArt::Box b = kit.box(pk, part);
-    const double pen0 = std::floor(gx + b.x + 0.5) + (b.kind == kKindRight ? b.w - total : 0);
+    const double pen0 = std::floor(gx + b.x + 0.5) + (b.kind == kKindRight ? b.w - total : (b.kind & 2u) ? std::floor((b.w - total) / 2.0) : 0);
     const double y = std::floor(gy + b.y + 0.5);
     double pen = pen0;
     for (size_t i = 0; i < cells.size(); ++i) {

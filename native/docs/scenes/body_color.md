@@ -128,3 +128,9 @@ From day HOME: SHOP, RIGHT x4, OK (DRESS UP SHOP), RIGHT x2, OK (state 3). Never
 4. Not enough money: needs money < 150 (memory edit by the capture owner).
 5. DEALER on a car with many colours: dot layout and wrap.
 Also open: the order of gradient ends on screen (capture 2).
+
+## Native state (compared with PCSX2_ref)
+- `body_color_state`, `body_color_art`: DEALER 37..47 dB, MAZIORA 39..40 dB over half a turn, OPTIONAL 36..42 dB, question 41 dB. In memory only.
+- A changed H / S / V or OK on DEFAULT does not start the blink of the row again; a move of the cursor does. No row is lit under the question.
+- The price of the question is centred (text kind 34). The rows wrap.
+- Back in DRESS UP SHOP state 0 the cards play 0x75 again together with 0x76 (title and bar).

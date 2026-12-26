@@ -169,6 +169,32 @@ bool set_mud_flaps(const IFileSource& game, modelpkg::Package& pkg, const Look& 
     return true;
 }
 
+bool compose_stickers(const BuildToc& toc, const IFileSource& game, const uint8_t sticker[16],
+                      int& w, int& h, std::vector<uint8_t>& rgba, std::vector<uint8_t>& alpha_raw,
+                      std::string& err) {
+    std::vector<uint8_t> d;
+    std::vector<Tim2Picture> pics;
+    constexpr int kTileW = 128, kTileH = 32, kW = 256, kH = 256;
+    if (!toc.read_entry(game, kTocStickers, d, err) || !parse_tim2(d, pics, err)) return false;
+    w = kW;
+    h = kH;
+    rgba.assign(static_cast<size_t>(kW) * kH * 4, 0);
+    alpha_raw.assign(static_cast<size_t>(kW) * kH, 0);
+    for (int i = 0; i < 16; ++i) {
+        const uint8_t id = sticker[i];
+        if (id >= pics.size()) continue;
+        std::vector<uint8_t> px;
+        if (pics[id].width != kTileW || pics[id].height != kTileH || !tim2_decode_rgba(d, pics[id], px, err)) {
+            log_info("car: sticker %u: unexpected picture", id);
+            continue;
+        }
+        for (int y = 0; y < kTileH; ++y)
+            std::memcpy(&rgba[((static_cast<size_t>(i / 2) * kTileH + y) * kW + static_cast<size_t>(i % 2) * kTileW) * 4],
+                        &px[static_cast<size_t>(y) * kTileW * 4], kTileW * 4);
+    }
+    return true;
+}
+
 bool fill_pictures(const BuildToc& toc, const IFileSource& game, modelpkg::Package& pkg, const Look& look,
                    std::string& err, int lod) {
     std::vector<modelpkg::TexBlock>& blocks = pkg.textures.blocks;
@@ -229,27 +255,11 @@ bool fill_pictures(const BuildToc& toc, const IFileSource& game, modelpkg::Packa
     }
 
     if (lod == 0 && look.has_stickers() && blocks.size() > 5) {
-        std::vector<uint8_t> d;
-        std::vector<Tim2Picture> pics;
-        constexpr int kTileW = 128, kTileH = 32, kW = 256, kH = 256;
-        if (!toc.read_entry(game, kTocStickers, d, err) || !parse_tim2(d, pics, err)) return false;
         modelpkg::TexBlock& b = blocks[5];
-        b.width = kW;
-        b.height = kH;
-        b.rgba.assign(static_cast<size_t>(kW) * kH * 4, 0);
-        b.alpha_raw.assign(static_cast<size_t>(kW) * kH, 0);
-        for (int i = 0; i < 16; ++i) {
-            const uint8_t id = look.sticker[i];
-            if (id >= pics.size()) continue;
-            std::vector<uint8_t> px;
-            if (pics[id].width != kTileW || pics[id].height != kTileH || !tim2_decode_rgba(d, pics[id], px, err)) {
-                log_info("car: sticker %u: unexpected picture", id);
-                continue;
-            }
-            for (int y = 0; y < kTileH; ++y)
-                std::memcpy(&b.rgba[((static_cast<size_t>(i / 2) * kTileH + y) * kW + static_cast<size_t>(i % 2) * kTileW) * 4],
-                            &px[static_cast<size_t>(y) * kTileW * 4], kTileW * 4);
-        }
+        int w = 0, h = 0;
+        if (!compose_stickers(toc, game, look.sticker, w, h, b.rgba, b.alpha_raw, err)) return false;
+        b.width = static_cast<uint16_t>(w);
+        b.height = static_cast<uint16_t>(h);
         b.has_pixels = true;
     }
     return true;

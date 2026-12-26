@@ -42,5 +42,9 @@ bool set_mud_flaps(const IFileSource& game, modelpkg::Package& pkg, const Look& 
 // block 2 = sides (side 1 sheets), block 5 = window stickers (LOD0 only).
 bool fill_pictures(const BuildToc& toc, const IFileSource& game, modelpkg::Package& pkg, const Look& look,
                    std::string& err, int lod = 0);
+// Composes the 256x256 sticker atlas (16 tiles of 128x32 from TOC 19) for LOD0 block 5.
+bool compose_stickers(const BuildToc& toc, const IFileSource& game, const uint8_t sticker[16],
+                      int& w, int& h, std::vector<uint8_t>& rgba, std::vector<uint8_t>& alpha_raw,
+                      std::string& err);
 
 }  // namespace carparts

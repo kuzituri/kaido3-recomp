@@ -48,39 +48,6 @@ int32_t floordiv(int32_t a, int32_t b) {
     return q;
 }
 
-// Paint records of the save's car (FUN_00185EB0, port of model_material.py build_paint). `rec` = car DB record of the car.
-// Records 4..8 are code constants; records 0..3 come from the DB (c = save s16 +0) or are the reset value (c == -1), and
-// c == -2 takes the DB row of s16 +2 and replaces records 0 and 2 with the custom colour (hue s16 +4, sat +6, value +7).
-void build_paint_records(const uint8_t* rec, const saveio::SaveData& save, Paint out[9]) {
-    struct Raw { uint16_t hue; uint8_t sat, val, refl, alpha; };
-    static const Raw kFixed[9] = {{0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 255},
-                                  {0, 0, 0, 0xAA, 0xAA}, {0, 0, 0, 0xAA, 0xDC}, {0, 0, 0, 0xAA, 0xFF}, {0, 0, 0x14, 100, 255}};
-    const int c = save.car_s16(0);
-    Raw raw[9];
-    for (int i = 0; i < 9; ++i) raw[i] = kFixed[i];
-    const int base = c == -2 ? save.car_s16(2) : c;
-    for (int i = 0; i < 4; ++i) {
-        const size_t p = 0x1AF4 + 16 * static_cast<size_t>(base < 0 ? 0 : base) + 4 * static_cast<size_t>(i);
-        if (c == -1 || base < 0 || p + 4 > kRecBytes) {   // no paint: the reset value of the car description
-            raw[i] = {0, 0, 0x80, 0, 255};
-            continue;
-        }
-        raw[i] = {static_cast<uint16_t>(rec[p] | (rec[p + 1] << 8)), rec[p + 2], rec[p + 3], 0, 255};
-    }
-    if (c == -2) {
-        const uint16_t hue = static_cast<uint16_t>(save.car_s16(4));
-        for (int i : {0, 2}) raw[i] = {hue, save.car_u8(6), save.car_u8(7), 0, 255};
-    }
-    for (int i = 0; i < 9; ++i) {
-        uint8_t rgb[3];
-        hsv_rgb(raw[i].hue, raw[i].sat, raw[i].val, rgb);
-        for (int k = 0; k < 3; ++k) out[i].rgb[k] = rgb[k] / 255.0f;
-        out[i].refl = raw[i].refl / 255.0f;
-        out[i].alpha = raw[i].alpha / 255.0f;
-        out[i].valid = true;
-    }
-}
-
 // The game's sin / cos (FUN_00141660 behind FUN_00141870 / FUN_00141950), float32: cos = odd polynomial of
 // x = pi/2 - |a| with the 4 coefficient floats at ELF VA 0x395600, sin = sqrt(1 - cos^2) with the sign of a. For small
 // angles the cancellation quantises sin (port of tyre_rewrite.py game_sincos; audit 13.6). Coefficients are read from the
@@ -108,6 +75,47 @@ bool game_sincos(const IFileSource& game, double angle_rad, float& s, float& c, 
 }
 
 }  // namespace
+
+// Paint records of the save's car (FUN_00185EB0, port of model_material.py build_paint). `rec` = car DB record of the car.
+// Records 4..8 are code constants; records 0..3 come from the DB (c = save s16 +0) or are the reset value (c == -1), and
+// c == -2 takes the DB row of s16 +2 and replaces records 0 and 2 with the custom colour (hue s16 +4, sat +6, value +7).
+void build_paint_records(const uint8_t* rec, const uint8_t* car_rec, Paint out[9], bool& maziora) {
+    struct Raw { uint16_t hue; uint8_t sat, val, refl, alpha; };
+    static const Raw kFixed[9] = {{0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 255},
+                                  {0, 0, 0, 0xAA, 0xAA}, {0, 0, 0, 0xAA, 0xDC}, {0, 0, 0, 0xAA, 0xFF}, {0, 0, 0x14, 100, 255}};
+    const auto car_s16 = [car_rec](size_t o) -> int16_t {
+        if (!car_rec) return 0;
+        return static_cast<int16_t>(car_rec[o] | (car_rec[o + 1] << 8));
+    };
+    const auto car_u8 = [car_rec](size_t o) -> uint8_t {
+        return car_rec ? car_rec[o] : 0;
+    };
+    const int c = car_s16(0);
+    maziora = (c == -1);
+    Raw raw[9];
+    for (int i = 0; i < 9; ++i) raw[i] = kFixed[i];
+    const int base = c == -2 ? car_s16(2) : c;
+    for (int i = 0; i < 4; ++i) {
+        const size_t p = 0x1AF4 + 16 * static_cast<size_t>(base < 0 ? 0 : base) + 4 * static_cast<size_t>(i);
+        if (c == -1 || base < 0 || p + 4 > kRecBytes) {   // no paint: the reset value of the car description
+            raw[i] = {0, 0, 0x80, 0, 255};
+            continue;
+        }
+        raw[i] = {static_cast<uint16_t>(rec[p] | (rec[p + 1] << 8)), rec[p + 2], rec[p + 3], 0, 255};
+    }
+    if (c == -2) {
+        const uint16_t hue = static_cast<uint16_t>(car_s16(4));
+        for (int i : {0, 2}) raw[i] = {hue, car_u8(6), car_u8(7), 0, 255};
+    }
+    for (int i = 0; i < 9; ++i) {
+        uint8_t rgb[3];
+        hsv_rgb(raw[i].hue, raw[i].sat, raw[i].val, rgb);
+        for (int k = 0; k < 3; ++k) out[i].rgb[k] = rgb[k] / 255.0f;
+        out[i].refl = raw[i].refl / 255.0f;
+        out[i].alpha = raw[i].alpha / 255.0f;
+        out[i].valid = true;
+    }
+}
 
 // FUN_001CB1F0 (byte exact, port of model_material.py hsv_rgb): hue in 1/6 degrees as stored, sat / val 0..255.
 void hsv_rgb(uint16_t hue, uint8_t sat, uint8_t val, uint8_t rgb[3]) {
@@ -276,7 +284,7 @@ bool load_car_setup(const IFileSource& game, uint32_t car_id, const saveio::Save
         }
     }
 
-    build_paint_records(rec, save, out.paint);
+    build_paint_records(rec, save.car_record(), out.paint, out.maziora);
 
     // Toe through the game's sin / cos (audit 13.6): rear 0, front 0.068528 deg for the traced car.
     for (Wheel& w : out.wheel) {

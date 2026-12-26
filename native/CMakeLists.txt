@@ -133,6 +133,10 @@ add_executable(kaido_native
     src/scenes/parts_shop_art.cpp
     src/scenes/dress_up_state.cpp
     src/scenes/dress_up_art.cpp
+    src/scenes/body_color_state.cpp
+    src/scenes/body_color_art.cpp
+    src/scenes/sticker_tune_state.cpp
+    src/scenes/sticker_tune_art.cpp
     src/scenes/sheet_preview.cpp
     src/scenes/doll_state.cpp
     src/scenes/doll_art.cpp

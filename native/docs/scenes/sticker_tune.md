@@ -131,3 +131,10 @@ From day HOME: SHOP, RIGHT x4, OK, RIGHT, OK (needs >= 1 contract). Never save.
 4. R1 on a used point: YES/NO; CANCEL, OK (NO); R1, OK (YES).
 5. A save with exactly 1 and 2 contracts: arrows and toggling.
 6. Which screen side the -Z / +Z flanks appear on.
+
+## 9. Native state (compared with PCSX2_ref)
+- `sticker_tune_state`, `sticker_tune_art`: all 16 points, list, both popups 36.8..48 dB. In memory only.
+- 19627 is drawn over 19628 and stays in states 1 and 2 without its carousel (title, plate, "POINT n", marks). Both carousels are cut at x = 408.
+- The bonus figures are black (bank 0), CP dark blue. The car figures (19304) are not on this screen.
+- Popup 0xC80 = the sponsor is already on this car, one sticker per sponsor and car (capture). CANCEL in state 3 only moves to NO.
+- Not compared: the frames of the scroll itself, saves with one or two contracts.

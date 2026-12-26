@@ -42,6 +42,11 @@ public:
     // Changes the car: read_car() reads and builds everything on the CPU (thread-safe), use_car() replaces the car that is shown.
     static std::shared_ptr<CarFiles> read_car(const BuildToc& toc, const IFileSource& game, const saveio::SaveData& save, std::string& err);
     bool use_car(Renderer& r, const CarFiles& car, std::string& err);
+    // Updates body paint colours and MAZIORA state in place without rebuilding GPU buffers or restarting the turntable.
+    void repaint(const carmat::PaintTable& paint);
+    // Refreshes only the window/body sticker atlas (LOD0 block 5) without reading the car files again.
+    bool set_stickers(Renderer& r, const BuildToc& toc, const IFileSource& game, const uint8_t sticker[16],
+                      std::string& err);
     bool loaded() const { return loaded_; }
 
     const GpuTexture& target() const { return t3_; }

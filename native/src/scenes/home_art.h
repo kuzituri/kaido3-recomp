@@ -68,6 +68,12 @@ class PartsShopArt;
 namespace dressup {
 class DressUpArt;
 }
+namespace bodycolor {
+class BodyColorArt;
+}
+namespace stickertune {
+class StickerTuneArt;
+}
 
 namespace doll {
 class DollArt;
@@ -126,6 +132,8 @@ class HomeArt {
     friend class partslib::PartsArt;
     friend class partsshop::PartsShopArt;
     friend class dressup::DressUpArt;
+    friend class bodycolor::BodyColorArt;
+    friend class stickertune::StickerTuneArt;
     friend class doll::DollArt;
     friend class shop::ShopArt;
     friend class dayshop::DayShopArt;

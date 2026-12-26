@@ -864,10 +864,10 @@ see `scenes/home.md` 8.1). No game or save bytes are stored in the repo; values 
 
 | offset | type | meaning |
 |---|---|---|
-| 0x00 | u32 | 0 (SYS); 0xFB0 in RCQ/RTA **[unknown]** |
-| 0x04 | u32 | 0xFFFF (SYS); other values in RCQ/RTA **[unknown, not a checksum of the payload by sum8/16/32, xor, crc32, adler tried]** |
+| 0x00 | u32 | size of the preview part at the start of the payload: 0 (SYS), 0xFB0 (RCQ/RTA) **[fact]** |
+| 0x04 | u32 | CRC-16/CCITT (poly 0x1021, start 0xFFFF, high bit first) of the preview part; 0xFFFF when it is empty **[fact, all three files]** |
 | 0x08 | u32 | payload size = 0x21E28 (138,792) for SYS (0x117E0 = 71,648 for RCQ/RTA) **[fact: equals file size - 16 in all three]** |
-| 0x0C | u32 | 0x4EB in SYS **[unknown, possibly version/serial/check]** |
+| 0x0C | u32 | the same CRC over the whole payload **[fact, all three files]** |
 | 0x10.. | payload | copied verbatim to `sys` |
 
 **Load path** (oracle, boot "LOAD SYSTEM DATA" screen, FACT by call trace of the sceMc* wrappers `0x125488` Open, `0x125838` Read,

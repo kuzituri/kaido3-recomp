@@ -36,10 +36,10 @@ const ViewRow& view_row(int view) {
     static constexpr ViewRow kZero = {0, 0, 0, 2, 0, 0, 0, 1};
     static constexpr ViewRow kRows[0x12] = {
         {0, 0, 0, 2, 0, 0, 0, 1},                         // 0
-        {0, 0, 0, 0, 0, 0, 0, 0},                         // 1
-        {0, 0, 0, 0, 0, 0, 0, 0},                         // 2
-        {0, 0, 0, 0, 0, 0, 0, 0},                         // 3
-        {0, 0, 0, 0, 0, 0, 0, 0},                         // 4
+        {0, -1.5708f, 0, 0, 0, -1.5708f, 0, 0},           // 1 (front, STICKER TUNE)
+        {0, 1.5708f, 0, 0, 0, 1.5708f, 0, 0},             // 2 (rear, STICKER TUNE)
+        {0, -3.14159f, 0, 0, 0, -3.14159f, 0, 0},         // 3 (-Z flank, STICKER TUNE)
+        {0, 0, 0, 0, 0, 0, 0, 0},                         // 4 (+Z flank, STICKER TUNE)
         {0, -3.14159f, 0, 0, 0, -3.14159f, 0, 0},         // 5 (brakes 0x15)
         {0.4f, -1.0f, 0, 0, 0.15f, -2.0f, 2.0f, 0},       // 6 (0x1E)
         {0.4f, 1.0f, 0, 0, 0.15f, 2.0f, 2.0f, 0},         // 7 (0x1F)
@@ -170,6 +170,10 @@ bool needs_pose_reset(const std::array<uint8_t, game::kSaveCarBytes>& a,
 
 garage::Garage3D::View preset_b_view() {
     return make_view(kPresetB, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+garage::Garage3D::View preset_a_view(float pitch, float yaw, float dolly, float pan_x, float pan_y) {
+    return make_view(kPresetA, pitch, yaw, dolly, pan_x, pan_y);
 }
 
 PartsPreview::Kind PartsPreview::kind_of(const Parts& v) {

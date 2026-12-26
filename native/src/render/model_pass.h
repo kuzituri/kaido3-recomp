@@ -32,7 +32,7 @@ struct ModelVsUniform {
     float rot[16];          // upright object rotation (row-major): the normal of the lighting (audit 11.3)
     float mv[16];           // object x view of this pass (row-major): the reflection packet takes its 3x3 (audit 11.3)
     float light[2][4];      // light directions toward the light (world), xyz; w unused
-    float amb[4];           // x = qw56 (ambient factor), yzw unused
+    float amb[4];           // x = qw56 (ambient factor), y = 1: MAZIORA paint (rec+0 == -1), zw unused
     float mat[4];           // qw54: material rgba scalars (1.0 = unchanged); env draw: w unused
     float family[4];        // x = program family (0 lit normal, 1 lit x vcol, 2 unlit vcol), y = qw218 scale,
                             // z = 1: reflection packet (env draw, uv / rgb / a from the normal, audit 11.3), w = qw53.w

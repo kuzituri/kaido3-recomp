@@ -85,10 +85,16 @@ public:
     const std::vector<SubDraw>& subs() const { return subs_; }
     // Texture of block `block` of this package (nullptr when the block has no pixels).
     const GpuTexture* block_texture(uint32_t block) const;
+    size_t block_count() const { return textures_.size(); }
+    // Replaces one texture block in place without rebuilding GPU buffers.
+    bool set_block_texture(Renderer& r, uint32_t block, int w, int h, const uint8_t* rgba, std::string& err);
     uint32_t vertex_count() const { return vcount_; }
     uint32_t index_count() const { return icount_; }
     GpuBufferObj* vertex_buffer() const { return vb_; }
     GpuBufferObj* index_buffer() const { return ib_; }
+
+    // Updates body paint colours and MAZIORA state in place without rebuilding GPU buffers or textures.
+    void repaint(const carmat::PaintTable& paint, bool body);
 
     // Appends the draw of sub-part run `s`, and for the reflection programs the env draw that follows it. `bank` is the
     // package index (0 shared, 1 LOD0, 2 LOD1) of this package, used for the LOD1 -> LOD0 block fallback.
@@ -105,4 +111,4 @@ private:
 
 // Fills the uniforms of one draw (shared by the car draws and the screen-space quads).
 void fill_model_uniforms(ModelVsUniform& vs, const ModelDrawSpec& spec, float amb56, const float mat[4], int family,
-                         float scale, bool env, float refl);
+                         float scale, bool env, float refl, bool maziora = false);
