@@ -155,6 +155,7 @@ struct CarInput {
     bool automatic = false;    // AT gearbox (shift assist)
     bool shift_hold = false;   // shift up/down held (locks AT gear and opens low-rev braking clutch)
     bool no_ramp = false;      // D/A SET UP OFF: skip throttle/brake FIR filters
+    uint8_t steer_type = 0;    // 0 = digital ramp (FUN_00166B40), 2 = analog sine map (FUN_00166840)
 };
 
 // One wall contact that pushed the car (contact node of FUN_001574B0).
@@ -207,6 +208,7 @@ struct CarPhysicsState {
     float wheel_slip_y[4] = {};      // wheel+0x104: lateral slip ratio (-vlat / den)
     bool abs_active[4] = {};         // per-wheel ABS release active on last substep (FUN_00165DA0)
     float ground_point[4][3] = {};   // road under each wheel (C+0x1460 + 0x60 * w)
+    float wheel_contact_pos[4][3] = {}; // wheel+0x250: contact point used by AI speed scale (3.6)
     float ground_shade[3] = {1.0f, 1.0f, 1.0f};   // mean road colour under the wheels
     uint8_t wheel_kind[4] = {};
     float boost_bar = 0.0f;     // phys+0xB90
@@ -239,6 +241,12 @@ struct CarPhysicsState {
     float box_b80 = 0.0f;   // collision-body +0x80 = -min over the wheels of wheel+0x1B0 at the start of the step (FUN_0016CF00); sets the box bottom
     WallHit wall_hits[4];
     int wall_hit_count = 0;
+    uint8_t contact_bits = 0;   // car+0x18F1: 1 = car, 2 = wall, 4 = other
+
+    // Multipliers (rival_drive.md section 5); defaults keep single-car physics bit-identical.
+    float drag_mult = 1.0f;     // car+0x96C (slipstream, aero drag)
+    float grip_mult = 1.0f;     // car+0x970 (AI tyre grip)
+    float torque_mult = 1.0f;   // car+0x974 (AI on-throttle engine torque)
 
     // Filtered inputs
     float thr_hist[15] = {};
@@ -271,7 +279,11 @@ public:
 
     const CarSpec& spec() const { return spec_; }
     const CarPhysicsState& state() const { return st_; }
+    CarPhysicsState& state_mut() { return st_; }
     ee::V3 body_origin() const;
+    Obb box_pose() const;
+    void apply_contact_push(const ee::V3& dp);
+    void apply_contact_impulse(const ee::V3& dP, const ee::V3& dL);
     void reset_camera_filter();   // the camera behind the car starts anew from the pose of the car
 
 private:
@@ -279,14 +291,14 @@ private:
     CarPhysicsState st_;
     const CourseCollision* col_ = nullptr;
     void update_camera_filter();
-    Obb box_pose() const;
     ee::F engine_torque();
     void turn_engine(ee::F dw);
     void exhaust_flame();
     void brake_discs();
     void gearbox(const CarInput& in, ee::F v_fwd);
     void steer_ramp(float target);
-    void steer_geometry();
+    void steer_analog(float target);
+    void steer_geometry(bool lock_max);
     static void clamp_spin(ee::V3& L, ee::V3& om);
     void pad_filter(const CarInput& in, bool force_brake);
     void wall_step(ee::F inv_mass);

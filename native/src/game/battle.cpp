@@ -1,0 +1,498 @@
+#include "game/battle.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+#include "formats/toc.h"
+#include "game/ps2_ee.h"
+#include "platform/log.h"
+
+namespace game {
+namespace {
+
+using ee::F;
+using ee::M3;
+using ee::V3;
+
+constexpr float kRadToDeg = 57.29578f;  // 180 / pi
+constexpr float kPi = 3.14159265f;
+constexpr int32_t kStartSp = 12000;     // go_pass.md 5 (FUN_001B16F0)
+
+float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+float wrap180(float deg) {
+    while (deg > 180.0f) deg -= 360.0f;
+    while (deg < -180.0f) deg += 360.0f;
+    return deg;
+}
+
+float hypot_xz(float dx, float dz) {
+    return ee::vu_sqrt(F(dx) * F(dx) + F(dz) * F(dz)).v;
+}
+
+void norm_xz(float& x, float& z) {
+    const float l = hypot_xz(x, z);
+    if (l > 1e-6f) {
+        x = (F(x) / F(l)).v;
+        z = (F(z) / F(l)).v;
+    }
+}
+
+}  // namespace
+
+// GUESS: power proxy for SP gap-drain multiplier (go_pass.md 5 uses float car+0x123c, OPEN).
+// Converts peak_torque * redline_rpm to approximate PS.
+float Battle::car_power_proxy(const CarSpec& spec) {
+    return spec.peak_torque * spec.redline_rpm / 7023.0f;
+}
+
+// GUESS: separating-axis test in the ground plane (XZ) on the two oriented car boxes (section 7.2).
+// Narrow phase FUN_0015C830 is OPEN; this returns depth and normal of least overlap (pushing A away from B).
+bool Battle::sat_obb_xz(const Obb& a, const Obb& b, V3& normal_out, F& depth_out, V3& point_out) {
+    const auto proj_radius = [](const Obb& o, float ax, float az) {
+        const float r0 = std::fabs(o.ax[0].x.v * ax + o.ax[0].z.v * az) * o.h[0].v;
+        const float r2 = std::fabs(o.ax[2].x.v * ax + o.ax[2].z.v * az) * o.h[2].v;
+        return r0 + r2;
+    };
+    const float dx = b.c.x.v - a.c.x.v;
+    const float dz = b.c.z.v - a.c.z.v;
+    float best_overlap = 1e30f;
+    float best_nx = 1.0f, best_nz = 0.0f;
+    const float axes[4][2] = {
+        {a.ax[0].x.v, a.ax[0].z.v},
+        {a.ax[2].x.v, a.ax[2].z.v},
+        {b.ax[0].x.v, b.ax[0].z.v},
+        {b.ax[2].x.v, b.ax[2].z.v},
+    };
+    for (const auto& ax : axes) {
+        float nx = ax[0], nz = ax[1];
+        const float l = hypot_xz(nx, nz);
+        if (l <= 1e-6f) continue;
+        nx /= l;
+        nz /= l;
+        const float dist = std::fabs(dx * nx + dz * nz);
+        const float ra = proj_radius(a, nx, nz);
+        const float rb = proj_radius(b, nx, nz);
+        const float overlap = ra + rb - dist;
+        if (overlap <= 0.0f) return false;
+        if (overlap < best_overlap) {
+            best_overlap = overlap;
+            // Normal points from B to A so pushing A along +n separates them.
+            if (dx * nx + dz * nz > 0.0f) {
+                best_nx = -nx;
+                best_nz = -nz;
+            } else {
+                best_nx = nx;
+                best_nz = nz;
+            }
+        }
+    }
+    normal_out = {best_nx, 0.0f, best_nz};
+    depth_out = best_overlap;
+    point_out = {(a.c.x.v + b.c.x.v) * 0.5f, (a.c.y.v + b.c.y.v) * 0.5f, (a.c.z.v + b.c.z.v) * 0.5f};
+    return true;
+}
+
+bool Battle::init(const IFileSource& game, const BattleSetup& setup, const CourseInfo& ci,
+                  const CourseCollision* col, std::string& err) {
+    ready_ = false;
+    BuildToc toc;
+    std::vector<uint8_t> line_raw;
+    if (!toc.load(game, err) || !toc.read_entry(game, ci.line, line_raw, err)) return false;
+    const CourseLine cl(line_raw);
+    if (!road_.load(cl)) {
+        err = "battle: failed to flatten course line";
+        return false;
+    }
+
+    // Direction: course 7 uses R+5 == 0; else dir_flag == 0 drives against point order (-1).
+    const bool rev = (setup.sel.course == 7) ? (setup.sel.dir == 0) : (setup.sel.dir == 0);
+    const int dir = rev ? -1 : 1;
+
+    info_ = AiInfo{};
+    info_.battle_kind = setup.battle_kind;
+    info_.rival_id = setup.rival_id;
+    info_.ability = setup.ability;
+    info_.speed_factor = setup.speed_factor;
+    info_.hard = setup.hard;
+    info_.course = setup.sel.course;
+    info_.dir_flag = setup.sel.dir;
+    info_.night = setup.sel.night;
+    info_.car_count = 2;
+    info_.rev = rev;
+
+    if (!ai_line_.load(game, info_.course, info_.dir_flag, err)) {
+        log_info("battle: AI line not loaded (%s), using simple follower", err.c_str());
+        err.clear();
+    }
+
+    // Player car (0).
+    if (!cars_[0].load_spec(game, setup.player_car_id, setup.player_tune, setup.sel.course, setup.sel.weather, err)) {
+        return false;
+    }
+    cars_[0].set_collision(col);
+
+    // Rival car (1): built from RivalTable::record via the same car_tuning path, record+0xC4 = 3.
+    std::array<uint8_t, kSaveCarBytes> rival_rec = setup.rival_record;
+    rival_rec[0xC4] = 3;   // its own part levels: 1.04 road grip for rival 1 in PCSX2
+    const auto s8 = [&](size_t o) { return static_cast<int8_t>(rival_rec[o]); };
+    const CarTune rival_tune{s8(0x58), s8(0x59), s8(0x5A), s8(0x5B), s8(0x68), s8(0x69), s8(0x1B), rival_rec.data()};
+    if (!cars_[1].load_spec(game, setup.rival_car_id, rival_tune, setup.sel.course, setup.sel.weather, err)) {
+        return false;
+    }
+    cars_[1].set_collision(col);
+
+    // Start grid (rival_drive.md section 8):
+    // CourseInfo::start_point is already E - 3*dir.
+    // Car i sits at E - 3*dir - 2*dir*(1 - i): rival (1) is 2 indices (5 m) ahead of player (0).
+    // Lanes: forward course car 0 = type 8, car 1 = type 7; reversed 7 / 8.
+    start_idx_ = road_.global_index(ci.start_section, ci.start_point);
+    line_idx_ = start_idx_ + 3 * dir;
+    goal_idx_ = road_.global_index(ci.goal_section, ci.goal_point);
+    race_length_ = 0.0f;
+    for (int i = line_idx_; i != goal_idx_; i += dir) {
+        float a[3], b[3];
+        road_.line(3, i, a);
+        road_.line(3, i + dir, b);
+        race_length_ += hypot_xz(b[0] - a[0], b[2] - a[2]);
+        if (i + dir < 0 || i + dir >= road_.total()) break;
+    }
+    info_.race_length = race_length_;
+
+    for (int i = 0; i < 2; ++i) {
+        const int slot_idx = std::clamp(start_idx_ - 2 * dir * (1 - i), 1, std::max(1, road_.total() - 2));
+        const int lane = rev ? (i == 0 ? 8 : 7) : (i == 0 ? 7 : 8);
+        float slot[3], ahead[3], behind[3], right[3], left[3];
+        road_.line(lane, slot_idx, slot);
+        road_.line(lane, slot_idx + dir, ahead);
+        road_.line(lane, slot_idx - dir, behind);
+        road_.line(setup.sel.dir ? 2 : 1, slot_idx, right);
+        road_.line(setup.sel.dir ? 1 : 2, slot_idx, left);
+        // Each reset() performs 60 settle steps without input (car 0 first, then car 1).
+        cars_[i].reset(slot, ahead, behind, right, left);
+
+        views_[i] = AiCarView{};
+        views_[i].course_idx = slot_idx;
+        const CarPhysicsState& st = cars_[i].state();
+        const V3 org = cars_[i].body_origin();
+        views_[i].rb_wheel_dist_ref = cars_[i].spec().total_mass;   // rb+0x164: the scale is then sum(wheel distances) / REF, as the targets of PCSX2 show
+        last_pos_[i][0] = org.x.v;
+        last_pos_[i][1] = org.y.v;
+        last_pos_[i][2] = org.z.v;
+        has_last_pos_[i] = true;
+        update_car_view(i);
+    }
+
+    ai_.init(1, info_);
+    last_ai_ = AiOutput{};
+
+    // SP rules (go_pass.md section 5).
+    sp_ = BattleSpState{};
+    sp_.sp[0] = kStartSp;
+    sp_.sp[1] = kStartSp;
+    const float p0 = car_power_proxy(cars_[0].spec());
+    const float p1 = car_power_proxy(cars_[1].spec());
+    const float diff = std::fabs(p0 - p1);
+    float hi = 1.5f, lo = 1.5f;
+    if (diff > 30.0f) { hi = 2.0f; lo = 1.0f; }
+    else if (diff > 20.0f) { hi = 1.8f; lo = 1.2f; }
+    else if (diff > 10.0f) { hi = 1.7f; lo = 1.3f; }
+    else if (diff > 5.0f) { hi = 1.6f; lo = 1.4f; }
+    sp_.mult[0] = (p0 >= p1) ? hi : lo;
+    sp_.mult[1] = (p0 >= p1) ? lo : hi;
+
+    ready_ = true;
+    log_info("battle: rival %d ready (course=%d dir=%d len=%.1fm power=%.1f/%.1f mult=%.1f/%.1f ai_pts=%d)",
+             setup.rival_id, setup.sel.course, setup.sel.dir, race_length_, p0, p1,
+             sp_.mult[0], sp_.mult[1], ai_line_.point_count());
+    return true;
+}
+
+// Section 7.2: car-to-car contact step and response on last frame's poses.
+void Battle::contact_step() {
+    cars_[0].state_mut().contact_bits = 0;
+    cars_[1].state_mut().contact_bits = 0;
+
+    const Obb box_a = cars_[0].box_pose();
+    const Obb box_b = cars_[1].box_pose();
+    V3 n{}, q{};
+    F depth = 0.0f;
+    if (sat_obb_xz(box_a, box_b, n, depth, q)) {
+        cars_[0].state_mut().contact_bits |= 1u;
+        cars_[1].state_mut().contact_bits |= 1u;
+
+        const F ma = cars_[0].spec().total_mass;
+        const F mb = cars_[1].spec().total_mass;
+        const F inv_ma = F(1.0f) / ma;
+        const F inv_mb = F(1.0f) / mb;
+        const F push_d = depth + F(0.01f);
+        const F frac_a = mb / (ma + mb);
+        const F frac_b = ma / (ma + mb);
+        cars_[0].apply_contact_push(ee::scale(n, push_d * frac_a));
+        cars_[1].apply_contact_push(ee::scale(n, -(push_d * frac_b)));
+
+        const CarPhysicsState& sa = cars_[0].state();
+        const CarPhysicsState& sb = cars_[1].state();
+        const V3 pa = ee::load3f(sa.pos);
+        const V3 pb = ee::load3f(sb.pos);
+        const V3 ra = ee::sub(q, pa);
+        const V3 rb = ee::sub(q, pb);
+        const V3 va = ee::add(ee::load3(sa.vel), ee::cross(ee::load3(sa.omega), ra));
+        const V3 vb = ee::add(ee::load3(sb.vel), ee::cross(ee::load3(sb.omega), rb));
+        const F c = -ee::dot(ee::sub(va, vb), n);
+        if (c > F(0.0f)) {
+            const M3 ia = ee::world_inv_inertia(ee::load9(sa.rot), ee::load3(cars_[0].spec().body_inv_inertia));
+            const M3 ib = ee::world_inv_inertia(ee::load9(sb.rot), ee::load3(cars_[1].spec().body_inv_inertia));
+            const V3 ta = ee::cross(ee::mul(ia, ee::cross(ra, n)), ra);
+            const V3 tb = ee::cross(ee::mul(ib, ee::cross(rb, n)), rb);
+            const F den = inv_ma + inv_mb + ee::dot(n, ee::add(ta, tb));
+            if (den > F(1e-6f)) {
+                const F j = (c / den) * F(1.1f);  // restitution 0.1, no friction (section 7.2)
+                const V3 J = ee::scale(n, j);
+                cars_[0].apply_contact_impulse(J, ee::cross(ra, J));
+                cars_[1].apply_contact_impulse(ee::neg(J), ee::cross(rb, ee::neg(J)));
+            }
+        }
+    }
+    if (cars_[0].state().wall_hit_count > 0) cars_[0].state_mut().contact_bits |= 2u;
+    if (cars_[1].state().wall_hit_count > 0) cars_[1].state_mut().contact_bits |= 2u;
+}
+
+// Section 7.3: slipstream (FUN_0013E090, before physics of the frame).
+void Battle::update_slipstream() {
+    for (int s = 0; s < 2; ++s) {
+        const int o = (s + 1) & 1;
+        const CarPhysicsState& cs = cars_[s].state();
+        const CarPhysicsState& co = cars_[o].state();
+        const V3 vs = ee::load3(cs.vel);
+        const V3 vo = ee::load3(co.vel);
+        const F ls = ee::length(vs);
+        const F lo = ee::length(vo);
+        float mult = 1.0f;
+        if (ls.v != 0.0f && lo.v != 0.0f) {
+            const V3 D = ee::sub(ee::load3f(co.pos), ee::load3f(cs.pos));
+            const F d = ee::length(D);
+            const F a = ee::dot(D, vo);
+            if (a.v > 0.0f && d.v > 1e-4f) {
+                const F num = F(0.2f) * a * a * ee::dot(vs, vo);
+                const F den = d * d * d * lo * ls * lo;
+                if (den.v > 1e-6f) mult = clampf((F(1.0f) - num / den).v, 0.0f, 1.0f);
+            }
+        }
+        cars_[s].state_mut().drag_mult = mult;
+    }
+}
+
+// Section 2.3: derived car fields read by the AI.
+void Battle::update_car_view(int i) {
+    const CarPhysics& car = cars_[i];
+    const CarPhysicsState& st = car.state();
+    const CarSpec& sp = car.spec();
+    AiCarView& v = views_[i];
+
+    v.prev_speed_kmh = v.speed_kmh;
+    v.yaw_rate_prev_deg = v.yaw_rate_deg;
+
+    const V3 org = car.body_origin();   // +0x1810 is the origin, not the centre of mass
+    v.pos[0] = org.x.v;
+    v.pos[1] = org.y.v;
+    v.pos[2] = org.z.v;
+    v.body_pos[0] = org.x.v;
+    v.body_pos[1] = org.y.v;
+    v.body_pos[2] = org.z.v;
+
+    // Corners from the collision box in world space (0, 1 = front pair).
+    const Obb box = car.box_pose();
+    const float signs[4][2] = {{1.0f, 1.0f}, {1.0f, -1.0f}, {-1.0f, 1.0f}, {-1.0f, -1.0f}};
+    for (int c = 0; c < 4; ++c) {
+        const float sf = signs[c][0] * box.h[0].v;
+        const float sr = signs[c][1] * box.h[2].v;
+        v.corners[c][0] = box.c.x.v + box.ax[0].x.v * sf + box.ax[2].x.v * sr;
+        v.corners[c][1] = box.c.y.v + box.ax[0].y.v * sf + box.ax[2].y.v * sr;
+        v.corners[c][2] = box.c.z.v + box.ax[0].z.v * sf + box.ax[2].z.v * sr;
+    }
+
+    v.heading_dir[0] = st.rot[0];
+    v.heading_dir[1] = st.rot[1];
+    v.heading_dir[2] = st.rot[2];
+
+    const float sp_len = ee::length(ee::load3(st.vel)).v;
+    if (sp_len > 0.1f) {
+        v.travel_dir[0] = st.vel[0] / sp_len;
+        v.travel_dir[1] = st.vel[1] / sp_len;
+        v.travel_dir[2] = st.vel[2] / sp_len;
+    } else {
+        v.travel_dir[0] = v.heading_dir[0];
+        v.travel_dir[1] = v.heading_dir[1];
+        v.travel_dir[2] = v.heading_dir[2];
+    }
+
+    float frac = 0.0f;
+    v.course_idx = road_.track(v.course_idx, v.pos[0], v.pos[2], frac);
+    const int dir = info_.rev ? -1 : 1;
+    float c0[3], c1[3], e1[3], e2[3];
+    road_.line(3, v.course_idx, c0);
+    road_.line(3, v.course_idx + dir, c1);
+    float rx = c1[0] - c0[0], rz = c1[2] - c0[2];
+    norm_xz(rx, rz);
+    v.road_dir[0] = rx;
+    v.road_dir[1] = 0.0f;
+    v.road_dir[2] = rz;
+
+    float n1[3], n2[3];
+    road_.line(1, v.course_idx, e1);
+    road_.line(2, v.course_idx, e2);
+    road_.line(1, v.course_idx + 1, n1);
+    road_.line(2, v.course_idx + 1, n2);
+    for (int k = 0; k < 3; ++k) {
+        e1[k] += (n1[k] - e1[k]) * frac;
+        e2[k] += (n2[k] - e2[k]) * frac;
+    }
+    const float ex = e2[0] - e1[0], ez = e2[2] - e1[2];
+    const float w2 = ex * ex + ez * ez;
+    v.road_width = std::sqrt(std::max(w2, 0.0f));
+    v.lateral = (w2 > 1e-6f) ? clampf(((v.pos[0] - e1[0]) * ex + (v.pos[2] - e1[2]) * ez) / w2, 0.0f, 1.0f) : 0.5f;
+
+    // Progress along the course line (m), relative to the start index.
+    v.dist = std::max(0.0f, (static_cast<float>(v.course_idx - line_idx_) + frac) * 2.5f * static_cast<float>(dir));
+
+    v.max_steer_deg = sp.max_steer_rad * kRadToDeg;
+    const float heading_rad = std::atan2(st.rot[2], st.rot[0]);
+    v.travel_deg = wrap180((heading_rad + st.slip_est) * kRadToDeg);
+    v.yaw_rate_deg = -st.yaw_rate * (3.0f / kPi);  // rival_drive.md 2.3
+    v.speed_kmh = st.speed_ms * 3.6f;
+    v.contact_bits = st.contact_bits;
+
+    v.brake_filtered = st.brake;
+    v.slip_rad = st.slip_est;
+    v.rpm = st.rpm;
+    v.redline_rpm = sp.redline_rpm;
+    v.engine_brake_scale = sp.engine_brake_scale;
+    v.total_mass = sp.total_mass;
+    v.layout = sp.drive_layout;
+    for (int w = 0; w < 4; ++w) {
+        v.wheel_slip_x[w] = st.wheel_slip_x[w];
+        v.wheel_load[w] = st.wheel_load[w];
+        v.wheel_grip_ratio[w] = sp.surface_mu[w / 2][st.wheel_kind[w] < 9 ? st.wheel_kind[w] : 1];
+        v.wheel_grounded[w] = (st.wheel_load[w] > 0.0f);
+        v.wheel_contact_pos[w][0] = st.wheel_contact_pos[w][0] + (has_last_pos_[i] ? v.pos[0] - last_pos_[i][0] : 0.0f);   // moved with the body
+        v.wheel_contact_pos[w][1] = st.wheel_contact_pos[w][1] + (has_last_pos_[i] ? v.pos[1] - last_pos_[i][1] : 0.0f);
+        v.wheel_contact_pos[w][2] = st.wheel_contact_pos[w][2] + (has_last_pos_[i] ? v.pos[2] - last_pos_[i][2] : 0.0f);
+    }
+    v.tyre_grip[0] = st.tyre_grip[0];
+    v.tyre_grip[1] = st.tyre_grip[1];
+    v.tyre_front_64 = sp.tyre_grip_f;
+    v.susp_preload_f = sp.susp_preload_f;
+    v.susp_preload_r = sp.susp_preload_r;
+    v.brake_str_f = sp.brake_str_f;
+    v.brake_str_r = sp.brake_str_r;
+    v.grip_mult = st.grip_mult;
+    v.torque_mult = st.torque_mult;
+
+    last_pos_[i][0] = v.pos[0];
+    last_pos_[i][1] = v.pos[1];
+    last_pos_[i][2] = v.pos[2];
+    has_last_pos_[i] = true;
+}
+
+// go_pass.md section 5: SP rules for battle kind 0.
+void Battle::update_sp_rules(bool go) {
+    if (!go || sp_.ended) return;
+    sp_.clock_ticks += 1;
+
+    // Gap drain (FUN_001B63F0): mult is read from car0 for both cars (as decompiled in go_pass.md 5).
+    for (int i = 0; i < 2; ++i) {
+        const int o = (i + 1) & 1;
+        const float behind = views_[o].dist - views_[i].dist;
+        if (behind > 50.0f) {
+            const float f = clampf((behind - 50.0f) / 150.0f, 0.0f, 1.0f);
+            const int32_t drain = static_cast<int32_t>(sp_.mult[0] * f * 14.0f + 2.0f);
+            sp_.sp[i] = std::max<int32_t>(0, sp_.sp[i] - drain);
+        }
+    }
+    if (sp_.sp[0] == 0) {
+        sp_.ended = true;
+        sp_.rival_won = true;
+        return;
+    }
+    if (sp_.sp[1] == 0) {
+        sp_.ended = true;
+        sp_.player_won = true;
+        return;
+    }
+
+    // Goal check.
+    if (views_[0].dist >= race_length_) {
+        sp_.ended = true;
+        sp_.player_won = true;
+        return;
+    }
+    if (views_[1].dist >= race_length_) {
+        sp_.ended = true;
+        sp_.rival_won = true;
+        return;
+    }
+
+    // Contact damage (go_pass.md 5; GUESS: wall = k1*40, car = k2*10 when SP > 3000).
+    for (int i = 0; i < 2; ++i) {
+        const uint8_t c = cars_[i].state().contact_bits;
+        if (!c) continue;
+        int32_t dmg = 0;
+        if ((c & 2u) && !(c & 1u)) {
+            dmg = 40;
+        } else if ((c & 1u) && sp_.sp[i] > 3000) {
+            dmg = 10;
+        }
+        sp_.sp[i] = std::max<int32_t>(0, sp_.sp[i] - dmg);
+    }
+    if (sp_.sp[0] == 0) {
+        sp_.ended = true;
+        sp_.rival_won = true;
+    } else if (sp_.sp[1] == 0) {
+        sp_.ended = true;
+        sp_.player_won = true;
+    }
+}
+
+// Frame order (rival_drive.md section 1), kept in one place so it can be reordered if needed.
+void Battle::step(const CarInput& player_in, bool go) {
+    if (!ready_) return;
+
+    // 1. Contact step on last frame's poses.
+    contact_step();
+
+    // 2. Slipstream multipliers (car+0x96C).
+    update_slipstream();
+
+    // 3. Physics car 0 (player). After end, car brakes itself (go_pass.md 5.2).
+    CarInput p0 = player_in;
+    if (sp_.ended) {
+        p0 = CarInput{};
+        p0.brake = 1.0f;
+        p0.handbrake = 1.0f;
+        p0.no_ramp = true;
+    }
+    cars_[0].step(p0, go);
+
+    // 4. Physics car 1 (rival, using last AI output; AT gearbox, analog steering type 2).
+    cars_[1].step(last_ai_.input, go);
+
+    // 5. Update derived AI car views (section 2.3).
+    update_car_view(0);
+    update_car_view(1);
+
+    // 6. Rival AI for the next frame's input (state 5 = countdown, 6 = racing, 8 = post-end stop).
+    const int driver_state = !go ? 5 : (sp_.ended ? 8 : 6);
+    last_ai_ = ai_.update(driver_state, views_[1], views_[0], road_, ai_line_, info_);
+    if (last_ai_.set_multipliers) {
+        cars_[1].state_mut().grip_mult = last_ai_.grip_mult;
+        cars_[1].state_mut().torque_mult = last_ai_.torque_mult;
+    }
+
+    // 7. SP rules (freezes clock and SP once ended).
+    update_sp_rules(go);
+}
+
+}  // namespace game

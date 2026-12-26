@@ -30,12 +30,22 @@ public:
         int team = -1;         // -1 = none
         int mark = 0;
     };
+    struct BattleParams {
+        uint32_t battle_kind = 0;   // rival+0x30
+        uint32_t ability = 0;       // rival+0x180
+        float speed_dry = 0.0f;     // rival+0x10 (time 0 or 3)
+        float speed_wet = 0.0f;     // rival+0x14 (other weather/time)
+        uint16_t start_pos[2] = {}; // rival+0x2C, +0x2E
+        bool uphill = false;        // rival+0x34 bit 29
+        int course = 0;             // rival+0x48
+    };
     struct CarFacts {
         uint8_t drive_class = 0, turbo = 0, maker = 0, secret = 0;
     };
 
     bool load(const IFileSource& game, std::string& err);
     const Rival& rival(int id) const { return rivals_[static_cast<size_t>(id)]; }
+    BattleParams battle_params(int id) const;
     const CarFacts& car(int id) const { return cars_[static_cast<size_t>(id)]; }
     // The car of a rival as a car record of the save (FUN_003273F0).
     std::array<uint8_t, game::kSaveCarBytes> record(int id) const;

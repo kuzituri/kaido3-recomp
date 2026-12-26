@@ -1,0 +1,84 @@
+#pragma once
+// Two-car battle core (native/docs/scenes/rival_drive.md and go_pass.md section 5).
+// Owns both CarPhysics instances, the AI line and RivalAi controller, car-to-car contact
+// (SAT narrow phase GUESS + section 7.2 response), slipstream (7.3), derived AI views (2.3),
+// and SP battle state / win-lose rules.
+#include <array>
+#include <cstdint>
+#include <string>
+
+#include "game/car_physics.h"
+#include "game/car_tuning.h"
+#include "game/course_collision.h"
+#include "game/course_table.h"
+#include "game/rival_ai.h"
+#include "vfs/file_source.h"
+
+namespace game {
+
+struct BattleSetup {
+    int rival_id = 0;
+    uint32_t player_car_id = 247;
+    CarTune player_tune;
+    uint32_t rival_car_id = 0;
+    std::array<uint8_t, kSaveCarBytes> rival_record{};  // +0xC4 forced to 2
+    uint32_t battle_kind = 0;                           // rival+0x30
+    uint32_t ability = 0;                               // rival+0x180
+    float speed_factor = 0.0f;                          // rival+0x10 (dry) or +0x14 (wet)
+    uint32_t hard = 0;                                  // R+0xF38
+    CourseSelect sel;
+};
+
+struct BattleSpState {
+    int32_t sp[2] = {12000, 12000};
+    float mult[2] = {1.5f, 1.5f};   // go_pass.md 5: start power-diff multiplier
+    int64_t clock_ticks = 0;        // freezes on end
+    bool ended = false;
+    bool player_won = false;
+    bool rival_won = false;
+};
+
+class Battle {
+public:
+    bool init(const IFileSource& game, const BattleSetup& setup, const CourseInfo& ci,
+              const CourseCollision* col, std::string& err);
+    bool ready() const { return ready_; }
+
+    // Advances one 1/60 s frame. Order of steps is kept together here (rival_drive.md section 1).
+    void step(const CarInput& player_in, bool go);
+
+    const CarPhysics& car(int i) const { return cars_[i]; }
+    CarPhysics& car_mut(int i) { return cars_[i]; }
+    const AiCarView& view(int i) const { return views_[i]; }
+    const RivalAi& ai() const { return ai_; }
+    const AiOutput& last_ai_output() const { return last_ai_; }
+    const BattleSpState& sp() const { return sp_; }
+    const AiInfo& info() const { return info_; }
+    bool active() const { return ready_ && !sp_.ended; }
+
+private:
+    void contact_step();
+    void update_slipstream();
+    void update_car_view(int i);
+    void update_sp_rules(bool go);
+    static float car_power_proxy(const CarSpec& spec);
+    static bool sat_obb_xz(const Obb& a, const Obb& b, ee::V3& normal_out, ee::F& depth_out, ee::V3& point_out);
+
+    bool ready_ = false;
+    CarPhysics cars_[2];
+    AiCarView views_[2];
+    GlobalCourseLine road_;
+    AiLine ai_line_;
+    AiInfo info_;
+    RivalAi ai_;
+    AiOutput last_ai_;
+    BattleSpState sp_;
+    int start_idx_ = 0;
+    int goal_idx_ = 0;
+    int line_idx_ = 0;   // the start line: entry race+8
+    float race_length_ = 0.0f;
+    float last_pos_[2][3] = {};
+    bool has_last_pos_[2] = {};
+};
+
+}  // namespace game

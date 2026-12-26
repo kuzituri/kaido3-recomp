@@ -24,6 +24,7 @@ struct CourseSelect {
     int dir = 0;       // 0 downhill / clockwise, 1 hillclimb / anticlockwise
     int weather = 0;   // 0 fine, 1 rain, 2 snow, 3 fog, 4 heavy rain, 5 blizzard
     int night = 0;
+    int start_entry = -1, goal_entry = -1;   // race+8 / +0xA: entries of the checkpoint lists; -1 = the whole course
 };
 
 // FUN_00229FE0: the kind of a course id. 1..0xA long courses, 0xB..0x12 short courses, 0x13 test course, 0x14 gymkhana.
@@ -44,6 +45,7 @@ struct CourseInfo {
     uint32_t scene_record = 0;     // address of the scene record (sun, fog)
     std::vector<CourseClass> classes;
     int start_section = 0, start_point = 0;   // start slot on the course line
+    int goal_section = 0, goal_point = 0;     // entry of the GOAL gate
     std::vector<uint32_t> gates;              // models of the START and the GOAL gate (none on the test course)
     uint32_t hides = 0;                       // walls and hills that hide sections behind them
     uint32_t banner_places = 0, banner_models = 0, banner_pictures = 0;   // banners over the road (0 = none)
@@ -108,7 +110,8 @@ inline bool load_course_info(const IFileSource& game, const CourseSelect& sel, C
     // Start (FUN_0034D250, FUN_001B5300): checkpoint list (1 - dir) * 2, entry 9 (long), 1 (short, test) or 0 for the other direction; the
     // car stands three points before the line. It drives against the order of the points in direction 0.
     uint32_t list = 0, sec = 0, pt = 0;
-    const uint32_t which = sel.dir ? 0u : (course_has_variants(sel.course) ? 9u : 1u);
+    const uint32_t which = sel.start_entry >= 0 ? static_cast<uint32_t>(std::min(sel.start_entry, 9))
+                                                : sel.dir ? 0u : (course_has_variants(sel.course) ? 9u : 1u);
     if (!word(lists + (sel.dir ? 0u : 16u) + 4u, list) || !word(list + 16u * which, sec) || !word(list + 16u * which + 4u, pt)) return false;
     out.start_section = static_cast<int>(sec);
     out.start_point = static_cast<int>(pt) + (sel.dir ? -3 : 3);
@@ -123,10 +126,13 @@ inline bool load_course_info(const IFileSource& game, const CourseSelect& sel, C
     // Entry = {section, point, number, model}. The START gate is the one of the start entry, the GOAL gate comes from the next list, at
     // its other end.
     const uint32_t last = course_has_variants(sel.course) ? 9u : 1u;
+    const uint32_t goal_at = sel.goal_entry >= 0 ? static_cast<uint32_t>(std::min(sel.goal_entry, 9)) : sel.dir ? last : 0u;
     uint32_t start_gate = 0, goal_gate = 0, goals = 0;
     if (!word(list + 16u * which + 12u, start_gate) || !word(lists + (sel.dir ? 0u : 16u) + 12u, goals) ||
-        !word(goals + 16u * (sel.dir ? last : 0u) + 12u, goal_gate))
+        !word(goals + 16u * goal_at + 12u, goal_gate) || !word(goals + 16u * goal_at, sec) || !word(goals + 16u * goal_at + 4u, pt))
         return false;
+    out.goal_section = static_cast<int>(sec);
+    out.goal_point = static_cast<int>(pt);
     for (uint32_t g : {start_gate, goal_gate})
         if (g != 0 && g != 0xFFFFFFFFu) out.gates.push_back(g);
     // Banners (FUN_0013A3D0): places by course, models by weather and night, pictures by race event (the first one without an event).

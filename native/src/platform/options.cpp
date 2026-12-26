@@ -147,6 +147,16 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.field_phase_odd = true;
         } else if (a == "--road-filter") {
             out.road_filter = true;
+        } else if (a == "--dev-battle") {
+            std::string v;
+            if (!next(v)) return false;
+            char* end = nullptr;
+            const long n = std::strtol(v.c_str(), &end, 10);
+            if (v.empty() || *end != 0 || n < 0) {
+                err = "bad --dev-battle value: " + v;
+                return false;
+            }
+            out.dev_battle = static_cast<int>(n);
         } else if (a == "--log-phys") {
             if (!next(out.log_phys)) return false;
         } else if (a == "--help" || a == "-h") {
@@ -167,5 +177,5 @@ const char* usage_text() {
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"
            "                    [--selftest-model TOC | --selftest-car [--car-id N]] [--memcard DIR [--memcard-write]] [--out FILE]\n"
            "                    [--selftest-save-write]\n"
-           "                    [--road-filter] [--field-phase-odd] [--log-phys FILE] [--dev-garage3d [--dev-garage3d-n N] [--dev-garage3d-stages MASK] [--dev-garage3d-ui 0|1] [--dump-xform FILE]] [--dev-car N]\n                    [--dev-race | --dev-race-raw]\n";
+           "                    [--road-filter] [--field-phase-odd] [--log-phys FILE] [--dev-battle RIVAL_ID] [--dev-garage3d [--dev-garage3d-n N] [--dev-garage3d-stages MASK] [--dev-garage3d-ui 0|1] [--dump-xform FILE]] [--dev-car N]\n                    [--dev-race | --dev-race-raw]\n";
 }

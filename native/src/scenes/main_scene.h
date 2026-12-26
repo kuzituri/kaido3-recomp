@@ -31,6 +31,7 @@ struct FlowOptions {
     int input_vsync_offset = 16;  // tick + offset = oracle vsync equivalent
     std::string log_phys;         // --log-phys FILE
     int dev_car = -2;             // --dev-car N: index of the current car (-2 = the car of the save)
+    int dev_battle = -1;          // --dev-battle RIVAL_ID: skip menus and start battle directly
     bool fixed_step = false;      // --fixed-step: seed day-advance RNG from label counter instead of wall clock
 };
 

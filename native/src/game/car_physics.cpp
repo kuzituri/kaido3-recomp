@@ -470,6 +470,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         const F surf0 = (kind == 4) ? -0.005f : (kind == 8 ? 0.05f : 0.0f);   // surface table +0x00
         h210[w] = (hub200[w].y - F(ghit[w].surface_y)) + surf0;               // wheel+0x210
         contact_pos[w] = {hub1f[w].x, hub1f[w].y - h210[w], hub1f[w].z};      // wheel+0x250
+        ee::store3(st_.wheel_contact_pos[w], contact_pos[w]);
     }
     N = ee::normalize(N);
     ee::store3(st_.road_normal, N);
@@ -567,10 +568,12 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     // 3. Gearbox & clutch.
     if (control_active) gearbox(in, v_road.x);
 
-    // 4. Steering ramp and steering geometry (FUN_0016C200), using the current slip and yaw rate. The pad is the one of the previous
-    // frame: like the pedals, the game reads it at the end of a frame (FUN_001709A0).
-    steer_ramp(st_.steer_pad);
-    steer_geometry();
+    // 4. Steering ramp (digital) or analog sine map (type 2, FUN_00166840), and steering geometry (FUN_0016C200),
+    // using the current slip and yaw rate. The pad is the one of the previous frame (FUN_001709A0).
+    const bool analog = (in.steer_type == 2);
+    if (analog) steer_analog(st_.steer_pad);
+    else steer_ramp(st_.steer_pad);
+    steer_geometry(analog);
     const F steer_g = -st_.steer_angle;   // C+0x140
 
     // 5. Wheel frames (FUN_0016BD20, after the suspension update): toe = static + lateral-force compliance + 0.1 * roll steer
@@ -617,6 +620,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         const F mu = F(spec_.surface_mu[w / 2][ghit[w].kind < 9 ? ghit[w].kind : 1]) * pac((F(0.2f) * f_susp[w]) / nominal, 5.4f, 1.855f, 1.0f, -0.207f);
         const F g = ee::fmax(align * mu, 0.0f);
         grip_peak[w] = (F(st_.tyre_grip[w / 2]) * g) * nominal;
+        if (st_.grip_mult != 1.0f) grip_peak[w] = F(st_.grip_mult) * grip_peak[w];
     }
 
     // 7. Centre diff split for 4WD (FUN_0016B5D0) and engine torque/boost (FUN_0016B3C0 / FUN_0016B070).
@@ -879,7 +883,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         // FUN_0016AA50: aero drag along the road axes from the frame-start velocity, the downforce (spec+0x714 front / 0x718 rear) *
         // vA^2/2 along -N on each wheel (contact or not), and the induced drag along -v_hat, only when vA > 0.
         const F vA = v_road.x, vB = v_road.z, zero = 0.0f;
-        const F vA2 = vA * vA, kd = F(spec_.drag_scale) * F(1.0f);   // spec+0x710 * C+0x96C
+        const F vA2 = vA * vA, kd = F(spec_.drag_scale) * F(st_.drag_mult);   // spec+0x710 * C+0x96C
         F fl = F(0.6f) * (kd * (vA2 * F(spec_.drag_coeff)));
         F ft = F(0.6f) * (kd * ((vB * vB) * F(spec_.drag_lat_coeff)));
         if (vA > zero) fl = -fl;
@@ -1243,11 +1247,19 @@ void CarPhysics::steer_ramp(float target) {
     st_.steer_s = clampf((F(st_.steer_s) + d).v, -1.0f, 1.0f);
 }
 
-// Steering geometry (FUN_0016C200): speed-dependent lock, extended towards the slip direction (counter-steer).
-void CarPhysics::steer_geometry() {
+// Analog steering path (type 2, FUN_00166840): no ramp, sine mapping of target * max_steer_rad.
+void CarPhysics::steer_analog(float target) {
+    const F m = spec_.max_steer_rad;
+    const F den = ee::sin(m);
+    st_.steer_s = den == F(0.0f) ? 0.0f : clampf((ee::sin(F(target) * m) / den).v, -1.0f, 1.0f);
+}
+
+// Steering geometry (FUN_0016C200): speed-dependent lock (or full max_steer_rad for analog type 2),
+// extended towards the slip direction (counter-steer).
+void CarPhysics::steer_geometry(bool lock_max) {
     const F M = spec_.max_steer_rad, c = spec_.steer_speed_c, half_pi = 1.57079637f;
     const F over = ee::fmax(ee::fabs(st_.speed_ms) - F(1.29999995f), 0.0f);
-    const F L = ee::fmin(ee::fmax(c * (M / (c + over)), 0.0f), M);
+    const F L = lock_max ? M : ee::fmin(ee::fmax(c * (M / (c + over)), 0.0f), M);
     const F ca = F(st_.slip_est) * F(0.6f) + F(st_.yaw_rate) * F(0.4f);
     F lo = -L, hi = L;
     if (ca < lo) lo = ee::fmax(ca, -half_pi);
@@ -1280,7 +1292,8 @@ ee::F CarPhysics::engine_torque() {
 
     const F t_full = F(spec_.torque_scale) * (eval_torque_curve(spec_, frac) * (F(spec_.peak_torque) * F(st_.boost_fac)));
     const F t_brake = ((t_full * (F(spec_.engine_brake_scale) * (one - thr))) * (frac - idle)) / (redline - idle);
-    const F t_eng = t_full * thr - t_brake;
+    const F t_on = st_.torque_mult != 1.0f ? (F(st_.torque_mult) * t_full) * thr : t_full * thr;
+    const F t_eng = t_on - t_brake;
 
     if (spec_.turbo) {
         F thr_b = st_.throttle, thr_s = thr_b;
@@ -1344,6 +1357,26 @@ void CarPhysics::turn_engine(ee::F dw) {
     st_.rpm_frac = frac.v;
     st_.rpm = rpm.v;
     st_.omega_e = (to_rad * rpm).v;
+}
+
+void CarPhysics::apply_contact_push(const ee::V3& dp) {
+    const V3 pos = ee::add(ee::load3f(st_.pos), dp);
+    st_.pos[0] = pos.x.v; st_.pos[1] = pos.y.v; st_.pos[2] = pos.z.v;
+    st_.placed = false;
+}
+
+void CarPhysics::apply_contact_impulse(const ee::V3& dP, const ee::V3& dL) {
+    const F inv_mass = 1.0f / spec_.total_mass;
+    const M3 inv_i = ee::world_inv_inertia(ee::load9(st_.rot), ee::load3(spec_.body_inv_inertia));
+    V3 p = ee::add(ee::load3(st_.lin_mom), dP);
+    V3 v = ee::scale(p, inv_mass);
+    V3 L = ee::add(ee::load3(st_.ang_mom), dL);
+    V3 om = ee::mul(inv_i, L);
+    clamp_spin(L, om);
+    ee::store3(st_.lin_mom, p);
+    ee::store3(st_.vel, v);
+    ee::store3(st_.ang_mom, L);
+    ee::store3(st_.omega, om);
 }
 
 // |omega| limit of the rigid body (body+0x70 = 4), applied to L as well (FUN_0016E9B0 / FUN_0016EC70).

@@ -608,6 +608,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         flow.input_vsync_offset = app->opt.input_vsync_offset;
         flow.log_phys = app->opt.log_phys;
         flow.dev_car = app->opt.dev_car;
+        flow.dev_battle = app->opt.dev_battle;
         flow.fixed_step = app->opt.fixed_step;
         app->scene = std::make_unique<MainScene>(*app->game, flow);
     }

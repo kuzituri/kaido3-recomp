@@ -12,6 +12,7 @@
 
 #include "formats/save_data.h"
 #include "formats/toc.h"
+#include "game/battle.h"
 #include "game/car_physics.h"
 #include "game/dealer.h"
 #include "game/dress_up.h"
@@ -75,6 +76,8 @@ public:
     // First GARAGE draw label E (HOME OK label + 53, or HOME's next_label()). Starts the timeline with the cursor
     // on item 0 (coming from HOME, garage.md 11.2).
     void start(int64_t enter_label);
+    // Development shortcut (--dev-battle RIVAL_ID): start a battle directly without menus.
+    void start_dev_battle(int rival_id, int64_t first_label);
     // Day HOME SHOP menu (screen 0x27) and NEW CAR DEALER (screen 0x14), hosted using GarageScene's 3D layer & plate editor.
     void start_day_shop(int64_t first_label);
     bool day_shop_on() const { return day_shop_on_ || used_dealer_on_ || tuning_dealer_on_ || parts_shop_on_ || dress_up_on_ || body_color_on_ || sticker_tune_on_; }
@@ -353,6 +356,11 @@ private:
     // After RETIRE the race stands still for this long, then fades out (PCSX2_ref: picture 5823 to 5890, black at 5910).
     static constexpr int64_t kRetireHold = 67, kRetireFade = 20;
     game::CarPhysics car_phys_;
+    game::Battle battle_;
+    bool battle_on_ = false;
+    int dev_battle_id_ = -1;
+    const game::CarPhysics& player_car() const { return battle_on_ ? battle_.car(0) : car_phys_; }
+    game::CarPhysics& player_car_mut() { return battle_on_ ? battle_.car_mut(0) : car_phys_; }
     game::RaceVibration race_vibration_;
     bool vibration_on_ = true;   // OPTION setting in the system save
     uint8_t vibration_ = 0;

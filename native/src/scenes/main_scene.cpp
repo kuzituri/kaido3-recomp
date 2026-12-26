@@ -54,6 +54,11 @@ bool MainScene::load(Renderer& r, std::string& err) {
     name_entry_ = std::make_unique<nameentry::NameEntryScene>(flow_.log_events, *game_, home_->kit());
     if (!theater_->load(r, err) || !option_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;
     renderer_ = &r;
+    if (flow_.dev_battle >= 0) {
+        phase_ = Phase::kGarage;
+        left_ = Phase::kGarage;
+        garage_->start_dev_battle(flow_.dev_battle, modesel::kLabelOfTick);
+    }
     return true;
 }
 
@@ -149,7 +154,7 @@ void MainScene::jump(int frame) {
 }
 
 void MainScene::tick() {
-    if (!load_waits::reference) {
+    if (!load_waits::reference && flow_.dev_battle < 0) {
         // No "LOAD SYSTEM DATA" screen (the save is read already) and no black screen before the film.
         if (ticks_ == 0) jump(kBootScreens[kLoadScreenIndex + 1].first_frame);
         if (ticks_ == static_cast<uint64_t>(kBootScreens[kBootScreenCount - 1].last_frame) + 1) jump(MovieScene::kStartFrame - 4);   // 4: the film is opened

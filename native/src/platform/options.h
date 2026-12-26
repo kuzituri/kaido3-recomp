@@ -80,6 +80,7 @@ struct Options {
     // 15/32 A(y) + 1/2 A(y+1) + 1/32 A(y+2) of the 3D target A. Development only; default off = the even recipe.
     bool field_phase_odd = false;
     bool road_filter = false; // --road-filter: smooth distant road textures against flicker (not in the game)
+    int dev_battle = -1;      // --dev-battle RIVAL_ID: start a two-car SP battle directly without menus
     std::string log_phys;     // --log-phys FILE: per-frame race physics log (or env KAIDO_LOG_PHYS=1 to stdout)
     bool help = false;
 };

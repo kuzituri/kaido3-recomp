@@ -135,6 +135,32 @@ bool RivalTable::rival_waits(const saveio::SaveData& s) const {
     return false;
 }
 
+RivalTable::BattleParams RivalTable::battle_params(int id) const {
+    BattleParams bp;
+    if (id < 0 || id >= kCount || rows_.size() < static_cast<size_t>(id + 1) * kRowBytes) return bp;
+    const uint8_t* p = &rows_[static_cast<size_t>(id) * kRowBytes];
+    const auto u16 = [](const uint8_t* q) { return static_cast<uint16_t>(q[0] | (q[1] << 8)); };
+    const auto u32 = [](const uint8_t* q) {
+        return static_cast<uint32_t>(q[0]) | (static_cast<uint32_t>(q[1]) << 8) |
+               (static_cast<uint32_t>(q[2]) << 16) | (static_cast<uint32_t>(q[3]) << 24);
+    };
+    const auto f32 = [&](const uint8_t* q) {
+        const uint32_t v = u32(q);
+        float f = 0.0f;
+        std::memcpy(&f, &v, 4);
+        return f;
+    };
+    bp.battle_kind = p[0x30];
+    bp.ability = u32(p + 0x180);
+    bp.speed_dry = f32(p + 0x10);
+    bp.speed_wet = f32(p + 0x14);
+    bp.start_pos[0] = u16(p + 0x2C);
+    bp.start_pos[1] = u16(p + 0x2E);
+    bp.uphill = (p[0x37] & 0x20) != 0;
+    bp.course = p[0x48];
+    return bp;
+}
+
 std::array<uint8_t, game::kSaveCarBytes> RivalTable::record(int id) const {
     std::array<uint8_t, game::kSaveCarBytes> r{};
     const uint8_t* b = &rows_[static_cast<size_t>(id) * kRowBytes + kSetup];
