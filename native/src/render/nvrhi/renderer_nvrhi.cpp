@@ -399,10 +399,10 @@ bool NvrhiRenderer::make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandl
     rt.blendEnable = true;
     rt.srcBlend = nvrhi::BlendFactor::SrcAlpha;
     rt.destBlend = blend == GsBlend::kNormal ? nvrhi::BlendFactor::InvSrcAlpha
-                 : (blend == GsBlend::kHalfAdd || blend == GsBlend::kAdd)
+                 : (blend == GsBlend::kHalfAdd || blend == GsBlend::kAdd || blend == GsBlend::kSub)
                      ? nvrhi::BlendFactor::One
                                                : nvrhi::BlendFactor::Zero;
-    rt.blendOp = nvrhi::BlendOp::Add;
+    rt.blendOp = blend == GsBlend::kSub ? nvrhi::BlendOp::ReverseSubtract : nvrhi::BlendOp::Add;
     rt.srcBlendAlpha = nvrhi::BlendFactor::One;
     rt.destBlendAlpha = nvrhi::BlendFactor::Zero;
     rt.blendOpAlpha = nvrhi::BlendOp::Add;

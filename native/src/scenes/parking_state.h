@@ -1,0 +1,181 @@
+#pragma once
+// GO PASS (screen 0x0B, states 0/1) and Parking Area (screen 0x09, states 0, 1/2, 3, 6, 0xF).
+// Specs: native/docs/scenes/go_pass.md and native/docs/scenes/parking.md.
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "formats/save_data.h"
+#include "scenes/load_waits.h"
+#include "scenes/rival_info.h"
+
+namespace garage {
+
+// ------------------------------------------------------------------ Shared constants
+constexpr int64_t kGoPassFadeLen = 40;      // HOME <-> 0x0B, 0x0B <-> 9, 9 -> race fade-out
+constexpr int64_t kGoPassFadeInLen = 20;    // generic fade-in overlay length (as GARAGE / TEST RUN)
+inline int64_t go_pass_black() { return load_waits::frames(10, 1); }
+
+// ------------------------------------------------------------------ Screen 0x0B: GO PASS
+constexpr int kGoPassCourseCount = 19;      // LONG 0..10, SHORT 11..18
+constexpr int kGoPassLongCount = 11;
+constexpr int kGoPassMenuItems = 4;         // 0 CATEGORY RACE, 1 ENTER PARKING, 2 PRACTICE, 3 TIRE EXCHANGE
+
+// Sequence lengths from parking.md section 5 (in frames).
+constexpr int64_t kLenGpFrameIn = 60;       // 19387 seq 0x94
+constexpr int64_t kLenGpNamesIn = 70;       // 19386 seq 0x90
+constexpr int64_t kLenGpMapIn = 50;         // 19388 seq 0x96
+constexpr int64_t kLenGpMove = 11;          // 19386 seq 0x92 / 0x93
+constexpr int64_t kLenGpMenuIn = 42;        // 19389 seq 0x99
+constexpr int64_t kLenGpMenuOut = 17;       // 19389 seq 0x9B
+
+struct GoPassState {
+    enum class Page { kCourse = 0, kMenu = 1 };
+    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kEnterParking, kExitHome };
+
+    Page page = Page::kCourse;
+    int course = 0;             // scr+0x1F0
+    int course_prev = 0;
+    int course_step = 0;        // -1 left, +1 right, 0 none
+    int64_t course_move = -1;
+    int menu_cursor = 1;        // scr+0x1F1 (0..3)
+    int night = 1;              // scr+0x1F4 (sys+0xD14)
+    uint32_t course_mask = 0x7FFu;   // scr+0x1EC
+    uint32_t menu_mask = 0x6u;       // scr+0x1F8
+    bool fresh_entry = true;    // false when returning from state 1 or screen 9 (19387 not replayed)
+
+    int64_t first = 0;          // first draw label of current state
+    int64_t frame_first = 0;    // first draw label of 19387 (plays once per visit)
+    int64_t blink_origin = 0;
+    int64_t exit_at = -1;       // 19389 exit (0x9B) or fade-out start
+    Page exit_to = Page::kCourse;
+    int64_t fade_out_at = -1;   // fade to HOME or screen 9
+    bool fade_to_parking = false;
+
+    void open_from_home(int64_t first_L, const saveio::SaveData& save);
+    void open_from_parking(int64_t first_L, const saveio::SaveData& save, int prev_course);
+    void update(int64_t L, const saveio::SaveData& save);
+    Event tick(int64_t L, uint16_t edges, saveio::SaveData& save);
+
+    int64_t input_from() const;
+    int64_t fade_exit_label() const { return fade_out_at >= 0 ? fade_out_at + kGoPassFadeLen + go_pass_black() : -1; }
+    int a128(int64_t L) const;
+    bool black(int64_t L) const { return fade_out_at >= 0 && L >= fade_out_at + kGoPassFadeLen; }
+    void update_menu_mask(const saveio::SaveData& save);
+
+private:
+    int step_course(int dir) const;
+    int step_menu(int dir) const;
+};
+
+// ------------------------------------------------------------------ Parked rivals (FUN_0022EFF0)
+constexpr int kParkingAreas = 5;            // A..E
+constexpr int kParkingSlots = 6;            // 0..5 per area
+constexpr size_t kSysParkingOff = 0x5258;   // 5 * 6 * s32 rival ids (-1 empty)
+
+// Area environment group by course index (go_pass.md 2 / parking.md 1).
+int parking_env_group(int course);
+
+// Environment pack TOC id (parking.md 4).
+uint32_t parking_env_toc(int group, int night, int weather, int area);
+
+// Writes 5x6 rival ids to sys+0x5258 using the same LCG RNG as the shops (FUN_00141480).
+void fill_parked_rivals(std::vector<uint8_t>& sys, const RivalTable& rivals, int course, uint32_t& rng);
+
+// Reads sys+0x5258[area][slot]; returns -1 if empty or out of bounds.
+int find_team_leader(const RivalTable& rivals, int team_id);   // number of the rival with mark 2 of the team, or -1
+int parked_rival_at(const saveio::SaveData& save, int area, int slot);
+
+// Stake info (FUN_00234E90, go_pass.md 2.2).
+struct RivalStake {
+    uint32_t type = 0;          // 1 part, 2/3 car, 4/5 CP
+    uint32_t value = 0;         // CP in units of 1,000, or item id
+    bool conquest = false;      // wins >= 1
+};
+RivalStake rival_stake(const saveio::SaveData& save, const RivalTable& rivals, int rival_id);
+
+// In-memory post-race writes (FUN_0022C2F0, FUN_00233A90, FUN_00234A00; go_pass.md 6.1-6.3).
+// Does NOT write to the memory card.
+void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, int rival_id,
+                         bool win, int32_t final_sp, uint32_t battle_kind);
+
+// ------------------------------------------------------------------ Screen 0x09: Parking Area
+// Sequence lengths from parking.md sections 2 and 3 (in frames).
+constexpr int64_t kLenPkFrameIn = 60;       // 19543 seq 0x1B3
+constexpr int64_t kLenPkMapIn = 60;         // 19524 seq 0x1B5
+constexpr int64_t kLenPkCourseIn = 20;      // 19525 seq 0x1B7
+constexpr int64_t kLenPkCardIn = 20;        // 19526 seq 0x1B8
+constexpr int64_t kLenPkCardSlide = 16;     // 19526 seq 0x1B9 / 0x1BA
+constexpr int64_t kLenPkTalkIn = 30;        // 19445 seq 0x12F
+constexpr int64_t kLenPkTalkOut = 20;       // 19445 seq 0x130
+constexpr int64_t kLenPkSubIn = 25;         // 19532 seq 0x1C3
+constexpr int64_t kLenPkSubOut = 17;        // 19532 seq 0x1C4
+constexpr int64_t kLenPkPopupIn = 24;       // 19307 seq 0xA
+constexpr int64_t kLenPkPopupOut = 24;      // 19307 seq 0xB
+
+struct ParkingBattleRequest {
+    int rival_id = -1;
+    int course = 0;             // course index (0..18)
+    int area = 0;
+    bool shift_assist = false;
+};
+
+struct ParkingState {
+    enum class State { kMap = 0, kCard = 1, kCard2 = 2, kTalk = 3, kSubmenu = 6, kShiftAssist = 0xF };
+    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kAreaChanged, kSlotChanged, kBackToGoPass, kStartBattle };
+
+    State state = State::kMap;
+    int course = 0;             // +0x1DC
+    int area = 0;               // +0x1DF (0..4)
+    int slot = 0;               // +0x1E0 (0..5)
+    int slot_prev = 0;
+    int slot_step = 0;          // -1 / +1 / 0
+    int64_t slot_move = -1;
+    int submenu = 0;            // +0x1E1 (0 battle, 1 profile, 2 course info)
+    uint32_t submenu_mask = 7;  // +0x214
+    int assist = 0;             // +0x1E3 (1 = assist / YES, 0 = NO)
+    int weather = 0;            // +0x208
+    int night = 1;              // +0x20C
+    int env_group = 0;          // +0x210
+
+    bool from_card = false;     // returning to kMap from card view skips 19543 entry
+    int64_t first = 0;          // first draw label of current state
+    int64_t map_frame_first = 0;
+    int64_t card_first = 0;
+    int64_t talk_first = 0;
+    int64_t sub_first = 0;
+    int64_t popup_first = 0;
+    int64_t blink_origin = 0;
+    int64_t exit_at = -1;       // closing sequence start
+    State exit_to = State::kMap;
+    int64_t fade_out_at = -1;
+    bool fade_to_battle = false;
+    ParkingBattleRequest battle_req;
+
+    // 3D camera state (10-frame interpolation on slot change, jump on area change/first view).
+    int cam_slot = 0;
+    int cam_prev_slot = 0;
+    int64_t cam_move_at = -1;   // -1 = snapped to cam_slot
+    static constexpr int64_t kCamMoveFrames = 10;
+
+    void open_from_go_pass(int64_t first_L, int course_idx, const saveio::SaveData& save);
+    void open_after_battle(int64_t first_L, int course_idx, int prev_area, const saveio::SaveData& save);
+    void update(int64_t L, const saveio::SaveData& save, const RivalTable& rivals);
+    Event tick(int64_t L, uint16_t edges, saveio::SaveData& save, const RivalTable& rivals);
+
+    int current_rival(const saveio::SaveData& save) const { return parked_rival_at(save, area, slot); }
+    int first_occupied_slot(const saveio::SaveData& save, int a) const;
+    bool area_has_rival(const saveio::SaveData& save, int a) const { return first_occupied_slot(save, a) >= 0; }
+    int64_t input_from() const;
+    int64_t fade_exit_label() const { return fade_out_at >= 0 ? fade_out_at + kGoPassFadeLen + go_pass_black() : -1; }
+    int a128(int64_t L) const;
+    bool black(int64_t L) const { return fade_out_at >= 0 && L >= fade_out_at + kGoPassFadeLen; }
+
+private:
+    void raise_known(saveio::SaveData& save, int id) const;
+    int step_slot(const saveio::SaveData& save, int dir) const;
+    int step_submenu(int dir) const;
+    void setup_submenu(const saveio::SaveData& save, const RivalTable& rivals, int id);
+};
+
+}  // namespace garage

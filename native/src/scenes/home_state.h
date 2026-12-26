@@ -33,6 +33,7 @@ public:
     static int64_t option_at() { return load_waits::frames(62, kFadeLen + 1); }   // the same of OPTION
     static int64_t shop_at() { return kFadeLen + load_waits::frames(10, 1); }     // the same of MYSTERIOUS SHOP
     static int64_t day_shop_at() { return kFadeLen + load_waits::frames(24, 1); } // day HOME -> SHOP menu (0x27)
+    static int64_t go_pass_at() { return kFadeLen + load_waits::frames(1, 1); }   // night HOME -> GO PASS (0x0B): 40-frame fade-out
     static int64_t end_game_at() { return kFadeLen + load_waits::frames(6, 1); }   // the mode select after END GAME
     static int64_t night_at() { return kFadeLen + load_waits::frames(6, 1); }      // GO NIGHT TIME load wait
     static int64_t garage_at() { return load_waits::frames(53, kFadeLen + 1); }   // first GARAGE draw, from Lp
@@ -51,9 +52,10 @@ public:
     bool no_car() const { return no_car_; }
     uint32_t enable_mask() const;
     int64_t fade_label() const { return fade_; }                                     // -1 = no fade
-    int64_t next_label() const { return fade_ >= 0 ? fade_ + (theater() ? theater_at() : option() ? option_at() : shop() ? shop_at() : day_shop() ? day_shop_at() : day_switch() ? night_at() : garage_at()) : -1; }   // first label of the item's screen, -1 = no fade
+    int64_t next_label() const { return fade_ >= 0 ? fade_ + (theater() ? theater_at() : option() ? option_at() : shop() ? shop_at() : day_shop() ? day_shop_at() : go_pass() ? go_pass_at() : day_switch() ? night_at() : garage_at()) : -1; }   // first label of the item's screen, -1 = no fade
     bool shop() const { return night_ && cursor() == 1; }                              // MYSTERIOUS SHOP (night only)
     bool day_shop() const { return !night_ && cursor() == 1; }                         // SHOP menu (day only, screen 0x27)
+    bool go_pass() const { return night_ && cursor() == 2; }                           // GO PASS (night only, screen 0x0B)
     bool day_blocked() const { return !night_ && cursor() == 3; }                      // TIE-UP SPONSOR (not built)
     bool day_result() const { return night_ && cursor() == 4; }                        // GO DAY TIME -> TODAY'S RESULT
     bool day_switch() const { return !night_ && cursor() == 4; }                       // GO NIGHT TIME -> night HOME

@@ -135,6 +135,11 @@ bool RivalTable::rival_waits(const saveio::SaveData& s) const {
     return false;
 }
 
+const uint8_t* RivalTable::raw_row(int id) const {
+    if (id < 0 || id >= kCount || rows_.size() < static_cast<size_t>(id + 1) * kRowBytes) return nullptr;
+    return &rows_[static_cast<size_t>(id) * kRowBytes];
+}
+
 RivalTable::BattleParams RivalTable::battle_params(int id) const {
     BattleParams bp;
     if (id < 0 || id >= kCount || rows_.size() < static_cast<size_t>(id + 1) * kRowBytes) return bp;

@@ -205,6 +205,7 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kHome:
     case Phase::kGarage:
     case Phase::kDayShop:
+    case Phase::kGoPass:
     case Phase::kTheater:
     case Phase::kOption:
     case Phase::kNameEntry:
@@ -287,6 +288,10 @@ void MainScene::flow_tick(uint64_t t) {
                 leave(Phase::kDayShop, t);
                 garage_->start_day_shop(gl);
                 if (flow_.log_events) log_info("flow: day SHOP tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
+            } else if (gl >= 0 && L >= gl && home_->go_pass()) {
+                leave(Phase::kGoPass, t);
+                garage_->start_go_pass(gl);
+                if (flow_.log_events) log_info("flow: GO PASS tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(gl));
             } else if (gl >= 0 && L >= gl) {
                 leave(Phase::kGarage, t);
                 garage_->start(gl);
@@ -318,6 +323,19 @@ void MainScene::flow_tick(uint64_t t) {
                 home_->start(ex, first_car ? 0 : 1);
                 if (flow_.log_events) log_info("flow: day SHOP -> HOME tick=%llu (first draw label %lld, first_car=%d)",
                                                static_cast<unsigned long long>(t), static_cast<long long>(ex), first_car ? 1 : 0);
+            }
+        } else if (phase_ == Phase::kGoPass) {
+            garage_->set_pad(p);
+            garage_->set_clock(t);
+            garage_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t ex = garage_->go_pass_exit_label();
+            if (ex >= 0 && L >= ex) {
+                leave(Phase::kHome, t);
+                home_->cars_changed();
+                home_->start(ex, 2);  // cursor on GO PASS (item 2)
+                if (flow_.log_events) log_info("flow: GO PASS -> HOME tick=%llu (first draw label %lld)",
+                                               static_cast<unsigned long long>(t), static_cast<long long>(ex));
             }
         } else if (phase_ == Phase::kTheater) {
             theater_->set_pad(p);
@@ -445,20 +463,20 @@ bool MainScene::movie(MoviePass& out) const {
 }
 
 void MainScene::draw_gs(GsBatch& gs) {
-    boot_.draw_gs(gs);
+    if (flow_.dev_battle < 0) boot_.draw_gs(gs);
     if (!flow_.enabled) return;
     const uint64_t frame = ticks_ - 1;
     const Phase shown = frame < left_tick_ + modesel::kDisplayLag ? left_ : phase_;
     if (shown == Phase::kSelect) select_->draw_gs(gs, frame);
     if (shown == Phase::kHome) home_->draw_gs(gs, frame);
-    if (shown == Phase::kGarage || shown == Phase::kDayShop) garage_->draw_gs(gs, frame);
+    if (shown == Phase::kGarage || shown == Phase::kDayShop || shown == Phase::kGoPass) garage_->draw_gs(gs, frame);
     if (shown == Phase::kTheater) theater_->draw_gs(gs, frame);
     if (shown == Phase::kOption) option_->draw_gs(gs, frame);
     if (shown == Phase::kNameEntry) name_entry_->draw_gs(gs, frame);
 }
 
 void MainScene::draw(SpriteBatch& batch) {
-    boot_.draw(batch);
+    if (flow_.dev_battle < 0) boot_.draw(batch);
     if (!flow_.enabled) return;
     // The frame drawn at this tick shows the fade step of tick k - kDisplayLag (see modesel_scene.h clock notes).
     const int64_t k = static_cast<int64_t>(ticks_) - 1 - static_cast<int64_t>(skip_tick_) - modesel::kDisplayLag;
@@ -479,7 +497,8 @@ void MainScene::draw(SpriteBatch& batch) {
         break;  // HOME is drawn by draw_gs()
     case Phase::kGarage:
     case Phase::kDayShop:
-        break;  // GARAGE / day SHOP: drawn by draw_gs()
+    case Phase::kGoPass:
+        break;  // GARAGE / day SHOP / GO PASS: drawn by draw_gs()
     case Phase::kTheater:   // the film is drawn over the GS picture, its fades over the film
         modesel::draw_black_overlay(batch, white_, theater_->film_black(), Renderer::kTargetW, Renderer::kTargetH);
         break;

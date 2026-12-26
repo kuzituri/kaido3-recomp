@@ -323,3 +323,18 @@ with 10-frame moves, lamp lights, and the pin map.
 * Slot left/right rule on screen 9; cue ids follow `go_pass.md`
   (0 OK, 2 cancel, 3 move, 4 refused).
 * Pixel check: positions come from package data and were only spot-checked against gp1 captures.
+
+## 6. Native state
+
+Files `parking_state`, `parking_art` (2D and `Parking3D`), hosted by `garage_scene`; HOME by night -> GO PASS -> parking -> battle -> result ->
+parking works. Results (CP, wins, SP mean, parked list) change in memory only. Other stakes, conversations, rival data, profile, CATEGORY RACE,
+PRACTICE and TIRE EXCHANGE are not implemented.
+
+- Items in packages 19389, 19532 and 19221 come as icons, yellow plates (cursor only), shadows, e.g. 19532: 2..4, 5..7, 8..10.
+- 19387: the film lies between shape 16 (ground) and shape 15 (cover that fades).
+- Camera: field of view from top to bottom = atan2(f7, f6) = 39.64 degrees (SEEN: lamp post and car of a capture fall on the same pixels).
+  The order of the arguments in section 4 is the other way round.
+- Car: yaw +pi/2 in the matrices of the port (front to the camera), its place is on the ground, so the body is lifted by its ride height.
+- Sub-entry 5 is read as light direction, ambient, light, light from above (GUESS by the order of the scene record), darkened by the place.
+- OPEN: the night sky is too dark and lacks the hills, paint and windows are too dark (door 5,10,25 against 19,24,35), no light of the
+  headlamps on the ground, no glow of the lamps, dark lines on the ground that the reference does not have.

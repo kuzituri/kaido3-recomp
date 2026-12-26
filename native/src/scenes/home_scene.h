@@ -54,6 +54,7 @@ public:
     bool theater() const { return end_game_.leave_at < 0 && tl_.theater(); }   // that screen is KAIDO THEATER, otherwise GARAGE
     bool option() const { return end_game_.leave_at < 0 && tl_.option(); }     // that screen is OPTION
     bool day_shop() const { return end_game_.leave_at < 0 && tl_.day_shop(); } // that screen is day SHOP (0x27)
+    bool go_pass() const { return end_game_.leave_at < 0 && tl_.go_pass(); }   // that screen is night GO PASS (0x0B)
     bool end_game() const { return end_game_.leave_at >= 0 && !end_game_.save; }       // leaving to mode select (END GAME -> NO)
     bool end_game_save() const { return end_game_.leave_at >= 0 && end_game_.save; }   // leaving to save screen (END GAME -> YES)
     int end_game_item() const { return art_.eight_icons() ? 7 : 6; }                   // END GAME icon index

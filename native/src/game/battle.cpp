@@ -399,6 +399,8 @@ void Battle::update_car_view(int i) {
 
 // go_pass.md section 5: SP rules for battle kind 0.
 void Battle::update_sp_rules(bool go) {
+    sp_.contact_dmg[0] = false;
+    sp_.contact_dmg[1] = false;
     if (!go || sp_.ended) return;
     sp_.clock_ticks += 1;
 
@@ -446,6 +448,7 @@ void Battle::update_sp_rules(bool go) {
             dmg = 10;
         }
         sp_.sp[i] = std::max<int32_t>(0, sp_.sp[i] - dmg);
+        sp_.contact_dmg[i] = (dmg > 0);   // GUESS: any SP-costing contact sets bit 0x02 for the trail (battle_hud.md 1.1)
     }
     if (sp_.sp[0] == 0) {
         sp_.ended = true;

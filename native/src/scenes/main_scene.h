@@ -58,7 +58,8 @@ private:
     // kNameEntry: NEW GAME / ADVANCE NEW GAME name entry screen (screen 0x00).
     // kNewGameFilm: 02_CNQOP.PSS after YES on name entry; kNewGameBlack: black wait before day HOME.
     // kDayShop: day HOME SHOP menu (0x27) and NEW CAR DEALER (0x14), hosted by GarageScene.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kTheater, kOption, kNameEntry, kNewGameFilm, kNewGameBlack };
+    // kGoPass: night HOME GO PASS (0x0B) and parking area (0x09), hosted by GarageScene.
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kTheater, kOption, kNameEntry, kNewGameFilm, kNewGameBlack };
 
     int home_song() const;    // music of HOME and GARAGE
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame

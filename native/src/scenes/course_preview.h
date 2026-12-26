@@ -42,18 +42,28 @@ public:
     // Called for every drawn label: opens the film of the shown course and decodes up to the picture of label L.
     void update(Renderer& r, const IFileSource& game, const TestRunView& v, int64_t L) {
         const int under = v.screen == kScreenPopup ? v.base : v.screen;
-        if (v.mode == TestMode::kBlack) return;   // the fades keep the film
-        if (v.mode != TestMode::kTest || (under != kScreenList && under != kScreenOption)) {
+        const bool active = v.mode == TestMode::kTest && (under == kScreenList || under == kScreenOption);
+        const int night = (under == kScreenOption && v.list < kListLong) ? v.night : 0;
+        update(r, game, active, v.mode == TestMode::kBlack, v.list, night, v.list_first, L);
+    }
+
+    // Generic interface for screens that show a course preview film (GO PASS 0x0B).
+    void update(Renderer& r, const IFileSource& game, bool active, bool black, int course, int night, int64_t first_L, int64_t L) {
+        if (black) return;   // the fades keep the film
+        if (!active) {
             close(r);
             return;
         }
-        // The list always shows the day; the option page follows its TIME row.
-        const int key = v.list * 2 + (under == kScreenOption && v.list < kListLong ? v.night : 0);
+        if (course < 0 || course >= kListCourses) {
+            close(r);
+            return;
+        }
+        const int key = course * 2 + (night ? 1 : 0);
         if (key != key_) {
             const bool first = key_ < 0;
             key_ = key;   // the old picture stays until the first one of the new film is there
             // FIT: disc and decoder start-up of PCSX2_ref (it varies by a few labels). Picture 0 stands still until then.
-            start_ = first ? v.list_first + load_waits::frames(kFirstRun) : L + load_waits::frames(kChangeRun);
+            start_ = first ? first_L + load_waits::frames(kFirstRun) : L + load_waits::frames(kChangeRun);
             next_ = 0;
             request(&game, key);
         }

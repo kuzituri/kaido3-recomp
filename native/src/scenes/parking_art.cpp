@@ -1,0 +1,776 @@
+#include "scenes/parking_art.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "formats/toc.h"
+#include "platform/log.h"
+#include "scenes/info_text.h"
+#include "scenes/test_run_art.h"
+
+namespace garage {
+namespace {
+
+// Packages for GO PASS (0x0B) and Parking Area (0x09) (go_pass.md 1-2, parking.md 2-3, 5).
+constexpr uint32_t kTocHeader = 19301;
+constexpr uint32_t kTocHelp = 19241;
+constexpr uint32_t kTocPopup = 19307;
+constexpr uint32_t kTocGpNames = 19386;     // a8
+constexpr uint32_t kTocGpFrame = 19387;     // a9
+constexpr uint32_t kTocGpMap = 19388;       // aa
+constexpr uint32_t kTocGpMenu = 19389;      // ab
+
+constexpr uint32_t kTocPkFrame = 19543;     // 12b
+constexpr uint32_t kTocPkMap = 19524;       // 12c
+constexpr uint32_t kTocPkCourse = 19525;    // 12d
+constexpr uint32_t kTocPkCard = 19526;      // 12e
+constexpr uint32_t kTocPkAreaBar = 19527;   // 12f
+constexpr uint32_t kTocPkSponsor = 19528;   // 130
+constexpr uint32_t kTocPkTeam = 19530;      // 132
+constexpr uint32_t kTocPkEmblem = 19531;    // 133
+constexpr uint32_t kTocPkSub = 19532;       // 134
+constexpr uint32_t kTocPkMark = 19536;      // 139
+constexpr uint32_t kTocPkTalk = 19445;      // ad
+
+constexpr uint32_t kLoadList[] = {
+    19386, 19387, 19388, 19389,
+    19543, 19524, 19525, 19526, 19527, 19528, 19530, 19531, 19532, 19536, 19445,
+    19307,
+};
+
+// Sequences (parking.md 2, 3, 5).
+constexpr int kSeqBlink = 0;
+constexpr int kBlinkPeriod = 31;
+constexpr int kSeqArrows = 0x2B;
+constexpr int kSeqGpNamesIn = 0x90, kSeqGpNamesRight = 0x92, kSeqGpNamesLeft = 0x93;
+constexpr int kSeqGpFrameIn = 0x94, kSeqGpFrameLoop = 0x95;
+constexpr int kSeqGpMapIn = 0x96, kSeqGpMapMark = 0x98;
+constexpr int kSeqGpMenuIn = 0x99, kSeqGpMenuOut = 0x9B;
+
+constexpr int kSeqPkFrameIn = 0x1B3, kSeqPkFrameLoop = 0x1B4;
+constexpr int kSeqPkMapIn = 0x1B5, kSeqPkAreaBlink = 0x1B6;
+constexpr int kSeqPkCourseIn = 0x1B7;
+constexpr int kSeqPkCardIn = 0x1B8, kSeqPkCardRight = 0x1B9, kSeqPkCardLeft = 0x1BA;
+constexpr int kSeqPkTeamIn = 0x1BF;
+constexpr int kSeqPkMarkIn = 0x1C1;
+constexpr int kSeqPkSubIn = 0x1C3, kSeqPkSubOut = 0x1C4;
+constexpr int kSeqPkTalkIn = 0x12F, kSeqPkTalkOut = 0x130;
+constexpr int kSeqPopupOpen = 0xA, kSeqPopupClose = 0xB;
+
+constexpr int kPropAlpha = 15, kPropBank = 23;
+constexpr double kDisabledAlpha = 0.3;
+constexpr int kHelpFont = 1, kLabelFont = 2;
+constexpr int kHelpX = 24, kHelpY = 393;
+constexpr float kPiF = 3.14159265358979323846f;
+
+uint32_t le32(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+float lef32(const uint8_t* p) {
+    const uint32_t u = le32(p);
+    float f = 0.0f;
+    std::memcpy(&f, &u, 4);
+    return f;
+}
+
+uint32_t battle_badge_frame(int kind) {
+    static constexpr uint32_t kFrames[8] = {8, 4, 9, 6, 7, 10, 5, 0xB};
+    return (kind >= 0 && kind < 8) ? kFrames[kind] : 8u;
+}
+
+uint32_t mark_banner_frame(int mark) {
+    // parking.md 3.2: frame by mark 2..0xF.
+    static constexpr uint32_t kFrames[14] = {0xD, 0, 8, 0xC, 9, 10, 0xB, 1, 5, 6, 7, 4, 3, 2};
+    return (mark >= 2 && mark <= 0xF) ? kFrames[mark - 2] : 0u;
+}
+
+uint32_t pin_frame_for_mark(int mark, int wins, bool leader_beaten) {
+    // parking.md 2: class-0 pin frame by rival mark byte (+0x17D).
+    switch (mark) {
+    case 1: return leader_beaten ? 0u : 1u;
+    case 2: return wins == 0 ? 1u : 0u;
+    case 3: return 5u;
+    case 4: return 4u;
+    case 5: return 2u;
+    case 6: case 7: case 0xA: case 0xB: case 0xC: case 0xD: case 0xE: case 0xF: return 7u;
+    case 8: return 3u;
+    case 9: return 6u;
+    default: return 0u;
+    }
+}
+
+uint32_t mark_frame_for_rival(int mark) {
+    // parking.md 2: marks 3, 6, 7, 9..0xF use mark frame 0x15, else default 0x14.
+    if (mark == 3 || mark == 6 || mark == 7 || (mark >= 9 && mark <= 0xF)) return 0x15u;
+    return 0x14u;
+}
+
+
+std::vector<uint32_t> ascii_codes(const std::string& s) {
+    std::vector<uint32_t> out;
+    out.reserve(s.size());
+    for (char ch : s) {
+        if (ch == ' ') out.push_back(0);
+        else if (ch >= '0' && ch <= '9') out.push_back(static_cast<uint32_t>(ch - '0') + 1u);
+        else if (ch >= 'A' && ch <= 'Z') out.push_back(static_cast<uint32_t>(ch - 'A') + 11u);
+        else if (ch == ',') out.push_back(21u);   // cell of the atlas 19072, as in HomeArt::cp_text
+        else out.push_back(static_cast<uint32_t>(ch));
+    }
+    return out;
+}
+
+std::string format_cp(uint32_t cp_k) {
+    const uint64_t val = static_cast<uint64_t>(cp_k) * 1000u;
+    std::string raw = std::to_string(val);
+    std::string with_commas;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (i > 0 && (raw.size() - i) % 3 == 0) with_commas.push_back(',');
+        with_commas.push_back(raw[i]);
+    }
+    return with_commas;
+}
+
+std::vector<uint32_t> cp_codes(uint32_t cp_k) {
+    std::vector<uint32_t> out = ascii_codes(format_cp(cp_k));
+    out.push_back(33u);   // "CP"
+    return out;
+}
+
+}  // namespace
+
+// A message in the font and with the line breaks its box asks for, where the walker put the box.
+void ParkingArt::put_text(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const TestRunArt::Boxes& boxes, uint32_t part, uint32_t msg_id) {
+    const auto it = boxes.find(part);
+    if (it == boxes.end()) return;
+    const home::HomeArt::Box b = kit.box(pkid, part);
+    InfoText::put(kit, cx, pkid, part, it->second.first - b.x, it->second.second - b.y, InfoText::message(kit, msg_id), InfoText::font_of(kit, pkid, part));
+}
+
+void ParkingArt::draw_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t msg_id, bool dim_shortcuts) {
+    kit.help_panel(cx, msg_id ? home::HomeArt::HelpBar::kOpen : home::HomeArt::HelpBar::kClosed);
+    if (dim_shortcuts) cx.ov[{kTocHelp, 0}][kPropBank] = 1;
+    kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    if (!msg_id) return;
+    int pen = kHelpX;
+    for (uint32_t code : kit.msg(msg_id)) {
+        kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, kHelpY, 128);
+        pen += code < 130 ? 11 : 22;
+    }
+}
+
+void ParkingArt::draw_text_line(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid,
+                    const TestRunArt::Boxes& boxes, uint32_t part, const std::vector<uint32_t>& codes,
+                    int font, int tint) {
+    const auto it = boxes.find(part);
+    if (it == boxes.end()) return;
+    home::HomeArt::Box b = kit.box(pkid, part);
+    b.x = static_cast<int>(it->second.first);
+    b.y = static_cast<int>(it->second.second);
+    std::vector<int> advs;
+    for (uint32_t c : codes) advs.push_back(kit.adv(c));
+    kit.line(cx, codes, advs, b, 32, 16, 0, font, 0, tint);
+}
+
+// ------------------------------------------------------------------ Parking3D (parking.md 4)
+modelxf::Mat4 Parking3D::look_at(const float eye[3], const float target[3]) {
+    // Row-vector view matrix in the garage convention (x right, y down, z forward).
+    float fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+    const float fl = std::sqrt(fx * fx + fy * fy + fz * fz);
+    if (fl > 1e-6f) { fx /= fl; fy /= fl; fz /= fl; }
+    // right = forward x up (world up = (0,1,0), right-handed world) -> (-fz, 0, fx)
+    float rx = -fz, ry = 0.0f, rz = fx;
+    const float rl = std::sqrt(rx * rx + ry * ry + rz * rz);
+    if (rl > 1e-6f) { rx /= rl; ry /= rl; rz /= rl; }
+    // down = forward x right (so screen y points down)
+    const float dx = fy * rz - fz * ry;
+    const float dy = fz * rx - fx * rz;
+    const float dz = fx * ry - fy * rx;
+    modelxf::Mat4 v = modelxf::identity();
+    v.m[0][0] = rx;  v.m[1][0] = ry;  v.m[2][0] = rz;
+    v.m[0][1] = dx;  v.m[1][1] = dy;  v.m[2][1] = dz;
+    v.m[0][2] = fx;  v.m[1][2] = fy;  v.m[2][2] = fz;
+    v.m[3][0] = -(eye[0] * rx + eye[1] * ry + eye[2] * rz);
+    v.m[3][1] = -(eye[0] * dx + eye[1] * dy + eye[2] * dz);
+    v.m[3][2] = -(eye[0] * fx + eye[1] * fy + eye[2] * fz);
+    return v;
+}
+
+modelxf::Mat4 Parking3D::proj_from_lens(float f6, float f7) {
+    // Field of view = atan2(f7, f6) from top to bottom: 39.64 degrees for (50, 41.421). SEEN: the lamp post of gp1 is where this puts it.
+    const float fy = static_cast<float>(modelxf::kTargetH) * 0.5f / std::tan(0.5f * std::atan2(f7, std::max(f6, 1e-4f)));
+    const float fx = fy / 0.9125f;  // same aspect ratio rule as model_xform.h
+    modelxf::Mat4 p{};
+    p.m[0][0] = fx;
+    p.m[1][1] = fy;
+    p.m[2][0] = modelxf::kCentreGs;
+    p.m[2][1] = modelxf::kCentreGs;
+    p.m[2][2] = modelxf::kZsUpright;
+    p.m[2][3] = 1.0f;
+    p.m[3][2] = modelxf::kZoUpright;
+    return p;
+}
+
+bool Parking3D::load_env(Renderer& r, const BuildToc& toc, const IFileSource& game,
+                         int group, int night, int weather, int area, std::string& err) {
+    const uint32_t id = parking_env_toc(group, night, weather, area);
+    if (env_loaded_ && env_toc_ == id) return true;
+    unload(r);
+    std::vector<uint8_t> raw;
+    if (!toc.read_entry(game, id, raw, err)) return false;
+    if (raw.size() < 4 + 7 * 4) {
+        err = "parking env pack too small";
+        return false;
+    }
+    const uint32_t count = le32(raw.data());
+    if (count < 7 || raw.size() < 4 + static_cast<size_t>(count) * 4) {
+        err = "parking env pack bad count";
+        return false;
+    }
+    const auto sub_slice = [&](size_t i, size_t& off, size_t& sz) -> bool {
+        if (i >= count) return false;
+        off = le32(raw.data() + 4 + i * 4);
+        const size_t next = (i + 1 < count) ? le32(raw.data() + 4 + (i + 1) * 4) : raw.size();
+        if (off >= raw.size() || next < off || next > raw.size()) return false;
+        sz = next - off;
+        return true;
+    };
+
+    // Sub-entry 4: 6 cameras x 32 bytes (eye xyz, target xyz, f6, f7).
+    size_t cam_off = 0, cam_sz = 0;
+    if (sub_slice(4, cam_off, cam_sz) && cam_sz >= kParkingSlots * 32) {
+        for (int i = 0; i < kParkingSlots; ++i) {
+            const uint8_t* p = raw.data() + cam_off + static_cast<size_t>(i) * 32;
+            cams_[i].eye[0] = lef32(p + 0);
+            cams_[i].eye[1] = lef32(p + 4);
+            cams_[i].eye[2] = lef32(p + 8);
+            cams_[i].target[0] = lef32(p + 12);
+            cams_[i].target[1] = lef32(p + 16);
+            cams_[i].target[2] = lef32(p + 20);
+            cams_[i].f6 = lef32(p + 24);
+            cams_[i].f7 = lef32(p + 28);
+        }
+    }
+
+    // Sub-entry 6: 6 car places x 24 bytes (pos xyz, colour rgb).
+    size_t plc_off = 0, plc_sz = 0;
+    if (sub_slice(6, plc_off, plc_sz) && plc_sz >= kParkingSlots * 24) {
+        for (int i = 0; i < kParkingSlots; ++i) {
+            const uint8_t* p = raw.data() + plc_off + static_cast<size_t>(i) * 24;
+            places_[i].pos[0] = lef32(p + 0);
+            places_[i].pos[1] = lef32(p + 4);
+            places_[i].pos[2] = lef32(p + 8);
+            places_[i].rgb[0] = lef32(p + 12);
+            places_[i].rgb[1] = lef32(p + 16);
+            places_[i].rgb[2] = lef32(p + 20);
+        }
+    }
+
+    // Sub-entry 5: direction to the light, then three colours: ambient, light, light from above (order as in the scene record of a course).
+    size_t l_off = 0, l_sz = 0;
+    light_ = ModelDrawSpec::RaceLight{};
+    if (sub_slice(5, l_off, l_sz) && l_sz >= 48) {
+        const uint8_t* p = raw.data() + l_off;
+        float len = 0.0f;
+        for (int i = 0; i < 3; ++i) len += lef32(p + 4 * i) * lef32(p + 4 * i);
+        len = std::sqrt(std::max(len, 1e-6f));
+        const auto level = [&](size_t o) { return (lef32(p + o) + lef32(p + o + 4) + lef32(p + o + 8)) / 3.0f; };
+        for (int i = 0; i < 3; ++i) {
+            light_.dir[0][i] = lef32(p + 4 * i) / len;
+            light_.dir[1][i] = -light_.dir[0][i];
+        }
+        light_.dir[2][1] = 1.0f;
+        light_.amb = level(12);
+        light_.col[0] = level(24);
+        light_.col[2] = level(36);
+    }
+
+    // Sub-entry 0 (model "0IVX") + sub-entry 1 (TIM2 textures).
+    size_t m_off = 0, m_sz = 0, t_off = 0, t_sz = 0;
+    env_has_model_ = false;
+    if (sub_slice(0, m_off, m_sz) && sub_slice(1, t_off, t_sz) && m_sz > 16) {
+        std::vector<uint8_t> synth;
+        // Wrap as 2-chunk package so modelpkg::parse_package reads model + textures.
+        const uint32_t hdr_sz = 12;
+        synth.resize(hdr_sz + m_sz + t_sz);
+        const uint32_t c0 = hdr_sz;
+        const uint32_t c1 = hdr_sz + static_cast<uint32_t>(m_sz);
+        const uint32_t n = 2;
+        std::memcpy(synth.data() + 0, &n, 4);
+        std::memcpy(synth.data() + 4, &c0, 4);
+        std::memcpy(synth.data() + 8, &c1, 4);
+        std::memcpy(synth.data() + c0, raw.data() + m_off, m_sz);
+        std::memcpy(synth.data() + c1, raw.data() + t_off, t_sz);
+        modelpkg::Package pkg;
+        std::string merr;
+        if (modelpkg::parse_package(synth, pkg, merr)) {
+            carmat::PaintTable paint;
+            carmat::Runtime rt;
+            env_has_model_ = env_model_.build(r, pkg, 0.0f, paint, rt, merr);
+            if (!env_has_model_) log_info("parking: env model %u build failed: %s", id, merr.c_str());
+        } else {
+            log_info("parking: env model %u parse failed: %s", id, merr.c_str());
+        }
+    }
+
+    env_loaded_ = true;
+    env_toc_ = id;
+    return true;
+}
+
+void Parking3D::load_area_cars(Renderer& r, const BuildToc& toc, const IFileSource& game,
+                               const saveio::SaveData& save, const RivalTable& rivals, int area) {
+    if (loaded_area_ == area) return;
+    unload_cars(r);
+    loaded_area_ = area;
+    for (int s = 0; s < kParkingSlots; ++s) {
+        const int rid = parked_rival_at(save, area, s);
+        if (rid < 0) continue;
+        saveio::SaveData sv = save;
+        const auto rec = rivals.record(rid);
+        if (sv.sys.size() >= 0x3880 + rec.size()) std::copy(rec.begin(), rec.end(), sv.sys.begin() + 0x3880);
+        sv.select_car(-1);
+        std::string err;
+        if (cars_[s].load(r, game, sv, err)) {
+            car_ok_[s] = true;
+        } else {
+            log_info("parking: rival %d car slot %d load failed: %s", rid, s, err.c_str());
+        }
+    }
+    (void)toc;
+}
+
+void Parking3D::unload_cars(Renderer& r) {
+    for (int s = 0; s < kParkingSlots; ++s) {
+        if (car_ok_[s]) {
+            cars_[s].unload(r);
+            car_ok_[s] = false;
+        }
+    }
+    loaded_area_ = -1;
+}
+
+void Parking3D::unload(Renderer& r) {
+    if (env_has_model_) {
+        env_model_.release(r);
+        env_has_model_ = false;
+    }
+    unload_cars(r);
+    env_loaded_ = false;
+    env_toc_ = 0;
+}
+
+void Parking3D::emit(GsBatch& gs, const GpuTexture& target, const GpuTexture& depth,
+                     const ParkingState& st, int64_t L) {
+    // Interpolate camera between cam_prev_slot and cam_slot over 10 frames (curve OPEN in parking.md 4).
+    const Camera& c1 = camera(st.cam_slot);
+    Camera cam = c1;
+    if (st.cam_move_at >= 0) {
+        const Camera& c0 = camera(st.cam_prev_slot);
+        const float t = std::clamp(static_cast<float>(L - st.cam_move_at) / static_cast<float>(ParkingState::kCamMoveFrames), 0.0f, 1.0f);
+        for (int i = 0; i < 3; ++i) {
+            cam.eye[i] = c0.eye[i] + (c1.eye[i] - c0.eye[i]) * t;
+            cam.target[i] = c0.target[i] + (c1.target[i] - c0.target[i]) * t;
+        }
+        cam.f6 = c0.f6 + (c1.f6 - c0.f6) * t;
+        cam.f7 = c0.f7 + (c1.f7 - c0.f7) * t;
+    }
+
+    const modelxf::Mat4 view = look_at(cam.eye, cam.target);
+    const modelxf::Mat4 proj = proj_from_lens(cam.f6, cam.f7);
+
+    ModelPass& env_pass = env_pass_;   // the batch keeps a pointer to the pass until the frame is drawn
+    env_pass = ModelPass{};
+    env_pass.color = &target;
+    env_pass.depth = &depth;
+    env_pass.clear_color = true;
+    env_pass.clear_depth = true;
+    env_pass.clear_rgba[0] = st.night ? 0.03f : 0.12f;
+    env_pass.clear_rgba[1] = st.night ? 0.04f : 0.14f;
+    env_pass.clear_rgba[2] = st.night ? 0.07f : 0.18f;
+    env_pass.clear_rgba[3] = 1.0f;
+
+    if (env_has_model_) {
+        ModelDrawSpec spec;
+        spec.mv = view;
+        spec.screen = modelxf::mul(view, proj);
+        spec.rot = modelxf::identity();
+        spec.cull = ModelCull::kBack;
+        spec.env = false;
+        TextureBanks banks;
+        banks.bank[0] = &env_model_;
+        for (const auto& sd : env_model_.subs()) env_model_.append(env_pass, spec, sd, banks);
+    }
+    gs.add_model(env_pass);
+
+    // Draw all occupied cars at their fixed places (parking.md 4).
+    const float fx = proj.m[0][0], fy = proj.m[1][1];
+    for (int s = 0; s < kParkingSlots; ++s) {
+        if (!car_ok_[s]) continue;
+        const CarPlace& pl = places_[s];
+        Garage3D::RaceView rv;
+        rv.car = modelxf::mul(modelxf::rz(cars_[s].rake()), modelxf::ry(0.5f * kPiF));  // the front faces the camera (SEEN gp1)
+        rv.car.m[3][0] = pl.pos[0];
+        rv.car.m[3][1] = pl.pos[1] + cars_[s].ride_height();   // the place is on the ground, the matrix is that of the body
+        rv.car.m[3][2] = pl.pos[2];
+        rv.view = view;
+        rv.fx = fx;
+        rv.fy = fy;
+        rv.near = 0.5f;
+        rv.width = modelxf::kTargetW;
+        rv.height = modelxf::kTargetH;
+        rv.lamps.night = (st.night != 0);
+        rv.lamps.head = st.night ? 1.0f : 0.0f;
+        rv.lamps.tail = st.night ? 1.0f : 0.0f;
+        rv.lamps.brake = 0.0f;
+        ModelPass& car_pass = car_pass_[s];
+        car_pass = ModelPass{};
+        car_pass.color = &target;
+        car_pass.depth = &depth;
+        car_pass.clear_color = false;
+        car_pass.clear_depth = false;
+        ModelDrawSpec::RaceLight light = light_;   // darkened by the place as the road does it in a race
+        const float place = (pl.rgb[0] + pl.rgb[1] + pl.rgb[2]) / 3.0f;
+        light.col[0] *= std::max(0.0f, place - light.amb);
+        light.col[2] *= place;
+        cars_[s].set_race_light(light);
+        cars_[s].set_env_gain(std::min(place, 1.0f));   // GUESS: the map is as dark as the place
+        cars_[s].ensure_env(gs);
+        cars_[s].race_draws(rv, car_pass.draws);
+        gs.add_model(car_pass);
+    }
+}
+
+// ------------------------------------------------------------------ ParkingArt
+bool ParkingArt::load(home::HomeArt& kit, const IFileSource& game, std::string& err) {
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    for (uint32_t id : kLoadList) {
+        if (kit.pk_.count(id) != 0) continue;
+        std::vector<uint8_t> data;
+        if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
+            err = "parking package " + std::to_string(id) + ": " + err;
+            return false;
+        }
+    }
+    return true;
+}
+
+void ParkingArt::draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassState& st,
+                              const GpuTexture& fb, std::vector<GsDraw>& out, const GsDraw* film) const {
+    home::HomeArt::Ctx cx;
+    cx.L = L;
+    cx.first = st.first;
+    cx.fb = &fb;
+    cx.out = &out;
+
+    // 19387 frame over film (0x94 once per visit, 0x95 looping).
+    const int64_t fc = std::max<int64_t>(L - st.frame_first, 0);
+    kit.play_seq(cx, kTocGpFrame, kSeqGpFrameIn, st.fresh_entry ? fc : kSeqGpFrameIn, false);
+    kit.play_seq(cx, kTocGpFrame, kSeqGpFrameLoop, fc, true);
+    if (film != nullptr) {   // the ground (shape 16), the film, then the cover that fades away (15) and the plates
+        home::HomeArt::Ctx base = cx;
+        for (uint32_t p = 0; p < 16; ++p) base.ov[{kTocGpFrame, p}][kPropAlpha] = 0.0;
+        kit.walk(base, kTocGpFrame, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        out.push_back(*film);
+        cx.ov[{kTocGpFrame, 16}][kPropAlpha] = 0.0;
+    }
+    kit.walk(cx, kTocGpFrame, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    const bool on_course = (st.page == GoPassState::Page::kCourse);
+    const int64_t c = std::max<int64_t>(L - st.first, 0);
+    const uint32_t cur = static_cast<uint32_t>(std::clamp(st.course, 0, kGoPassCourseCount - 1));
+
+    if (on_course) {
+        const int64_t mc = (st.course_step != 0 && st.course_move >= 0) ? (L - st.course_move) : kLenGpMove;
+        const bool moving = mc < kLenGpMove;
+        const uint32_t prev = static_cast<uint32_t>(std::clamp(st.course_prev, 0, kGoPassCourseCount - 1));
+        const uint32_t shown = moving ? prev : cur;
+
+        // 19388 map (0x96 in, 0x98 pulse).
+        const bool open = L >= st.input_from();
+        const int64_t mark_t = std::max<int64_t>(st.input_from(), st.course_move >= 0 ? st.course_move + kLenGpMove : 0);
+        kit.play_seq(cx, kTocGpMap, kSeqGpMapIn, c, false);
+        kit.play_seq(cx, kTocGpMap, kSeqGpMapMark, std::max<int64_t>(L - mark_t, 0), true);
+        for (uint32_t i = 0; i < static_cast<uint32_t>(kGoPassCourseCount); ++i) {
+            if (i != cur || !open || moving) cx.ov[{kTocGpMap, i}][kPropAlpha] = 0.0;
+        }
+        kit.walk(cx, kTocGpMap, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        // 19386 names, length/height, sign plate, arrows.
+        kit.play_seq(cx, kTocGpNames, kSeqGpNamesIn, c, false);
+        if (moving) kit.play_seq(cx, kTocGpNames, st.course_step > 0 ? kSeqGpNamesRight : kSeqGpNamesLeft, mc, false);
+        const uint32_t base[3] = {19, 0, 40};
+        for (uint32_t i = 0; i < 3; ++i) {
+            cx.frame_ov[{kTocGpNames, 2 + 2 * i}] = base[i] + shown;
+            cx.frame_ov[{kTocGpNames, 3 + 2 * i}] = base[i] + cur;
+        }
+        const double arrow_a = open ? kit.seqs_.at(kSeqArrows).value(2, kPropAlpha, std::max<int64_t>(L - st.blink_origin, 0) % 120, 1.0) : 0.0;
+        cx.ov[{kTocGpNames, 8}][kPropAlpha] = arrow_a;
+        kit.walk(cx, kTocGpNames, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+        draw_help(kit, cx, 0xE7Eu, true);
+    } else {
+        // State 1: 19386 held + 19389 submenu.
+        kit.play_seq(cx, kTocGpNames, kSeqGpNamesIn, kLenGpNamesIn, false);
+        const uint32_t base[3] = {19, 0, 40};
+        for (uint32_t i = 0; i < 3; ++i) {
+            cx.frame_ov[{kTocGpNames, 2 + 2 * i}] = base[i] + cur;
+            cx.frame_ov[{kTocGpNames, 3 + 2 * i}] = base[i] + cur;
+        }
+        cx.ov[{kTocGpNames, 8}][kPropAlpha] = 0.0;
+        kit.walk(cx, kTocGpNames, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        const bool leaving = st.exit_at >= 0;
+        kit.play_seq(cx, kTocGpMenu, leaving ? kSeqGpMenuOut : kSeqGpMenuIn, leaving ? (L - st.exit_at) : c, false);
+        for (uint32_t i = 0; i < static_cast<uint32_t>(kGoPassMenuItems); ++i) {
+            if (((st.menu_mask >> i) & 1u) == 0) cx.ov[{kTocGpMenu, 2 + i}][kPropAlpha] = kDisabledAlpha;
+            cx.ov[{kTocGpMenu, 6 + i}][kPropAlpha] = 0.0;   // cursor
+        }
+        const bool open = !leaving && L >= st.input_from();
+        if (open) {
+            const int64_t bk = std::max<int64_t>(L - st.blink_origin, 0) % kBlinkPeriod;
+            cx.ov[{kTocGpMenu, 6 + static_cast<uint32_t>(st.menu_cursor)}][kPropAlpha] =
+                kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
+        }
+        kit.walk(cx, kTocGpMenu, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (open) {
+            TestRunArt::Boxes boxes;
+            TestRunArt::collect_boxes(kit, kTocGpMenu, -1, 0.0, 0.0, boxes);
+            TestRunArt::text_at(kit, cx, kTocGpMenu, boxes, 14, 0xE7Fu + static_cast<uint32_t>(st.menu_cursor), kLabelFont);
+        }
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+        draw_help(kit, cx, 0xE83u + static_cast<uint32_t>(st.menu_cursor), false);
+    }
+
+    const int fade = st.a128(L);
+    if (fade > 0) kit.emit_black(cx, fade);
+}
+
+void ParkingArt::draw_parking(const home::HomeArt& kit, int64_t L, const ParkingState& st,
+                              const saveio::SaveData& save, const RivalTable& rivals,
+                              const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.L = L;
+    cx.first = st.first;
+    cx.fb = &fb;
+    cx.out = &out;
+
+    const int64_t c = std::max<int64_t>(L - st.first, 0);
+
+    if (st.state == ParkingState::State::kMap) {
+        const int64_t fc = std::max<int64_t>(L - st.map_frame_first, 0);
+        kit.play_seq(cx, kTocPkFrame, kSeqPkFrameIn, st.from_card ? kLenPkFrameIn : fc, false);
+        kit.play_seq(cx, kTocPkFrame, kSeqPkFrameLoop, fc, true);
+        kit.walk(cx, kTocPkFrame, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        kit.play_seq(cx, kTocPkCourse, kSeqPkCourseIn, c, false);
+        cx.frame_ov[{kTocPkCourse, 0}] = static_cast<uint32_t>(st.course) + 0x13u;
+        cx.frame_ov[{kTocPkCourse, 1}] = static_cast<uint32_t>(st.course);
+        kit.walk(cx, kTocPkCourse, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        kit.play_seq(cx, kTocPkMap, kSeqPkMapIn, c, false);
+        // Area highlights #75..79.
+        const double blink = kit.seqs_.at(kSeqPkAreaBlink).value(0, kPropAlpha, c % 60, 1.0);
+        for (int a = 0; a < kParkingAreas; ++a) {
+            cx.ov[{kTocPkMap, 75u + static_cast<uint32_t>(a)}][kPropAlpha] = (a == st.area) ? blink : 0.0;
+            if (a != st.area) cx.ov[{kTocPkMap, static_cast<uint32_t>(a)}][kPropAlpha] = 0.0;   // yellow disc of the letter
+        }
+        // Pins (#0xB+12a+s) and marks (#5+12a+s), slot reversal for areas A/C/E (parking.md 2).
+        for (int a = 0; a < kParkingAreas; ++a) {
+            for (int s = 0; s < kParkingSlots; ++s) {
+                const int r = (a == 0 || a == 2 || a == 4) ? (5 - s) : s;
+                const int rid = parked_rival_at(save, a, r);
+                const uint32_t mark_part = 5u + static_cast<uint32_t>(12 * a + s);
+                const uint32_t pin_part = 0xBu + static_cast<uint32_t>(12 * a + s);
+                if (rid < 0) {
+                    cx.ov[{kTocPkMap, mark_part}][kPropAlpha] = 0.0;
+                    cx.ov[{kTocPkMap, pin_part}][kPropAlpha] = 0.0;
+                    continue;
+                }
+                const auto& rv = rivals.rival(rid);
+                const int wins = RivalTable::wins(save, rid);
+                cx.ov[{kTocPkMap, pin_part}][kPropBank] = wins >= 1 ? 1.0 : 0.0;
+                cx.frame_ov[{kTocPkMap, pin_part}] = pin_frame_for_mark(rv.mark, wins, wins >= 1);
+                if (wins >= 1) {
+                    cx.frame_ov[{kTocPkMap, mark_part}] = mark_frame_for_rival(rv.mark);
+                } else if (rv.mark == 2) {
+                    cx.frame_ov[{kTocPkMap, mark_part}] = 0x16u;
+                } else {
+                    cx.ov[{kTocPkMap, mark_part}][kPropAlpha] = 0.0;
+                }
+            }
+        }
+        // Count unbeaten class-0 rivals on this course for text #85 (msg 0xE8D).
+        int unbeaten = 0;
+        for (int id = 0; id < RivalTable::kCount; ++id) {
+            if (rivals.rival(id).course == st.course && RivalTable::wins(save, id) == 0 && RivalTable::status(save, id) != 0) ++unbeaten;
+        }
+        if (unbeaten == 0) cx.ov[{kTocPkMap, 85}][kPropAlpha] = 0.0;
+        kit.walk(cx, kTocPkMap, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (unbeaten > 0) {
+            TestRunArt::Boxes boxes;
+            TestRunArt::collect_boxes(kit, kTocPkMap, -1, 0.0, 0.0, boxes);
+            InfoText::put(kit, cx, kTocPkMap, 85, 0.0, 0.0, InfoText::message(kit, 0xE8Du, {unbeaten}), InfoText::font_of(kit, kTocPkMap, 85));
+        }
+
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+        draw_help(kit, cx, 0xE8Eu, false);
+        const int fade = st.a128(L);
+        if (fade > 0) kit.emit_black(cx, fade);
+        return;
+    }
+
+    // Card view (states 1, 2, 3, 6, 0xF) drawn over the 3D scene.
+    const bool on_card = (st.state == ParkingState::State::kCard || st.state == ParkingState::State::kCard2);
+    const int rid = st.current_rival(save);
+    const int64_t cc = std::max<int64_t>(L - st.card_first, 0);
+    kit.play_seq(cx, kTocPkCard, kSeqPkCardIn, cc, false);
+    if (on_card && st.slot_step != 0 && st.slot_move >= 0 && L - st.slot_move < kLenPkCardSlide) {
+        kit.play_seq(cx, kTocPkCard, st.slot_step > 0 ? kSeqPkCardRight : kSeqPkCardLeft, L - st.slot_move, false);
+    }
+
+    if (rid >= 0) {
+        const auto& rv = rivals.rival(rid);
+        const int wins = RivalTable::wins(save, rid);
+        const bool conquest = (wins >= 1);
+        const RivalStake stake = rival_stake(save, rivals, rid);
+
+        // Team emblem + members when mark 1 or 2 (parking.md 3.2).
+        const int leader = (rv.mark == 1 || rv.mark == 2) ? find_team_leader(rivals, rv.team) : -1;
+        if (leader >= 0 && RivalTable::wins(save, leader) == 0) {   // only while the leader is unbeaten
+            kit.play_seq(cx, kTocPkEmblem, kSeqPkMarkIn, cc, false);
+            cx.frame_ov[{kTocPkEmblem, 0}] = static_cast<uint32_t>(std::max(0, rv.team));
+            kit.walk(cx, kTocPkEmblem, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+            kit.play_seq(cx, kTocPkTeam, kSeqPkTeamIn, cc, false);
+            // Up to four members in the order of their numbers, each with a tag once beaten (GUESS: the leader is one of the rows).
+            uint32_t row = 0;
+            std::array<int, 4> members{-1, -1, -1, -1};
+            for (int id = 0; id < RivalTable::kCount && row < members.size(); ++id) {
+                if (rivals.rival(id).team == rv.team && (rivals.rival(id).mark == 1 || rivals.rival(id).mark == 2)) members[row++] = id;
+            }
+            for (uint32_t i = 0; i < members.size(); ++i) {
+                if (members[i] < 0 || RivalTable::wins(save, members[i]) == 0) cx.ov[{kTocPkTeam, 7u + i}][kPropAlpha] = 0.0;
+            }
+            kit.walk(cx, kTocPkTeam, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+            TestRunArt::Boxes mboxes;
+            TestRunArt::collect_boxes(kit, kTocPkTeam, -1, 0.0, 0.0, mboxes);
+            put_text(kit, cx, kTocPkTeam, mboxes, 34, 0x8F9u + static_cast<uint32_t>(std::max(0, rv.team)));
+            for (uint32_t i = 0; i < members.size(); ++i) {
+                if (members[i] >= 0) put_text(kit, cx, kTocPkTeam, mboxes, i, 0x43Fu + static_cast<uint32_t>(members[i]));
+            }
+        }
+
+        // Card 19526 copy A.
+        cx.ov[{kTocPkCard, 12}][kPropAlpha] = 0.0;  // sponsor tag hidden for class 0
+        cx.ov[{kTocPkCard, 13}][kPropAlpha] = conquest ? 1.0 : 0.0;
+        cx.frame_ov[{kTocPkCard, 14}] = battle_badge_frame(rv.battle);
+        cx.ov[{kTocPkCard, 24}][kPropAlpha] = (on_card && rid >= 0) ? 1.0 : 0.0;
+        kit.walk(cx, kTocPkCard, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        TestRunArt::Boxes boxes;
+        TestRunArt::collect_boxes(kit, kTocPkCard, -1, 0.0, 0.0, boxes);
+        put_text(kit, cx, kTocPkCard, boxes, 2, 0x43Fu + static_cast<uint32_t>(rid));
+        put_text(kit, cx, kTocPkCard, boxes, 3, 0x6C0u + static_cast<uint32_t>(rid));
+        if (stake.type == 4 || stake.type == 5) {
+            draw_text_line(kit, cx, kTocPkCard, boxes, 4, cp_codes(stake.value), kLabelFont);
+        } else if (stake.type == 1) {
+            put_text(kit, cx, kTocPkCard, boxes, 4, 0x401u);
+        }
+
+        // Talk silhouette + balloon (19445) in states 3, 6, 0xF (parking.md 3.3).
+        if (st.state == ParkingState::State::kTalk || st.state == ParkingState::State::kSubmenu ||
+            st.state == ParkingState::State::kShiftAssist) {
+            const bool leaving = (st.state == ParkingState::State::kTalk && st.exit_at >= 0);
+            kit.play_seq(cx, kTocPkTalk, leaving ? kSeqPkTalkOut : kSeqPkTalkIn,
+                         leaving ? (L - st.exit_at) : std::max<int64_t>(L - st.talk_first, 0), false);
+            const uint8_t* raw = rivals.raw_row(rid);
+            if (raw) cx.frame_ov[{kTocPkTalk, 2}] = static_cast<uint32_t>(raw[0x17C]) + 1u;
+            kit.walk(cx, kTocPkTalk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+            if (!leaving && L >= st.talk_first + 10) {
+                TestRunArt::Boxes tboxes;
+                TestRunArt::collect_boxes(kit, kTocPkTalk, -1, 0.0, 0.0, tboxes);
+                const uint32_t talk_msg = (wins >= 1 ? 0x17EBu : 0x1683u) + static_cast<uint32_t>(rid);
+                put_text(kit, cx, kTocPkTalk, tboxes, 0, talk_msg);
+            }
+        }
+
+        // Mark banner 19536 (marks 2..0xF).
+        if (rv.mark >= 2 && rv.mark <= 0xF) {
+            kit.play_seq(cx, kTocPkMark, kSeqPkMarkIn, cc, false);
+            cx.frame_ov[{kTocPkMark, 0}] = mark_banner_frame(rv.mark);
+            kit.walk(cx, kTocPkMark, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        }
+    }
+
+    // Area bar 19527.
+    cx.frame_ov[{kTocPkAreaBar, 5}] = static_cast<uint32_t>(st.course) + 4u;
+    for (uint32_t p : {6u, 7u, 8u}) {
+        if (!on_card) cx.ov[{kTocPkAreaBar, p}][kPropAlpha] = 0.0;
+    }
+    for (uint32_t a = 0; a < 5; ++a) {
+        if (!on_card || static_cast<int>(a) != st.area) cx.ov[{kTocPkAreaBar, a}][kPropAlpha] = 0.0;
+    }
+    kit.walk(cx, kTocPkAreaBar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    // Without a message the help bar is the narrow one; SELECT / SHORT CUT MENU is off in the talk and under the question.
+    if (st.state != ParkingState::State::kSubmenu) draw_help(kit, cx, 0, st.state == ParkingState::State::kShiftAssist || st.state == ParkingState::State::kTalk);
+
+    // Submenu 19532 (state 6).
+    if (st.state == ParkingState::State::kSubmenu || st.state == ParkingState::State::kShiftAssist) {
+        const bool leaving = (st.state == ParkingState::State::kSubmenu && st.exit_at >= 0);
+        kit.play_seq(cx, kTocPkSub, leaving ? kSeqPkSubOut : kSeqPkSubIn,
+                     leaving ? (L - st.exit_at) : std::max<int64_t>(L - st.sub_first, 0), false);
+        for (uint32_t i = 0; i < 3; ++i) {
+            if (((st.submenu_mask >> i) & 1u) == 0) cx.ov[{kTocPkSub, 2u + i}][kPropAlpha] = kDisabledAlpha;
+            cx.ov[{kTocPkSub, 5u + i}][kPropAlpha] = 0.0;   // cursor
+        }
+        const bool open = !leaving && st.state == ParkingState::State::kSubmenu && L >= st.input_from();
+        if (open) {
+            const int64_t bk = std::max<int64_t>(L - st.blink_origin, 0) % kBlinkPeriod;
+            cx.ov[{kTocPkSub, 5u + static_cast<uint32_t>(st.submenu)}][kPropAlpha] =
+                kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
+        }
+        kit.walk(cx, kTocPkSub, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (open) {
+            TestRunArt::Boxes sboxes;
+            TestRunArt::collect_boxes(kit, kTocPkSub, -1, 0.0, 0.0, sboxes);
+            TestRunArt::text_at(kit, cx, kTocPkSub, sboxes, 11, 0xE8Fu + static_cast<uint32_t>(st.submenu), kLabelFont);
+        }
+        if (st.state == ParkingState::State::kSubmenu) draw_help(kit, cx, 0xE92u + static_cast<uint32_t>(st.submenu), false);
+    }
+
+    // Shift assist dialog 19307 (state 0xF).
+    if (st.state == ParkingState::State::kShiftAssist) {
+        const bool closing = st.exit_at >= 0;
+        const int64_t pc = closing ? (L - st.exit_at) : std::max<int64_t>(L - st.popup_first, 0);
+        kit.play_seq(cx, kTocPopup, closing ? kSeqPopupClose : kSeqPopupOpen, pc, false);
+        const int cursor_row = 1 - st.assist;  // 0 YES, 1 NO
+        const int64_t bk = std::max<int64_t>(L - st.blink_origin, 0) % kBlinkPeriod;
+        const double gold = (closing || pc < kLenPkPopupIn) ? 0.0
+            : kit.seqs_.at(kSeqPopupOpen).value(38, kPropAlpha, pc, 1.0) * kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
+        cx.ov[{kTocPopup, 8}][kPropAlpha] = (cursor_row == 0) ? gold : 0.0;
+        cx.ov[{kTocPopup, 9}][kPropAlpha] = (cursor_row == 1) ? gold : 0.0;
+        kit.walk(cx, kTocPopup, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (!closing && pc >= kLenPkPopupIn) {
+            TestRunArt::Boxes pboxes;
+            TestRunArt::collect_boxes(kit, kTocPopup, -1, 0.0, 0.0, pboxes);
+            TestRunArt::text_at(kit, cx, kTocPopup, pboxes, 0, 0x2C7u, kLabelFont);
+            TestRunArt::text_at(kit, cx, kTocPopup, pboxes, 1, 0x2C8u, kLabelFont);
+            TestRunArt::question(kit, cx, kTocPopup, pboxes, 0x343u);
+        }
+    }
+
+    kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.cp_text(cx);
+
+    const int fade = st.a128(L);
+    if (fade > 0) kit.emit_black(cx, fade);
+}
+
+}  // namespace garage

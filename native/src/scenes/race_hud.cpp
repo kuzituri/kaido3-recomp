@@ -145,7 +145,7 @@ void RaceHud::unload(Renderer& r) {
     loaded_ = false;
 }
 
-void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out, bool battle) const {
     if (!loaded_) return;
     home::HomeArt::Ctx cx;
     cx.fb = &fb;
@@ -218,16 +218,19 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     kit.walk(cx, kTocHud, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 
     // 6. Top-left label (19272): car icon (prim=4) + TOC 19074 texts with narrow font 19067 (font 3, CLUT bank 3).
-    cx.frame_ov[{kTocLabel, 3}] = 11u + static_cast<uint32_t>(st.drive_icon);
-    kit.walk(cx, kTocLabel, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
-    auto draw_label = [&](uint32_t part, const std::vector<uint32_t>& codes) {
-        std::vector<int> advs;
-        for (uint32_t c : codes) advs.push_back(c < 100 ? kPitchSmall : 24);
-        kit.line(cx, codes, advs, kit.box(kTocLabel, part), 24, 16, 0, kLabelFont, kLabelBank);
-    };
-    draw_label(1, kit.msg(maker_id_));
-    draw_label(0, kit.msg(0x16u + car_model_));
-    draw_label(2, kit.msg(0x142u + car_model_));
+    // Hidden in a rival battle (19198 names replace it, go_pass.md 5.1).
+    if (!battle) {
+        cx.frame_ov[{kTocLabel, 3}] = 11u + static_cast<uint32_t>(st.drive_icon);
+        kit.walk(cx, kTocLabel, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+        auto draw_label = [&](uint32_t part, const std::vector<uint32_t>& codes) {
+            std::vector<int> advs;
+            for (uint32_t c : codes) advs.push_back(c < 100 ? kPitchSmall : 24);
+            kit.line(cx, codes, advs, kit.box(kTocLabel, part), 24, 16, 0, kLabelFont, kLabelBank);
+        };
+        draw_label(1, kit.msg(maker_id_));
+        draw_label(0, kit.msg(0x16u + car_model_));
+        draw_label(2, kit.msg(0x142u + car_model_));
+    }
 
     if (st.plan && plan_tex_[0].tex) draw_plan(kit, st, fb, out);
     if (st.corner_arrows) draw_arrows(kit, st.arrows, fb, out);

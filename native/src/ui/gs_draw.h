@@ -40,6 +40,7 @@ struct GsDraw {
 inline constexpr int64_t kGsAlphaBlend = 0x44;
 inline constexpr int64_t kGsAlphaHalf = (int64_t(0x40) << 32) | 0xA8;
 inline constexpr int64_t kGsAlphaAdd = (int64_t(0x40) << 32) | 0x68;
+inline constexpr int64_t kGsAlphaSub = (int64_t(0x40) << 32) | 0x62;
 
 // --field-phase-odd (dev): draw the picture of the other field. Its lines lie one frame line lower, so everything the
 // game draws into a field moves up by one line and everything in the full-height stage by half a line. Default false.

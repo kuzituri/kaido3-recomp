@@ -184,10 +184,13 @@ add_executable(kaido_native
     src/scenes/tune_up_art.cpp
     src/scenes/test_run_state.cpp
     src/scenes/test_run_art.cpp
+    src/scenes/parking_state.cpp
+    src/scenes/parking_art.cpp
     src/scenes/garage3d.cpp
     src/scenes/race_cones.cpp
     src/scenes/race_course.cpp
     src/scenes/race_hud.cpp
+    src/scenes/battle_hud.cpp
     src/scenes/race_scene.cpp
     src/scenes/env_layer_b.cpp
     src/scenes/load_scene.cpp

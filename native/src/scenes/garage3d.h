@@ -118,6 +118,9 @@ public:
     // Lights of the race car (VU1 data memory qw 5..11 of the car runs, race_start.md 14.3 / 15.1): the sun, nothing opposite to it, a weak
     // light straight down, the ambient constant. The values come from the scene record of the course.
     void set_race_light(const ModelDrawSpec::RaceLight& l) { race_light_ = l; }
+    float ride_height() const { return setup_.body_y; }   // of the body above level ground
+    float rake() const { return static_cast<float>(setup_.body_pitch_deg * 3.14159265358979 / 180.0); }
+    void set_env_gain(float g) { if (g != room_gain_) { room_gain_ = g; env_built_ = false; } }   // brightness of the reflection map
     // Ground contact of physics wheel `w` (0=FR, 1=FL, 2=RR, 3=RL) in the car frame (x, y, z along F, U, Right of the car matrix), `radius` below the hub.
     bool wheel_contact_local(int w, float radius, float out[3]) const;
     bool exhaust_local(int pipe, float out[3]) const;   // 0..3; false = the car does not have this pipe

@@ -41,8 +41,11 @@
 #include "scenes/course_map.h"
 #include "scenes/race_course.h"
 #include "scenes/race_hud.h"
+#include "scenes/battle_hud.h"
 #include "scenes/parts_preview.h"
 #include "scenes/parts_state.h"
+#include "scenes/parking_art.h"
+#include "scenes/parking_state.h"
 #include "scenes/doll_state.h"
 #include "scenes/plate_state.h"
 #include "scenes/rom_state.h"
@@ -78,6 +81,10 @@ public:
     void start(int64_t enter_label);
     // Development shortcut (--dev-battle RIVAL_ID): start a battle directly without menus.
     void start_dev_battle(int rival_id, int64_t first_label);
+    // Night HOME -> GO PASS (screen 0x0B) and parking area (screen 0x09).
+    void start_go_pass(int64_t first_label);
+    bool go_pass_on() const { return go_pass_on_ || parking_on_; }
+    int64_t go_pass_exit_label() const { return (go_pass_on_ && !go_pass_.fade_to_parking) ? go_pass_.fade_exit_label() : -1; }
     // Day HOME SHOP menu (screen 0x27) and NEW CAR DEALER (screen 0x14), hosted using GarageScene's 3D layer & plate editor.
     void start_day_shop(int64_t first_label);
     bool day_shop_on() const { return day_shop_on_ || used_dealer_on_ || tuning_dealer_on_ || parts_shop_on_ || dress_up_on_ || body_color_on_ || sticker_tune_on_; }
@@ -144,6 +151,11 @@ private:
     void tick_tune_up(int64_t L, const PadFrame& in);
     // TEST RUN (screen 0x2A, tune_up.md 9): input while it is on screen (fades refuse input).
     void tick_test_run(int64_t L, const PadFrame& in);
+    // GO PASS (0x0B) and parking area (0x09).
+    void tick_go_pass(int64_t L, const PadFrame& in);
+    void tick_parking(int64_t L, const PadFrame& in);
+    void draw_go_pass(int64_t L, GsBatch& gs);
+    void draw_parking(int64_t L, GsBatch& gs);
     // SETTING (screen 0x26, setting.md): input while it is open.
     void tick_setting(int64_t L, const PadFrame& in);
     // ROM SETTING (screen 0x25, rom_setting.md): input while it is open.
@@ -186,6 +198,7 @@ private:
     void step_race(int64_t n, const PadFrame& in);
     void tick_pause(const PadFrame& in);
     void leave_race(int64_t L);
+    void finish_battle(bool win, int64_t L);   // hook for post-race writes (CP, records); leaves the race without writing save data
     void use_options(const game::RacePause::Values& v);   // heard and felt at once
     int course_song() const;                               // music of the course lists
 
@@ -228,6 +241,17 @@ private:
     TestRunTimeline test_;     // TEST RUN timeline (entered by OK on TUNE UP row 4)
     CoursePreview preview_;    // film of the course lists
     bool test_on_ = false;     // TEST RUN is shown or fading (the view of test_ decides what is drawn)
+    ParkingArt parking_art_;   // GO PASS (0x0B) and parking area (0x09) 2D art
+    Parking3D parking_3d_;     // parking area 3D backdrop and up to 6 rival cars
+    GoPassState go_pass_;
+    ParkingState parking_;
+    bool go_pass_on_ = false;
+    bool parking_on_ = false;
+    bool parking_battle_ = false;
+    int battle_rival_id_ = -1;
+    bool battle_shift_assist_ = false;
+    uint32_t parking_rng_ = 0;
+    int64_t parking_race_load_at_ = -1;
     setting::Setting setting_; // SETTING screen (entered by OK on TUNE UP row 0)
     setting::SettingLog setting_log_;
     PadRepeat setting_pad_;
@@ -317,6 +341,14 @@ private:
     race::RaceCourse course_;
     race::RaceHud race_hud_;
     race::HudState race_hud_state_;
+    race::BattleHud battle_hud_;
+    race::BattleHudState battle_hud_state_;
+    race::BattleResult battle_result_;
+    bool battle_hud_ready_ = false;
+    Garage3D rival_g3d_;
+    bool rival_g3d_ok_ = false;
+    garage::Garage3D::CarLamps rival_lamps_;
+    int race_weather_ = 0;
     game::CornerArrows arrows_;
     garage::Garage3D::CarLamps lamps_;   // brake = 1 before GO (standstill hold brake)
     // Per-tick snapshots (physics state, HUD state, lamp): frame F shows the snapshot of tick F - kDisplayLag (= oracle trace row
@@ -327,6 +359,9 @@ private:
         game::PauseView pause;
         game::CarPhysicsState st;
         race::HudState hud;
+        race::BattleHudState bhud;
+        game::CarPhysicsState rival_st;
+        garage::Garage3D::CarLamps rival_lamps;
         garage::Garage3D::CarLamps lamps;
         game::RaceFlame::Particles flame;
         game::ViewState view;

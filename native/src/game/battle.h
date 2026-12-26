@@ -33,6 +33,7 @@ struct BattleSpState {
     int32_t sp[2] = {12000, 12000};
     float mult[2] = {1.5f, 1.5f};   // go_pass.md 5: start power-diff multiplier
     int64_t clock_ticks = 0;        // freezes on end
+    bool contact_dmg[2] = {false, false};   // true if contact damage reduced SP this frame (battle_hud.md 1.1)
     bool ended = false;
     bool player_won = false;
     bool rival_won = false;
@@ -54,6 +55,8 @@ public:
     const AiOutput& last_ai_output() const { return last_ai_; }
     const BattleSpState& sp() const { return sp_; }
     const AiInfo& info() const { return info_; }
+    float race_length() const { return race_length_; }
+    bool sp_contact_hit(int i) const { return (i >= 0 && i < 2) ? sp_.contact_dmg[i] : false; }
     bool active() const { return ready_ && !sp_.ended; }
 
 private:

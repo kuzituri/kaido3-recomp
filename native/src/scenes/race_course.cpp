@@ -451,7 +451,8 @@ std::vector<ChainRule> chain_rules(const std::vector<uint8_t>& c) {
 
 }  // namespace
 
-bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSelect& sel, std::string& err, uint32_t car_id, uint8_t cam_opt) {
+bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSelect& sel, std::string& err, uint32_t car_id, uint8_t cam_opt,
+                      bool spectators) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
     game::CourseInfo ci;
@@ -618,32 +619,53 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
     const auto key_blend = [&](const Key& k) { return k.kind == 0 ? static_cast<uint8_t>(k.id >> 8) : k.kind == 1 ? rules.at(k.id).blend : uint8_t{0}; };
     // Groups of pictures that face the camera: {count, offsets}; group {count, -, -, -, records}; record = sub-part header of 0x60 bytes
     // (+4 bank and picture, +0x30 number of places) and 0x30 bytes per place {position, size, colour, ...}. Type 0x200 = lamp glows; the
-    // others are spectators, not shown in TEST RUN.
+    // others are spectators (shown in battles, skipped in TEST RUN).
     street_lamps_.clear();
+    spectators_.clear();
     shadow_lamps_.clear();
-    const auto read_street_lamps = [&](const std::vector<uint8_t>& b) {
+    const auto read_street_lamps = [&](const std::vector<uint8_t>& b, int n_c) {
         const uint32_t groups = b.size() >= 4 ? le32(b.data()) : 0;
         for (uint32_t g = 0; g < groups && 8 + 4 * static_cast<size_t>(g) <= b.size(); ++g) {
             const size_t at = le32(b.data() + 4 + 4 * g);
             if (at + 0x10 > b.size()) return;
             size_t p = at + 0x10;
             for (uint32_t n = le32(b.data() + at); n > 0 && p + 0x60 <= b.size(); --n) {
+                const uint32_t flags = le32(b.data() + p);
                 const uint32_t places = le32(b.data() + p + 0x30), pic = le32(b.data() + p + 4);
-                const bool glow = (le32(b.data() + p) & 0x200) != 0 && (pic & 0xFFFF) == 0 && static_cast<int>(pic >> 16) < n_a;
-                const bool shadows = (le32(b.data() + p) & 0x201) == 0x201;
+                const bool is_lamp = (flags & 0x200) != 0;
+                const bool glow = is_lamp && (pic & 0xFFFF) == 0 && static_cast<int>(pic >> 16) < n_a;
+                const bool shadows = (flags & 0x201) == 0x201;
+                int spec_pic = -1;
+                if (!is_lamp && spectators) {
+                    const uint32_t bank = (pic >> 8) & 0xFFu;
+                    const uint32_t blk = pic >> 16;
+                    if (bank == 0 && static_cast<int>(blk) < n_a) spec_pic = static_cast<int>(blk);
+                    else if (bank == 1 && n_a + static_cast<int>(blk) < n_ab) spec_pic = n_a + static_cast<int>(blk);
+                    else if (bank == 3 && n_c + static_cast<int>(blk) < static_cast<int>(texs.size())) spec_pic = n_c + static_cast<int>(blk);
+                }
                 p += 0x60;
                 if (p + 0x30 * static_cast<size_t>(places) > b.size()) return;
                 for (uint32_t k = 0; k < places; ++k, p += 0x30) {
                     if (shadows) shadow_lamps_.push_back({lef(b.data() + p), lef(b.data() + p + 4), lef(b.data() + p + 8)});
-                    if (!glow) continue;
-                    StreetLamp l;
-                    for (int i = 0; i < 3; ++i) {
-                        l.pos[i] = lef(b.data() + p + 4 * i);
-                        l.col[i] = lef(b.data() + p + 0x10 + 4 * i);
+                    if (glow) {
+                        StreetLamp l;
+                        for (int i = 0; i < 3; ++i) {
+                            l.pos[i] = lef(b.data() + p + 4 * i);
+                            l.col[i] = lef(b.data() + p + 0x10 + 4 * i);
+                        }
+                        l.size = lef(b.data() + p + 0x0C);
+                        l.pic = pic >> 16;
+                        street_lamps_.push_back(l);
+                    } else if (spec_pic >= 0) {
+                        StreetLamp s;
+                        for (int i = 0; i < 3; ++i) {
+                            s.pos[i] = lef(b.data() + p + 4 * i);
+                            s.col[i] = lef(b.data() + p + 0x10 + 4 * i);
+                        }
+                        s.size = lef(b.data() + p + 0x0C);
+                        s.pic = static_cast<size_t>(spec_pic);
+                        spectators_.push_back(s);
                     }
-                    l.size = lef(b.data() + p + 0x0C);
-                    l.pic = pic >> 16;
-                    street_lamps_.push_back(l);
                 }
             }
         }
@@ -653,7 +675,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         if (!toc.read_entry(game, ci.classes[ic].types, d2, err)) return false;
         const int n_c = static_cast<int>(texs.size());
         if (!add_tim2(part(d2, 1))) return false;
-        read_street_lamps(part(d2, 2));
+        read_street_lamps(part(d2, 2), n_c);
         const std::vector<uint8_t> tb = part(d2, 3);
         const uint32_t types = tb.size() >= 16 ? le32(tb.data()) : 0;
         for (uint32_t ty = 0; ty < types; ++ty) {
@@ -1879,6 +1901,8 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         v.shadow_alpha = std::clamp(0.587f * shade[0] + 0.114f * shade[1] + 0.29f * shade[2], dark ? 0.7f : 0.5f, dark ? 1.0f : 0.9f);
     }
     if (lamps.night) lamp_shadows(v);
+    last_race_view_ = v;
+    has_last_view_ = true;
     road_pass_.draws.clear();
     if (road_mirror_) {
         garage::Garage3D::RaceView m = v;
@@ -1912,6 +1936,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     if (mirror_wanted_ && view.driver && !view.back) update_mirror(cam, up0);
     const FxTarget to{&car_pass_, &street_vb_, &street_ib_, &smoke_vb_, &smoke_ib_};
     draw_street_lamps(v, to);
+    draw_spectators(v);
     cones_.draw_numbers(*r_, v, car_pass_);
     if (skids && !skids->empty()) build_skid_marks(v, *skids, display_tick);
     if (!view.seat()) g.race_draws(v, car_pass_.draws);   // the car is not seen from the seat
@@ -1921,6 +1946,41 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     draw_screen(weather_.shade(), 0.0f);   // the game makes its objects in the order snow, shade, mist, rain and draws them so
     draw_weather(v, display_tick);
     draw_screen(0.0f, weather_.flash());
+}
+
+void RaceCourse::append_rival_car(garage::Garage3D& rival_g, const double pos[3], const float rot[9], const float wheel_spin[4],
+                                  const garage::Garage3D::CarLamps& lamps, const float* ground, const float* shade,
+                                  float steer_vis, const float* wheel_susp, const float* wheel_omega) {
+    if (!loaded_ || !has_last_view_ || !rival_g.loaded()) return;
+    garage::Garage3D::RaceView v = last_race_view_;
+    v.car = modelxf::identity();
+    for (int i = 0; i < 3; ++i) {
+        v.car.m[0][i] = rot[i];
+        v.car.m[1][i] = rot[3 + i];
+        v.car.m[2][i] = rot[6 + i];
+        v.car.m[3][i] = static_cast<float>(pos[i]);
+    }
+    for (int w = 0; w < 4; ++w) {
+        v.wheel_spin[w] = wheel_spin[w];
+        v.wheel_omega[w] = wheel_omega ? wheel_omega[w] : 0.0f;
+        v.wheel_susp[w] = wheel_susp ? wheel_susp[w] : 0.0f;
+    }
+    v.steer_angle = steer_vis;
+    v.lamps = lamps;
+    v.lamp_shadows.clear();
+    if (ground) {
+        v.have_ground = true;
+        for (int i = 0; i < 12; ++i) v.ground[i / 3][i % 3] = ground[i];
+    } else {
+        v.have_ground = false;
+    }
+    if (shade) {
+        const bool dark = lamps.night || wet_;
+        v.shadow_alpha = std::clamp(0.587f * shade[0] + 0.114f * shade[1] + 0.29f * shade[2], dark ? 0.7f : 0.5f, dark ? 1.0f : 0.9f);
+    }
+    if (lamps.night) lamp_shadows(v);
+    set_car_light(rival_g, shade);
+    rival_g.race_draws(v, car_pass_.draws);
 }
 
 // Tyre skid marks (SLPM_660.22 FUN_00371cf0 / 0037b1d0, desc 0x003CB550): dark ribbon quads on the asphalt surface,
@@ -2115,6 +2175,96 @@ void RaceCourse::draw_street_lamps(const garage::Garage3D::RaceView& v, const Fx
         d.vs.fog[2] = 1.0f;
     }
     car_pass_.draws.push_back(d);
+}
+
+// Spectators (battle races only): upright camera-facing alpha-tested billboards from class package part 2.
+void RaceCourse::draw_spectators(const garage::Garage3D::RaceView& v) {
+    if (!r_ || spectators_.empty()) return;
+    struct SpecRun {
+        size_t pic;
+        uint32_t first;
+        uint32_t count;
+    };
+    std::vector<ModelVertex> verts;
+    std::vector<uint32_t> idx;
+    std::vector<SpecRun> runs;
+    const float right[3] = {v.view.m[0][0], v.view.m[1][0], v.view.m[2][0]};
+    const float rlen = std::hypot(right[0], right[2]);
+    const float rx = rlen > 1e-5f ? right[0] / rlen : 1.0f;
+    const float rz = rlen > 1e-5f ? right[2] / rlen : 0.0f;
+    for (const StreetLamp& s : spectators_) {
+        if (s.pic >= pics_.size() || !pics_[s.pic].tex || s.size <= 0.0f) continue;
+        float c[3];
+        for (int k = 0; k < 3; ++k) c[k] = s.pos[0] * v.view.m[0][k] + s.pos[1] * v.view.m[1][k] + s.pos[2] * v.view.m[2][k] + v.view.m[3][k];
+        const float h = 0.5f * s.size;
+        if (c[2] < kLampNear || c[2] > kLampFar) continue;
+        const uint32_t base = static_cast<uint32_t>(verts.size());
+        const uint32_t first_idx = static_cast<uint32_t>(idx.size());
+        for (int k = 0; k < 4; ++k) {
+            const float sx = (k & 1) ? h : -h;
+            const float sy = (k & 2) ? -h : h;
+            ModelVertex mv{};
+            mv.pos[0] = s.pos[0] + sx * rx;
+            mv.pos[1] = s.pos[1] + sy;
+            mv.pos[2] = s.pos[2] + sx * rz;
+            mv.uv[0] = (k & 1) ? 1.0f : 0.0f;
+            mv.uv[1] = (k & 2) ? 1.0f : 0.0f;
+            for (int i = 0; i < 3; ++i) mv.col[i] = static_cast<uint8_t>(std::clamp(s.col[i] * 255.0f / 128.0f, 0.0f, 255.0f));
+            mv.col[3] = 255;
+            mv.spare = 1.0f;
+            verts.push_back(mv);
+        }
+        for (uint32_t t : {0u, 1u, 2u, 1u, 3u, 2u}) idx.push_back(base + t);
+        if (!runs.empty() && runs.back().pic == s.pic) {
+            runs.back().count += 6;
+        } else {
+            runs.push_back({s.pic, first_idx, 6});
+        }
+    }
+    r_->release_buffer(spectator_vb_);
+    r_->release_buffer(spectator_ib_);
+    if (idx.empty()) return;
+    std::string err;
+    if (!r_->create_static_buffer(verts.data(), static_cast<uint32_t>(verts.size() * sizeof(ModelVertex)), BufferUsage::kVertex, spectator_vb_, err) ||
+        !r_->create_static_buffer(idx.data(), static_cast<uint32_t>(idx.size() * sizeof(uint32_t)), BufferUsage::kIndex, spectator_ib_, err)) {
+        log_info("race course: spectators: %s", err.c_str());
+        return;
+    }
+    modelxf::Mat4 proj{};
+    proj.m[0][0] = v.fx;
+    proj.m[1][1] = v.fy;
+    proj.m[2][0] = proj.m[2][1] = modelxf::kCentreGs;
+    proj.m[2][3] = 1.0f;
+    proj.m[3][2] = v.near * 1048576.0f;
+    ModelDrawSpec spec;
+    spec.screen = modelxf::mul(v.view, proj);
+    spec.mv = v.view;
+    spec.rot = modelxf::identity();
+    spec.env = false;
+    ModelDraw d;
+    d.vb = spectator_vb_;
+    d.ib = spectator_ib_;
+    d.blend = ModelBlend::kNormal;
+    d.depth = ModelDepth::kWrite;
+    d.cull = ModelCull::kNone;
+    d.sampler = 1;
+    const float mat[4] = {1, 1, 1, 1};
+    fill_model_uniforms(d.vs, spec, 1.0f, mat, modelxf::kFamUnlitVcol, 255.0f, false, 0.0f);
+    fit_target(d, v);
+    d.ps.flags[0] = 1.0f;
+    d.ps.flags[1] = 63.0f;
+    if (v.fog_far > v.fog_near) {
+        d.vs.fog[0] = v.fog_far;
+        d.vs.fog[1] = 255.0f / (v.fog_far - v.fog_near);
+        d.vs.fog[2] = 1.0f;
+        std::copy(v.fog_col, v.fog_col + 3, d.ps.fogc);
+    }
+    for (const SpecRun& run : runs) {
+        d.tex = pics_[run.pic].tex;
+        d.first_index = run.first;
+        d.index_count = run.count;
+        car_pass_.draws.push_back(d);
+    }
 }
 
 void RaceCourse::step_weather(const float eye[3], const float dir[3], int64_t tick) {
@@ -2756,9 +2906,13 @@ void RaceCourse::unload(Renderer& r) {
     r.release_buffer(screen_ib_);
     r.release_buffer(street_vb_);
     r.release_buffer(street_ib_);
+    r.release_buffer(spectator_vb_);
+    r.release_buffer(spectator_ib_);
+    spectators_.clear();
     r.release_buffer(skid_vb_);
     r.release_buffer(skid_ib_);
     car_built_ = false;
+    has_last_view_ = false;
     loaded_ = false;
 }
 

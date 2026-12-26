@@ -22,6 +22,9 @@ void emit_draw(const GsDraw& d, GsBatch& out) {
     } else if (d.abe && d.alpha == kGsAlphaAdd) {
         blend = GsBlend::kHalfAdd;
         half = true;
+    } else if (d.abe && d.alpha == kGsAlphaSub) {
+        blend = GsBlend::kSub;
+        half = true;
     }
     const GpuTexture* tex = d.tme ? d.tex : nullptr;
     const float flags = d.field_copy ? (field_phase_odd() ? 192.0f : 64.0f)

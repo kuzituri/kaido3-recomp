@@ -1,0 +1,139 @@
+#pragma once
+// Battle HUD, CONCLUDE banner, battle result page and post-race popup (native/docs/scenes/battle_hud.md).
+// Uses motion bank TOC 19077, race messages TOC 19076 (>= 709) / 19074 (< 709), and race fonts TOC 19070 / 19071.
+#include <array>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include "game/battle.h"
+#include "input/pad_state.h"
+#include "render/renderer.h"
+#include "scenes/home_art.h"
+#include "scenes/mode_select_art.h"
+#include "ui/gs_draw.h"
+#include "ui/ui_resource.h"
+#include "vfs/file_source.h"
+
+namespace race {
+
+struct BattleHudState {
+    int32_t sp[2] = {12000, 12000};
+    int32_t trail[2] = {0, 0};
+    float dist[2] = {0.0f, 0.0f};
+    float race_length = 1.0f;
+    float gap_m = 0.0f;                // player progress - rival progress (negative = rival ahead)
+    int64_t clock_ticks = 0;           // 1/60 s ticks, frozen at end
+    float player_pos[3] = {};
+    float player_rot[9] = {0, 0, -1, 0, 1, 0, 1, 0, 0};
+    float rival_pos[3] = {};
+    float rival_rot[9] = {0, 0, -1, 0, 1, 0, 1, 0, 0};
+    int rival_id = 0;
+    int battle_kind = 0;               // desc+0xED0
+    int course = 0;                    // desc+4
+    int dir = 0;                       // desc+5
+    int weather = 0;                   // desc+6
+    int night = 0;                     // desc+7
+    bool ended = false;
+    bool player_won = false;
+};
+
+// Post-race banner (19212, section 5.2), result page (6.2) and popup (19221, 6.3) state machine.
+class BattleResult {
+public:
+    enum class State {
+        kDriving,
+        kBanner,
+        kResult,
+        kPopupIntro,
+        kPopupInput,
+        kPopupOutro,
+        kFadeOut,
+        kDone,
+    };
+
+    void reset();
+    void update(const PadFrame& in, bool ended, bool player_won);
+
+    State state() const { return state_; }
+    bool banner_active() const { return state_ == State::kBanner; }
+    bool result_active() const {
+        return state_ == State::kResult || state_ == State::kPopupIntro || state_ == State::kPopupInput ||
+               state_ == State::kPopupOutro || state_ == State::kFadeOut;
+    }
+    bool popup_active() const {
+        return state_ == State::kPopupIntro || state_ == State::kPopupInput || state_ == State::kPopupOutro;
+    }
+    bool done() const { return state_ == State::kDone; }
+    bool player_won() const { return player_won_; }
+    int64_t counter() const { return c_; }
+    int64_t win_blink_c() const { return win_blink_c_; }
+    int popup_cursor() const { return popup_cursor_; }
+    int fade_a128() const;
+
+private:
+    State state_ = State::kDriving;
+    bool player_won_ = false;
+    int64_t c_ = 0;
+    int64_t win_blink_c_ = 0;
+    int popup_cursor_ = 0;             // 0 CONTINUE, 1 REPLAY, 2 REPLAY SAVE
+};
+
+class BattleHud {
+public:
+    bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int course, std::string& err);
+    void unload(Renderer& r);
+
+    void reset_trails();
+    // FUN_001DAC50: update lost-SP trails once per race tick.
+    void step_trails(const game::Battle& battle, bool hold);
+    int32_t trail(int i) const { return (i >= 0 && i < 2) ? trail_[i] : 0; }
+
+    // Draws S..G bar (19190 parts 40..44), SP panel (19198) and course map (19194 + line/markers).
+    void draw(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    // Draws CONCLUDE banner (19212), fade, result page (19214/19240/19225/19229) and popup (19221).
+    void draw_overlay(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
+                      const GpuTexture& fb, std::vector<GsDraw>& out) const;
+
+private:
+    struct MapTri {
+        float x[3], z[3];
+    };
+
+    void draw_sp_panel(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_sg_bar(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_map(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_banner(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_result(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
+                     const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_popup(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+
+    std::vector<uint16_t> raw_msg(const home::HomeArt& kit, uint32_t mid) const;
+    std::vector<uint32_t> plain_msg(const home::HomeArt& kit, uint32_t mid) const;
+    std::vector<uint32_t> format_msg(const home::HomeArt& kit, uint32_t mid,
+                                     const std::vector<std::vector<uint32_t>>& sargs,
+                                     const std::vector<int>& iargs = {}) const;
+    const GpuTexture* cell_tex(int big, uint32_t code, int bank) const;
+    void draw_text_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part,
+                       double gx, double gy, const std::vector<uint32_t>& codes, int bank, int force_big = -1) const;
+    void play_seq(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop) const;
+
+    bool loaded_ = false;
+    int course_ = -1;
+    uint32_t course_name_toc_ = 0;
+    Renderer* r_ = nullptr;
+    UiMessages msgs_race_;             // TOC 19076 (ids >= 709)
+    std::vector<uint8_t> f70_, f71_;   // TOC 19070 (22 px), TOC 19071 (16 px)
+    std::map<int, modesel::MotionSeq> seqs_;
+    std::vector<MapTri> map_line_;
+    std::vector<MapTri> map_arrow_;
+    mutable std::map<std::tuple<int, uint32_t, int>, GpuTexture> cell_cache_;
+
+    int32_t prev_sp_[2] = {12000, 12000};
+    int32_t trail_[2] = {0, 0};
+    bool trail_flag_[2] = {false, false};
+};
+
+}  // namespace race

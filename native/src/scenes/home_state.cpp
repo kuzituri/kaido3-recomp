@@ -39,8 +39,8 @@ bool HomeTimeline::press(int64_t Lp, Cmd cmd) {
     case Cmd::kRight: next = step(cur, +1); break;
     case Cmd::kCancel: next = n8_ ? 7 : 6; break;  // jumps to END GAME
     case Cmd::kOk:
-        if (cur == 0 || shop() || day_shop() || day_switch() || theater() || option()) {
-            fade_ = Lp;  // GARAGE, MYSTERIOUS SHOP, SHOP, GO NIGHT TIME, OPTION, KAIDO THEATER: 40-frame fade-out
+        if (cur == 0 || shop() || day_shop() || go_pass() || day_switch() || theater() || option()) {
+            fade_ = Lp;  // GARAGE, MYSTERIOUS SHOP, SHOP, GO PASS, GO NIGHT TIME, OPTION, KAIDO THEATER: 40-frame fade-out
             return true;
         }
         return false;

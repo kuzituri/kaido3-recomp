@@ -1,0 +1,895 @@
+#include "scenes/battle_hud.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "audio/sound_system.h"
+#include "formats/model_pkg.h"
+#include "formats/toc.h"
+#include "scenes/info_text.h"
+#include "scenes/test_run_art.h"
+
+namespace race {
+namespace {
+
+constexpr uint32_t kTocHud = 19190;
+constexpr uint32_t kTocMapScene = 19194;
+constexpr uint32_t kTocSpPanel = 19198;
+constexpr uint32_t kTocBanner = 19212;
+constexpr uint32_t kTocResBg = 19214;
+constexpr uint32_t kTocPopup = 19221;
+constexpr uint32_t kTocResult = 19225;
+constexpr uint32_t kTocBattleTime = 19229;
+constexpr uint32_t kTocHeader = 19301;
+constexpr uint32_t kTocHelp = 19241;
+constexpr int kSeqBlink = 0;
+constexpr int kBlinkPeriod = 31;
+constexpr int kHelpX = 24, kHelpY = 393;
+
+constexpr uint32_t kTocRaceMotion = 19077;
+constexpr uint32_t kTocRaceMsgs = 19076;
+constexpr uint32_t kTocFont22 = 19070;
+constexpr uint32_t kTocFont16 = 19071;
+
+constexpr int kSeqBanner = 0x1E;      // len 60
+constexpr int kSeqWinBlink = 0x2C;    // len 44, looping
+constexpr int kSeqPopupIn = 0x38;     // len 37
+constexpr int kSeqPopupOut = 0x39;    // len 17
+
+constexpr int kBannerLen = 60;
+constexpr int kBannerWait = 6;
+constexpr int kBannerFadeLen = 21;
+constexpr int kPopupInLen = 37;
+constexpr int kPopupOutLen = 17;
+constexpr int kLeaveFadeLen = 20;     // GUESS: fade length after CONTINUE is OPEN (battle_hud.md 6.4)
+
+constexpr int kPropX = 2;
+constexpr int kPropY = 3;
+constexpr int kPropSx = 12;
+constexpr int kPropSy = 13;
+constexpr int kPropAlpha = 15;
+constexpr int kPropBank = 23;
+constexpr int kMaxMsg0 = 709;
+constexpr int32_t kOfx = 27648, kOfyFb0 = 29184;
+constexpr double kPi = 3.14159265358979323846;
+
+// Course-name pack by desc+4 (go_pass.md 6.4).
+uint32_t course_name_toc(int course) {
+    switch (course) {
+    case 0: return 19251;
+    case 1: return 19249;
+    case 2: return 19256;
+    case 3: return 19254;
+    case 4: return 19252;
+    case 5: return 19258;
+    case 6: return 19257;
+    case 8: return 19268;
+    case 10: return 19253;
+    case 11: return 19259;
+    case 12: return 19255;
+    default: return 0;
+    }
+}
+
+// Map line model TOC from table 0x3C7350[course] (battle_hud.md 2.2).
+uint32_t map_model_toc(int course) {
+    static constexpr uint32_t kTable[14] = {
+        18970, 18966, 18976, 18990, 18962, 18964, 19000,
+        18988, 0,     18972, 18994, 18974, 18980, 18996,
+    };
+    return (course >= 0 && course < 14) ? kTable[course] : 0;
+}
+
+uint32_t battle_kind_msg(int kind) {
+    switch (kind) {
+    case 0: return 0x39E;  // SP
+    case 1:
+    case 8: return 0x369;
+    case 3: return 0x37E;
+    case 4: return 0x38A;
+    case 5: return 0x3A4;
+    case 6: return 0x36B;
+    default: return 0x39E;
+    }
+}
+
+uint32_t weather_msg(int weather) {
+    switch (weather) {
+    case 0: return 0x339;  // FINE
+    case 1: return 0x33A;  // RAIN
+    case 2: return 0x33D;  // SNOW
+    case 3: return 0x33B;  // CLOUDY
+    case 4: return 0x33C;  // STORM
+    case 5: return 0x33E;  // SNOWSTORM
+    default: return 0x339;
+    }
+}
+
+bool load_pkg_if_needed(const BuildToc& toc, const IFileSource& game, std::map<uint32_t, UiPackage>& pkgs,
+                        uint32_t id, std::string& err) {
+    if (id == 0 || pkgs.count(id) != 0) return true;
+    std::vector<uint8_t> data;
+    if (!toc.read_entry(game, id, data, err) || !pkgs[id].parse(std::move(data), err)) {
+        err = "battle HUD package " + std::to_string(id) + ": " + err;
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ BattleResult
+void BattleResult::reset() {
+    *this = BattleResult{};
+}
+
+int BattleResult::fade_a128() const {
+    if (state_ == State::kBanner) {
+        const int64_t fade_start = kBannerLen + kBannerWait;
+        if (c_ < fade_start) return 0;
+        const int64_t n = std::min<int64_t>(c_ - fade_start, kBannerFadeLen);
+        return static_cast<int>(std::min<int64_t>(128, n * 128 / 20));
+    }
+    if (state_ == State::kFadeOut) {
+        return static_cast<int>(std::min<int64_t>(128, c_ * 128 / kLeaveFadeLen));
+    }
+    if (state_ == State::kDone) return 128;
+    return 0;
+}
+
+void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
+    const uint16_t edges = in.triggered;
+    const bool ok = (edges & (pad::kCross | pad::kCircle)) != 0;
+    const bool cancel = (edges & pad::kTriangle) != 0;
+    const bool left = (edges & pad::kLeft) != 0;
+    const bool right = (edges & pad::kRight) != 0;
+
+    if (state_ == State::kDriving) {
+        if (ended) {
+            state_ = State::kBanner;
+            player_won_ = player_won;
+            c_ = 0;
+        }
+        return;
+    }
+
+    if (result_active()) ++win_blink_c_;
+    ++c_;
+
+    switch (state_) {
+    case State::kBanner:
+        if (c_ >= kBannerLen + kBannerWait + kBannerFadeLen) {
+            state_ = State::kResult;
+            c_ = 0;
+            win_blink_c_ = 0;
+        }
+        break;
+    case State::kResult:
+        if (ok) {
+            audio::sound().cue(audio::kCueOk);
+            popup_cursor_ = 0;
+            state_ = State::kPopupIntro;
+            c_ = 0;
+        } else if (cancel) {
+            audio::sound().cue(audio::kCueBlocked);
+        }
+        break;
+    case State::kPopupIntro:
+        if (c_ >= kPopupInLen) {
+            state_ = State::kPopupInput;
+            c_ = 0;
+        }
+        break;
+    case State::kPopupInput:
+        if (left && popup_cursor_ > 0) {
+            --popup_cursor_;
+            audio::sound().cue(audio::kCueMove);
+        } else if (right && popup_cursor_ < 2) {
+            ++popup_cursor_;
+            audio::sound().cue(audio::kCueMove);
+        } else if (cancel) {
+            audio::sound().cue(audio::kCueCancel);
+            state_ = State::kResult;
+            c_ = 0;
+        } else if (ok) {
+            if (popup_cursor_ == 0) {
+                audio::sound().cue(audio::kCueOk);
+                state_ = State::kPopupOutro;
+                c_ = 0;
+            } else {
+                // REPLAY and REPLAY SAVE are not ported: error cue 8.
+                audio::sound().cue(audio::kCueBlocked);
+            }
+        }
+        break;
+    case State::kPopupOutro:
+        if (c_ >= kPopupOutLen) {
+            state_ = State::kFadeOut;
+            c_ = 0;
+        }
+        break;
+    case State::kFadeOut:
+        if (c_ >= kLeaveFadeLen) {
+            state_ = State::kDone;
+            c_ = 0;
+        }
+        break;
+    case State::kDriving:
+    case State::kDone:
+        break;
+    }
+}
+
+// ------------------------------------------------------------------ BattleHud
+bool BattleHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int course, std::string& err) {
+    if (loaded_ && course_ == course) return true;
+    unload(r);
+    r_ = &r;
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+
+    course_name_toc_ = course_name_toc(course);
+    for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocBanner, kTocResBg,
+                        kTocPopup, kTocResult, kTocBattleTime}) {
+        if (!load_pkg_if_needed(toc, game, kit.pk_, id, err)) return false;
+    }
+    if (course_name_toc_ != 0 && !load_pkg_if_needed(toc, game, kit.pk_, course_name_toc_, err)) {
+        course_name_toc_ = 0;
+        err.clear();
+    }
+
+    std::vector<uint8_t> mdata;
+    if (!toc.read_entry(game, kTocRaceMotion, mdata, err) || !modesel::parse_motion_bank(mdata, seqs_)) {
+        err = "battle HUD motion bank " + std::to_string(kTocRaceMotion) + ": " + err;
+        return false;
+    }
+
+    std::vector<uint8_t> msgdata;
+    if (!toc.read_entry(game, kTocRaceMsgs, msgdata, err) || !msgs_race_.load(msgdata, err)) {
+        err = "battle HUD messages " + std::to_string(kTocRaceMsgs) + ": " + err;
+        return false;
+    }
+
+    if (!toc.read_entry(game, kTocFont22, f70_, err) || !toc.read_entry(game, kTocFont16, f71_, err)) {
+        err = "battle HUD fonts 19070/19071: " + err;
+        return false;
+    }
+
+    // Course map line & arrow model (battle_hud.md 2.2).
+    map_line_.clear();
+    map_arrow_.clear();
+    const uint32_t map_toc = map_model_toc(course);
+    if (map_toc != 0) {
+        std::vector<uint8_t> raw;
+        modelpkg::Package pkg;
+        std::string merr;
+        if (toc.read_entry(game, map_toc, raw, merr) && modelpkg::parse_package(raw, pkg, merr)) {
+            auto collect = [](const modelpkg::Mesh& mesh, std::vector<MapTri>& dst) {
+                std::vector<uint32_t> idx;
+                for (const modelpkg::SubPart& sp : mesh.subs) {
+                    for (const modelpkg::Batch& b : sp.batches) {
+                        idx.clear();
+                        modelpkg::strip_to_list(b, idx);
+                        for (size_t i = 0; i + 2 < idx.size(); i += 3) {
+                            MapTri t{};
+                            for (int k = 0; k < 3; ++k) {
+                                const modelpkg::Vertex& v = b.verts[idx[i + k]];
+                                t.x[k] = v.pos[0];
+                                t.z[k] = v.pos[2];
+                            }
+                            dst.push_back(t);
+                        }
+                    }
+                }
+            };
+            // Chunk 0 = course line, chunk 1 = car arrow (battle_hud.md 2.2).
+            const auto all = [&](const modelpkg::Package& p, std::vector<MapTri>& dst) {
+                for (const modelpkg::Mesh& m : p.model.meshes)
+                    if (m.has_geometry) collect(m, dst);
+            };
+            all(pkg, map_line_);
+            modelpkg::Package arrow;
+            if (modelpkg::parse_model_chunk(raw, 1, arrow, merr)) all(arrow, map_arrow_);
+        }
+    }
+
+    reset_trails();
+    course_ = course;
+    loaded_ = true;
+    return true;
+}
+
+void BattleHud::unload(Renderer& r) {
+    for (auto& kv : cell_cache_) r.release_texture(kv.second);
+    cell_cache_.clear();
+    map_line_.clear();
+    map_arrow_.clear();
+    seqs_.clear();
+    f70_.clear();
+    f71_.clear();
+    r_ = nullptr;
+    course_ = -1;
+    loaded_ = false;
+}
+
+void BattleHud::reset_trails() {
+    for (int i = 0; i < 2; ++i) {
+        prev_sp_[i] = 12000;
+        trail_[i] = 0;
+        trail_flag_[i] = false;
+    }
+}
+
+// FUN_001DAC50: per car, once per frame, in this order.
+void BattleHud::step_trails(const game::Battle& battle, bool hold) {
+    for (int i = 0; i < 2; ++i) {
+        const int32_t sp = battle.sp().sp[i];
+        if (trail_flag_[i] && !hold) {
+            trail_[i] -= 44;
+            if (trail_[i] <= 0) {
+                trail_[i] = 0;
+                trail_flag_[i] = false;
+            }
+        }
+        if (battle.sp_contact_hit(i)) {
+            trail_[i] += prev_sp_[i] - sp;
+            trail_flag_[i] = true;
+        }
+        prev_sp_[i] = sp;
+    }
+}
+
+std::vector<uint16_t> BattleHud::raw_msg(const home::HomeArt& kit, uint32_t mid) const {
+    if (mid >= static_cast<uint32_t>(kMaxMsg0)) {
+        const size_t idx = mid - static_cast<uint32_t>(kMaxMsg0);
+        return idx < msgs_race_.count() ? msgs_race_.message(idx) : std::vector<uint16_t>{};
+    }
+    return kit.raw_msg(mid);
+}
+
+std::vector<uint32_t> BattleHud::plain_msg(const home::HomeArt& kit, uint32_t mid) const {
+    std::vector<uint32_t> out;
+    const std::vector<uint16_t> s = raw_msg(kit, mid);
+    size_t i = 0;
+    while (i < s.size()) {
+        const uint16_t c = s[i++];
+        if (c == 0xFFFF) break;
+        if (c == 0xFFFD || c == 0xFFFC) {
+            ++i;
+        } else if (c >= 0xFFF0) {
+            continue;
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+std::vector<uint32_t> BattleHud::format_msg(const home::HomeArt& kit, uint32_t mid,
+                                            const std::vector<std::vector<uint32_t>>& sargs,
+                                            const std::vector<int>& iargs) const {
+    std::vector<uint32_t> out;
+    size_t si = 0, ii = 0;
+    const std::vector<uint16_t> m = raw_msg(kit, mid);
+    auto push_digits = [&](int64_t v, int width, char fill) {
+        std::string s = std::to_string(v < 0 ? -v : v);
+        if (static_cast<int>(s.size()) < width) s.insert(0, static_cast<size_t>(width) - s.size(), fill);
+        for (char ch : s) out.push_back(ch == ' ' ? 0u : 1u + static_cast<uint32_t>(ch - '0'));
+    };
+    for (uint16_t c : m) {
+        if (c == 0xFFFF) break;
+        if (c == 0xFFFD || c == 0xFFFC) {
+            if (ii < iargs.size()) ++ii;
+        } else if (c == 0xFFFB) {
+            if (si < sargs.size()) {
+                out.insert(out.end(), sargs[si].begin(), sargs[si].end());
+                ++si;
+            }
+        } else if (c <= 0xFFFA && c > 0xFFF0) {
+            push_digits(ii < iargs.size() ? iargs[ii++] : 0, 0xFFFA - c, ' ');
+        } else if (c <= 0xFFE6 && c > 0xFFDC) {
+            push_digits(ii < iargs.size() ? iargs[ii++] : 0, 0xFFE6 - c, '0');
+        } else if (c <= 0xFFDC && c > 0xFFD6) {
+            continue;
+        } else if (c == 0xFFFE) {
+            out.push_back(garage::InfoText::kBreak);
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+const GpuTexture* BattleHud::cell_tex(int big, uint32_t code, int bank) const {
+    const auto key = std::make_tuple(big, code, bank);
+    auto it = cell_cache_.find(key);
+    if (it != cell_cache_.end()) return &it->second;
+    const std::vector<uint8_t>& d = big ? f70_ : f71_;
+    const size_t cb = big ? 352 : 128;
+    const int cw = big ? 32 : 16, ch = big ? 22 : 16, gw = big ? 22 : 16;
+    std::vector<uint8_t> rgba(static_cast<size_t>(gw) * ch * 4, 0);
+    const size_t o = 0x1B0 + cb * code;
+    uint8_t pal[64] = {};
+    const size_t poff = 0x30 + 64 * static_cast<size_t>(std::max(0, bank));
+    if (d.size() >= poff + 64) std::memcpy(pal, &d[poff], 64);
+    for (int y = 0; y < ch; ++y) {
+        for (int x = 0; x < gw; ++x) {
+            const size_t bi = o + static_cast<size_t>(y) * (cw / 2) + x / 2;
+            const uint8_t byte = bi < d.size() ? d[bi] : 0;
+            const uint32_t e = (x & 1) ? (byte >> 4) : (byte & 15);
+            std::memcpy(&rgba[(static_cast<size_t>(y) * gw + x) * 4], pal + 4 * e, 4);
+        }
+    }
+    GpuTexture tex;
+    std::string err;
+    if (r_) r_->create_texture(gw, ch, rgba.data(), tex, err);
+    return &(cell_cache_[key] = tex);
+}
+
+void BattleHud::draw_text_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part,
+                              double gx, double gy, const std::vector<uint32_t>& codes, int bank, int force_big) const {
+    const UiPackage& pk = kit.pkg(pkid);
+    int type = 0;
+    uint32_t idx = 0;
+    pk.part(part, type, idx);
+    if (type != 3) return;
+    const uint32_t font_code = pk.data[pk.others[idx]];
+    const int big = force_big >= 0 ? force_big : (font_code == 3 ? 1 : 0);
+    const bool latin = (font_code == 0 && force_big < 0);
+    const home::HomeArt::Box b = kit.box(pkid, part);
+    int total = 0;
+    std::vector<int> advs;
+    advs.reserve(codes.size());
+    for (uint32_t c : codes) {
+        const int a = (latin && c < 128) ? kit.adv(c) : kit.glyph_adv(c, big != 0);
+        advs.push_back(a);
+        total += a;
+    }
+    double pen = std::floor(gx + b.x + 0.5);
+    if (b.kind == 18) pen += std::floor((b.w - total) / 2.0);
+    else if (b.kind == 20) pen += b.w - total;
+    const double y = std::floor(gy + b.y + 0.5);
+    for (size_t i = 0; i < codes.size(); ++i) {
+        const uint32_t c = codes[i];
+        if (c != 0) {
+            const GpuTexture* t = (latin && c < 128) ? kit.cell_texture(2, c, bank) : cell_tex(big, c, bank);
+            if (t && t->tex) kit.emit_glyph(cx, t, pen, y, 128);
+        }
+        pen += advs[i];
+    }
+}
+
+void BattleHud::play_seq(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop) const {
+    const auto it = seqs_.find(seq_id);
+    if (it == seqs_.end()) return;
+    const modesel::MotionSeq& sq = it->second;
+    if (loop) cc %= static_cast<int64_t>(sq.length) + 1;
+    for (const modesel::MotionTrack& tr : sq.tracks) {
+        auto& node = cx.ov[{pkid, tr.obj}];
+        auto nit = node.find(static_cast<int>(tr.prop));
+        const double cur = nit != node.end() ? nit->second : kit.node_default(pkid, tr.obj, static_cast<int>(tr.prop));
+        double val = sq.value_bezier(tr.obj, tr.prop, cc, cur);
+        if (tr.prop == kPropBank) val = std::floor(val);
+        else if (tr.prop == kPropAlpha) val = std::clamp(val, 0.0, 1.0);
+        node[static_cast<int>(tr.prop)] = val;
+    }
+}
+
+void BattleHud::draw(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb,
+                     std::vector<GsDraw>& out) const {
+    if (!loaded_) return;
+    draw_sg_bar(kit, st, fb, out);
+    draw_sp_panel(kit, st, fb, out);
+    draw_map(kit, st, fb, out);
+}
+
+// Section 3: vertical S..G bar (19190 parts 40..44, FUN_001F79B0).
+void BattleHud::draw_sg_bar(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb,
+                            std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    for (uint32_t p = 0; p < 40; ++p) cx.ov[{kTocHud, p}][kPropAlpha] = 0.0;
+    const float len = std::max(st.race_length, 1.0f);
+    const double p0 = std::clamp(static_cast<double>(st.dist[0] / len), 0.0, 1.0);
+    const double p1 = std::clamp(static_cast<double>(st.dist[1] / len), 0.0, 1.0);
+    const double pmin = std::min(p0, p1);
+    // Player marker (41): x = 24 with a rival, y = 405 - p0*195.
+    cx.ov[{kTocHud, 41}][kPropX] = 24.0;
+    cx.ov[{kTocHud, 41}][kPropY] = 405.0 - p0 * 195.0;
+    // Rival marker (40): y = 405 - p1*195, x from package (32).
+    cx.ov[{kTocHud, 40}][kPropY] = 405.0 - p1 * 195.0;
+    // Fill (43): scale y = 12 * min(p0, p1).
+    cx.ov[{kTocHud, 43}][kPropSy] = 12.0 * pmin;
+    // Lead segment (42): scale y = 12 * |p1 - p0|, y = 408 - 195 * min(p0, p1).
+    cx.ov[{kTocHud, 42}][kPropSy] = 12.0 * std::fabs(p1 - p0);
+    cx.ov[{kTocHud, 42}][kPropY] = 408.0 - 195.0 * pmin;
+    kit.walk(cx, kTocHud, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+}
+
+// Section 1: SP panel (19198, FUN_001F3610).
+void BattleHud::draw_sp_panel(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb,
+                              std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+
+    // 1.1 SP bars and lost-SP trails (sprites 11..14, linear 34/12000, no upper clamp).
+    cx.ov[{kTocSpPanel, 11}][kPropSx] = std::max(0.0, static_cast<double>(st.sp[0]) * 34.0 / 12000.0);
+    cx.ov[{kTocSpPanel, 12}][kPropSx] = std::max(0.0, static_cast<double>(st.trail[0] + st.sp[0]) * 34.0 / 12000.0);
+    cx.ov[{kTocSpPanel, 13}][kPropSx] = std::max(0.0, static_cast<double>(st.sp[1]) * 34.0 / 12000.0);
+    cx.ov[{kTocSpPanel, 14}][kPropSx] = std::max(0.0, static_cast<double>(st.trail[1] + st.sp[1]) * 34.0 / 12000.0);
+
+    // 1.3 Gap number (group at (544, 24), sprites 0..5, sprite 6 'm' static).
+    const float mm = st.gap_m * 1000.0f;
+    cx.frame_ov[{kTocSpPanel, 0}] = (mm < 0.0f) ? 14u : 15u;
+    if (mm == 0.0f) cx.ov[{kTocSpPanel, 0}][kPropAlpha] = 0.0;
+    const float amm = std::fabs(mm);
+    int v = std::abs(static_cast<int>(mm));
+    int dot_slot = 2;  // D.DDD (< 10 m)
+    if (amm >= 100000.0f) {
+        v /= 100;
+        dot_slot = 4;  // DDD.D
+    } else if (amm >= 10000.0f) {
+        v /= 10;
+        dot_slot = 3;  // DD.DD
+    }
+    for (int s = 5; s >= 1; --s) {
+        if (s == dot_slot) {
+            cx.frame_ov[{kTocSpPanel, static_cast<uint32_t>(s)}] = 16u;
+        } else {
+            cx.frame_ov[{kTocSpPanel, static_cast<uint32_t>(s)}] = 4u + static_cast<uint32_t>(v % 10);
+            v /= 10;
+        }
+    }
+
+    // 1.4 Clock (sprites 20..26, frame 17 + digit, clamped at 99'59"999).
+    int64_t total_ms = st.clock_ticks * 1000 / 60;
+    constexpr int64_t kMaxMs = 99LL * 60000 + 59LL * 1000 + 999;
+    total_ms = std::clamp<int64_t>(total_ms, 0, kMaxMs);
+    const int mins = static_cast<int>(total_ms / 60000);
+    const int secs = static_cast<int>((total_ms / 1000) % 60);
+    const int ms = static_cast<int>(total_ms % 1000);
+    cx.frame_ov[{kTocSpPanel, 20}] = 17u + static_cast<uint32_t>(mins / 10);
+    cx.frame_ov[{kTocSpPanel, 21}] = 17u + static_cast<uint32_t>(mins % 10);
+    cx.frame_ov[{kTocSpPanel, 22}] = 17u + static_cast<uint32_t>(secs / 10);
+    cx.frame_ov[{kTocSpPanel, 23}] = 17u + static_cast<uint32_t>(secs % 10);
+    cx.frame_ov[{kTocSpPanel, 24}] = 17u + static_cast<uint32_t>(ms / 100);
+    cx.frame_ov[{kTocSpPanel, 25}] = 17u + static_cast<uint32_t>((ms % 100) / 10);
+    cx.frame_ov[{kTocSpPanel, 26}] = 17u + static_cast<uint32_t>(ms % 10);
+
+    // Hide sprites 7..10 from kit.walk so we can draw their negative-scale mirroring and custom anchor_x.
+    for (uint32_t p = 7; p <= 10; ++p) cx.ov[{kTocSpPanel, p}][kPropAlpha] = 0.0;
+    kit.walk(cx, kTocSpPanel, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+
+    // Emit gap line (9, 10) and markers (7, 8) inside group at (408, 24).
+    const UiPackage& pk = kit.pkg(kTocSpPanel);
+    const double gx = 408.0, gy = 24.0;
+    const double g = std::clamp(static_cast<double>(st.gap_m), -50.0, 50.0);
+    auto emit_gap_sp = [&](uint32_t part, double x, double anchor_x, double sx, int bank, double alpha) {
+        int type = 0;
+        uint32_t idx = 0;
+        pk.part(part, type, idx);
+        if (type != 0 || idx >= pk.sprites.size()) return;
+        const UiSprite& sp = pk.sprites[idx];
+        if (sp.id >= pk.frames.size()) return;
+        const UiFrame& fr = pk.frames[sp.id];
+        const GpuTexture* tex = kit.picture_texture(kTocSpPanel, fr.image, bank);
+        const UiPicture& pp = pk.pictures[fr.image];
+        double x0 = gx + x + anchor_x * sx;
+        double x1 = x0 + sp.w * sx;
+        const double y0 = gy + sp.y + sp.anchor_y * sp.sy;
+        const double y1 = y0 + sp.h * sp.sy;
+        double u0 = std::floor(static_cast<double>(fr.u0) * pp.width);
+        double u1 = std::floor(static_cast<double>(fr.u1) * pp.width);
+        const double v0 = std::floor(static_cast<double>(fr.v0) * pp.height);
+        const double v1 = std::floor(static_cast<double>(fr.v1) * pp.height);
+        if (x1 < x0) {
+            std::swap(x0, x1);
+            std::swap(u0, u1);
+        }
+        if (x1 - x0 <= 0.0 || y1 - y0 <= 0.0) return;
+        const double uv[4] = {u0, v0, u1, v1};
+        const int rgba[4] = {
+            static_cast<int>(sp.color & 0xFF),
+            static_cast<int>((sp.color >> 8) & 0xFF),
+            static_cast<int>((sp.color >> 16) & 0xFF),
+            static_cast<int>(alpha * 128.0 + 0.5),
+        };
+        kit.emit_quad(cx, sp.layer < 0xC, tex, x0, y0, x1, y1, uv, rgba);
+    };
+    const double line_sx = g * 7.0 / 50.0;
+    emit_gap_sp(10, 64.0, 0.0, line_sx, 1, 0.6);
+    emit_gap_sp(9, 64.0, -8.0, line_sx, 0, 0.6);
+    emit_gap_sp(8, 64.0 + g * 64.0 / 50.0, -4.0 - g * 4.0 / 50.0, 1.0, 0, 1.0);
+    emit_gap_sp(7, 64.0 - g * 64.0 / 50.0, -4.0 + g * 4.0 / 50.0, 1.0, 0, 1.0);
+
+    // 1.2 Names (style/bank 1, TOC 19076).
+    const saveio::SaveData& sv = kit.save();
+    const auto p_name = format_msg(kit, 0x35E,
+                                   {plain_msg(kit, 0x3ECu + static_cast<uint32_t>(sv.nick_word(0))),
+                                    plain_msg(kit, 0x424u + static_cast<uint32_t>(sv.nick_word(1)))});
+    const auto r_name = plain_msg(kit, 0x45Cu + static_cast<uint32_t>(std::max(0, st.rival_id)));
+    garage::TestRunArt::Boxes boxes;
+    garage::TestRunArt::collect_boxes(kit, kTocSpPanel, -1, 0.0, 0.0, boxes);
+    const auto put_name = [&](uint32_t part, const std::vector<uint32_t>& codes) {
+        const auto it = boxes.find(part);
+        const home::HomeArt::Box b = kit.box(kTocSpPanel, part);
+        const double gx0 = (it != boxes.end()) ? (it->second.first - b.x) : 0.0;
+        const double gy0 = (it != boxes.end()) ? (it->second.second - b.y) : 0.0;
+        draw_text_box(kit, cx, kTocSpPanel, part, gx0, gy0, codes, 1);
+    };
+    put_name(27, p_name);
+    put_name(28, r_name);
+}
+
+// Section 2: course map ("GOAL n.nn km" in 19194, line and arrow markers).
+void BattleHud::draw_map(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb,
+                         std::vector<GsDraw>& out) const {
+    constexpr double kBoxX = 24.0, kBoxY = 72.0, kBoxW = 128.0, kBoxH = 128.0;
+    constexpr double kCentreX = kBoxX + kBoxW * 0.5, kCentreY = kBoxY + kBoxH * 0.5;
+    // Scale (battle_hud.md 2.2, GUESS use of 0x90/0x94): 614.71*0.01/16 px/m (0.38419), y * 0.9125 (0.35058).
+    // Vertices in the line model are already in 0.01 units.
+    constexpr double kScaleX = 614.71 / 16.0;
+    constexpr double kScaleY = kScaleX * 0.9125;
+
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+
+    // 2.2 Map background quad (ALPHA 0x62 FIX 0x40, white source = max(0, Cd - 64)).
+    {
+        const double dy = prog_dy(true);
+        const int32_t vx0 = kOfx + gs_q16(kBoxX - 0.5), vx1 = kOfx + gs_q16(kBoxX + kBoxW - 0.5);
+        const int32_t vy0 = kOfyFb0 + gs_q16(kBoxY + dy), vy1 = kOfyFb0 + gs_q16(kBoxY + kBoxH + dy);
+        GsDraw bg;
+        bg.prim = 6;
+        bg.tme = false;
+        bg.abe = true;
+        bg.alpha = kGsAlphaSub;
+        bg.ofx = kOfx;
+        bg.ofy = kOfyFb0;
+        bg.target = &fb;
+        bg.verts = {GsVtx{vx0, vy0, 0, 0, 128, 128, 128, 128}, GsVtx{vx1, vy1, 0, 0, 128, 128, 128, 128}};
+        out.push_back(bg);
+    }
+
+    // View rotation: player heading atan2(car[0x100], car[0x108]) - pi/2, heading up.
+    const double fl = std::max(std::hypot(static_cast<double>(st.player_rot[0]), static_cast<double>(st.player_rot[2])), 1e-6);
+    const double fx = st.player_rot[0] / fl, fz = st.player_rot[2] / fl;
+    const double px = static_cast<double>(st.player_pos[0]) * 0.01;
+    const double pz = static_cast<double>(st.player_pos[2]) * 0.01;
+    const double dy = prog_dy(true);
+
+    const size_t map_draws_start = out.size();
+    auto emit_tri = [&](const double wx[3], const double wz[3], int r, int g, int b) {
+        GsDraw dr;
+        dr.prim = 4;
+        dr.tme = false;
+        dr.abe = false;
+        dr.iip = false;
+        dr.ofx = kOfx;
+        dr.ofy = kOfyFb0;
+        dr.target = &fb;
+        for (int k = 0; k < 3; ++k) {
+            const double dx = wx[k] - px;
+            const double dz = wz[k] - pz;
+            const double rx = dz * fx - dx * fz;   // to the right of the player
+            const double rz = dx * fx + dz * fz;   // ahead
+            const double sx = kCentreX + rx * kScaleX;
+            const double sy = kCentreY - rz * kScaleY;
+            dr.verts.push_back(GsVtx{kOfx + gs_q16(sx - 0.5), kOfyFb0 + gs_q16(sy + dy), 0, 0, r, g, b, 128});
+        }
+        out.push_back(dr);
+    };
+
+    // Course line (white).
+    for (const MapTri& t : map_line_) {
+        const double wx[3] = {t.x[0], t.x[1], t.x[2]};
+        const double wz[3] = {t.z[0], t.z[1], t.z[2]};
+        emit_tri(wx, wz, 255, 255, 255);
+    }
+
+    // Car arrows (rival first, player last on top; scale x 0.6, z 0.9, battle_hud.md 2.2).
+    auto draw_arrow = [&](const float pos[3], const float rot[9], int r, int g, int b) {
+        const double cxw = static_cast<double>(pos[0]) * 0.01;
+        const double czw = static_cast<double>(pos[2]) * 0.01;
+        const double ang = std::atan2(static_cast<double>(rot[0]), static_cast<double>(rot[2]));
+        const double ac = std::cos(ang), as = std::sin(ang);
+        for (const MapTri& t : map_arrow_) {
+            double wx[3], wz[3];
+            for (int k = 0; k < 3; ++k) {
+                const double lx = -t.x[k] * 0.6;   // the model points to -z
+                const double lz = -t.z[k] * 0.9;
+                wx[k] = cxw + lx * ac + lz * as;
+                wz[k] = czw - lx * as + lz * ac;
+            }
+            emit_tri(wx, wz, r, g, b);
+        }
+    };
+    draw_arrow(st.rival_pos, st.rival_rot, 0x07, 0x5A, 0x93);
+    draw_arrow(st.player_pos, st.player_rot, 0x9F, 0x04, 0x2A);
+
+    // Scissor to map box [24, 72]..[152, 200].
+    garage::InfoText::cut(out, map_draws_start, kBoxX, kBoxX + kBoxW, true);
+    garage::InfoText::cut(out, map_draws_start, kBoxY, kBoxY + kBoxH, false);
+
+    // 2.1 "GOAL n.nn km" and frame (scene 19194, FUN_001F5590).
+    const int d = std::max(0, static_cast<int>(st.race_length - st.dist[0]));
+    int v = (d < 10000) ? (d / 10) : (d / 100);
+    const int point_slot = (d < 10000) ? 2 : 1;
+    for (int slot = 0; slot < 4; ++slot) {
+        const uint32_t sp = static_cast<uint32_t>(3 - slot);
+        if (slot == point_slot) {
+            cx.frame_ov[{kTocMapScene, sp}] = 13u;
+        } else {
+            cx.frame_ov[{kTocMapScene, sp}] = 3u + static_cast<uint32_t>(v % 10);
+            v /= 10;
+        }
+    }
+    kit.walk(cx, kTocMapScene, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+}
+
+// ------------------------------------------------------------------ Banner, Result, Popup
+void BattleHud::draw_overlay(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
+                             const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    if (!loaded_) return;
+    if (res.banner_active()) {
+        draw_banner(kit, res, fb, out);
+    } else if (res.result_active()) {
+        draw_result(kit, st, res, fb, out);
+        if (res.popup_active()) draw_popup(kit, res, fb, out);
+    }
+    const int a128 = res.fade_a128();
+    if (a128 > 0) {
+        home::HomeArt::Ctx cx;
+        cx.fb = &fb;
+        cx.out = &out;
+        kit.emit_black(cx, a128);
+    }
+}
+
+void BattleHud::draw_banner(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb,
+                            std::vector<GsDraw>& out) const {
+    const int64_t c = std::min<int64_t>(res.counter(), kBannerLen);
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    // k = 2 CONCLUDE (battle_hud.md 5.2).
+    cx.frame_ov[{kTocBanner, 0}] = 2u;
+    cx.frame_ov[{kTocBanner, 1}] = 3u;
+    play_seq(kit, cx, kTocBanner, kSeqBanner, c, false);
+    kit.walk(cx, kTocBanner, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+}
+
+// Section 6.2: 19214 backdrop, common header 19301, course-name pack, 19225 result, 19229 battle time.
+void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
+                            const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+
+    // Backdrop (19214).
+    kit.walk(cx, kTocResBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    // Common header (19301): night picture, days, month, week, moon and CP from the save before the race.
+    cx.night = kit.save().night();
+    kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.cp_text(cx);
+
+    // Course-name pack (go_pass.md 6.4).
+    if (course_name_toc_ != 0 && kit.pk_.count(course_name_toc_) != 0) {
+        for (uint32_t p = 1; p < 5; ++p) cx.ov[{course_name_toc_, p}][kPropAlpha] = 0.0;   // the pack holds one picture at five places
+        kit.walk(cx, course_name_toc_, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    }
+
+    // Result panel (19225): WIN (4) / LOSE (3) + win blink seq 0x2C.
+    cx.frame_ov[{kTocResult, 14}] = res.player_won() ? 4u : 3u;
+    if (res.player_won()) play_seq(kit, cx, kTocResult, kSeqWinBlink, res.win_blink_c(), true);
+    kit.walk(cx, kTocResult, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    {
+        garage::TestRunArt::Boxes boxes;
+        garage::TestRunArt::collect_boxes(kit, kTocResult, -1, 0.0, 0.0, boxes);
+        const auto put = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank = 0) {
+            const auto it = boxes.find(part);
+            const home::HomeArt::Box b = kit.box(kTocResult, part);
+            const double gx = (it != boxes.end()) ? (it->second.first - b.x) : 0.0;
+            const double gy = (it != boxes.end()) ? (it->second.second - b.y) : 0.0;
+            draw_text_box(kit, cx, kTocResult, part, gx, gy, codes, bank);
+        };
+        // "SP BATTLE" in dark blue (bank 4, same as page titles); course conditions stay black (bank 0).
+        put(10, format_msg(kit, 0x35F, {plain_msg(kit, battle_kind_msg(st.battle_kind)), plain_msg(kit, 0x363)}), 4);
+        const uint32_t dir_msg = (st.course == 8) ? 0x371u : (st.dir != 0 ? 0x334u : 0x333u);
+        put(11, plain_msg(kit, dir_msg));
+        put(12, plain_msg(kit, weather_msg(st.weather)));
+        put(13, plain_msg(kit, st.night != 0 ? 0x340u : 0x33Fu));
+    }
+
+    // Battle time bar (19229).
+    kit.walk(cx, kTocBattleTime, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    {
+        int64_t total_ms = st.clock_ticks * 1000 / 60;
+        constexpr int64_t kMaxMs = 99LL * 60000 + 59LL * 1000 + 999;
+        total_ms = std::clamp<int64_t>(total_ms, 0, kMaxMs);
+        const int mins = static_cast<int>(total_ms / 60000);
+        const int secs = static_cast<int>((total_ms / 1000) % 60);
+        const int ms = static_cast<int>(total_ms % 1000);
+        garage::TestRunArt::Boxes boxes;
+        garage::TestRunArt::collect_boxes(kit, kTocBattleTime, -1, 0.0, 0.0, boxes);
+        const auto put = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank = 0) {
+            const auto it = boxes.find(part);
+            const home::HomeArt::Box b = kit.box(kTocBattleTime, part);
+            const double gx = (it != boxes.end()) ? (it->second.first - b.x) : 0.0;
+            const double gy = (it != boxes.end()) ? (it->second.second - b.y) : 0.0;
+            draw_text_box(kit, cx, kTocBattleTime, part, gx, gy, codes, bank);
+        };
+        // "BATTLE TIME" in light grey on the blue bar (bank 1); time stays black (bank 0).
+        put(4, format_msg(kit, 0x35F, {plain_msg(kit, 0x363), plain_msg(kit, 0x3A5)}), 1);
+        put(5, format_msg(kit, 0x3B5, {}, {mins, secs, ms}));
+    }
+
+    // Narrow help bar: SELECT / SHORT CUT MENU and CANCEL are off.
+    kit.help_panel(cx, home::HomeArt::HelpBar::kClosed);
+    cx.ov[{kTocHelp, 0}][kPropBank] = 1.0;
+    cx.ov[{kTocHelp, 2}][kPropBank] = 1.0;
+    kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+}
+
+// Section 6.3: popup (19221, popup type 15AE = 2, items 0 CONTINUE, 2 REPLAY, 3 REPLAY SAVE).
+void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb,
+                           std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+
+    if (res.state() == BattleResult::State::kPopupIntro) {
+        play_seq(kit, cx, kTocPopup, kSeqPopupIn, std::min<int64_t>(res.counter(), kPopupInLen), false);
+    } else if (res.state() == BattleResult::State::kPopupOutro) {
+        play_seq(kit, cx, kTocPopup, kSeqPopupOut, std::min<int64_t>(res.counter(), kPopupOutLen), false);
+    } else {
+        play_seq(kit, cx, kTocPopup, kSeqPopupIn, kPopupInLen, false);
+    }
+
+    // Icons 2..4, their yellow plates 5..7 (only the one of the cursor, it blinks), shadows 8..10.
+    const int cur = res.popup_cursor();
+    const bool in_input = res.state() == BattleResult::State::kPopupInput;
+    const auto bit = kit.seqs_.find(kSeqBlink);
+    const double blink = (in_input && bit != kit.seqs_.end())
+                             ? bit->second.value(0, kPropAlpha, std::max<int64_t>(res.win_blink_c(), 0) % kBlinkPeriod, 1.0)
+                             : 0.0;
+    for (int i = 0; i < 3; ++i) cx.ov[{kTocPopup, static_cast<uint32_t>(5 + i)}][kPropAlpha] = i == cur ? blink : 0.0;
+    kit.walk(cx, kTocPopup, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    static constexpr int kItemType[3] = {0, 2, 3};
+    const int type = kItemType[cur];
+    if (in_input) {
+        std::vector<uint32_t> label;
+        if (type == 0) label = plain_msg(kit, 0x36C);
+        else if (type == 2) label = plain_msg(kit, 0x39A);
+        else label = format_msg(kit, 0x35F, {plain_msg(kit, 0x39A), plain_msg(kit, 0x39C)});
+
+        garage::TestRunArt::Boxes boxes;
+        garage::TestRunArt::collect_boxes(kit, kTocPopup, -1, 0.0, 0.0, boxes);
+        const auto it = boxes.find(11);
+        const home::HomeArt::Box b = kit.box(kTocPopup, 11);
+        const double gx = (it != boxes.end()) ? (it->second.first - b.x) : 0.0;
+        const double gy = (it != boxes.end()) ? (it->second.second - b.y) : 0.0;
+        draw_text_box(kit, cx, kTocPopup, 11, gx, gy, label, 0);
+    }
+
+    // Bottom help strip (same as test_run_art / day_result) with help text msg 0x6A9 + item type (TOC 19076 / 19070).
+    kit.help_panel(cx);
+    cx.ov[{kTocHelp, 0}][kPropBank] = 1.0;
+    kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    if (in_input) {
+        double pen = kHelpX;
+        for (uint32_t code : plain_msg(kit, 0x6A9u + static_cast<uint32_t>(type))) {
+            const GpuTexture* t = cell_tex(1, code, 0);
+            if (t && t->tex) kit.emit_glyph(cx, t, pen, kHelpY, 128);
+            pen += code < 130 ? 11 : 22;
+        }
+    }
+}
+
+}  // namespace race

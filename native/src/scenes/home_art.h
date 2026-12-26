@@ -31,6 +31,7 @@ namespace garage {
 class GarageArt;  // reuses the HOME kit (walker, emitters, text helpers) for the GARAGE 2D art
 class TuneUpArt;  // and for the TUNE UP 2D art (tune_up_art.h)
 class TestRunArt; // and for the TEST RUN 2D art (test_run_art.h)
+class ParkingArt; // and for GO PASS (0x0B) and parking area (0x09) 2D art
 class CarSelectArt; // and for PLAYER'S CAR (car_select_art.h)
 class InfoArt;      // and for the information screens (info_screens.h)
 class InfoText;
@@ -39,6 +40,7 @@ class CarPagesArt;  // and for the pages of PLAYER'S CAR (car_pages_art.h)
 
 namespace race {
 class RaceHud;
+class BattleHud;
 }
 
 namespace theater {
@@ -120,11 +122,13 @@ class HomeArt {
     friend class garage::GarageArt;  // GARAGE art (garage_art.h) uses the same walker and text helpers
     friend class garage::TuneUpArt;  // TUNE UP art (tune_up_art.h) too
     friend class garage::TestRunArt; // TEST RUN art (test_run_art.h) too
+    friend class garage::ParkingArt; // GO PASS / parking art (parking_art.h) too
     friend class garage::CarSelectArt;
     friend class garage::InfoArt;
     friend class garage::CarPagesArt;
     friend class garage::InfoText;
     friend class race::RaceHud;      // race HUD (race_hud.h) too
+    friend class race::BattleHud;    // battle HUD (battle_hud.h) too
     friend class theater::TheaterArt;
     friend class option::OptionArt;
     friend class setting::SettingArt;

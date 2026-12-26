@@ -76,6 +76,7 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     bodycolor::BodyColorArt::fill_lengths(art_.kit(), body_color_lens_);
     if (!stickertune::StickerTuneArt::load(art_.kit(), *game_, err)) return false;
     stickertune::StickerTuneArt::fill_lengths(art_.kit(), sticker_tune_lens_);
+    if (!ParkingArt::load(art_.kit(), *game_, err)) return false;
     std::string est;
     if (!sticker_bonus_.load(*game_, est)) log_info("sticker_tune: bonus table not loaded: %s", est.c_str());
     std::string ed;
@@ -103,8 +104,11 @@ void GarageScene::unload(Renderer& r) {
         log_phys_fp_ = nullptr;
     }
     if (g3d_ok_) g3d_.unload(r);
+    parking_3d_.unload(r);
     parts_preview_.reset();
     if (hud_ready_) race_hud_.unload(r);
+    if (battle_hud_ready_) battle_hud_.unload(r);
+    if (rival_g3d_ok_) rival_g3d_.unload(r);
     if (course_.loaded()) course_.unload(r);
     preview_.close(r);
     prize_model_.release(r);
@@ -143,7 +147,20 @@ void GarageScene::start_dev_battle(int rival_id, int64_t first_label) {
     started_ = true;
     enter_ = first_label;
     dev_battle_id_ = rival_id;
+    parking_battle_ = false;
+    battle_rival_id_ = -1;
     start_race(first_label, first_label);
+}
+
+void GarageScene::start_go_pass(int64_t first_label) {
+    started_ = true;
+    go_pass_on_ = true;
+    parking_on_ = false;
+    parking_battle_ = false;
+    battle_rival_id_ = -1;
+    parking_race_load_at_ = -1;
+    go_pass_.open_from_home(first_label, *save_);
+    if (log_) log_info("go_pass: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
 void GarageScene::tick() {
@@ -156,8 +173,25 @@ void GarageScene::tick() {
         start_race(L, L + 1);
         return;
     }
+    if (parking_race_load_at_ >= 0 && L >= parking_race_load_at_) {
+        parking_race_load_at_ = -1;
+        parking_on_ = false;
+        parking_battle_ = true;
+        battle_rival_id_ = parking_.battle_req.rival_id;
+        battle_shift_assist_ = parking_.battle_req.shift_assist;
+        start_race(L, L + 1);
+        return;
+    }
     if (race_ready_ && race_first_ >= 0 && L >= race_first_) {
         tick_race(L, in);
+        return;
+    }
+    if (go_pass_on_) {
+        tick_go_pass(L, in);
+        return;
+    }
+    if (parking_on_) {
+        tick_parking(L, in);
         return;
     }
     if (setting_on_) {
@@ -328,6 +362,11 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
         return;
     }
     step_race(n, in);   // also in the tick of the START button
+    if (battle_on_ && battle_.sp().ended) {
+        battle_result_.update(in, true, battle_.sp().player_won);
+        if (battle_result_.done()) finish_battle(battle_result_.player_won(), L);
+        return;
+    }
     if (!was_shown && phys_ready_ && n >= 210 && (in.triggered & pad::kStart) != 0) {
         const saveio::SaveData& save = art_.kit().save();
         const auto level = [&](size_t at) { return save.usable() ? static_cast<int>(save.u8(at)) : 15; };
@@ -374,17 +413,44 @@ void GarageScene::use_options(const game::RacePause::Values& v) {
     save_->set_options(v.music, v.effects, v.vibration);
 }
 
+void GarageScene::finish_battle(bool win, int64_t L) {
+    if (parking_battle_ && battle_rival_id_ >= 0 && dev_battle_id_ < 0) {
+        const int32_t final_sp = battle_.sp().sp[0];
+        const uint32_t kind = static_cast<uint32_t>(battle_hud_state_.battle_kind);
+        apply_battle_result(*save_, art_.info().rivals(), battle_rival_id_, win, final_sp, kind);
+        const int ret_course = parking_.course;
+        const int ret_area = parking_.area;
+        leave_race(L);
+        const int64_t first = L + load_waits::frames(107, modesel::kDisplayLag + 2) - modesel::kDisplayLag - 1;
+        parking_on_ = true;
+        parking_.open_after_battle(first, ret_course, ret_area, *save_);
+        if (log_) log_info("parking: battle finished win=%d, returning to parking area %d from label %lld",
+                           win ? 1 : 0, ret_area, static_cast<long long>(first));
+        return;
+    }
+    leave_race(L);
+}
+
 void GarageScene::leave_race(int64_t L) {
     audio::sound().race_end();
     if (r_) {
         if (hud_ready_) race_hud_.unload(*r_);
+        if (battle_hud_ready_) battle_hud_.unload(*r_);
+        if (rival_g3d_ok_) rival_g3d_.unload(*r_);
         if (course_.loaded()) course_.unload(*r_);
     }
     course_ = race::RaceCourse{};
     race_hud_ = race::RaceHud{};
+    battle_hud_ = race::BattleHud{};
+    battle_hud_state_ = race::BattleHudState{};
+    battle_result_.reset();
+    rival_g3d_ = Garage3D{};
+    rival_lamps_ = {};
     arrows_ = game::CornerArrows{};
-    hud_ready_ = race_ready_ = phys_ready_ = battle_on_ = false;
+    hud_ready_ = battle_hud_ready_ = rival_g3d_ok_ = race_ready_ = phys_ready_ = battle_on_ = false;
     dev_battle_id_ = -1;
+    parking_battle_ = false;
+    battle_rival_id_ = -1;
     battle_ = game::Battle{};
     car_phys_.set_collision(nullptr);
     race_first_ = retire_at_ = -1;
@@ -484,6 +550,35 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         // hud+0x5C = mean tyre wear, hud BRAKE bar = heat of the brakes (CarPhysics).
         race_hud_state_.tire_frac = st.tyre_wear;
         race_hud_state_.brake_frac = st.brake_heat / 100.0f;
+        if (battle_on_) {
+            battle_hud_.step_trails(battle_, pause_.holds());
+            const game::BattleSpState& sp = battle_.sp();
+            const game::AiCarView& pv = battle_.view(0);
+            const game::AiCarView& rv = battle_.view(1);
+            const game::CarPhysicsState& rst = battle_.car(1).state();
+            battle_hud_state_.sp[0] = sp.sp[0];
+            battle_hud_state_.sp[1] = sp.sp[1];
+            battle_hud_state_.trail[0] = battle_hud_.trail(0);
+            battle_hud_state_.trail[1] = battle_hud_.trail(1);
+            battle_hud_state_.dist[0] = pv.dist;
+            battle_hud_state_.dist[1] = rv.dist;
+            battle_hud_state_.race_length = battle_.race_length();
+            battle_hud_state_.gap_m = pv.dist - rv.dist;
+            battle_hud_state_.clock_ticks = sp.clock_ticks;
+            for (int i = 0; i < 3; ++i) {
+                battle_hud_state_.player_pos[i] = pv.pos[i];
+                battle_hud_state_.rival_pos[i] = rv.pos[i];
+            }
+            for (int i = 0; i < 9; ++i) {
+                battle_hud_state_.player_rot[i] = st.rot[i];
+                battle_hud_state_.rival_rot[i] = rst.rot[i];
+            }
+            battle_hud_state_.ended = sp.ended;
+            battle_hud_state_.player_won = sp.player_won;
+            const bool r_brake = !go || sp.ended || battle_.last_ai_output().input.brake > 0.0f || rst.held;
+            rival_lamps_.brake = std::clamp(rival_lamps_.brake + (r_brake ? 0.2f : -0.2f), 0.0f, 1.0f);
+            rival_lamps_.reverse = std::clamp(rival_lamps_.reverse + (rst.gear < 0 ? 0.2f : -0.2f), 0.0f, 1.0f);
+        }
 
         if (log_phys_env_ || log_phys_fp_) {
             // Mapping: native tick t reads script at vsync V = t + input_vsync_offset_ (oracle frame = V - 13 approx).
@@ -567,6 +662,11 @@ void GarageScene::push_history(int64_t n) {
     sn.pause = pause_.view();
     sn.st = player_car().state();
     sn.hud = race_hud_state_;
+    if (battle_on_) {
+        sn.bhud = battle_hud_state_;
+        sn.rival_st = battle_.car(1).state();
+        sn.rival_lamps = rival_lamps_;
+    }
     sn.lamps = lamps_;
     sn.view = driver_view_.view();
     sn.lens = lens_.drops();
@@ -2229,11 +2329,107 @@ void GarageScene::tick_test_run(int64_t L, const PadFrame& in) {
     }
 }
 
+void GarageScene::tick_go_pass(int64_t L, const PadFrame& in) {
+    using Event = GoPassState::Event;
+    const int64_t ex = go_pass_.fade_exit_label();
+    if (ex >= 0 && L >= ex) {
+        if (go_pass_.fade_to_parking) {
+            go_pass_on_ = false;
+            parking_on_ = true;
+            if (parking_rng_ == 0) {
+                parking_rng_ = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+                if (parking_rng_ == 0) parking_rng_ = 1u;
+            }
+            fill_parked_rivals(save_->sys, art_.info().rivals(), go_pass_.course, parking_rng_);
+            parking_.open_from_go_pass(ex, go_pass_.course, *save_);
+            if (log_) log_info("go_pass: ENTER PARKING course=%d (label %lld)", go_pass_.course, static_cast<long long>(ex));
+        } else {
+            go_pass_on_ = false;
+        }
+        return;
+    }
+    const Event e = go_pass_.tick(L, in.triggered, *save_);
+    switch (e) {
+    case Event::kNone: break;
+    case Event::kMove: audio::sound().cue(audio::kCueMove); break;
+    case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;
+    case Event::kOk:
+    case Event::kEnterParking: audio::sound().cue(audio::kCueOk); break;
+    case Event::kCancel:
+    case Event::kExitHome: audio::sound().cue(audio::kCueCancel); break;
+    }
+}
+
+void GarageScene::tick_parking(int64_t L, const PadFrame& in) {
+    using Event = ParkingState::Event;
+    const int64_t ex = parking_.fade_exit_label();
+    if (ex >= 0 && L >= ex && !parking_.fade_to_battle) {
+        parking_on_ = false;
+        go_pass_on_ = true;
+        go_pass_.open_from_parking(ex, *save_, parking_.course);
+        if (r_) parking_3d_.unload(*r_);
+        if (log_) log_info("parking: back to GO PASS course=%d (label %lld)", parking_.course, static_cast<long long>(ex));
+        return;
+    }
+    const Event e = parking_.tick(L, in.triggered, *save_, art_.info().rivals());
+    switch (e) {
+    case Event::kNone: break;
+    case Event::kMove:
+    case Event::kSlotChanged: audio::sound().cue(audio::kCueMove); break;
+    case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;
+    case Event::kOk:
+    case Event::kAreaChanged: audio::sound().cue(audio::kCueOk); break;
+    case Event::kCancel:
+    case Event::kBackToGoPass: audio::sound().cue(audio::kCueCancel); break;
+    case Event::kStartBattle:
+        audio::sound().cue(audio::kCueOk);
+        audio::sound().music(audio::kSongNone, audio::kRaceFadeOut);
+        parking_race_load_at_ = L + kGoPassFadeLen + modesel::kDisplayLag + 1;
+        if (r_) parking_3d_.unload(*r_);
+        break;
+    }
+}
+
+void GarageScene::draw_go_pass(int64_t L, GsBatch& gs) {
+    if (r_) preview_.update(*r_, *game_, true, go_pass_.black(L), go_pass_.course, go_pass_.night, go_pass_.frame_first, L);
+    std::vector<GsDraw> ui;
+    GsDraw clear;
+    clear.clear = true;
+    clear.target = &fb_;
+    ui.push_back(clear);
+    GsDraw film;
+    const bool has_film = !go_pass_.black(L) && preview_.picture(fb_, film);
+    parking_art_.draw_go_pass(art_.kit(), L, go_pass_, fb_, ui, has_film ? &film : nullptr);
+    for (const GsDraw& d : ui) emit_draw(d, gs);
+}
+
+void GarageScene::draw_parking(int64_t L, GsBatch& gs) {
+    if (r_) preview_.close(*r_);
+    std::vector<GsDraw> ui;
+    const bool card_view = (parking_.state != ParkingState::State::kMap);
+    if (card_view && g3d_ok_ && r_) {
+        std::string e3;
+        parking_3d_.load_env(*r_, toc_, *game_, parking_.env_group, parking_.night, parking_.weather, parking_.area, e3);
+        parking_3d_.load_area_cars(*r_, toc_, *game_, *save_, art_.info().rivals(), parking_.area);
+        parking_3d_.emit(gs, g3d_.target(), g3d_.depth(), parking_, L);
+        composite_3d(gs);
+    } else {
+        GsDraw clear;
+        clear.clear = true;
+        clear.target = &fb_;
+        ui.push_back(clear);
+    }
+    parking_art_.draw_parking(art_.kit(), L, parking_, *save_, art_.info().rivals(), fb_, ui);
+    for (const GsDraw& d : ui) emit_draw(d, gs);
+}
+
 void GarageScene::start_race(int64_t L, int64_t first) {
     const TestRaceRequest r = test_.race();
+    const int active_rival = (dev_battle_id_ >= 0) ? dev_battle_id_ : (parking_battle_ ? battle_rival_id_ : -1);
+    const bool is_battle = (active_rival >= 0);
     game::CourseSelect sel;
-    if (dev_battle_id_ >= 0) {
-        const auto bp = art_.info().rivals().battle_params(dev_battle_id_);
+    if (is_battle) {
+        const auto bp = art_.info().rivals().battle_params(active_rival);
         const saveio::SaveData& save = art_.kit().save();
         sel.course = game::course_of_list(bp.course);   // FUN_0022A0C0
         sel.dir = bp.uphill ? 1 : 0;
@@ -2259,13 +2455,13 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         const saveio::SaveData& save = art_.kit().save();
         const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
         const uint8_t cam_opt = save.usable() ? save.u8(0x21D69) : 2u;
-        race_ready_ = course_.load(*r_, *game_, sel, e, car_id, cam_opt);
+        race_ready_ = course_.load(*r_, *game_, sel, e, car_id, cam_opt, is_battle);
         if (!race_ready_) log_info("race: course not loaded: %s", e.c_str());
     } else {
         race_ready_ = course_.loaded();
     }
     race_hud_state_ = race::HudState{};
-    race_hud_state_.mt = !r.shift_assist;
+    race_hud_state_.mt = parking_battle_ ? !battle_shift_assist_ : !r.shift_assist;
     race_hud_state_.night = sel.night;
     {   // FUN_00313B20(0) + 0x21D44, a 32-bit value: the mirror of the view from the seat
         const saveio::SaveData& save = art_.kit().save();
@@ -2296,11 +2492,18 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         race_hud_state_.mirror = course_.mirror_on() && driver_view_.view().driver && !driver_view_.view().back;
     }
     // Lamps switched on for the whole race: the headlights at night, the tail and licence-plate lamps also in rain and snow.
+    race_weather_ = sel.weather;
     lamps_ = {};
     lamps_.night = sel.night;
     lamps_.head = sel.night ? 1.0f : 0.0f;
     if (const saveio::SaveData& save = art_.kit().save(); save.usable()) lamps_.reach = 0.7f + 0.1f * std::min<int>(save.car_record()[0x3D], 3);
     lamps_.tail = sel.night || sel.weather != 0 ? 1.0f : 0.0f;
+    rival_lamps_ = {};
+    rival_lamps_.night = sel.night;
+    rival_lamps_.head = sel.night ? 1.0f : 0.0f;
+    rival_lamps_.tail = sel.night || sel.weather != 0 ? 1.0f : 0.0f;
+    battle_result_.reset();
+    battle_hud_state_ = race::BattleHudState{};
     race_first_ = first;
     phys_go_logged_ = false;
     hist_.clear();
@@ -2320,21 +2523,21 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                             save.car_s8(0x1B), save.car_record()}
             : game::CarTune{};
         battle_on_ = false;
-        if (dev_battle_id_ >= 0) {
+        if (is_battle) {
             std::string ec;
             if (!game::load_drive_curves(*game_, ec)) log_info("race: %s", ec.c_str());
             game::CourseInfo ci;
             if (game::load_course_info(*game_, sel, ci, ec)) {
                 if (!course_col_.load(*game_, ci.road, ec) && log_) log_info("race: course_collision not loaded: %s", ec.c_str());
                 if (!arrows_.load(*game_, ci, ec)) log_info("race: %s", ec.c_str());
-                const auto bp = art_.info().rivals().battle_params(dev_battle_id_);
-                const auto& rv = art_.info().rivals().rival(dev_battle_id_);
+                const auto bp = art_.info().rivals().battle_params(active_rival);
+                const auto& rv = art_.info().rivals().rival(active_rival);
                 game::BattleSetup bs;
-                bs.rival_id = dev_battle_id_;
+                bs.rival_id = active_rival;
                 bs.player_car_id = car_id;
                 bs.player_tune = tune;
                 bs.rival_car_id = static_cast<uint32_t>(rv.car);
-                bs.rival_record = art_.info().rivals().record(dev_battle_id_);
+                bs.rival_record = art_.info().rivals().record(active_rival);
                 bs.battle_kind = bp.battle_kind;
                 bs.ability = bp.ability;
                 bs.speed_factor = (sel.weather == 0 || sel.weather == 3) ? bp.speed_dry : bp.speed_wet;
@@ -2348,6 +2551,36 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     race_vibration_.reset();
                     vibration_on_ = !save.usable() || (save.u8(0x21D64) | save.u8(0x21D65) | save.u8(0x21D66) | save.u8(0x21D67)) != 0;
                     race_hud_state_.brake_frac = 0.0;
+                    battle_hud_state_.rival_id = active_rival;
+                    battle_hud_state_.battle_kind = static_cast<int>(bp.battle_kind);
+                    battle_hud_state_.course = sel.course;
+                    battle_hud_state_.dir = sel.dir;
+                    battle_hud_state_.weather = sel.weather;
+                    battle_hud_state_.night = sel.night;
+                    battle_hud_state_.race_length = battle_.race_length();
+                    const game::AiCarView& pv = battle_.view(0);
+                    const game::AiCarView& rv_view = battle_.view(1);
+                    battle_hud_state_.dist[0] = pv.dist;
+                    battle_hud_state_.dist[1] = rv_view.dist;
+                    battle_hud_state_.gap_m = pv.dist - rv_view.dist;
+                    for (int i = 0; i < 3; ++i) {
+                        battle_hud_state_.player_pos[i] = pv.pos[i];
+                        battle_hud_state_.rival_pos[i] = rv_view.pos[i];
+                    }
+                    for (int i = 0; i < 9; ++i) {
+                        battle_hud_state_.player_rot[i] = battle_.car(0).state().rot[i];
+                        battle_hud_state_.rival_rot[i] = battle_.car(1).state().rot[i];
+                    }
+                    // Load rival 3D model from RivalTable::record without mutating the active save.
+                    if (r_) {
+                        saveio::SaveData rival_sv = save_with_car(kRivalCar + active_rival);
+                        std::string er3;
+                        rival_g3d_ok_ = rival_g3d_.load(*r_, *game_, rival_sv, er3);
+                        if (!rival_g3d_ok_) log_info("race: rival 3D model not loaded: %s", er3.c_str());
+                        std::string eb;
+                        battle_hud_ready_ = battle_hud_.load(*r_, *game_, art_.kit(), sel.course, eb);
+                        if (!battle_hud_ready_) log_info("race: battle HUD not loaded: %s", eb.c_str());
+                    }
                 } else {
                     log_info("race: battle not loaded: %s", ep.c_str());
                 }
@@ -2386,7 +2619,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
             // FUN_00313B20(0) + 0x21D64, a 32-bit value.
             vibration_on_ = !save.usable() || (save.u8(0x21D64) | save.u8(0x21D65) | save.u8(0x21D66) | save.u8(0x21D67)) != 0;
             race_hud_state_.brake_frac = 0.0;
-        } else if (!phys_ready_ && dev_battle_id_ < 0) {
+        } else if (!phys_ready_ && !is_battle) {
             log_info("race: car_physics not loaded: %s", ep.c_str());
         }
     }
@@ -2425,6 +2658,13 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                                             &st.ground_point[0][0], st.ground_shade, sn ? &sn->smoke : &smoke_.particles(),
                                             st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega,
                                             sn ? &sn->flame : &flame_.particles(), sn ? sn->view : driver_view_.view());
+                    if (battle_on_ && rival_g3d_ok_) {
+                        const game::CarPhysicsState& rst = sn ? sn->rival_st : battle_.car(1).state();
+                        const std::array<double, 3> rbody_pos = battle_.car(1).spec().body_position(rst.pos, rst.rot);
+                        course_.append_rival_car(rival_g3d_, rbody_pos.data(), rst.rot, rst.wheel_spin,
+                                                 sn ? sn->rival_lamps : rival_lamps_, &rst.ground_point[0][0], rst.ground_shade,
+                                                 rst.steer_vis, rst.susp_z, rst.wheel_omega);
+                    }
                 }
             }
             course_.emit(gs);
@@ -2433,7 +2673,8 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             race::composite_course(gs, course_.target(), fb_, field_phase_odd());
             course_.emit_mirror(gs, fb_);
             course_.emit_flares(gs, fb_);
-            if (hud_ready_) {
+            const bool show_hud = !battle_on_ || !battle_result_.result_active();
+            if (hud_ready_ && show_hud) {
                 std::vector<GsDraw> hud_draws;
                 // Needles, 3D car, speed digits and gear all show the same tick (F - 6), as PCSX2 does. The oracle shows the
                 // digits and the gear one tick earlier (F - 5); do not copy that.
@@ -2443,16 +2684,31 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     const RaceSnap* sh = snap_at(static_cast<int64_t>(frame) - hud_lag);
                     if (sh) hs = sh->hud;
                 }
-                race_hud_.draw(art_.kit(), hs, fb_, hud_draws);
+                race_hud_.draw(art_.kit(), hs, fb_, hud_draws, battle_on_);
                 for (const GsDraw& d : hud_draws) emit_draw(d, gs);
+            }
+            if (battle_on_ && battle_hud_ready_) {
+                const RaceSnap* sh = phys_ready_ ? snap_at(static_cast<int64_t>(frame) - modesel::kDisplayLag) : nullptr;
+                const race::BattleHudState& bhs = sh ? sh->bhud : battle_hud_state_;
+                if (show_hud) {
+                    std::vector<GsDraw> bh_draws;
+                    battle_hud_.draw(art_.kit(), bhs, fb_, bh_draws);
+                    for (const GsDraw& d : bh_draws) emit_draw(d, gs);
+                }
             }
             const RaceSnap* sc = phys_ready_ ? snap_at(static_cast<int64_t>(frame) - modesel::kDisplayLag) : nullptr;
             const int64_t n = sc ? sc->n : Lr - race_first_;
-            if (hud_ready_) {
+            if (hud_ready_ && show_hud) {
                 std::vector<GsDraw> cd_draws;
                 race_hud_.draw_countdown(art_.kit(), n, fb_, cd_draws);
                 if (sc) race_hud_.draw_pause(art_.kit(), sc->pause, fb_, cd_draws);
                 for (const GsDraw& d : cd_draws) emit_draw(d, gs);
+            }
+            if (battle_on_ && battle_hud_ready_) {
+                const race::BattleHudState& bhs = sc ? sc->bhud : battle_hud_state_;
+                std::vector<GsDraw> ov_draws;
+                battle_hud_.draw_overlay(art_.kit(), bhs, battle_result_, fb_, ov_draws);
+                for (const GsDraw& d : ov_draws) emit_draw(d, gs);
             }
             const int64_t c = n;   // label since the fade start
             int a128 = c < 0 ? 128 : (c >= kRaceFadeLen ? 0 : static_cast<int>(128 * (kRaceFadeLen - c) / kRaceFadeLen));
@@ -2546,6 +2802,10 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             draw_dress_up(L, gs);
         } else if (day_shop_on_) {
             draw_day_shop(L, gs);
+        } else if (go_pass_on_) {
+            draw_go_pass(L, gs);
+        } else if (parking_on_) {
+            draw_parking(L, gs);
         } else if (parts_on_ && L >= parts_.first && (parts_.leave < 0 || L < parts_.leave + partslib::kFadeOut)) {
             const partslib::Parts& pv = parts_log_.at(L);
             const auto kind = partslib::PartsPreview::kind_of(pv);

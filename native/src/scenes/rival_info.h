@@ -46,6 +46,7 @@ public:
     bool load(const IFileSource& game, std::string& err);
     const Rival& rival(int id) const { return rivals_[static_cast<size_t>(id)]; }
     BattleParams battle_params(int id) const;
+    const uint8_t* raw_row(int id) const;   // raw 0x184-byte TOC 3101 record, null if out of range
     const CarFacts& car(int id) const { return cars_[static_cast<size_t>(id)]; }
     // The car of a rival as a car record of the save (FUN_003273F0).
     std::array<uint8_t, game::kSaveCarBytes> record(int id) const;

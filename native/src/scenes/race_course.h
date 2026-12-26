@@ -61,7 +61,8 @@ struct RaceCamera {
 
 class RaceCourse {
 public:
-    bool load(Renderer& r, const IFileSource& game, const game::CourseSelect& sel, std::string& err, uint32_t car_id = 247, uint8_t cam_opt = 2);
+    bool load(Renderer& r, const IFileSource& game, const game::CourseSelect& sel, std::string& err, uint32_t car_id = 247, uint8_t cam_opt = 2,
+              bool spectators = false);
     void unload(Renderer& r);
     const RaceCones& cones() const { return cones_; }
     bool loaded() const { return loaded_; }
@@ -91,6 +92,10 @@ public:
                          const game::RaceSkidMarks* skids = nullptr, int64_t display_tick = -1,
                          const float* wheel_omega = nullptr,
                          const game::RaceFlame::Particles* flames = nullptr, const game::ViewState& view = {});
+    // Appends the rival car draws (body, wheels, lights, shadow) into the same race pass after update_car_pose().
+    void append_rival_car(garage::Garage3D& rival_g, const double pos[3], const float rot[9], const float wheel_spin[4],
+                          const garage::Garage3D::CarLamps& lamps = {}, const float* ground = nullptr, const float* shade = nullptr,
+                          float steer_vis = 0.0f, const float* wheel_susp = nullptr, const float* wheel_omega = nullptr);
     void set_mirror(bool on) { mirror_wanted_ = on; }   // the mirror of the view from the seat (OPTION)
     bool mirror_on() const { return mirror_wanted_; }
     void emit_mirror(GsBatch& gs, const GpuTexture& fb) const;
@@ -122,6 +127,8 @@ private:
     ModelPass road_pass_;     // the mirrored car, black on white, on the pixels of the glow map
     GpuTexture road_color_, road_depth_;
     bool car_built_ = false;
+    bool has_last_view_ = false;
+    garage::Garage3D::RaceView last_race_view_;
     // Tyre smoke (fx3), tail-lamp glow, and skid marks: drawn into the race target (depth test, no depth write).
     Renderer* r_ = nullptr;
     GpuTexture smoke_tex_;   // TOC 19740 pic[13] (asphalt tyre smoke)
@@ -145,6 +152,7 @@ private:
         size_t pic;
     };
     std::vector<StreetLamp> street_lamps_;
+    std::vector<StreetLamp> spectators_;
     std::vector<std::array<float, 3>> shadow_lamps_;   // the lamps of them that throw shadows (flag 1)
     void lamp_shadows(garage::Garage3D::RaceView& v) const;
     RaceCones cones_;   // GYMKHANA
@@ -176,12 +184,15 @@ private:
     void draw_air(const garage::Garage3D::RaceView& v, int64_t tick);
     GpuBufferObj* street_vb_ = nullptr;
     GpuBufferObj* street_ib_ = nullptr;
+    GpuBufferObj* spectator_vb_ = nullptr;
+    GpuBufferObj* spectator_ib_ = nullptr;
     // A pass with buffers of its own for the pictures that face its camera.
     struct FxTarget {
         ModelPass* pass = nullptr;
         GpuBufferObj **lamp_vb = nullptr, **lamp_ib = nullptr, **smoke_vb = nullptr, **smoke_ib = nullptr;
     };
     void draw_street_lamps(const garage::Garage3D::RaceView& v, const FxTarget& to);
+    void draw_spectators(const garage::Garage3D::RaceView& v);
     // Mirror of the view from the seat (view 6 of the game): 256 x 64 at (192, 72), with a draw distance and a fog of its own, no sky.
     bool mirror_wanted_ = true;
     GpuTexture mirror_color_, mirror_depth_;
