@@ -9,6 +9,7 @@
 
 #include "formats/model_pkg.h"
 #include "formats/save_data.h"
+#include "game/car_tuning.h"
 #include "render/gs_batch.h"
 #include "render/model_gpu.h"
 #include "render/model_pass.h"
@@ -101,6 +102,10 @@ public:
 private:
     static void draw_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t msg_id, bool dim_shortcuts);
     static void put_text(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const TestRunArt::Boxes& boxes, uint32_t part, uint32_t msg_id);
+    // Cards over the parking area: rival data (19529, R1) and profile (19533).
+    void rival_sheet(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const ParkingState& st, const saveio::SaveData& save, const RivalTable& rivals, int id) const;
+    mutable game::CarStats stats_;   // of the rival whose card was drawn last
+    mutable int stats_id_ = -1;
     static void draw_text_line(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const TestRunArt::Boxes& boxes, uint32_t part,
                                const std::vector<uint32_t>& codes, int font, int tint = -1);
 };

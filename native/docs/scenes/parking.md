@@ -345,3 +345,14 @@ PRACTICE and TIRE EXCHANGE are not implemented.
 - Against PCSX2_ref: submenu 35.3 dB, shift-assist question 37.7 dB, rival card 32.4 dB (whole screen). D3D12 = Vulkan.
 - OPEN: rays of the headlight glow lie at another angle, seats are not seen through the glass, the side of the body is darker than the
   reference, painted lines on the ground are fainter.
+
+## Rival data (state 4, R1) and rival profile (state 0xB)
+
+Implemented in `ParkingArt::rival_sheet`; compared with PCSX2_ref: profile 38.37 dB, rival data 36.83 dB.
+
+- 19529 rival data: motions 0x1BD in / 0x1BE out; 19533 profile: 0x1C5 in / 0x1C6 out.
+- The rows and messages are those of RIVAL INFORMATION (`InfoArt::profile`); the heading of 19529 is 0x333 + hillclimb, its first label 0xE42.
+- In 19529 the wins and losses take one place less than in 19533 and the slash is white (measured; the message was not found).
+- 19533: the words of the balloon are not drawn; UP/DOWN move the text one line, four lines show. Part 44 (emblem) is hidden for a rival without a team (GUESS).
+- Open: course information (submenu item 2) still answers with the refused sound. In the reference it opens the map page of COURSE INFORMATION for the battle course;
+  leaving it returns to the submenu with the cursor on item 2, and CANCEL there went straight to the card.

@@ -2372,8 +2372,12 @@ void GarageScene::tick_parking(int64_t L, const PadFrame& in) {
         return;
     }
     const Event e = parking_.tick(L, in.triggered, *save_, art_.info().rivals());
+    if (e == Event::kOk && parking_.state == ParkingState::State::kProfile)
+        parking_.text_steps = std::max(InfoArt::profile_lines(art_.kit(), parking_.current_rival(*save_)) - kProfileLines + 1, 0);
+    if (e == Event::kCourseData) audio::sound().cue(audio::kCueBlocked);
     switch (e) {
     case Event::kNone: break;
+    case Event::kCourseData: break;
     case Event::kMove:
     case Event::kSlotChanged: audio::sound().cue(audio::kCueMove); break;
     case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;

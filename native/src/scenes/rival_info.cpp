@@ -459,6 +459,8 @@ RivalInfo::Event RivalInfo::act(int64_t L, uint16_t edges) {
     return Event::kMove;
 }
 
+uint32_t RivalTable::course_name_message(int course) { return course_message(course); }
+
 int InfoArt::profile_lines(const home::HomeArt& kit, int id) {
     int n = 1;
     for (uint32_t c : InfoText::message(kit, kMsgProfile + static_cast<uint32_t>(id))) n += c == InfoText::kBreak;

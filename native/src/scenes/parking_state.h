@@ -110,6 +110,9 @@ constexpr int64_t kLenPkTalkIn = 30;        // 19445 seq 0x12F
 constexpr int64_t kLenPkTalkOut = 20;       // 19445 seq 0x130
 constexpr int64_t kLenPkSubIn = 25;         // 19532 seq 0x1C3
 constexpr int64_t kLenPkSubOut = 17;        // 19532 seq 0x1C4
+constexpr int64_t kLenPkDataIn = 20, kLenPkDataOut = 10;          // 19529 seq 0x1BD / 0x1BE
+constexpr int64_t kLenPkProfileIn = 20, kLenPkProfileOut = 20;    // 19533 seq 0x1C5 / 0x1C6
+constexpr int kProfileLines = 4;            // lines of the text that show at a time
 constexpr int64_t kLenPkPopupIn = 24;       // 19307 seq 0xA
 constexpr int64_t kLenPkPopupOut = 24;      // 19307 seq 0xB
 
@@ -121,8 +124,8 @@ struct ParkingBattleRequest {
 };
 
 struct ParkingState {
-    enum class State { kMap = 0, kCard = 1, kCard2 = 2, kTalk = 3, kSubmenu = 6, kShiftAssist = 0xF };
-    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kAreaChanged, kSlotChanged, kBackToGoPass, kStartBattle };
+    enum class State { kMap = 0, kCard = 1, kCard2 = 2, kTalk = 3, kData = 4, kSubmenu = 6, kProfile = 0xB, kShiftAssist = 0xF };
+    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kAreaChanged, kSlotChanged, kBackToGoPass, kStartBattle, kCourseData };
 
     State state = State::kMap;
     int course = 0;             // +0x1DC
@@ -133,6 +136,7 @@ struct ParkingState {
     int64_t slot_move = -1;
     int submenu = 0;            // +0x1E1 (0 battle, 1 profile, 2 course info)
     uint32_t submenu_mask = 7;  // +0x214
+    int text = 0, text_steps = 0;   // profile: first line that shows, and the number of such positions (set by the scene)
     int assist = 0;             // +0x1E3 (1 = assist / YES, 0 = NO)
     int weather = 0;            // +0x208
     int night = 1;              // +0x20C

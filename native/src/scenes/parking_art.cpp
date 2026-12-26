@@ -35,7 +35,7 @@ constexpr uint32_t kTocPkTalk = 19445;      // ad
 
 constexpr uint32_t kLoadList[] = {
     19386, 19387, 19388, 19389,
-    19543, 19524, 19525, 19526, 19527, 19528, 19530, 19531, 19532, 19536, 19445,
+    19543, 19524, 19525, 19526, 19527, 19528, 19529, 19533, 19530, 19531, 19532, 19536, 19445,
     19307,
 };
 
@@ -55,6 +55,8 @@ constexpr int kSeqPkCardIn = 0x1B8, kSeqPkCardRight = 0x1B9, kSeqPkCardLeft = 0x
 constexpr int kSeqPkTeamIn = 0x1BF;
 constexpr int kSeqPkMarkIn = 0x1C1;
 constexpr int kSeqPkSubIn = 0x1C3, kSeqPkSubOut = 0x1C4;
+constexpr uint32_t kTocPkData = 19529, kTocPkProfile = 19533;
+constexpr int kSeqPkDataIn = 0x1BD, kSeqPkDataOut = 0x1BE, kSeqPkProfileIn = 0x1C5, kSeqPkProfileOut = 0x1C6;
 constexpr int kSeqPkTalkIn = 0x12F, kSeqPkTalkOut = 0x130;
 constexpr int kSeqPopupOpen = 0xA, kSeqPopupClose = 0xB;
 
@@ -173,6 +175,101 @@ void ParkingArt::draw_text_line(const home::HomeArt& kit, home::HomeArt::Ctx& cx
     std::vector<int> advs;
     for (uint32_t c : codes) advs.push_back(kit.adv(c));
     kit.line(cx, codes, advs, b, 32, 16, 0, font, 0, tint);
+}
+
+// The rows are those of RIVAL INFORMATION (InfoArt::profile), in packages of their own.
+void ParkingArt::rival_sheet(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const ParkingState& st, const saveio::SaveData& save,
+                             const RivalTable& rivals, int id) const {
+    constexpr int kBlue = 4, kRed = 3;
+    constexpr uint32_t kMsgCar = 0x16, kMsgGrade = 0x142, kMsgWay = 0x335, kMsgTeam = 0x8F9, kMsgDashes = 0x371, kMsgProfile = 0x124E;
+    const bool data = st.state == ParkingState::State::kData, closing = st.exit_at >= 0;
+    const uint32_t pk = data ? kTocPkData : kTocPkProfile;
+    const int64_t L = cx.L, t = std::max<int64_t>(L - (closing ? st.exit_at : st.first), 0);
+    const RivalTable::Rival& r = rivals.rival(id);
+    const auto& car = rivals.car(r.car);
+    if (stats_id_ != id) {
+        std::string err;
+        stats_ = {};
+        const auto record = rivals.record(id);
+        if (!kit.game_ || !game::car_stats(*kit.game_, static_cast<uint32_t>(r.car), record.data(), stats_, err)) stats_ = {};
+        stats_id_ = id;
+    }
+    const bool open = !closing && L >= st.input_from();
+    kit.play_seq(cx, pk, data ? (closing ? kSeqPkDataOut : kSeqPkDataIn) : (closing ? kSeqPkProfileOut : kSeqPkProfileIn), t, false);
+    if (data) {
+        cx.frame_ov[{pk, 17}] = static_cast<uint32_t>(stats_.drive_icon);
+        cx.frame_ov[{pk, 18}] = car.turbo != 0 ? 7u : 6u;
+    } else {
+        cx.frame_ov[{pk, 23}] = static_cast<uint32_t>(stats_.drive_icon + 3);
+        cx.frame_ov[{pk, 22}] = car.turbo != 0 ? 10u : 9u;
+        cx.ov[{pk, 51}][kPropAlpha] = open && st.text_steps >= 2 ? kit.seqs_.at(kSeqArrows).value(2, kPropAlpha, std::max<int64_t>(L - st.blink_origin, 0) % 120, 1.0) : 0.0;
+        if (r.team < 0) cx.ov[{pk, 44}][kPropAlpha] = 0.0;   // GUESS: the emblem of cars and people stands for a team
+        if (st.text <= 0) cx.ov[{pk, 1}][kPropAlpha] = 0.0;
+        if (st.text >= st.text_steps - 1) cx.ov[{pk, 0}][kPropAlpha] = 0.0;
+    }
+    kit.walk(cx, pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!open) return;
+
+    TestRunArt::Boxes boxes;
+    TestRunArt::collect_boxes(kit, pk, -1, 0.0, 0.0, boxes);
+    const auto narrow = [&](uint32_t part, uint32_t mid, int bank) {
+        const auto it = boxes.find(part);
+        if (it == boxes.end()) return;
+        home::HomeArt::Box b = kit.box(pk, part);
+        b.x = static_cast<int>(it->second.first);
+        b.y = static_cast<int>(it->second.second);
+        const std::vector<uint32_t> codes = kit.msg(mid);
+        kit.line(cx, codes, std::vector<int>(codes.size(), 10), b, 24, 16, 0, 3, bank);
+    };
+    const auto put = [&](uint32_t part, const InfoText::Glyphs& g, double dy = 0.0) {
+        const auto it = boxes.find(part);
+        if (it == boxes.end()) return;
+        const home::HomeArt::Box b = kit.box(pk, part);
+        InfoText::put(kit, cx, pk, part, it->second.first - b.x, it->second.second - b.y + dy, g, InfoText::font_of(kit, pk, part));
+    };
+    const auto msg = [&](uint32_t mid, const std::vector<TextArg>& a = {}, int bank = 0) { return InfoText::message(kit, mid, a, bank); };
+    const uint32_t car_id = static_cast<uint32_t>(r.car), way = kMsgWay + (r.uphill ? 1u : 0u);
+    const uint32_t name = data ? 0u : 18u;
+    narrow(name, car.maker, 0);
+    narrow(data ? 1u : 20u, kMsgCar + car_id, 0);
+    narrow(data ? 2u : 19u, kMsgGrade + car_id, kBlue);
+    const uint32_t label = data ? 4u : 14u, value = data ? 9u : 10u;
+    const uint32_t labels[4] = {0xE5D, 0xE1C, 0xE20, 0xE21};
+    for (uint32_t i = 0; i < 4; ++i) put(label + i, msg(labels[i], {}, kBlue));
+    if (car.secret == 2) {
+        const uint32_t hidden[4] = {0x307, 0x306, 0x308, 0x309};
+        for (uint32_t i = 0; i < 4; ++i) put(value + i, msg(hidden[i]));
+    } else {
+        put(value, msg(0x2F6, {stats_.cc, 0}));
+        put(value + 1, msg(0x2F5, {stats_.weight_kg, 0}));
+        put(value + 2, msg(0x2F8, {stats_.ps, 0, 0, stats_.ps_rpm, 0}));
+        put(value + 3, msg(0x2F9, {stats_.torque_x10 / 10, stats_.torque_x10 % 10, 0, 0, stats_.torque_rpm, 0}));
+    }
+    const InfoText::Glyphs record = msg(0xE62, {kRed, 0, std::min(RivalTable::wins(save, id), 999), data ? 1 : 5, kBlue, 0, std::min(RivalTable::losses(save, id), 999)});
+    if (data) {
+        put(3, msg(0xE42, {}, kBlue));
+        // The numbers take two places here, not three (measured on the reference; no message of its own was found).
+        InfoText::Glyphs shorter = record;
+        for (size_t i = shorter.size() - 1, last = shorter.size(); i > 0; --i) {
+            const auto blank = [&](size_t k) { return k < shorter.size() && (shorter[k] & 0xFFFF) == 0; };
+            if (!blank(i)) last = i;
+            else if (blank(i - 1) && last == i + 1) shorter.erase(shorter.begin() + static_cast<std::ptrdiff_t>(i)), last = 0;
+        }
+        put(8, shorter);
+        put(13, msg(0x333 + (r.uphill ? 1u : 0u)));
+        return;
+    }
+    put(2, msg(0xE5E, {}, kBlue));
+    put(4, msg(0x35F, {kit.msg(RivalTable::course_name_message(r.course)), kit.msg(way)}));
+    put(3, msg(0xE5F, {}, kBlue));
+    put(5, msg(way));
+    put(6, msg(0xE60, {}, kBlue));
+    put(8, record);
+    put(7, msg(0xE61, {}, kBlue));
+    put(9, msg(r.team < 0 ? kMsgDashes : kMsgTeam + static_cast<uint32_t>(r.team)));
+    const size_t from = cx.out->size();
+    put(50, msg(kMsgProfile + static_cast<uint32_t>(id)), -22.0 * st.text);
+    InfoText::cut(*cx.out, from, 296.0, 384.0);
 }
 
 // ------------------------------------------------------------------ Parking3D (parking.md 4)
@@ -818,7 +915,7 @@ void ParkingArt::draw_parking(const home::HomeArt& kit, int64_t L, const Parking
 
         // Talk silhouette + balloon (19445) in states 3, 6, 0xF (parking.md 3.3).
         if (st.state == ParkingState::State::kTalk || st.state == ParkingState::State::kSubmenu ||
-            st.state == ParkingState::State::kShiftAssist) {
+            st.state == ParkingState::State::kProfile || st.state == ParkingState::State::kShiftAssist) {
             const bool leaving = (st.state == ParkingState::State::kTalk && st.exit_at >= 0);
             kit.play_seq(cx, kTocPkTalk, leaving ? kSeqPkTalkOut : kSeqPkTalkIn,
                          leaving ? (L - st.exit_at) : std::max<int64_t>(L - st.talk_first, 0), false);
@@ -829,7 +926,7 @@ void ParkingArt::draw_parking(const home::HomeArt& kit, int64_t L, const Parking
                 TestRunArt::Boxes tboxes;
                 TestRunArt::collect_boxes(kit, kTocPkTalk, -1, 0.0, 0.0, tboxes);
                 const uint32_t talk_msg = (wins >= 1 ? 0x17EBu : 0x1683u) + static_cast<uint32_t>(rid);
-                put_text(kit, cx, kTocPkTalk, tboxes, 0, talk_msg);
+                if (st.state != ParkingState::State::kProfile) put_text(kit, cx, kTocPkTalk, tboxes, 0, talk_msg);
             }
         }
 
@@ -853,6 +950,8 @@ void ParkingArt::draw_parking(const home::HomeArt& kit, int64_t L, const Parking
 
     // Without a message the help bar is the narrow one; SELECT / SHORT CUT MENU is off in the talk and under the question.
     if (st.state != ParkingState::State::kSubmenu) draw_help(kit, cx, 0, st.state == ParkingState::State::kShiftAssist || st.state == ParkingState::State::kTalk);
+
+    if ((st.state == ParkingState::State::kData || st.state == ParkingState::State::kProfile) && rid >= 0) rival_sheet(kit, cx, st, save, rivals, rid);
 
     // Submenu 19532 (state 6).
     if (st.state == ParkingState::State::kSubmenu || st.state == ParkingState::State::kShiftAssist) {

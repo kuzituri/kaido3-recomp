@@ -44,6 +44,7 @@ public:
     };
 
     bool load(const IFileSource& game, std::string& err);
+    static uint32_t course_name_message(int course);
     const Rival& rival(int id) const { return rivals_[static_cast<size_t>(id)]; }
     BattleParams battle_params(int id) const;
     const uint8_t* raw_row(int id) const;   // raw 0x184-byte TOC 3101 record, null if out of range

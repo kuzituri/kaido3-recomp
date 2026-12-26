@@ -518,6 +518,8 @@ int64_t ParkingState::input_from() const {
     }
     case State::kTalk: return first + kLenPkTalkIn;
     case State::kSubmenu: return first + kLenPkSubIn;
+    case State::kData: return first + kLenPkDataIn;
+    case State::kProfile: return first + kLenPkProfileIn;
     case State::kShiftAssist: return first + kLenPkPopupIn;
     }
     return first;
@@ -540,6 +542,8 @@ void ParkingState::update(int64_t L, const saveio::SaveData& save, const RivalTa
         int64_t len = 0;
         if (state == State::kTalk) len = kLenPkTalkOut;
         else if (state == State::kSubmenu) len = kLenPkSubOut;
+        else if (state == State::kData) len = kLenPkDataOut;
+        else if (state == State::kProfile) len = kLenPkProfileOut;
         else if (state == State::kShiftAssist) len = kLenPkPopupOut;
         if (L >= exit_at + len) {
             exit_at = -1;
@@ -632,7 +636,12 @@ ParkingState::Event ParkingState::tick(int64_t L, uint16_t edges, saveio::SaveDa
             raise_known(save, current_rival(save));
             return Event::kSlotChanged;
         }
-        if (r1) return Event::kBlocked;  // rival data (state 4, 19529) is not ported
+        if (r1) {
+            if (current_rival(save) < 0) return Event::kBlocked;
+            state = State::kData;
+            first = L;
+            return Event::kOk;
+        }
         if (ok) {
             if (current_rival(save) < 0) return Event::kBlocked;
             state = State::kTalk;
@@ -666,6 +675,22 @@ ParkingState::Event ParkingState::tick(int64_t L, uint16_t edges, saveio::SaveDa
         return Event::kNone;
     }
 
+    if (state == State::kData || state == State::kProfile) {
+        if (cancel) {
+            exit_at = L;
+            exit_to = state == State::kData ? State::kCard : State::kSubmenu;
+            return Event::kCancel;
+        }
+        if (state == State::kProfile && (up || down)) {
+            const int next = text + (down ? 1 : -1);
+            if (next < 0 || next >= text_steps) return Event::kBlocked;
+            text = next;
+            blink_origin = L;
+            return Event::kMove;
+        }
+        return Event::kNone;
+    }
+
     if (state == State::kSubmenu) {
         if (left || right) {
             const int next = step_submenu(right ? 1 : -1);
@@ -675,7 +700,15 @@ ParkingState::Event ParkingState::tick(int64_t L, uint16_t edges, saveio::SaveDa
             return Event::kMove;
         }
         if (ok) {
-            if (submenu != 0) return Event::kBlocked;  // profile (0xB) and course info (4) not wired
+            if (submenu == 1) {
+                if (current_rival(save) < 0) return Event::kBlocked;
+                state = State::kProfile;
+                first = L;
+                text = 0;
+                blink_origin = L + kLenPkProfileIn;
+                return Event::kOk;
+            }
+            if (submenu == 2) return Event::kCourseData;
             const int id = current_rival(save);
             if (id < 0) return Event::kBlocked;
             const auto& r = rivals.rival(id);
