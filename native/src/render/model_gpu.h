@@ -43,6 +43,7 @@ struct ModelDrawSpec {
     modelxf::Mat4 rot{};            // upright object rotation, for the lighting
     ModelCull cull = ModelCull::kBack;   // upright: back faces culled (audit 11.7); mirror pass: front faces
     bool force_shadow = false;      // the ground shadow: 0x44 blend, depth test only (garage_render.md 2.2, G11)
+    bool sub_alpha = false;         // honour ALPHA 0x42 (Cd - Cs * As), the shadows on the ground of a parking area
     bool env = true;                // append the reflection packet draw of the reflection programs (3088 / 3152)
     // Race lighting (race_start.md 14.3): three lights (world directions toward the light, colours) and the ambient constant.
     struct RaceLight {

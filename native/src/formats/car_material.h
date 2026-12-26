@@ -11,6 +11,7 @@ namespace carmat {
 
 struct SubMat {
     uint32_t flags = 0, mask = 0, vi09 = 0;
+    uint32_t place = 0;   // header +0x08 (parking areas: 0x08...... = the sky dome)
     bool alpha_stage = false;      // alpha stage (drawn after the opaque stage of the object)
     float qw54[4] = {1, 1, 1, 1};  // material rgba scalars
     float qw53w = 0.0f;            // reflection strength

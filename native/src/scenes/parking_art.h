@@ -71,6 +71,16 @@ private:
     std::array<Garage3D, kParkingSlots> cars_{};
     std::array<bool, kParkingSlots> car_ok_{};
     ModelDrawSpec::RaceLight light_{};
+    void env_draws(ModelPass& pass, const ModelDrawSpec& spec, const TextureBanks& banks) const;
+
+    void light_ground(ModelPass& pass, const ParkingState& st) const;
+    modelxf::Mat4 car_matrix(int slot) const;
+
+    GpuTexture beam_tex_;
+    std::array<float, kParkingSlots> beam_reach_{};
+    static constexpr int kMapSize = 128;
+    GpuTexture map_color_, map_depth_;   // reflection map of the cars, kept until the scene goes
+    ModelPass map_pass_;
     ModelPass env_pass_;
     std::array<ModelPass, kParkingSlots> car_pass_{};
 };

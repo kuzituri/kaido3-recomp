@@ -545,6 +545,7 @@ void ParkingState::update(int64_t L, const saveio::SaveData& save, const RivalTa
             exit_at = -1;
             state = exit_to;
             first = L;
+            if (state == State::kSubmenu) sub_first = L;
             if (state == State::kCard || state == State::kCard2) card_first = L;
             blink_origin = input_from();
             if (state == State::kCard || state == State::kCard2) {

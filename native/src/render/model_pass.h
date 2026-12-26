@@ -21,7 +21,7 @@
 
 #include "render/sprite_batch.h"
 
-enum class ModelBlend : uint8_t { kOpaque = 0, kNormal = 1, kAdd = 2, kEnvDstAlpha = 3, kPremul = 4, kSubtract = 5, kDstAlpha = 6, kSubScale = 7, kCount = 8 };   // kSubtract: Cd - Cs; kDstAlpha: Cs * Ad (ALPHA 0x98); kSubScale: Cd * As - Cs
+enum class ModelBlend : uint8_t { kOpaque = 0, kNormal = 1, kAdd = 2, kEnvDstAlpha = 3, kPremul = 4, kSubtract = 5, kDstAlpha = 6, kSubScale = 7, kSubAlpha = 8, kCount = 9 };   // kSubtract: Cd - Cs; kDstAlpha: Cs * Ad (ALPHA 0x98); kSubScale: Cd * As - Cs; kSubAlpha: Cd - Cs * As (ALPHA 0x42)
 enum class ModelDepth : uint8_t { kWrite = 0, kTestOnly = 1, kAlwaysWrite = 2, kCount = 3 };
 enum class ModelCull : uint8_t { kBack = 0, kFront = 1, kNone = 2, kCount = 3 };
 

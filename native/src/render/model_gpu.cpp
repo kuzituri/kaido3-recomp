@@ -252,6 +252,7 @@ void ModelGpu::append(ModelPass& pass, const ModelDrawSpec& spec, const SubDraw&
 
     // GS state of the header: ABE -> ALPHA, TEST (ATE alpha key / AFAIL FB_ONLY colour only).
     d.blend = blend_of(m);
+    if (spec.sub_alpha && (m.prim & 0x40) && (m.alpha_reg & 0xFFFFFFFFull) == 0x42) d.blend = ModelBlend::kSubAlpha;
     const uint32_t test = static_cast<uint32_t>(m.test_reg & 0xFFFFFFFFull);
     const bool ate = (test & 1) != 0;
     const uint32_t atst = (test >> 1) & 7, afail = (test >> 12) & 3;

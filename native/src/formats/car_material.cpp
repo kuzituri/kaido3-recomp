@@ -66,6 +66,7 @@ SubMat decode_sub(const modelpkg::Mesh& mesh, size_t si, const PaintTable& paint
     const uint32_t lf = load_flags(s.flags);
     s.vi09 = (lf & 0xFFFF) | 0x800;
     s.mask = u32(h, 4);
+    s.place = u32(h, 8);
     s.alpha_stage = is_transparent(lf);
     float rgb[3] = {f32(h, 0x20), f32(h, 0x24), f32(h, 0x28)};
     float alpha = f32(h, 0x2C);

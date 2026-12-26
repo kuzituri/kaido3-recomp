@@ -336,5 +336,12 @@ PRACTICE and TIRE EXCHANGE are not implemented.
   The order of the arguments in section 4 is the other way round.
 - Car: yaw +pi/2 in the matrices of the port (front to the camera), its place is on the ground, so the body is lifted by its ride height.
 - Sub-entry 5 is read as light direction, ambient, light, light from above (GUESS by the order of the scene record), darkened by the place.
-- OPEN: the night sky is too dark and lacks the hills, paint and windows are too dark (door 5,10,25 against 19,24,35), no light of the
-  headlamps on the ground, no glow of the lamps, dark lines on the ground that the reference does not have.
+- Sky dome (header +0x08 = 0x08......) lies nearer than the hills: drawn first, without depth. Shadows on the ground: ALPHA 0x42 (Cd - Cs As).
+  Trees: TEST GEQUAL 0x40.
+- Headlights: the beam of a race (TOC 2867, race_courses.md) over all opaque textured parts, only for the car the camera looks at (GUESS).
+- Reflection map: the race camera (race_start.md 28) with the surroundings of the parking area, darkened to 0.5 (FIT). Window colour 0.1 and
+  the size of the lamp glows (draw distance 60) are FITs too. Only the headlights are on, not the tail lamps and small front lamps (SEEN).
+- The submenu is gone under the shift-assist question (SEEN); its leave animation starts with the question (GUESS).
+- Against PCSX2_ref: submenu 35.3 dB, shift-assist question 37.7 dB, rival card 32.4 dB (whole screen). D3D12 = Vulkan.
+- OPEN: rays of the headlight glow lie at another angle, seats are not seen through the glass, the side of the body is darker than the
+  reference, painted lines on the ground are fainter.
