@@ -504,6 +504,7 @@ void GarageScene::close_race() {
     battle_hud_state_ = race::BattleHudState{};
     battle_result_.reset();
     rival_g3d_ = Garage3D{};
+    if (g3d_ok_ && r_ && game_) g3d_.set_night_plate(*r_, toc_, *game_, art_.kit().save(), false);
     rival_lamps_ = {};
     arrows_ = game::CornerArrows{};
     hud_ready_ = battle_hud_ready_ = rival_g3d_ok_ = race_ready_ = phys_ready_ = battle_on_ = false;
@@ -2738,6 +2739,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     lamps_.head = sel.night ? 1.0f : 0.0f;
     if (const saveio::SaveData& save = art_.kit().save(); save.usable()) lamps_.reach = 0.7f + 0.1f * std::min<int>(save.car_record()[0x3D], 3);
     lamps_.tail = sel.night || sel.weather != 0 ? 1.0f : 0.0f;
+    if (g3d_ok_) g3d_.set_night_plate(*r_, toc_, *game_, art_.kit().save(), sel.night);
     rival_lamps_ = {};
     rival_lamps_.night = sel.night;
     rival_lamps_.head = sel.night ? 1.0f : 0.0f;
@@ -2830,6 +2832,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                         std::string er3;
                         rival_g3d_ok_ = rival_g3d_.load(*r_, *game_, rival_sv, er3);
                         if (!rival_g3d_ok_) log_info("race: rival 3D model not loaded: %s", er3.c_str());
+                        else rival_g3d_.set_night_plate(*r_, toc_, *game_, rival_sv, sel.night);
                     }
                     if (r_) {
                         std::string eb;

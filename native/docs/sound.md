@@ -24,7 +24,7 @@ A failure to open the sound is logged and the game runs without it.
 |---|---|---|
 | title / mode select | 0 | heard 47 after the select screen is requested = 16 after its first visible picture |
 | HOME, GARAGE, TUNE UP, TEST RUN menus | 1 by day, 2 by night (save +0xD14), 3 while a rival waits (below) | old song stops 42 after OK, new one heard at 78 = 15 after the first visible picture |
-| race | table in the ELF (`FUN_001E0D50`): by weather and night, else one of three | menu music stops 42 after OK; asked for on the first race frame, heard 16 .. 21 later (190 before GO) |
+| race | table in the ELF (`FUN_001E0D50`): a rival whose mark (record +0x17D) is 3 or 9 .. 15 has a song of its own (0x10 .. 0x15); else by weather and night, else one of three | menu music stops 42 after OK; asked for on the first race frame, heard 16 .. 21 later (190 before GO) |
 | course lists of LONG / SHORT COURSE and their option pages | sequenced: 0x47 by day, 0x48 by night (`FUN_0020C640`) | old song stops 41 after OK, this one starts one frame later; cut 42 after CANCEL or the OK of the race; song 1 / 2 from its beginning 66 after CANCEL |
 | race ambience (second stream) | table in the ELF (`FUN_001E0C40`): course, night, weather, and a second song for the pause menu (scenes/race_pause.md); none on the test course | heard 30 after the first race frame |
 

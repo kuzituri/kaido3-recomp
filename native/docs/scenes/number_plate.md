@@ -209,5 +209,5 @@ Ported: `plate_state.*`, `plate_art.*`, `formats/plate.*` (18 types, flash desig
 ## 9. OPEN
 
 * Which pad button is command 0x40 (jump to END).
-* Where a player's new car gets a plate type (record init gives none); exact condition for flash designs (meaning of the flag bits).
+* Where a player's new car gets a plate type (record init gives none); the flag bits of the flash designs in GARAGE (in races: at night, compared with PCSX2_ref).
 * Entries from screens 0x1F, 0x2D, 0x2E, 0x14.

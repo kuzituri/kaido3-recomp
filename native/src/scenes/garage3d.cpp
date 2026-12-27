@@ -180,6 +180,7 @@ struct CarFiles {
     bool exhaust[4] = {};
     float exhaust_local[4][3] = {};
     std::vector<Garage3D::LampPoint> lamp_points;
+    Garage3D::Hinge hinge[2];
     struct Wheel {
         modelpkg::Package tyre, rim, parts, parts_r;
     };
@@ -250,6 +251,14 @@ std::shared_ptr<CarFiles> Garage3D::read_car(const BuildToc& toc, const IFileSou
             p.pos[1] += c.y_offset;
             c.lamp_points.push_back(p);
         }
+        // Meshes 0x37 and 0x38 (retractable headlights, the rear flap of car 219) turn about the nodes 0x35 and 0x36.
+        for (const modelpkg::Mesh& m : c.lod[0].model.meshes) {
+            if ((m.index != 0x35 && m.index != 0x36) || m.offset + 0x40 > lod_raw[0].size()) continue;
+            Garage3D::Hinge& h = c.hinge[m.index - 0x35];
+            h.valid = true;
+            for (int i = 0; i < 3; ++i) h.pos[i] = f32(lod_raw[0], m.offset + 0x20 + 4 * i), h.rot[i] = f32(lod_raw[0], m.offset + 0x30 + 4 * i);
+            h.pos[1] += c.y_offset;
+        }
         // The camera of the GT wing pages looks at the mounting point of the blade (header +0x20 of mesh base + 4).
         if (c.look.wing != 0) {
             const uint32_t mount = (c.look.wing - 1u) / 24 * 5 + 0x1E + 4;
@@ -309,6 +318,8 @@ bool Garage3D::use_car(Renderer& r, const CarFiles& c, std::string& err) {
     release_car(r);
     setup_ = c.setup;
     look_ = c.look;
+    model_id_ = c.ids.model_id;
+    night_plate_ = false;
     for (int k = 0; k < 4; ++k) {
         exhaust_[k] = c.exhaust[k];
         for (int i = 0; i < 3; ++i) exhaust_local_[k][i] = c.exhaust_local[k][i];
@@ -317,6 +328,7 @@ bool Garage3D::use_car(Renderer& r, const CarFiles& c, std::string& err) {
     wing_x_ = c.wing_x;
     wing_y_ = c.wing_y;
     lamp_points_ = c.lamp_points;
+    for (int i = 0; i < 2; ++i) hinge_[i] = c.hinge[i];
     const carmat::PaintTable paint = carmat::PaintTable::from_setup(setup_);
     carmat::Runtime rt;
     rt.body = true;
@@ -385,6 +397,16 @@ bool Garage3D::set_stickers(Renderer& r, const BuildToc& toc, const IFileSource&
     return true;
 }
 
+void Garage3D::set_night_plate(Renderer& r, const BuildToc& toc, const IFileSource& game, const saveio::SaveData& save, bool night) {
+    if (!car_ready_ || night_plate_ == night || !save.usable()) return;
+    const uint8_t type = save.car_u8(0xBC);
+    if (type != 5 && type != 6) return;
+    modelpkg::TexBlock b;
+    std::string err;
+    if (plate::compose(toc, game, save, b, err, night) && b.has_pixels && shared_.set_block_texture(r, 2, b.width, b.height, b.rgba.data(), err)) night_plate_ = night;
+    else log_info("garage3d: licence plate: %s", err.c_str());
+}
+
 // A picture with the alpha of the disc (128 = 1.0) instead of the scaled one.
 void Garage3D::raw_picture(Renderer& r, const modelpkg::Package& p, size_t block, GpuTexture& out) {
     if (block >= p.textures.blocks.size()) return;
@@ -413,6 +435,7 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         // Headlights: mesh and picture 0..3 by the level of the HEAD LIGHT part, one of 4 palettes by its colour (record +0x3D, +0x3E).
         const uint8_t* rec = save.usable() ? save.car_record() : nullptr;
         head_kind_ = rec ? std::min<int>(rec[0x3D], 3) : 0;
+        side_lamps_ = rec && rec[0x3F] == 1;
         const size_t kind = static_cast<size_t>(head_kind_), bank = rec && rec[0x3D] ? rec[0x3E] & 3u : 0u;
         if (kind < fx.textures.blocks.size() && fx.chunks.size() > 1) {
             const modelpkg::TexBlock& b = fx.textures.blocks[kind];
@@ -557,13 +580,34 @@ void Garage3D::append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) co
     for (const ModelGpu::SubDraw* s : mesh_subs(shared_, carparts::kExhaustMesh)) shared_.append(pass, spec, *s, banks_);
 }
 
-void Garage3D::append_body_race(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh) const {
+void Garage3D::append_body_race(ModelPass& pass, const ModelDrawSpec& spec, float lights_up,
+                                const std::function<void(uint32_t)>& after_mesh) const {
+    bool plate = false;   // some special cars have no mesh 7 (licence plate), but the lamps that follow it
     for (uint32_t mesh : mesh_order(lod0_, look_)) {
+        if (mesh == 7) plate = true;
+        else if (!plate && mesh != 0 && mesh != 0x34 && mesh != 8 && mesh != 14) {
+            plate = true;
+            if (after_mesh) after_mesh(7);
+        }
+        ModelDrawSpec at = spec;
+        if ((mesh == 0x37 || mesh == 0x38) && lights_up > 0.0f && hinge_[mesh - 0x37].valid) {
+            // FUN_00181C00 slots 0xF and 0x10. FUN_00141870 turns the other way round than ry().
+            const Hinge& h = hinge_[mesh - 0x37];
+            const float k = static_cast<float>(kPi / 180.0);
+            modelxf::Mat4 m = modelxf::identity(), back = modelxf::identity();
+            for (int i = 0; i < 3; ++i) m.m[3][i] = -h.pos[i], back.m[3][i] = h.pos[i];
+            for (const modelxf::Mat4& r : {modelxf::ry(h.rot[1] * k), modelxf::rx(-h.rot[0] * k), modelxf::rz(h.rot[2] * k * lights_up), modelxf::ry(-h.rot[1] * k),
+                                           modelxf::rx(h.rot[0] * k), back})
+                m = modelxf::mul(m, r);
+            at.screen = modelxf::mul(m, spec.screen);
+            at.mv = modelxf::mul(m, spec.mv);
+            at.rot = modelxf::mul(m, spec.rot);
+        }
         const std::vector<const ModelGpu::SubDraw*> far = mesh_subs(lod1r_, mesh);
         // The mesh of LOD1 with all its sub-parts: their number differs from LOD0 (badges of car 107, mesh 8).
-        for (const ModelGpu::SubDraw* s : far) lod1r_.append(pass, spec, *s, race_banks_);
+        for (const ModelGpu::SubDraw* s : far) lod1r_.append(pass, at, *s, race_banks_);
         if (far.empty())
-            for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, mesh)) lod0_.append(pass, spec, *s, banks_);
+            for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, mesh)) lod0_.append(pass, at, *s, banks_);
         if (after_mesh) after_mesh(mesh);
     }
     for (const ModelGpu::SubDraw* s : mesh_subs(shared_, carparts::kExhaustMesh)) shared_.append(pass, spec, *s, banks_);
@@ -941,7 +985,9 @@ void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const model
             obj.m[3][i] = at[i] + 0.5f * to[i] / len;
         }
         // Mesh 6 = tail and brake lamps; meshes 0..3 = levels of the headlights.
-        const float red[4] = {0.5f, 0.0f, 0.0f, level}, white[4] = {0.5f, 0.5f, 0.5f, level};
+        // FUN_00182BE0 gives one model (0x199, a special rival) tail lamps of its own colour.
+        const bool violet = model_id_ == 0x199;
+        const float red[4] = {violet ? 0.2f : 0.5f, 0.0f, violet ? 1.0f : 0.0f, level}, white[4] = {0.5f, 0.5f, 0.5f, level};
         append_lamp_fx(pass, lamp_fx_, banks_, p.kind == 'h' ? static_cast<uint32_t>(head_kind_) : 6u, pic, obj, v.view, proj, p.kind == 'h' ? white : red);
     }
 }
@@ -1059,11 +1105,17 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         // between the tinted glass (mesh 11) and the black rear glass (mesh 13). Its sub header names bank 0 block 1, a TEX0-only reference;
         // the picture the oracle samples (PSMT8 128 x 128, TBP 12256) is block 3 of the LOD0 package.
         const std::function<void(uint32_t)> lamps = [&](uint32_t mesh) {
-            if (mesh == 7 && v.lamps.tail > 0.0f) {   // slot 0x0C: the licence-plate lamp
-                for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, 1)) {
-                    const size_t first = pass.draws.size();
-                    lod0_.append(pass, u, *s, banks_);
-                    for (size_t i = first; i < pass.draws.size(); ++i) lamp_draw(pass.draws[i], lamp_pics_[kPicLens], v.lamps.tail);
+            if (mesh == 7) {
+                // Slot 0x0C: the licence-plate lamp. Slots 0x0D and 0x0E: the side lamps, lit with the headlights by a part of the car.
+                const struct { uint32_t mesh; float level; } small[] = {{1, v.lamps.tail}, {2, side_lamps_ ? v.lamps.head : 0.0f}, {3, side_lamps_ ? v.lamps.head : 0.0f}};
+                for (const auto& lamp : small) {
+                    if (lamp.level <= 0.0f) continue;
+                    for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, lamp.mesh)) {
+                        const size_t first = pass.draws.size();
+                        lod0_.append(pass, u, *s, banks_);
+                        if ((s->mat.flags & 0xFFu) == 0x50) continue;   // a lit part of the same mesh (car 219)
+                        for (size_t i = first; i < pass.draws.size(); ++i) lamp_draw(pass.draws[i], lamp_pics_[kPicLens], lamp.level);
+                    }
                 }
             }
             if (mesh != 11) return;
@@ -1078,7 +1130,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
                 }
             }
         };
-        append_body_race(pass, u, lamps);
+        append_body_race(pass, u, v.lamps.head, lamps);
         append_wheels(pass, 0.0, false, ModelCull::kBack, v.env ? v.env : &e_real_, &ground, &view, &proj,
                       v.wheel_spin, v.steer_angle, v.wheel_susp, v.wheel_omega);
         append_lamp_glows(pass, v, proj);

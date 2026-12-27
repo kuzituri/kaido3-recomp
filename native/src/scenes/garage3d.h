@@ -126,10 +126,17 @@ public:
     bool exhaust_local(int pipe, float out[3]) const;   // 0..3; false = the car does not have this pipe
 
     // Lamp points of the shared package: headlights (nodes 77, 78), tail lamps (85..88), brake lamps (91..94).
+    struct Hinge {
+        bool valid = false;
+        float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};   // rot: degrees at the end of the way
+    };
     struct LampPoint {
         char kind = 0;   // 'h', 't', 'b'
         float pos[3] = {0, 0, 0};
     };
+
+    // The licence plates of the types 5 and 6 shine in races at night (FUN_0013A0D0); everywhere else they look like the types 3 and 4.
+    void set_night_plate(Renderer& r, const BuildToc& toc, const IFileSource& game, const saveio::SaveData& save, bool night);
 
     // Dump of the transformed vertices of the passes at `yaw_deg` (native/tools/check_xform_vs_oracle.py).
     bool dump_xform(const std::string& path, double yaw_deg, std::string& err) const;
@@ -143,7 +150,7 @@ private:
     static void raw_picture(Renderer& r, const modelpkg::Package& p, size_t block, GpuTexture& out);
     void build_passes(double yaw_deg, bool car, const View* view);
     void append_body_mirror(ModelPass& pass, const ModelDrawSpec& spec) const;
-    void append_body_race(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
+    void append_body_race(ModelPass& pass, const ModelDrawSpec& spec, float lights_up, const std::function<void(uint32_t)>& after_mesh = {}) const;
     void append_body_upright(ModelPass& pass, const ModelDrawSpec& spec, const std::function<void(uint32_t)>& after_mesh = {}) const;
     void append_wheels(ModelPass& pass, double theta, bool mirror, ModelCull cull, const GpuTexture* env,
                        const modelxf::Mat4* race_car = nullptr, const modelxf::Mat4* race_view = nullptr,
@@ -158,11 +165,15 @@ private:
     bool loaded_ = false;
     carsetup::CarSetup setup_;
     carparts::Look look_;
+    uint32_t model_id_ = 0;
     bool car_ready_ = false;
     ModelGpu lod0_, lod1_, lod1r_, shared_;
     ModelGpu race_textures_;   // LOD2 pictures only: the race draws the LOD1 body with them
     enum { kPicLens, kPicGlow, kPicHead, kLampPics };
     GpuTexture lamp_pics_[kLampPics];   // with the alpha of the disc (128 = 1.0)
+    Hinge hinge_[2];
+    bool night_plate_ = false;
+    bool side_lamps_ = false;   // record +0x3F
     int head_kind_ = 0;   // level of the HEAD LIGHT part: picture and size of the headlight glow
     ModelGpu lamp_fx_;   // TOC 18: lamp glows and the headlight picture on the road
     ModelGpu lod4_;   // the coarsest model, for race_reflection
