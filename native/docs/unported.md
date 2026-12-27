@@ -1,4 +1,4 @@
-# 未実装のメニューとモード（2026-12-25）
+# 未実装のメニューとモード（2026-12-27）
 
 コードで確かめた一覧。画面の番号は元のゲームのもの。
 
@@ -8,7 +8,7 @@
 
 ## B. 大きいもの（A のあと。順番はユーザーが決める）
 
-- 本物のレース（HOME → GO PASS、0x0B）: 相手の車の走り、勝敗、レース中のメニューの残り、他の車の音
+- 本物のレース（HOME → GO PASS、0x0B）: パーキング → SP BATTLE → 結果 → パーキングは一周できる（`scenes/parking.md`、`scenes/battle_hud.md`、`scenes/rival_drive.md`）。残りは接触の判定（いまは推定）、後ろの相手のライトの光、ほかの賭けと会話、CATEGORY RACE、PRACTICE、TIRE EXCHANGE、リプレイ
 - KAIDO THEATER の RIVAL BATTLE（0x24、レース）
 - モード選択の RECORD CHALLENGE、RECORD TOUR、REPLAY THEATER、VS BATTLE
 - 社外のホイールとマフラー、ハンドル型コントローラー
