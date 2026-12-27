@@ -393,20 +393,30 @@ bit 4; no other body (wall): bit 2).
 up to world+0xC iterations:
   for each pair due (next time = now + (|ci - cj| - ri - rj)/(spd_i + spd_j), FUN_0015C3C0):
      narrow phase FUN_0015C830: swept-sphere test, then convex box contact with time of impact (FUN_0015E280, TOI < 1.01),
-     else penetration along the centre difference (FUN_0015E340, up to 3 passes)   [OPEN: internals]
+     else penetration along the centre difference (FUN_0015E340, up to 3 passes)   (box against box: 7.2.1)
      result: point q (+0x00), impulse normal n (+0x10), push direction m (+0x20), depth (+0x30)
      response FUN_0015C500(depth + 0.01); then both cars do the wall step and get their pre-test positions back
-  if any pair hit: every body: pos += body+0x120 (summed push) * body+0xC0..0xC8 (1.0); else stop
+  if any pair hit: every body: pos += body+0x120 (summed push) * body+0xC0..0xC8 (cars 1, 0.25, 1); else stop
 response: push: A moves +m*depth*MB/(MA+MB), B -m*depth*MA/(MA+MB)     (M = rb+4; a fixed body takes none)
           va = rbA.v(+0x20) + rbA.omega(+0x60) x (q - rbA.pos(+0x10)); vb likewise;  c = -dot(va - vb, n)
           if c > 0: j = c / (rbA+8 + rbB+8 + dot(n, (Ia^-1 (ra x n)) x ra + same for B)) * 1.1      (restitution 0.1; no friction)
           (rb+8 = inverse mass, rb+0x1A0 = inverse inertia tensor)
           body A: J = +j n at q, body B: -j n;  body+0x90 = per component the value of largest magnitude over contacts (not a sum);
           body+0xA0 += r x J; body+0xB0 += 1
-apply (once, end of step): momentum(rb+0x40) += body+0x90;  angular momentum(rb+0x80) += body+0xA0/count * body+0xD0 (1.0);
+apply (once, end of step): momentum(rb+0x40) += body+0x90;  angular momentum(rb+0x80) += body+0xA0/count * body+0xD0 (cars 0.2, SEEN);
           FUN_0016EC70 (velocities from momenta, spin limit as for walls)
 ```
 The car box is the same as for walls (race_driving_stage2.md 6.2). The player is affected exactly like the rival.
+
+#### 7.2.1 Box against box  FACT (native: `game/box_contact.cpp`)
+- No contact while one face has the whole other box outside in both the last frame and this one (FUN_0015DD10, outcodes of FUN_0015D890). The rounds end as soon as
+  a face separates the two pushed boxes (FUN_0015DB10).
+- Swept corners (FUN_0015F820 -> FUN_0015F8C0, both ways round): the 8 corners of one box in the space of the other (faces at +-1), from the last frame to this one;
+  the earliest pass through a face inside the other two axes wins. Point = that corner now, normal = push direction = that face, depth = its way behind the face.
+- Penetration (FUN_0015F2B0 -> FUN_0015F390, both ways round) along the unit vector between the centres: the corner inside the other box with the longest way out;
+  normal = the face it leaves through, push along the vector. Without such a corner: the pair of crossing edges with the least depth (FUN_0015E900), point = middle of B's edge.
+- SEEN: the rival held still beside the road and our car steered into its side (6 contacts in 8 frames): point, normal and depth of the native code are the recorded
+  ones (depth within 0.2 mm), the speeds after the first contact within 0.1 m/s.
 
 ### 7.3 Slipstream (FUN_0013E090, before the physics of the frame)  [asm]
 For car s and the other car o, if |v_s| != 0 (rb+0xA0, GUESS = speed magnitude):

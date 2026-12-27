@@ -77,7 +77,6 @@ private:
     void update_car_view(int i);
     void update_sp_rules(bool go);
     static float car_power_proxy(const CarSpec& spec);
-    static bool sat_obb_xz(const Obb& a, const Obb& b, ee::V3& normal_out, ee::F& depth_out, ee::V3& point_out);
 
     bool ready_ = false;
     bool solo_ = false;
