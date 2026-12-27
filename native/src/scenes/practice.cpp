@@ -306,6 +306,8 @@ PracticeState::Event PracticeState::tick(int64_t L, uint16_t edges,
         return Event::kMove;
     }
     if (ok) {
+        fade_out_at = L;
+        fade_to_go_pass = false;
         return Event::kStartPractice;
     }
     if (cancel) {

@@ -78,3 +78,28 @@ TOTAL CA POINT "0pts". How points are given: OPEN.
 leaving and coming back 50 dB and more. One frame at the end of the entry animation is 34.7 dB (light of the first point). The load before screen 0x1A is 21 frames
 longer than the common one (`fade_exit_label`); the load on the way back to GO PASS is longer in the original too and is not measured.
 Not compared: circuits (courses 11 and up), GOAL stepping over START, the way back from COURSE DATA.
+
+## 7. TA ATTACK race (ported)
+
+- `game::Battle` with `solo`: our car alone on the start slot of a TEST RUN, clock, goal. No contact, no SP, no rival.
+- Goal (FUN_001B8350): the number of the road piece under the car is compared with that of the goal point. Against the point order the piece
+  before the goal point counts, so the goal comes one point (2.5 m) early. The time is taken between two ticks (FUN_001B6B30):
+  `clock - (1 - part) * 16.67 ms`. SEEN 18.174 s, port 18.173 s.
+- 19292 replaces 19272: names, drive icon, PLAYER'S TIME (digits 0..6, frame = digit). The bar and the map have no rival; our marker at x = 28.
+- Words of the countdown (19191): frames 20 SECTION, 21 PRACTICE, 22 READY.
+- From the goal to the banner 7 frames (FIT), then as in a battle. The car brakes with both brakes, the gearbox goes on by itself, the lamp of the hand
+  brake stays dark.
+- Page: 19214, course name, 19225 without the banner (TIME ATTACK), 19228 (word PRACTICE, TOTAL TIME), header 19301 over everything (the shade of
+  the popup does not reach it, in battles neither).
+- Popup type 1 = 19220, sequences 0x36 / 0x37: RETRY, REPLAY, REPLAY SAVE, EXIT (labels 0x39B, 0x39A, 0x39A + 0x39C, 0x37D; help 0x6A9 + type).
+  The gold plate blinks anew after each step of the cursor. RETRY and EXIT: the plate goes, the popup stays, 20 frames to black. CANCEL: the popup
+  closes (17 frames). REPLAY and REPLAY SAVE are not ported (error cue).
+- RETRY loads the same race again. EXIT opens GO PASS on its menu (ENTER PARKING) as a fresh entry: frame, names and icons come in, input after 70
+  frames. The way back from the parking does the same (SEEN px1); CANCEL on screen 0x1A leads to the PRACTICE page without it (SEEN px2).
+- RETIRE of the pause menu: to GO PASS as with EXIT. GUESS, not compared.
+- The course map of the races (line, arrows) is drawn in the full-height stage: the field copy filters it up and down (7/32, 1/2, 9/32 and
+  15/32, 1/2, 1/32 of three rows). Port: `field_copy_alpha`.
+
+Compared with PCSX2_ref (HAKONE, P7 to P6, throttle only; the fields of the reference lie on the other rows there): countdown 40-41 dB, drive 32-41,
+page 35.3, popup 35-41, dark 42-50, GO PASS 37-56. Below 35: moving frames at places (smoke, 32), a late frame of the reference (27), the second after
+the goal (20-32: the car stands a few degrees off).

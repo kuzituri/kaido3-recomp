@@ -28,6 +28,7 @@ struct GsDraw {
     bool iip = false;         // Gouraud shading
     bool ate = false;         // alpha test (ATST GREATER, AREF 0): drops A == 0
     bool field_copy = false;  // sprite of the full-height stage: vertical filter of the field copy, texel fetch at the pixel (tex = 640 x 448)
+    bool field_copy_alpha = false; // with field_copy: tex lies at the origin of the screen and its alpha counts
     bool clear = false;       // clears the whole target (the Python CLEAR0 / FCLEAR strips)
     int32_t ofx = 0, ofy = 0; // XYOFFSET, 1/16 pixel
     const GpuTexture* target = nullptr;

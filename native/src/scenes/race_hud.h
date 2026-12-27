@@ -48,6 +48,7 @@ struct HudState {
     std::array<game::CornerArrow, 2> arrows;   // corners ahead
     bool plan = false;         // GYMKHANA: the plan with the cones, the car at plan_at (0..1 of its sides), turned plan_deg clockwise from up
     double plan_at[2] = {0.0, 0.0}, plan_deg = 0.0;
+    int64_t time_ms = -1;      // PRACTICE: PLAYER'S TIME at the top right, -1 = none
     int wrong_way = -1;        // ticks since the sign for the wrong way appeared, -1 = none
 };
 
@@ -67,7 +68,8 @@ public:
 
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out, bool battle = false) const;
     // Race-start countdown overlay (package 19191, motion bank 19077 seq 27 at c_seq = n - 2).
-    void draw_countdown(const home::HomeArt& kit, int64_t n, bool battle, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    enum class Words { kTestRun, kBattle, kPractice };   // the three words beside the digits
+    void draw_countdown(const home::HomeArt& kit, int64_t n, Words words, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
     // The menu of the START button over everything else.
     void draw_pause(const home::HomeArt& kit, const game::PauseView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;

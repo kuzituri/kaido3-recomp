@@ -51,6 +51,19 @@ float4 main(PSIn i) : SV_Target0
         // + 1/32 A(y+2), rows clamped to 0..447. Default (128 clear) is the even recipe above.
         const int2 p = int2(floor(i.pos.xy));
         const int ymax = 447;
+        if ((f & 2048u) != 0u)
+        {
+            // A picture with clear parts (the course map of the races): the same three rows, each counts by its alpha.
+            const float3 w = (f & 128u) != 0u ? float3(15.0, 16.0, 1.0) / 32.0 : float3(7.0, 16.0, 9.0) / 32.0;
+            const int y0 = (f & 128u) != 0u ? p.y : p.y - 1;
+            const float4 m0 = gsTex.Load(int3(p.x, max(y0, 0), 0));
+            const float4 m1 = gsTex.Load(int3(p.x, y0 + 1, 0));
+            const float4 m2 = gsTex.Load(int3(p.x, y0 + 2, 0));
+            const float3 k = w * float3(m0.a, m1.a, m2.a);
+            const float sum = k.x + k.y + k.z;
+            if (sum <= 0.0) discard;
+            return float4((m0.rgb * k.x + m1.rgb * k.y + m2.rgb * k.z) / sum, sum * (127.0 / 128.0));
+        }
         if ((f & 128u) != 0u)
         {
             const float3 o0 = gsTex.Load(int3(p.x, p.y, 0)).rgb;

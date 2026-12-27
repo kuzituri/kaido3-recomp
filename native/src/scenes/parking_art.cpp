@@ -931,8 +931,8 @@ void ParkingArt::draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassS
         kit.cp_text(cx);
         draw_help(kit, cx, 0xE83u + 2u, true);
     } else {
-        // State 1: 19386 held + 19389 submenu.
-        kit.play_seq(cx, kTocGpNames, kSeqGpNamesIn, kLenGpNamesIn, false);
+        // State 1: 19386 held (it comes in on a fresh entry) + 19389 submenu.
+        kit.play_seq(cx, kTocGpNames, kSeqGpNamesIn, st.fresh_entry ? c : kLenGpNamesIn, false);
         const uint32_t base[3] = {19, 0, 40};
         for (uint32_t i = 0; i < 3; ++i) {
             cx.frame_ov[{kTocGpNames, 2 + 2 * i}] = base[i] + cur;
@@ -954,7 +954,7 @@ void ParkingArt::draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassS
                 kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
         }
         kit.walk(cx, kTocGpMenu, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-        if (open || (leaving && st.exit_to == GoPassState::Page::kPractice) || (!leaving && st.label_held)) {
+        if (open || (leaving && st.exit_to == GoPassState::Page::kPractice) || (!leaving && (st.label_held || st.fresh_entry))) {
             TestRunArt::Boxes boxes;
             TestRunArt::collect_boxes(kit, kTocGpMenu, -1, 0.0, 0.0, boxes);
             TestRunArt::text_at(kit, cx, kTocGpMenu, boxes, 14, 0xE7Fu + static_cast<uint32_t>(st.menu_cursor), kLabelFont);

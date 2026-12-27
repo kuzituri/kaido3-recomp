@@ -38,6 +38,8 @@ struct BattleHudState {
     int night = 0;                     // desc+7
     bool ended = false;
     bool player_won = false;
+    bool solo = false;                 // PRACTICE: no rival, the page of TIME ATTACK
+    int64_t goal_ms = -1;              // solo: the time at the goal line
 };
 
 // Post-race banner (19212, section 5.2), result page (6.2) and popup (19221, 6.3) state machine.
@@ -54,7 +56,7 @@ public:
         kDone,
     };
 
-    void reset();
+    void reset(bool solo = false);
     void update(const PadFrame& in, bool ended, bool player_won);
 
     State state() const { return state_; }
@@ -64,13 +66,18 @@ public:
                state_ == State::kPopupOutro || state_ == State::kFadeOut;
     }
     bool popup_active() const {
-        return state_ == State::kPopupIntro || state_ == State::kPopupInput || state_ == State::kPopupOutro;
+        return state_ == State::kPopupIntro || state_ == State::kPopupInput || state_ == State::kPopupOutro || popup_stays();
     }
+    bool popup_stays() const { return state_ == State::kFadeOut && item() != 0; }   // RETRY, EXIT: it gets dark with the page
+    bool popup_closes() const { return closing_; }   // back to the page
     bool done() const { return state_ == State::kDone; }
     bool player_won() const { return player_won_; }
     int64_t counter() const { return c_; }
     int64_t win_blink_c() const { return win_blink_c_; }
+    int64_t popup_blink_c() const { return popup_blink_c_; }   // starts anew with every step of the cursor
     int popup_cursor() const { return popup_cursor_; }
+    bool solo() const { return solo_; }
+    int item() const { return solo_ ? popup_cursor_ + 1 : popup_cursor_ == 0 ? 0 : popup_cursor_ + 1; }   // 0 CONTINUE, 1 RETRY, 2 REPLAY, 3 REPLAY SAVE, 4 EXIT
     int fade_a128() const;
 
 private:
@@ -78,7 +85,10 @@ private:
     bool player_won_ = false;
     int64_t c_ = 0;
     int64_t win_blink_c_ = 0;
-    int popup_cursor_ = 0;             // 0 CONTINUE, 1 REPLAY, 2 REPLAY SAVE
+    int64_t popup_blink_c_ = 0;
+    bool closing_ = false;
+    int popup_cursor_ = 0;
+    bool solo_ = false;                // popup type 1 (RETRY, REPLAY, REPLAY SAVE, EXIT) in place of 2 (CONTINUE, REPLAY, REPLAY SAVE)
 };
 
 class BattleHud {
@@ -128,6 +138,7 @@ private:
     std::vector<uint8_t> f70_, f71_;   // TOC 19070 (22 px), TOC 19071 (16 px)
     std::map<int, modesel::MotionSeq> seqs_;
     std::vector<MapTri> map_line_;
+    GpuTexture map_rt_;   // the lines of the map, at their place on the screen
     std::vector<MapTri> map_arrow_;
     mutable std::map<std::tuple<int, uint32_t, int>, GpuTexture> cell_cache_;
 

@@ -207,6 +207,8 @@ private:
     void step_race(int64_t n, const PadFrame& in);
     void tick_pause(const PadFrame& in);
     void leave_race(int64_t L);
+    void close_race();
+    void leave_practice(int64_t L);
     void finish_battle(bool win, int64_t L);   // hook for post-race writes (CP, records); leaves the race without writing save data
     void use_options(const game::RacePause::Values& v);   // heard and felt at once
     int course_song() const;                               // music of the course lists
@@ -269,6 +271,8 @@ private:
     bool battle_shift_assist_ = false;
     uint32_t parking_rng_ = 0;
     int64_t parking_race_load_at_ = -1;
+    int64_t practice_load_at_ = -1;
+    bool practice_race_ = false;   // the race is that of PRACTICE (practice_ holds its request)
     setting::Setting setting_; // SETTING screen (entered by OK on TUNE UP row 0)
     setting::SettingLog setting_log_;
     PadRepeat setting_pad_;

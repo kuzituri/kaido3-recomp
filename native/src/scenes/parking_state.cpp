@@ -125,9 +125,9 @@ void GoPassState::open_from_parking(int64_t first_L, const saveio::SaveData& sav
     course_prev = course;
     page = Page::kMenu;
     menu_cursor = 1;  // ENTER PARKING (go_pass.md 1)
-    fresh_entry = false;
+    fresh_entry = true;   // the frame and the names come in again (SEEN px1, pr9)
     first = frame_first = first_L;
-    blink_origin = first_L + kLenGpMenuIn;
+    blink_origin = input_from();
     update_menu_mask(save);
 }
 
@@ -163,7 +163,7 @@ int64_t GoPassState::input_from() const {
         return at;
     }
     if (page == Page::kPractice) return first + practice_in_len;
-    return first + kLenGpMenuIn;
+    return first + (fresh_entry ? kLenGpNamesIn : kLenGpMenuIn);
 }
 
 int GoPassState::a128(int64_t L) const {

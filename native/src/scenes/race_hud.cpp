@@ -16,6 +16,7 @@ namespace {
 constexpr uint32_t kTocHud = 19190;
 constexpr uint32_t kTocCountdown = 19191;
 constexpr uint32_t kTocLabel = 19272;
+constexpr uint32_t kTocLabelTime = 19292;   // the same with PLAYER'S TIME
 constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
 constexpr uint32_t kTocWrongWay = 19192, kTocPause = 19243;
@@ -84,7 +85,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -220,12 +221,22 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     // 6. Top-left label (19272): car icon (prim=4) + TOC 19074 texts with narrow font 19067 (font 3, CLUT bank 3).
     // Hidden in a rival battle (19198 names replace it, go_pass.md 5.1).
     if (!battle) {
-        cx.frame_ov[{kTocLabel, 3}] = 11u + static_cast<uint32_t>(st.drive_icon);
-        kit.walk(cx, kTocLabel, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+        const bool timed = st.time_ms >= 0;
+        const uint32_t label = timed ? kTocLabelTime : kTocLabel, first = timed ? 10u : 0u;
+        if (timed) {
+            const int64_t t = std::min<int64_t>(st.time_ms, 99LL * 60000 + 59999);
+            const int64_t m = t / 60000, s = t / 1000 % 60, ms = t % 1000;
+            const int64_t d[7] = {m / 10, m % 10, s / 10, s % 10, ms / 100, ms / 10 % 10, ms % 10};
+            for (uint32_t i = 0; i < 7; ++i) cx.frame_ov[{label, i}] = static_cast<uint32_t>(d[i]);
+            cx.frame_ov[{label, 15}] = 12u + static_cast<uint32_t>(st.drive_icon);
+        } else {
+            cx.frame_ov[{label, 3}] = 11u + static_cast<uint32_t>(st.drive_icon);
+        }
+        kit.walk(cx, label, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
         auto draw_label = [&](uint32_t part, const std::vector<uint32_t>& codes) {
             std::vector<int> advs;
             for (uint32_t c : codes) advs.push_back(c < 100 ? kPitchSmall : 24);
-            kit.line(cx, codes, advs, kit.box(kTocLabel, part), 24, 16, 0, kLabelFont, kLabelBank);
+            kit.line(cx, codes, advs, kit.box(label, first + part), 24, 16, 0, kLabelFont, kLabelBank);
         };
         draw_label(1, kit.msg(maker_id_));
         draw_label(0, kit.msg(0x16u + car_model_));
@@ -424,7 +435,7 @@ void RaceHud::draw_pause(const home::HomeArt& kit, const game::PauseView& v, con
     text(8, kit.msg(kMsgOff), v.vibration ? kBlack : kRed);
 }
 
-void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, bool battle, const GpuTexture& fb,
+void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, Words words, const GpuTexture& fb,
                              std::vector<GsDraw>& out) const {
     if (!loaded_ || n < 2) return;
     const auto sit = hud_seqs_.find(kSeqCountdown);
@@ -438,9 +449,10 @@ void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, bool battle, c
     cx.out = &out;
 
     // Words on parts 9 / 10 / 11: RUN / FOR / TRIAL in a test run, PREPARE / FOR / STRUGGLE in a battle (the third is a GUESS: the next picture).
-    cx.frame_ov[{kTocCountdown, 9}] = battle ? 17u : 30u;
-    cx.frame_ov[{kTocCountdown, 10}] = 18u;
-    cx.frame_ov[{kTocCountdown, 11}] = battle ? 19u : 31u;
+    cx.frame_ov[{kTocCountdown, 9}] = words == Words::kBattle ? 17u : words == Words::kPractice ? 20u : 30u;
+    cx.frame_ov[{kTocCountdown, 10}] = words == Words::kPractice ? 21u : 18u;
+    cx.frame_ov[{kTocCountdown, 11}] = words == Words::kBattle ? 19u : 31u;
+    if (words == Words::kPractice) cx.frame_ov[{kTocCountdown, 11}] = 22u;   // GUESS: READY, not seen yet
 
     // ms counter (part 13 children 1..3): ".000" for n < 32, countdown for 32 <= n <= 210, hold ".016" from n = 211.
     if (n >= 32) {

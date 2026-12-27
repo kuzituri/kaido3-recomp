@@ -98,6 +98,7 @@ bool Battle::sat_obb_xz(const Obb& a, const Obb& b, V3& normal_out, F& depth_out
 bool Battle::init(const IFileSource& game, const BattleSetup& setup, const CourseInfo& ci,
                   const CourseCollision* col, std::string& err) {
     ready_ = false;
+    solo_ = setup.solo;
     BuildToc toc;
     std::vector<uint8_t> line_raw;
     if (!toc.load(game, err) || !toc.read_entry(game, ci.line, line_raw, err)) return false;
@@ -120,10 +121,10 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     info_.course = setup.sel.course;
     info_.dir_flag = setup.sel.dir;
     info_.night = setup.sel.night;
-    info_.car_count = 2;
+    info_.car_count = solo_ ? 1 : 2;
     info_.rev = rev;
 
-    if (!ai_line_.load(game, info_.course, info_.dir_flag, err)) {
+    if (!solo_ && !ai_line_.load(game, info_.course, info_.dir_flag, err)) {
         log_info("battle: AI line not loaded (%s), using simple follower", err.c_str());
         err.clear();
     }
@@ -139,7 +140,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     rival_rec[0xC4] = 3;   // its own part levels: 1.04 road grip for rival 1 in PCSX2
     const auto s8 = [&](size_t o) { return static_cast<int8_t>(rival_rec[o]); };
     const CarTune rival_tune{s8(0x58), s8(0x59), s8(0x5A), s8(0x5B), s8(0x68), s8(0x69), s8(0x1B), rival_rec.data(), true};
-    if (!cars_[1].load_spec(game, setup.rival_car_id, rival_tune, setup.sel.course, setup.sel.weather, err)) {
+    if (!solo_ && !cars_[1].load_spec(game, setup.rival_car_id, rival_tune, setup.sel.course, setup.sel.weather, err)) {
         return false;
     }
     cars_[1].set_collision(col);
@@ -151,11 +152,15 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     start_idx_ = road_.global_index(ci.start_section, ci.start_point);
     line_idx_ = start_idx_ + 3 * dir;
     goal_idx_ = road_.global_index(ci.goal_section, ci.goal_point);
+    solo_dist_ = 0.0f;
     race_length_ = std::fabs(road_.length_to(goal_idx_) - road_.length_to(line_idx_));
     info_.race_length = race_length_;
+    // The game compares the number of the road piece under the car (FUN_001B8350): against the point order that is
+    // the piece before the goal point, so the goal counts one point early there.
+    goal_dist_ = rev ? std::fabs(road_.length_to(std::min(goal_idx_ + 1, road_.total() - 1)) - road_.length_to(line_idx_)) : race_length_;
 
-    for (int i = 0; i < 2; ++i) {
-        const int slot_idx = std::clamp(start_idx_ - 2 * dir * (1 - i), 1, std::max(1, road_.total() - 2));
+    for (int i = 0; i < (solo_ ? 1 : 2); ++i) {
+        const int slot_idx = std::clamp(solo_ ? start_idx_ : start_idx_ - 2 * dir * (1 - i), 1, std::max(1, road_.total() - 2));
         const int lane = rev ? (i == 0 ? 8 : 7) : (i == 0 ? 7 : 8);
         float slot[3], ahead[3], behind[3], right[3], left[3];
         road_.line(lane, slot_idx, slot);
@@ -164,7 +169,8 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
         road_.line(setup.sel.dir ? 2 : 1, slot_idx, right);
         road_.line(setup.sel.dir ? 1 : 2, slot_idx, left);
         // Each reset() performs 60 settle steps without input (car 0 first, then car 1).
-        cars_[i].reset(slot, ahead, behind, right, left);
+        if (solo_) cars_[0].reset(setup.solo_grid[0], setup.solo_grid[1], setup.solo_grid[2], setup.solo_grid[3], setup.solo_grid[4]);
+        else cars_[i].reset(slot, ahead, behind, right, left);
 
         views_[i] = AiCarView{};
         views_[i].course_idx = slot_idx;
@@ -178,8 +184,14 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
         update_car_view(i);
     }
 
-    ai_.init(1, info_);
     last_ai_ = AiOutput{};
+    sp_ = BattleSpState{};
+    if (solo_) {
+        ready_ = true;
+        log_info("practice: ready (course=%d dir=%d len=%.1fm)", setup.sel.course, setup.sel.dir, race_length_);
+        return true;
+    }
+    ai_.init(1, info_);
 
     // SP rules (go_pass.md section 5).
     sp_ = BattleSpState{};
@@ -387,6 +399,17 @@ void Battle::update_sp_rules(bool go) {
     sp_.contact_dmg[1] = false;
     if (!go || sp_.ended) return;
     sp_.clock_ticks += 1;
+    if (solo_) {
+        const float d = views_[0].dist;
+        if (d >= goal_dist_) {
+            const float part = d > solo_dist_ ? (goal_dist_ - solo_dist_) / (d - solo_dist_) : 1.0f;
+            sp_.goal_ms = static_cast<int64_t>(static_cast<float>(sp_.clock_ticks * 1000 / 60) - (1.0f - part) * 0.016666668f * 1000.0f);
+            sp_.ended = true;
+            sp_.player_won = true;
+        }
+        solo_dist_ = d;
+        return;
+    }
 
     // Gap drain (FUN_001B63F0): mult is read from car0 for both cars (as decompiled in go_pass.md 5).
     for (int i = 0; i < 2; ++i) {
@@ -410,12 +433,12 @@ void Battle::update_sp_rules(bool go) {
     }
 
     // Goal check.
-    if (views_[0].dist >= race_length_) {
+    if (views_[0].dist >= goal_dist_) {
         sp_.ended = true;
         sp_.player_won = true;
         return;
     }
-    if (views_[1].dist >= race_length_) {
+    if (views_[1].dist >= goal_dist_) {
         sp_.ended = true;
         sp_.rival_won = true;
         return;
@@ -448,10 +471,10 @@ void Battle::step(const CarInput& player_in, bool go) {
     if (!ready_) return;
 
     // 1. Contact step on last frame's poses.
-    contact_step();
+    if (!solo_) contact_step();
 
     // 2. Slipstream multipliers (car+0x96C).
-    update_slipstream();
+    if (!solo_) update_slipstream();
 
     // 3. Physics car 0 (player). After end, car brakes itself (go_pass.md 5.2).
     CarInput p0 = player_in;
@@ -459,9 +482,16 @@ void Battle::step(const CarInput& player_in, bool go) {
         p0 = CarInput{};
         p0.brake = 1.0f;
         p0.handbrake = 1.0f;
+        p0.automatic = player_in.automatic;   // the gears go down as the wheels stop (SEEN pr5)
         p0.no_ramp = true;
     }
     cars_[0].step(p0, go);
+
+    if (solo_) {
+        update_car_view(0);
+        update_sp_rules(go);
+        return;
+    }
 
     // 4. Physics car 1 (rival, using last AI output; AT gearbox, analog steering type 2).
     cars_[1].step(last_ai_.input, go);

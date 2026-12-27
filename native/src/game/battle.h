@@ -27,12 +27,15 @@ struct BattleSetup {
     float speed_factor = 0.0f;                          // rival+0x10 (dry) or +0x14 (wet)
     uint32_t hard = 0;                                  // R+0xF38
     CourseSelect sel;
+    bool solo = false;           // PRACTICE: our car alone, against the clock; it stands on the five points of solo_grid
+    std::array<const float*, 5> solo_grid{};   // slot, ahead, behind, right, left (CarPhysics::reset)
 };
 
 struct BattleSpState {
     int32_t sp[2] = {12000, 12000};
     float mult[2] = {1.5f, 1.5f};   // go_pass.md 5: start power-diff multiplier
     int64_t clock_ticks = 0;        // freezes on end
+    int64_t goal_ms = -1;           // solo: the time of the goal line, between two ticks (FUN_001B6B30)
     bool contact_dmg[2] = {false, false};   // true if contact damage reduced SP this frame (battle_hud.md 1.1)
     bool ended = false;
     bool player_won = false;
@@ -55,6 +58,7 @@ public:
     const AiOutput& last_ai_output() const { return last_ai_; }
     const BattleSpState& sp() const { return sp_; }
     const AiInfo& info() const { return info_; }
+    bool solo() const { return solo_; }
     float race_length() const { return race_length_; }
     bool sp_contact_hit(int i) const { return (i >= 0 && i < 2) ? sp_.contact_dmg[i] : false; }
     bool active() const { return ready_ && !sp_.ended; }
@@ -68,6 +72,7 @@ private:
     static bool sat_obb_xz(const Obb& a, const Obb& b, ee::V3& normal_out, ee::F& depth_out, ee::V3& point_out);
 
     bool ready_ = false;
+    bool solo_ = false;
     CarPhysics cars_[2];
     AiCarView views_[2];
     GlobalCourseLine road_;
@@ -80,6 +85,8 @@ private:
     int goal_idx_ = 0;
     int line_idx_ = 0;   // the start line: entry race+8
     float race_length_ = 0.0f;
+    float goal_dist_ = 0.0f;   // where the goal counts (see init)
+    float solo_dist_ = 0.0f;   // progress in the tick before
     float last_pos_[2][3] = {};
     bool has_last_pos_[2] = {};
 };

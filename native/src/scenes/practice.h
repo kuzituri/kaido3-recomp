@@ -71,7 +71,7 @@ struct PracticeState {
     State exit_to = State::kStart;
     int64_t fade_out_at = -1;
     int64_t info_at = -1;
-    bool fade_to_go_pass = false;
+    bool fade_to_go_pass = false;   // else the fade leads to the race
 
     void open(int64_t first_L, int course_idx, int practice_kind, const saveio::SaveData& save,
               const PracticeSeqLens& lens);
