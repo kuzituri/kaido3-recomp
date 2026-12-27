@@ -264,6 +264,9 @@ Flashing (bank 0 → 2 → 0 in 25 frames, TOC 19077): sequence 0x19 on 0..4 whi
 FUN_002715D0 gives the rival's car flag 8 (ghost) and, when table 0x3D71B0 (`{u32 toc, toc_easier}` per rival, 0x15C rows) has an entry, 0x20
 and that number: **the rival is a recorded run**, BUILD.TOC 18861..18960, one pair per CA / TA rival. **The ghost is not drawn in the port** (file: header of
 u32[0] = 0xF70 or 0xF90 bytes, then packed input channels such as 00 3F 7F BF FF with run lengths, then records of 0x84 bytes; not read yet; option `sys+0x21D5C` = show it).
+The file number comes from FUN_0023C120 (table 0x3D71B0), called only by the code that fills the race request (around 0x271DCC): u16 at request
+`+0xED0 + 0xB8` (FACT; request = `*0x4C9188 + n * 0xFB0`). The header is about as large as a race request, so the file is probably a whole recorded race:
+request, inputs, corrections (GUESS). Next step: who reads request `+0xF88`.
 Start on the centre line at `E - 3*dir`. Only the player's car has rules (FUN_001B3E40, +0xEE4 = 2): goal, time limit desc+0xED4, CA also the
 points desc+0xED8. Order in a frame: time over the limit → lost, clock set to the limit; then the goal (FUN_001B8350).
 "Easier" values rival+0x1C / +0x24, and AI speed × 0.8 (0 → 1.0 first), apply to a rival never beaten whose bit in `sys+0xCA0` is set
