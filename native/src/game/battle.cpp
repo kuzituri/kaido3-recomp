@@ -138,7 +138,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     std::array<uint8_t, kSaveCarBytes> rival_rec = setup.rival_record;
     rival_rec[0xC4] = 3;   // its own part levels: 1.04 road grip for rival 1 in PCSX2
     const auto s8 = [&](size_t o) { return static_cast<int8_t>(rival_rec[o]); };
-    const CarTune rival_tune{s8(0x58), s8(0x59), s8(0x5A), s8(0x5B), s8(0x68), s8(0x69), s8(0x1B), rival_rec.data()};
+    const CarTune rival_tune{s8(0x58), s8(0x59), s8(0x5A), s8(0x5B), s8(0x68), s8(0x69), s8(0x1B), rival_rec.data(), true};
     if (!cars_[1].load_spec(game, setup.rival_car_id, rival_tune, setup.sel.course, setup.sel.weather, err)) {
         return false;
     }
@@ -151,14 +151,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     start_idx_ = road_.global_index(ci.start_section, ci.start_point);
     line_idx_ = start_idx_ + 3 * dir;
     goal_idx_ = road_.global_index(ci.goal_section, ci.goal_point);
-    race_length_ = 0.0f;
-    for (int i = line_idx_; i != goal_idx_; i += dir) {
-        float a[3], b[3];
-        road_.line(3, i, a);
-        road_.line(3, i + dir, b);
-        race_length_ += hypot_xz(b[0] - a[0], b[2] - a[2]);
-        if (i + dir < 0 || i + dir >= road_.total()) break;
-    }
+    race_length_ = std::fabs(road_.length_to(goal_idx_) - road_.length_to(line_idx_));
     info_.race_length = race_length_;
 
     for (int i = 0; i < 2; ++i) {
@@ -177,7 +170,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
         views_[i].course_idx = slot_idx;
         const CarPhysicsState& st = cars_[i].state();
         const V3 org = cars_[i].body_origin();
-        views_[i].rb_wheel_dist_ref = cars_[i].spec().total_mass;   // rb+0x164: the scale is then sum(wheel distances) / REF, as the targets of PCSX2 show
+        views_[i].yaw_inertia = cars_[i].spec().body_inertia[1];
         last_pos_[i][0] = org.x.v;
         last_pos_[i][1] = org.y.v;
         last_pos_[i][2] = org.z.v;
@@ -302,32 +295,33 @@ void Battle::update_car_view(int i) {
     v.body_pos[0] = org.x.v;
     v.body_pos[1] = org.y.v;
     v.body_pos[2] = org.z.v;
+    for (int k = 0; k < 3; ++k) v.com[k] = static_cast<float>(st.pos[k]);
 
-    // Corners from the collision box in world space (0, 1 = front pair).
-    const Obb box = car.box_pose();
-    const float signs[4][2] = {{1.0f, 1.0f}, {1.0f, -1.0f}, {-1.0f, 1.0f}, {-1.0f, -1.0f}};
-    for (int c = 0; c < 4; ++c) {
-        const float sf = signs[c][0] * box.h[0].v;
-        const float sr = signs[c][1] * box.h[2].v;
-        v.corners[c][0] = box.c.x.v + box.ax[0].x.v * sf + box.ax[2].x.v * sr;
-        v.corners[c][1] = box.c.y.v + box.ax[0].y.v * sf + box.ax[2].y.v * sr;
-        v.corners[c][2] = box.c.z.v + box.ax[0].z.v * sf + box.ax[2].z.v * sr;
+    // Corners of the collision box at the height of the origin (0, 1 = front pair; FUN_00171430).
+    const auto in_car = [&](float fwd, float side, float out[3]) {
+        for (int k = 0; k < 3; ++k) out[k] = (F(v.pos[k]) + F(st.rot[k]) * F(fwd) + F(st.rot[6 + k]) * F(side)).v;
+    };
+    for (int c = 0; c < 4; ++c) in_car(c < 2 ? sp.box_max[0] : sp.box_min[0], (c & 1) == 0 ? sp.box_max[2] : sp.box_min[2], v.corners[c]);
+    in_car(sp.box_max[0], 0.0f, v.front);
+
+    const float heading_rad = std::atan2(st.rot[2], st.rot[0]);
+    {   // slip +0x6C with the velocity and the pose after the step (FUN_0016C750; slip_est is from the start of the step)
+        const V3 n = ee::load3(st.road_normal), vel = ee::load3(st.vel);
+        const V3 along = ee::normalize(ee::cross(n, ee::load3(st.rot + 6))), side = ee::normalize(ee::cross(along, n));
+        const F va = ee::fabs(ee::dot(vel, along)), vb = ee::dot(vel, side);
+        const F beta = (ee::fabs(vb) < F(0.3f) * va) ? vb / va : ee::atan2(vb, va);
+        v.slip_rad = ((-ee::fmin(ee::dot(vel, vel), 10.0f) / F(10.0f)) * beta).v;
+        if (!std::isfinite(v.slip_rad)) v.slip_rad = 0.0f;
     }
-
-    v.heading_dir[0] = st.rot[0];
-    v.heading_dir[1] = st.rot[1];
-    v.heading_dir[2] = st.rot[2];
-
-    const float sp_len = ee::length(ee::load3(st.vel)).v;
-    if (sp_len > 0.1f) {
-        v.travel_dir[0] = st.vel[0] / sp_len;
-        v.travel_dir[1] = st.vel[1] / sp_len;
-        v.travel_dir[2] = st.vel[2] / sp_len;
-    } else {
-        v.travel_dir[0] = v.heading_dir[0];
-        v.travel_dir[1] = v.heading_dir[1];
-        v.travel_dir[2] = v.heading_dir[2];
-    }
+    const float travel_rad = heading_rad + v.slip_rad;
+    v.heading_dir[0] = std::cos(heading_rad);
+    v.heading_dir[1] = 0.0f;
+    v.heading_dir[2] = std::sin(heading_rad);
+    v.travel_dir[0] = std::cos(travel_rad);
+    v.travel_dir[1] = 0.0f;
+    v.travel_dir[2] = std::sin(travel_rad);
+    v.travel_deg = wrap180(travel_rad * kRadToDeg);
+    v.yaw_rate_deg = -st.omega[1] * (3.0f / kPi);
 
     float frac = 0.0f;
     v.course_idx = road_.track(v.course_idx, v.pos[0], v.pos[2], frac);
@@ -341,32 +335,22 @@ void Battle::update_car_view(int i) {
     v.road_dir[1] = 0.0f;
     v.road_dir[2] = rz;
 
-    float n1[3], n2[3];
     road_.line(1, v.course_idx, e1);
     road_.line(2, v.course_idx, e2);
-    road_.line(1, v.course_idx + 1, n1);
-    road_.line(2, v.course_idx + 1, n2);
-    for (int k = 0; k < 3; ++k) {
-        e1[k] += (n1[k] - e1[k]) * frac;
-        e2[k] += (n2[k] - e2[k]) * frac;
-    }
     const float ex = e2[0] - e1[0], ez = e2[2] - e1[2];
     const float w2 = ex * ex + ez * ez;
     v.road_width = std::sqrt(std::max(w2, 0.0f));
-    v.lateral = (w2 > 1e-6f) ? clampf(((v.pos[0] - e1[0]) * ex + (v.pos[2] - e1[2]) * ez) / w2, 0.0f, 1.0f) : 0.5f;
+    v.lateral = (w2 > 1e-6f) ? std::fabs((v.pos[0] - e1[0]) * ex + (v.pos[2] - e1[2]) * ez) / w2 : 0.5f;
 
-    // Progress along the course line (m), relative to the start index.
-    v.dist = std::max(0.0f, (static_cast<float>(v.course_idx - line_idx_) + frac) * 2.5f * static_cast<float>(dir));
+    // Progress along the centre line (m) from the start line.
+    const float along = (road_.length_to(v.course_idx) - road_.length_to(line_idx_)) + (road_.length_to(v.course_idx + 1) - road_.length_to(v.course_idx)) * frac;
+    v.dist = std::max(0.0f, along * static_cast<float>(dir));
 
     v.max_steer_deg = sp.max_steer_rad * kRadToDeg;
-    const float heading_rad = std::atan2(st.rot[2], st.rot[0]);
-    v.travel_deg = wrap180((heading_rad + st.slip_est) * kRadToDeg);
-    v.yaw_rate_deg = -st.yaw_rate * (3.0f / kPi);  // rival_drive.md 2.3
     v.speed_kmh = st.speed_ms * 3.6f;
     v.contact_bits = st.contact_bits;
 
     v.brake_filtered = st.brake;
-    v.slip_rad = st.slip_est;
     v.rpm = st.rpm;
     v.redline_rpm = sp.redline_rpm;
     v.engine_brake_scale = sp.engine_brake_scale;

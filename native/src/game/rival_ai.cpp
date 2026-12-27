@@ -86,6 +86,7 @@ bool GlobalCourseLine::load(const CourseLine& line) {
     edge1_.clear();
     edge2_.clear();
     sec_start_.clear();
+    length_.clear();
     for (int s = 0; s < line.sections(); ++s) {
         sec_start_.push_back(static_cast<int>(centre_.size()));
         const int n = line.count(s);
@@ -100,6 +101,11 @@ bool GlobalCourseLine::load(const CourseLine& line) {
             edge1_.push_back(e1);
             edge2_.push_back(e2);
         }
+    }
+    length_.assign(centre_.size(), 0.0f);
+    for (size_t i = 1; i < centre_.size(); ++i) {
+        const F dx = F(centre_[i][0]) - F(centre_[i - 1][0]), dy = F(centre_[i][1]) - F(centre_[i - 1][1]), dz = F(centre_[i][2]) - F(centre_[i - 1][2]);
+        length_[i] = (F(length_[i - 1]) + ee::sqrt_fpu(dx * dx + dy * dy + dz * dz)).v;
     }
     return !centre_.empty();
 }
@@ -307,8 +313,8 @@ float RivalAi::angle_to(const AiCarView& self, const float target[3]) {
 
 // cone(X, Y) (rival_drive.md 3.4): true if X is ahead of Y in a cone up to 50 m.
 bool RivalAi::cone_ahead(const AiCarView& x, const AiCarView& y) {
-    const float vx = (F(x.body_pos[0]) - F(y.body_pos[0])).v;
-    const float vz = (F(x.body_pos[2]) - F(y.body_pos[2])).v;
+    const float vx = (F(x.body_pos[0]) - F(y.front[0])).v;
+    const float vz = (F(x.body_pos[2]) - F(y.front[2])).v;
     float fx = y.heading_dir[0];
     float fz = y.heading_dir[2];
     norm_xz(fx, fz);
@@ -628,10 +634,10 @@ RivalAi::Prep RivalAi::prepare(const AiCarView& self, const GlobalCourseLine& ro
     const float base = ee::sqrt_fpu(F(mu)).v / ref_grip;
     float r_sum = 0.0f;
     for (int i = 0; i < 4; ++i) {
-        r_sum = (F(r_sum) + F(hypot_xz(self.wheel_contact_pos[i][0] - self.body_pos[0],
-                                       self.wheel_contact_pos[i][2] - self.body_pos[2]))).v;
+        r_sum = (F(r_sum) + F(hypot_xz(self.wheel_contact_pos[i][0] - self.com[0],
+                                       self.wheel_contact_pos[i][2] - self.com[2]))).v;
     }
-    const float r = (self.rb_wheel_dist_ref > 1e-4f) ? (F(r_sum) / F(self.rb_wheel_dist_ref)).v : 1.0f;
+    const float r = (self.yaw_inertia > 1e-4f) ? (F(r_sum) / F(self.yaw_inertia)).v : 1.0f;
     const float ai_ref = std::max(ai_line.ref_value(), 0.1f);
     p.speed_factor = (F(base) * (F(0.4f) * (F(self.total_mass) * F(r) / F(ai_ref)) + F(0.6f))).v;
     float f = info.speed_factor;

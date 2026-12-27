@@ -72,14 +72,15 @@ point = e1 + (e2 - e1) * clamp(point[k].lat, m, 1 - m)          (at least 2 m fr
 ### 2.3 Car fields the AI reads (written by FUN_00171430)
 | field | content |
 |---|---|
-| +0x17B0.. +0x17E0 | 4 corner points of the car (GUESS: +0x17B0/+0x17C0 the front pair) |
-| +0x1810/+0x1818 | x/z |
-| +0x1830 | unit vector of the travel direction; +0x1840 of the heading; +0x1850, +0x1860 road direction vectors (GUESS) |
+| +0x17B0.. +0x17E0 | 4 corners of the collision box at the height of the origin; +0x17B0/+0x17C0 the front pair |
+| +0x17F0 | middle of the front side of the box, same height |
+| +0x1810/+0x1818 | x/z of the body origin (rb+0xD0; the centre of mass is rb+0x10) |
+| +0x1830 | (cos, 0, sin) of the travel angle +0x1878; +0x1840 the same of the heading; +0x1850, +0x1860 road direction vectors (GUESS) |
 | +0x1870 | max steer angle in degrees (spec, FUN_00172C10) |
-| +0x1878 | travel direction, deg = wrap((heading + slip(+0x6C))*180/pi) |
+| +0x1878 | travel direction, deg = wrap((heading + slip(+0x6C))*180/pi); slip from the velocity and the pose AFTER the step (FUN_0016C750) |
 | +0x1880 / +0x1884 | yaw rate in deg/frame = -omega_y*3/pi / previous frame |
-| +0x1890 | road width (m); +0x1894 lateral position 0 (edge 1) .. 1 (edge 2) |
-| +0x18A8 | race distance; +0x18B0 speed km/h; +0x18B4 previous |
+| +0x1890 | road width (m); +0x1894 lateral position 0 (edge 1) .. 1 (edge 2) = abs(projection)/width^2, both edges taken at the course index (no interpolation) |
+| +0x18A8 | race distance = 3D length of the centre line from the start line (the race length is measured the same way); +0x18B0 speed km/h; +0x18B4 previous |
 | +0x18C0 | course index (steps of 2.5 m) |
 | +0x18F0 | light/flag bits (1, 2, 4 = passing light); +0x18F1 contacts: 1 = car, 2 = wall, 4 = other |
 
@@ -355,6 +356,11 @@ input from the AI, and the multipliers:
 | car+0x970 | AI, mode 2 only | tyre grip (FUN_0016B8B0, `grip = C+0x970 * ...`); init 1.0, keeps last value |
 | car+0x974 | AI, mode 2 only | on-throttle engine torque (FUN_0016B3C0: `C+0x974*Tmax*thr - engine braking`); init 1.0 |
 With the default P = 1.176 the rival has 17.6 % more grip than its parts give, as soon as it is on the racing line.
+Set-up of a rival's car (race entry +0x6A0 bit 2; FUN_00172D40, FUN_00170D80), all checked against a memory dump:
+- the height offset of the centre of mass, DB+0x34, is scaled by 0.8;
+- the disc fade limit is DB+0x128 (the maximum) instead of DB+0x12C;
+- the grip of every road kind is grade(road) * factor[kind 0] * wet, with another 0.95 for the loose kinds 1 and 8;
+- the collision box comes from the second detail level of the body model.
 ABS/TCS bytes (+0x959/+0x95A) come from the record as for the player (values for rivals OPEN).
 
 ## 6. Difficulty parameters (rival record, TOC 3101 + 0x184*n)
@@ -421,7 +427,7 @@ rival runs the rev script of section 4 (state 5) and leaves N as the player does
 - Narrow phase (GJK-like solver at 0x3F28B0, FUN_0015DD90 / 15E050 and the virtual solver FUN_00101050); world+0xC count.
 - Resolved from a memory dump and the frame trace of rival 1: spec+0x108 / +0x10C hold the brake strengths (1.8 / 1.8); car+0x264 + 0x170 i is
   the grip of the surface under the wheel for the tyre compound (1.04 for the rival, 1.28 for the player on dry asphalt); the rival keeps its own
-  tyre compound and level (record+0xC4 = 3). The targets fit rb+0x164 = car+0x44, that is r / REF = sum of the four wheel distances / REF.
+  tyre compound and level (record+0xC4 = 3). rb+0x164 is the yaw inertia of the body, and the wheel distances of 3.6 are from rb+0x10 (centre of mass).
   +0x1810 is the body origin, not the centre of mass; corner 0 is front, on the side of cross(x, z) > 0. RAM addresses are +0x10 from the ones above.
 - R+6, R+7; when the driver states change (table built by FUN_001BC2B0); driver update against the world step.
 - Car-to-car contact cannot be reproduced number by number until the narrow phase is read.
@@ -429,7 +435,16 @@ rival runs the rev script of section 4 (state 5) and leaves N as the player does
 
 ## 10. Native state
 `game/rival_ai`, `game/battle`; `--dev-battle RIVAL_ID` starts a race without the menus, `--log-phys` adds one "R" line per frame for the rival.
-Rival 1 against the trace (HAKONE downhill, dry, night): speed within 0.3 km/h and distance within 1.5 m from GO to the first braking point, throttle
-lift on the same frames; within 2 km/h up to the corner. Inside the first corner the two runs part: the switch to line mode 2 needs the car within
-0.5 m of the racing line, and the car is about 0.4 m off sideways there. Not yet compared: passing, car contact (own solver, GUESS), tactics.
+Rival 1 against the trace (HAKONE downhill, dry, night, the player holding R2 only). V = frame of the trace, GO at 4844:
+| V | place | position difference | speed (reference / native, km/h) |
+|---|---|---|---|
+| 5010 | straight | under 1 cm | 49.13 / 49.13 |
+| 5154 | straight | 1 cm | 70.32 / 70.32 |
+| 5586 | before the first corner | 12 cm | 112.80 / 112.75 |
+| 5730 | in the first corner | 15 cm | 97.55 / 96.27 |
+| 5874 | after it | 1.3 m | 116.63 / 114.97 |
+| 6162 | second corner | 1.3 m | 86.49 / 87.88 |
+The throttle lift, the change to line mode 2 and the extra grip come at the same places. A steering difference of about 0.0001 from the first frames
+grows slowly; its cause is not found. Rivals 1, 2, 14, 60 and 353 drive without the reference as a check. Not yet compared: passing, car contact
+(own solver, GUESS), tactics.
 The physics of a car that runs alone is unchanged (6200 frames, log identical).

@@ -2,6 +2,7 @@
 // Computer-driven rival AI (native/docs/scenes/rival_drive.md).
 // Ports AiLine (section 2.1), RivalAi memory block A (3.10), states 5 / 6 / 8,
 // and the pad-byte quantisation of FUN_001BB250 / FUN_001BD620 (section 1).
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -29,6 +30,9 @@ public:
     // 7 = centre + 1.5 m toward edge 1, 8 = centre + 1.5 m toward edge 2.
     void line(int type, int idx, float out[3]) const;
 
+    // Length of the centre line from its first point to point idx (m).
+    float length_to(int idx) const { return idx <= 0 || length_.empty() ? 0.0f : length_[std::min(static_cast<size_t>(idx), length_.size() - 1)]; }
+
     // Project (x, z) onto step idx -> returns fraction along step and nearest global idx.
     float step_fraction(int idx, float x, float z) const;
     int track(int idx, float x, float z, float& frac) const;   // step [idx, idx + 1) between the cross lines that holds the point
@@ -38,6 +42,7 @@ private:
     std::vector<std::array<float, 3>> edge1_;
     std::vector<std::array<float, 3>> edge2_;
     std::vector<int> sec_start_;
+    std::vector<float> length_;
 };
 
 // AI line file (TOC u32[0x3B22E0 + course*8 + dir_flag*4], rival_drive.md 2.1).
@@ -93,8 +98,10 @@ struct AiInfo {
 struct AiCarView {
     float corners[4][3] = {};           // +0x17B0..+0x17E0 (0, 1 = front pair)
     float pos[3] = {};                  // +0x1810 (x, y, z)
-    float body_pos[3] = {};             // rb+0xD0 / +0x17F0
-    float travel_dir[3] = {0, 0, -1};   // +0x1830 (unit travel direction)
+    float body_pos[3] = {};             // rb+0xD0
+    float com[3] = {};                  // rb+0x10: centre of mass
+    float front[3] = {};                // +0x17F0: middle of the front side of the box
+    float travel_dir[3] = {0, 0, -1};   // +0x1830: (cos, sin) of +0x1878
     float heading_dir[3] = {0, 0, -1};  // +0x1840 (unit heading direction)
     float road_dir[3] = {0, 0, -1};     // +0x1860 (road direction vector)
     float max_steer_deg = 30.0f;        // +0x1870
@@ -111,7 +118,7 @@ struct AiCarView {
     uint8_t contact_bits = 0;           // +0x18F1 (1 = car, 2 = wall, 4 = other)
 
     float brake_filtered = 0.0f;        // +0x134
-    float slip_rad = 0.0f;              // +0x6C
+    float slip_rad = 0.0f;              // +0x6C (minus the slip estimate of CarPhysicsState)
     float rpm = 0.0f;                   // +0x8C0
     float redline_rpm = 8000.0f;        // +0x11B0
     float engine_brake_scale = 1.0f;    // +0x12C4 (spec+0x614)
@@ -124,7 +131,7 @@ struct AiCarView {
     float wheel_grip_ratio[4] = {1, 1, 1, 1}; // car+0x264 + 0x170*i (OPEN, default 1)
     float tyre_grip[2] = {1, 1};        // T+0x60
     float tyre_front_64 = 0.5f;         // tyre_front(+0x64) for handbrake_help
-    float rb_wheel_dist_ref = 1.0f;     // rb+0x164 (OPEN, default computed at reset)
+    float yaw_inertia = 1.0f;           // rb+0x164
     float susp_preload_f = 0.0f;        // spec+0x1D0
     float susp_preload_r = 0.0f;        // spec+0x2E0
     float brake_str_f = 2.52f;          // GUESS for spec+0x108 (OPEN)

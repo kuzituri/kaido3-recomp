@@ -151,7 +151,7 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, const float ride[2]
         return ee::vu_add(ee::vu_mul(sum.v, 0.25f), offset);
     };
     s.com_x = centre(0, db(0x30));
-    s.com_y = centre(1, db(0x34));
+    s.com_y = centre(1, tune.rival ? ee_mul(db(0x34), 0.8f) : db(0x34));
     // Lever of each axle on the centre of mass; the static load is shared by the levers.
     ax[0].arm = ee_sub(ax[0].x, s.com_x);
     ax[1].arm = ee_sub(ax[1].x, s.com_x);
@@ -190,7 +190,7 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, const float ride[2]
 // (0.8 + 0.04 * grade) * factor * weather. The grade depends on the weather, the tyre compound (car record +0x29 front, +0x2D rear) and its
 // level (+0x2A, +0x2E, 0..5); the loose kinds 1 and 8 have their own grade table. Only a rival car (record+0xC4 = 2: full level, 3: its own
 // level) gets the compound for the weather at the start (FUN_002C3A50, FUN_00327370); the others keep the tyres they have.
-bool load_surface_mu(const IFileSource& game, int course, int weather, const uint8_t* record, CarSpec& s, std::string& err) {
+bool load_surface_mu(const IFileSource& game, int course, int weather, const uint8_t* record, bool rival, CarSpec& s, std::string& err) {
     static constexpr uint32_t kTyres[6] = {1, 2, 3, 0, 2, 3};
     const uint32_t w = static_cast<uint32_t>(std::clamp(weather, 0, 5));
     const int type = record ? record[0xC4] : 2;
@@ -211,19 +211,22 @@ bool load_surface_mu(const IFileSource& game, int course, int weather, const uin
         };
         const F mu_road = grade(road), mu_loose = grade(loose);
         for (int k = 0; k < 9; ++k)
-            s.surface_mu[a][k] = (((k == 1 || k == 8) ? mu_loose : mu_road) * F(lef(factor + 4 * k)) * F(lef(wet))).v;
+            if (rival) {   // the grade and factor of kind 0 for all of them
+                const F mu = mu_road * F(lef(factor));
+                s.surface_mu[a][k] = ((k == 1 || k == 8 ? mu * F(0.95f) : mu) * F(lef(wet))).v;
+            } else s.surface_mu[a][k] = (((k == 1 || k == 8) ? mu_loose : mu_road) * F(lef(factor + 4 * k)) * F(lef(wet))).v;
     }
     return true;
 }
 
-// Collision box (FUN_0017AD80): the bounding box of the car's body model, lowered by the mean height of its four hub nodes.
-bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, bool wide, CarSpec& s, std::string& err) {
+// Collision box (FUN_0017AD80): the bounding box of the car's body model (second detail level for a rival), lowered by the mean height of its four hub nodes.
+bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, bool wide, bool rival, CarSpec& s, std::string& err) {
     uint16_t model = 0;
     if (!cardb::model_id_of_car(game, car_id, wide ? 1 : 0, model, err)) return false;
     const cardb::CarTocIds ids = cardb::toc_ids_of_model(model);
     std::vector<uint8_t> raw;
     modelpkg::Package body, shared;
-    if (!toc.read_entry(game, ids.lod[0], raw, err) || !modelpkg::parse_package(raw, body, err)) return false;
+    if (!toc.read_entry(game, ids.lod[rival ? 1 : 0], raw, err) || !modelpkg::parse_package(raw, body, err)) return false;
     if (!toc.read_entry(game, ids.shared, raw, err) || !modelpkg::parse_package(raw, shared, err)) return false;
     if (body.model.meshes.empty() || !body.model.meshes[0].has_geometry || shared.model.meshes.size() < 6) {
         err = "car_physics: unexpected car model";
@@ -258,7 +261,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
 
     spec_ = CarSpec{};
     spec_.car_id = car_id;
-    if (!load_box(game, toc, car_id, tune.record && tune.record[0x38] != 0, spec_, err)) return false;
+    if (!load_box(game, toc, car_id, tune.record && tune.record[0x38] != 0, tune.rival, spec_, err)) return false;
     spec_.mass = lef(rec + 0x214);
     spec_.wheelbase = lef(rec + 0x218);
     spec_.drive_layout = le32(rec + 0x164);
@@ -329,7 +332,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
     spec_.handbrake_str = std::max(0.0f, lef(rec + 0x138));
     if (lef(rec + 0x128) > 20.0f) {
         spec_.disc_max = lef(rec + 0x128);
-        spec_.disc_fade = lef(rec + 0x12C);
+        spec_.disc_fade = lef(rec + (tune.rival ? 0x128 : 0x12C));
     }
     if (bf > 0.0f) spec_.brake_str_f = bf;
     if (br > 0.0f) spec_.brake_str_r = br;
@@ -344,7 +347,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
 
     const float ride[2] = {tuned.ride_f, tuned.ride_r};
     derive_chassis(rec, tune, ride, spec_);
-    if (!load_surface_mu(game, course, weather, tune.record, spec_, err)) return false;
+    if (!load_surface_mu(game, course, weather, tune.record, tune.rival, spec_, err)) return false;
     if (spec_.drive_layout == 2) {   // spec+0xBC, from the table of the split type (DB+0x168, FUN_00172D40)
         uint8_t ptr[4], gain[4];
         if (!cardb::elf_read(game, 0x396AA0 + 4 * le32(rec + 0x168), ptr, sizeof ptr, err) || !cardb::elf_read(game, le32(ptr) + 8, gain, sizeof gain, err))
