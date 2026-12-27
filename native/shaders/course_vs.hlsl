@@ -15,6 +15,7 @@ cbuffer CourseVsParams : register(b0)
     row_major float4x4 light;  // object -> beam of the headlights (x across, y up, z ahead); light[0][3] = 1: on;
                                // light[1][3] = far plane (view depth, 0 = none, negative = triangles that reach beyond it are left out,
                                // or beyond the near plane or light[2][3], light[3][3] px from the middle when these are not 0)
+    row_major float4x4 light2; // the same beam of the other car; [0][3] = 1: on, [1][3] = its strength
 };
 
 struct VSIn
@@ -34,6 +35,8 @@ struct VSOut
     float2 luv : TEXCOORD2;                 // picture of the headlight beam
     noperspective float lamp : TEXCOORD3;   // its strength, 0..1
     float ahead : TEXCOORD4;                // distance to the far plane, negative = beyond
+    float2 luv2 : TEXCOORD5;                // beam of the other car
+    noperspective float lamp2 : TEXCOORD6;
 };
 
 VSOut main(VSIn i)
@@ -62,6 +65,14 @@ VSOut main(VSIn i)
         const float3 b = i.pos.x * light[0].xyz + i.pos.y * light[1].xyz + i.pos.z * light[2].xyz + light[3].xyz;
         o.luv = float2(0.05 * b.x + 0.5, 0.05 * b.z);
         o.lamp = floor(min(1000.0 / max(b.y * b.y, 1e-6), 128.0)) / 128.0;
+    }
+    o.luv2 = float2(0.0, 0.0);
+    o.lamp2 = 0.0;
+    if (light2[0][3] > 0.5)
+    {
+        const float3 b2 = i.pos.x * light2[0].xyz + i.pos.y * light2[1].xyz + i.pos.z * light2[2].xyz + light2[3].xyz;
+        o.luv2 = float2(0.05 * b2.x + 0.5, 0.05 * b2.z);
+        o.lamp2 = floor(min(1000.0 / max(b2.y * b2.y, 1e-6), 128.0)) / 128.0 * light2[1][3];
     }
     // One VU1 program cuts the triangles at the draw distance (the pixel shader drops what lies beyond), the other leaves out every triangle
     // with a corner beyond it or outside the drawing area: a position without a value does that here.

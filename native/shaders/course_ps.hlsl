@@ -33,6 +33,8 @@ struct PSIn
     float2 luv : TEXCOORD2;
     noperspective float lamp : TEXCOORD3;
     float ahead : TEXCOORD4;
+    float2 luv2 : TEXCOORD5;
+    noperspective float lamp2 : TEXCOORD6;
 };
 
 int wrap_coord(int x, int mode, int size, int mn, int mx)
@@ -144,7 +146,8 @@ float4 main(PSIn i) : SV_Target0
         const float f = i.fogf;
         c = (c * 255.0 * f + fogc.rgb * (255.0 - f)) / (256.0 * 255.0);
     }
-    if (i.lamp > 0.0) c = saturate(c + c * headlights(i.luv, i.lamp));
+    const float beam = (i.lamp > 0.0 ? headlights(i.luv, i.lamp) : 0.0) + (i.lamp2 > 0.0 ? headlights(i.luv2, i.lamp2) : 0.0);
+    if (beam > 0.0) c = saturate(c + c * beam);   // the sum of both cars is a GUESS
     if (glowu.w > 0.5)
     {
         float3 g = sun_glow(i.pos.xy);

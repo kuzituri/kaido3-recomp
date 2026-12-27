@@ -49,6 +49,7 @@ constexpr double kEnvEyeUp = 0.5, kEnvTargetDown = 1.57, kEnvFocal = 32.0, kEnvS
 constexpr size_t kEntryGlare = 2857;
 constexpr float kHeadlightOnCar = 0.25f;
 constexpr float kHeadlightReach = 20.0f;
+constexpr float kOtherBeam = 0.3f;   // strength of the beam of the other car on the road (FIT)
 constexpr size_t kEntryHeadlight = 2867;   // beam of the headlights
 constexpr double kGlareRadius = 10.0, kGlareFocal = 1000.0;
 constexpr double kCarPitch = 0.00242;
@@ -1409,35 +1410,49 @@ void RaceCourse::add_banners(ModelPass& pass, const double eye[3], const float c
 // Headlights (FUN_0013A7C0, FUN_001ADCA0): a picture that lies over everything ahead of the car, drawn by the program of the course objects.
 void RaceCourse::set_headlights(const double car[16], const garage::Garage3D::CarLamps& lamps) {
     std::fill(headlight_, headlight_ + 16, 0.0f);
-    if (lamps.head <= 0.0f || !headlight_tex_.tex) return;
+    std::fill(headlight2_, headlight2_ + 16, 0.0f);
+    if (!headlight_tex_.tex) return;
+    if (lamps.head > 0.0f) beam_of(car, lamps.reach, headlight_);
+    if (other_head_ > 0.0f) {   // GUESS: reach as ours
+        beam_of(other_car_, lamps.reach, headlight2_);
+        headlight2_[7] = kOtherBeam;
+    }
+}
+
+void RaceCourse::beam_of(const double car[16], double reach, float out[16]) {
     // The beam starts 2 m from the body origin along a line 0.05 rad above the axis of the car, and points 0.05 rad down.
-    const double cs = std::cos(0.05), sn = std::sin(0.05), len = 1.0 / lamps.reach, wide = 1.0 / (0.6 * lamps.reach);
+    const double cs = std::cos(0.05), sn = std::sin(0.05), len = 1.0 / reach, wide = 1.0 / (0.6 * reach);
     double at[3];
     for (int i = 0; i < 3; ++i) at[i] = car[12 + i] + 2.0 * (cs * car[i] + sn * car[4 + i]);
     for (int i = 0; i < 3; ++i) {
         const double axis[3] = {-wide * car[8 + i], sn * car[i] + cs * car[4 + i], len * (cs * car[i] - sn * car[4 + i])};
         for (int c = 0; c < 3; ++c) {
-            headlight_[4 * i + c] = static_cast<float>(axis[c]);
-            headlight_[12 + c] -= static_cast<float>(axis[c] * at[i]);
+            out[4 * i + c] = static_cast<float>(axis[c]);
+            out[12 + c] -= static_cast<float>(axis[c] * at[i]);
         }
     }
-    headlight_[3] = 1.0f;
+    out[3] = 1.0f;
 }
 
 void RaceCourse::light_draw(ModelDraw& d, const float* world) const {
-    if (headlight_[3] == 0.0f || d.blend != ModelBlend::kOpaque || d.cps.flags[0] < 0.5f) return;
+    if ((headlight_[3] == 0.0f && headlight2_[3] == 0.0f) || d.blend != ModelBlend::kOpaque || d.cps.flags[0] < 0.5f) return;
     d.light = headlight_tex_.tex;
     const float far = d.cvs.light[7], gx = d.cvs.light[11], gy = d.cvs.light[15];
     std::copy(headlight_, headlight_ + 16, d.cvs.light);
+    std::copy(headlight2_, headlight2_ + 16, d.cvs.light2);
     d.cvs.light[7] = far;
     d.cvs.light[11] = gx;
     d.cvs.light[15] = gy;
     if (world)
         for (int r = 0; r < 4; ++r)
             for (int c = 0; c < 3; ++c) {
-                float s = r == 3 ? headlight_[12 + c] : 0.0f;
-                for (int k = 0; k < 3; ++k) s += world[4 * r + k] * headlight_[4 * k + c];
+                float s = r == 3 ? headlight_[12 + c] : 0.0f, s2 = r == 3 ? headlight2_[12 + c] : 0.0f;
+                for (int k = 0; k < 3; ++k) {
+                    s += world[4 * r + k] * headlight_[4 * k + c];
+                    s2 += world[4 * r + k] * headlight2_[4 * k + c];
+                }
                 d.cvs.light[4 * r + c] = s;
+                d.cvs.light2[4 * r + c] = s2;
             }
 }
 
@@ -1718,8 +1733,8 @@ void RaceCourse::update_env(const RaceCamera& cam) {
 // The sun reaches the car as far as the road under it is brighter than the ambient light; the light from above follows the road.
 void RaceCourse::set_other_car(const double pos[3], const float rot[9], float head) {
     for (int i = 0; i < 3; ++i) {
-        other_pos_[i] = static_cast<float>(pos[i]);
-        other_forward_[i] = rot[i];
+        for (int r = 0; r < 3; ++r) other_car_[4 * r + i] = rot[3 * r + i];
+        other_car_[12 + i] = pos[i];
     }
     other_head_ = head;
 }
@@ -1887,7 +1902,12 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     float glow = 0.0f, from[3] = {1.0f, 0.0f, 0.0f};
     if (other_head_ > 0.0f) {
         const float own[3] = {static_cast<float>(pos[0]), static_cast<float>(pos[1]), static_cast<float>(pos[2])};
-        glow = headlight_glow(own, other_pos_, other_forward_, other_head_, from);
+        float at[3], ahead[3];
+        for (int i = 0; i < 3; ++i) {
+            at[i] = static_cast<float>(other_car_[12 + i]);
+            ahead[i] = static_cast<float>(other_car_[i]);
+        }
+        glow = headlight_glow(own, at, ahead, other_head_, from);
     }
     set_car_light(g, shade, glow, from);
     if (view.seat()) env_pass_.draws.clear();   // the car is not seen

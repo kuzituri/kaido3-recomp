@@ -286,11 +286,14 @@ private:
     float sun_level_ = 0.0f;                    // light of the sun on the car, this frame
     void set_car_light(garage::Garage3D& g, const float* shade, float glow = 0.0f, const float* from = nullptr);
     static float headlight_glow(const float lit[3], const float lamp[3], const float forward[3], float head, float from[3]);
-    float other_pos_[3] = {}, other_forward_[3] = {}, other_head_ = 0.0f;
+    double other_car_[16] = {};                 // rows: forward, up, side, position
+    float other_head_ = 0.0f;
     void update_env(const RaceCamera& cam);
     void set_glow(const RaceCamera& cam);
     GpuTexture headlight_tex_;                  // beam of the headlights, raw alpha
     float headlight_[16] = {};                  // course -> beam, [3] = 1: on
+    float headlight2_[16] = {};                 // the same of the other car
+    static void beam_of(const double car[16], double reach, float out[16]);
     void set_headlights(const double car[16], const garage::Garage3D::CarLamps& lamps);
     void light_draw(ModelDraw& d, const float* world) const;
     // Banners over the road (race_courses.md): one geometry for all places, moved by the wind on the CPU (FUN_0018A7B0).
