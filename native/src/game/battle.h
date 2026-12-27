@@ -36,6 +36,8 @@ struct BattleSetup {
 struct BattleSpState {
     int32_t sp[2] = {12000, 12000};
     float mult[2] = {1.5f, 1.5f};   // go_pass.md 5: start power-diff multiplier
+    float power_diff = 0.0f;        // power of the own car less that of the rival (desc+0xECC)
+    float distance_km = 0.0f;       // of the own car (desc+0xE1C)
     int64_t clock_ticks = 0;        // freezes on end
     int64_t goal_ms = -1;           // solo: the time of the goal line, between two ticks (FUN_001B6B30)
     bool contact_dmg[2] = {false, false};   // true if contact damage reduced SP this frame (battle_hud.md 1.1)
@@ -68,6 +70,7 @@ public:
 
 private:
     void contact_step();
+    float pair_impulse_ = 0.0f;   // of the contact between the cars in this frame, without the restitution
     void update_slipstream();
     void update_car_view(int i);
     void update_sp_rules(bool go);

@@ -4,6 +4,8 @@
 #include <cstring>
 
 #include "game/day_internal.h"
+#include "game/day_internal.h"
+#include "game/part_change.h"
 #include "input/pad_state.h"
 
 namespace garage {
@@ -25,23 +27,6 @@ void write_s32(std::vector<uint8_t>& sys, size_t off, int32_t v) {
     sys[off + 2] = static_cast<uint8_t>((u >> 16) & 0xFFu);
     sys[off + 3] = static_cast<uint8_t>((u >> 24) & 0xFFu);
 }
-void write_s16(std::vector<uint8_t>& sys, size_t off, int16_t v) {
-    if (off + 2 > sys.size()) return;
-    const uint16_t u = static_cast<uint16_t>(v);
-    sys[off] = static_cast<uint8_t>(u & 0xFFu);
-    sys[off + 1] = static_cast<uint8_t>((u >> 8) & 0xFFu);
-}
-void write_f32(std::vector<uint8_t>& sys, size_t off, float v) {
-    if (off + 4 > sys.size()) return;
-    std::memcpy(sys.data() + off, &v, 4);
-}
-float read_f32(const std::vector<uint8_t>& sys, size_t off) {
-    if (off + 4 > sys.size()) return 0.0f;
-    float v = 0.0f;
-    std::memcpy(&v, sys.data() + off, 4);
-    return v;
-}
-
 // FUN_00230350: rival availability check (go_pass.md 2.1).
 bool rival_available(const saveio::SaveData& save, const uint8_t* raw) {
     if (!raw) return false;
@@ -67,14 +52,6 @@ bool rival_available(const saveio::SaveData& save, const uint8_t* raw) {
         }
     }
     return car_ok;
-}
-
-void remove_from_parking(saveio::SaveData& save, int rival_id) {
-    if (save.sys.size() < kSysParkingOff + kParkingAreas * kParkingSlots * 4) return;
-    for (int i = 0; i < kParkingAreas * kParkingSlots; ++i) {
-        const size_t off = kSysParkingOff + static_cast<size_t>(i) * 4;
-        if (save.s32(off) == rival_id) write_s32(save.sys, off, -1);
-    }
 }
 
 }  // namespace
@@ -163,6 +140,9 @@ int64_t GoPassState::input_from() const {
         return at;
     }
     if (page == Page::kPractice) return first + practice_in_len;
+    if (page == Page::kTyreSide) return first + kLenGpTyreSideIn;
+    if (page == Page::kTyreList) return first + kLenGpTyreListIn;
+    if (page == Page::kTyreDone) return tyre_popup_at + kLenGpTyreDoneIn;
     return first + (fresh_entry ? kLenGpNamesIn : kLenGpMenuIn);
 }
 
@@ -171,6 +151,17 @@ int GoPassState::a128(int64_t L) const {
         const int64_t k = L - fade_out_at;
         if (k >= kGoPassFadeLen) return 128;
         if (k > 0) return static_cast<int>(128 * k / kGoPassFadeLen);
+        return 0;
+    }
+    if (inner_fade_at >= 0) {
+        const int64_t k = L - inner_fade_at;
+        if (k >= kGoPassFadeLen) return 128;
+        if (k > 0) return static_cast<int>(128 * k / kGoPassFadeLen);
+        return 0;
+    }
+    if (inner_fade_in_from >= 0) {
+        const int64_t c = L - inner_fade_in_from + 1;
+        if (c >= 1 && c < kGoPassFadeInLen - 1) return static_cast<int>(128 * (kGoPassFadeInLen - c) / kGoPassFadeInLen);
         return 0;
     }
     const int64_t c = L - frame_first + 1;
@@ -196,16 +187,75 @@ int GoPassState::step_menu(int dir) const {
     return menu_cursor;
 }
 
-void GoPassState::update(int64_t L, const saveio::SaveData& save) {
+void GoPassState::build_tyre_list(const saveio::SaveData& save, const game::PartList* parts, int64_t first_L) {
+    tyre_spares.clear();
+    if (parts && save.usable()) {
+        const uint8_t* rec = save.car_record();
+        const std::vector<int> ids = game::candidates_side(*parts, save, rec, game::PartList::kTyre, tyre_side);
+        for (int id : ids) {
+            const bool always = game::is_always_id(id);
+            const int cnt = game::store_count(save, id);
+            if ((tyre_side == 1 || tyre_side == 2) && !always && cnt == 0) continue;
+            game::PartList::Spare sp;
+            sp.part = parts->part(id);
+            sp.count = always ? 0 : cnt;
+            sp.installed = false;
+            tyre_spares.push_back(sp);
+        }
+    }
+    tyre_list = ListView{};
+    tyre_list.open(static_cast<int>(tyre_spares.size()), kGpTyreLines, first_L + kGpTyreTextsFrom);
+}
+
+void GoPassState::update(int64_t L, saveio::SaveData& save, const game::PartList* parts) {
+    if (inner_fade_at >= 0 && L >= inner_fade_in_at) {
+        const int64_t at = inner_fade_in_at;
+        const Page to = inner_fade_to;
+        const bool do_commit = inner_fade_commit;
+        inner_fade_at = -1;
+        inner_fade_in_at = -1;
+        inner_fade_commit = false;
+        inner_fade_in_from = at;
+        if (do_commit && parts && save.usable() && tyre_part >= 0) {
+            std::array<uint8_t, game::kSaveCarBytes> rec{};
+            if (const uint8_t* src = save.car_record()) std::memcpy(rec.data(), src, rec.size());
+            game::Fit f;
+            f.part = tyre_part;
+            f.side = tyre_side;
+            game::fit_part(*parts, save, rec.data(), f);
+            for (size_t i = 0; i < rec.size(); ++i) save.set_car_byte(i, rec[i]);
+            tyre_committed = true;
+        }
+        page = to;
+        first = at;
+        exit_at = -1;
+        tyre_popup_at = -1;
+        tyre_popup_out = -1;
+        if (page == Page::kTyreList) {
+            build_tyre_list(save, parts, at);
+        } else if (page == Page::kMenu) {
+            menu_cursor = 3;
+            label_held = true;
+            from_tyres = false;
+            fresh_entry = false;
+            update_menu_mask(save);
+        }
+        blink_origin = input_from();
+        return;
+    }
     if (exit_at >= 0) {
-        const int64_t len = (page == Page::kPractice) ? practice_out_len : kLenGpMenuOut;
+        const int64_t len = (page == Page::kPractice) ? practice_out_len
+                          : (page == Page::kTyreSide) ? kLenGpTyreSideOut
+                          : kLenGpMenuOut;
         if (L >= exit_at + len) {
             const Page from = page;
             exit_at = -1;
             page = exit_to;
             first = L;
             if (page == Page::kMenu && from == Page::kPractice) menu_cursor = 2;
-            label_held = page == Page::kMenu && from == Page::kPractice;
+            if (page == Page::kMenu && from == Page::kTyreSide) menu_cursor = 3;
+            from_tyres = page == Page::kMenu && from == Page::kTyreSide;
+            label_held = page == Page::kMenu && (from == Page::kPractice || from == Page::kTyreSide);
             blink_origin = input_from();
             fresh_entry = false;
             update_menu_mask(save);
@@ -213,13 +263,15 @@ void GoPassState::update(int64_t L, const saveio::SaveData& save) {
     }
 }
 
-GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData& save) {
-    update(L, save);
-    if (fade_out_at >= 0 || exit_at >= 0 || L < input_from()) return Event::kNone;
+GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData& save, const game::PartList* parts) {
+    update(L, save, parts);
+    if (fade_out_at >= 0 || inner_fade_at >= 0 || exit_at >= 0 || L < input_from()) return Event::kNone;
     const bool left = (edges & pad::kLeft) != 0;
     const bool right = (edges & pad::kRight) != 0;
     const bool up = (edges & pad::kUp) != 0;
     const bool down = (edges & pad::kDown) != 0;
+    const bool l2 = (edges & pad::kL2) != 0;
+    const bool r2 = (edges & pad::kR2) != 0;
     const bool ok = (edges & pad::kCross) != 0;
     const bool cancel = (edges & pad::kTriangle) != 0;
 
@@ -273,6 +325,65 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
         return Event::kNone;
     }
 
+    if (page == Page::kTyreSide) {
+        if (up || down) {
+            tyre_side = (tyre_side + (down ? 1 : 2)) % 3;
+            blink_origin = L;
+            return Event::kMove;
+        }
+        if (ok) {
+            inner_fade_at = L;
+            inner_fade_in_at = L + kGoPassFadeLen + load_waits::frames(1, 1);
+            inner_fade_to = Page::kTyreList;
+            inner_fade_commit = false;
+            return Event::kOk;
+        }
+        if (cancel) {
+            exit_at = L;
+            exit_to = Page::kMenu;
+            return Event::kCancel;
+        }
+        return Event::kNone;
+    }
+
+    if (page == Page::kTyreList) {
+        if (cancel) {
+            inner_fade_at = L;
+            inner_fade_in_at = L + kGoPassFadeLen + load_waits::frames(1, 1);
+            inner_fade_to = Page::kTyreSide;
+            inner_fade_commit = false;
+            return Event::kCancel;
+        }
+        if (ok) {
+            if (tyre_spares.empty()) return Event::kNone;
+            tyre_part = tyre_spares[static_cast<size_t>(tyre_list.cursor)].part.id;
+            page = Page::kTyreDone;
+            tyre_popup_at = L;
+            tyre_popup_out = -1;
+            blink_origin = L + kLenGpTyreDoneIn;
+            return Event::kOk;
+        }
+        if ((up || down) && !tyre_spares.empty()) {
+            return tyre_list.step(down ? 1 : -1, L) ? Event::kMove : Event::kBlocked;
+        }
+        if ((l2 || r2) && !tyre_spares.empty()) {
+            return tyre_list.page(r2 ? 1 : -1, L) ? Event::kMove : Event::kBlocked;
+        }
+        return Event::kNone;
+    }
+
+    if (page == Page::kTyreDone) {
+        if (ok) {
+            inner_fade_at = L;
+            inner_fade_in_at = L + kGoPassFadeLen + load_waits::frames(1, 1);
+            inner_fade_to = Page::kMenu;
+            inner_fade_commit = true;
+            return Event::kOk;
+        }
+        if (edges != 0) return Event::kBlocked;
+        return Event::kNone;
+    }
+
     // Page::kMenu
     if (left || right) {
         const int next = step_menu(right ? 1 : -1);
@@ -294,7 +405,12 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
             practice_kind = 0;
             return Event::kOk;
         }
-        // Items 0 (CATEGORY RACE) and 3 (TIRE EXCHANGE) are not ported -> blocked cue 8.
+        if (menu_cursor == 3) {  // TIRE EXCHANGE: menu leaves (0x9B), then page kTyreSide opens
+            exit_at = L;
+            exit_to = Page::kTyreSide;   // the row of the last visit is kept
+            return Event::kOk;
+        }
+        // Item 0 (CATEGORY RACE) is not ported -> blocked cue 8.
         return Event::kBlocked;
     }
     if (cancel) {
@@ -419,77 +535,25 @@ RivalStake rival_stake(const saveio::SaveData& save, const RivalTable& rivals, i
     RivalStake out;
     const uint8_t* raw = rivals.raw_row(rival_id);
     if (!raw) return out;
-    const int wins = save.usable() ? RivalTable::wins(save, rival_id) : 0;
+    // A member of a team races for the stake of the leader until that one is beaten.
+    const int leader = rivals.rival(rival_id).mark == 1 ? find_team_leader(rivals, rivals.rival(rival_id).team) : -1;
+    const int wins = save.usable() ? RivalTable::wins(save, leader >= 0 ? leader : rival_id) : 0;
     if (wins >= 1) {
         out.conquest = true;
         out.type = 4;  // CP
         out.value = le32(raw + 0x04);
     } else {
-        // Team member uses leader's stake (go_pass.md 2.2).
-        const uint8_t* src = raw;
-        const auto& r = rivals.rival(rival_id);
-        if (r.mark == 1) {
-            const int leader = find_team_leader(rivals, r.team);
-            if (leader >= 0 && rivals.raw_row(leader)) src = rivals.raw_row(leader);
-        }
+        const uint8_t* src = leader >= 0 && rivals.raw_row(leader) ? rivals.raw_row(leader) : raw;
         out.type = le32(src + 0x0C);
         out.value = le32(src + 0x00);
     }
+    // Half the CP once the level has been failed (bits 0 and 1 of its flags).
+    if ((out.type == 4 || out.type == 5) && save.usable()) {
+        saveio::SaveData& sv = const_cast<saveio::SaveData&>(save);   // the view is only read here
+        const game::day_impl::Sys s(sv.sys);
+        if ((s.u32(0xC88 + 4u * static_cast<size_t>(game::day_impl::current_level(s))) & 3u) != 0) out.value /= 2;
+    }
     return out;
-}
-
-void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, int rival_id,
-                         bool win, int32_t final_sp, uint32_t battle_kind) {
-    if (!save.usable() || rival_id < 0 || rival_id >= RivalTable::kCount) return;
-    const uint8_t* raw = rivals.raw_row(rival_id);
-    if (!raw) return;
-    const auto& r = rivals.rival(rival_id);
-    const size_t row = 0x49CC + 6 * static_cast<size_t>(rival_id);
-    if (row + 6 > save.sys.size()) return;
-
-    // Step 1 of go_pass.md 6.1: kind 0 running mean of finalSP / 12000 at sys+0xC5C, count at sys+0xC60.
-    if (battle_kind == 0) {
-        const uint32_t n = save.u32(0xC60);
-        const float old_mean = read_f32(save.sys, 0xC5C);
-        const float sample = static_cast<float>(final_sp) / 12000.0f;
-        const float new_mean = (old_mean * static_cast<float>(n) + sample) / static_cast<float>(n + 1);
-        write_f32(save.sys, 0xC5C, new_mean);
-        write_s32(save.sys, 0xC60, static_cast<int32_t>(n + 1));
-    }
-
-    // Read stake BEFORE counting the win (go_pass.md 6.2).
-    const RivalStake stake = rival_stake(save, rivals, rival_id);
-    const int wins_before = save.s16(row + 2);
-    const int losses_before = save.s16(row);
-    const bool cp_stake = (stake.type == 4 || stake.type == 5);
-    const int32_t cp_delta = cp_stake ? static_cast<int32_t>(stake.value) : 0;
-
-    // Raise status to at least 2 ("known").
-    if (save.u8(row + 4) < 2) save.set_u8(row + 4, 2);
-
-    if (win) {
-        // go_pass.md 6.2: wins s16 sys+0x49CE+6*id += 1 (max 999).
-        write_s16(save.sys, row + 2, static_cast<int16_t>(std::min(wins_before + 1, 999)));
-        // CP reward (rematch or first-win CP stake).
-        if (cp_stake || wins_before != 0) {
-            constexpr int64_t kCap = 999999999;
-            save.set_s32(0xC28, static_cast<int32_t>(std::min<int64_t>(kCap, static_cast<int64_t>(save.s32(0xC28)) + cp_delta)));
-            save.set_s32(0xC78, static_cast<int32_t>(std::min<int64_t>(kCap, static_cast<int64_t>(save.s32(0xC78)) + cp_delta)));
-            save.set_s32(0xD70, static_cast<int32_t>(std::min<int64_t>(kCap, static_cast<int64_t>(save.s32(0xD70)) + cp_delta)));
-        }
-        // go_pass.md 6.1 step 4: remove from parking except mark-1 rival with no earlier win.
-        if (!(r.mark == 1 && wins_before == 0)) remove_from_parking(save, rival_id);
-    } else {
-        // go_pass.md 6.3: losses s16 sys+0x49CC+6*id += 1.
-        write_s16(save.sys, row, static_cast<int16_t>(std::min(losses_before + 1, 999)));
-        if (cp_stake) {
-            save.set_s32(0xC2C, save.s32(0xC2C) + cp_delta);
-            save.set_s32(0xC7C, save.s32(0xC7C) + cp_delta);
-            save.set_s32(0xD70, std::max<int32_t>(0, save.s32(0xD70) - cp_delta));
-        }
-        // go_pass.md 6.1 step 4: remove after a loss only for marks 3, 4, 6, 14, 15.
-        if (r.mark == 3 || r.mark == 4 || r.mark == 6 || r.mark == 14 || r.mark == 15) remove_from_parking(save, rival_id);
-    }
 }
 
 // ------------------------------------------------------------------ ParkingState (screen 0x09)

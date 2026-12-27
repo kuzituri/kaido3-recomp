@@ -1128,7 +1128,8 @@ void CarPhysics::wall_step(F inv_mass) {
             }
         }
         apply(force, torque);
-        if (st_.wall_hit_count < static_cast<int>(std::size(st_.wall_hits))) st_.wall_hits[st_.wall_hit_count++] = {j.v, n, c.point};
+        if (st_.wall_hit_count < static_cast<int>(std::size(st_.wall_hits))) ++st_.wall_hit_count;
+        st_.wall_hits[st_.wall_hit_count - 1] = {j.v, n, c.point};   // the last one is always kept
         if (deepest) {   // FUN_0016E000: a car that leaves the wall slower than this gets a push along the normal
             const F v2 = ee::dot(point_vel(), n);
             const F an = ee::dot(ee::scale(n, -9.80000019f), n);

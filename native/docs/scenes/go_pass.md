@@ -154,7 +154,7 @@ TOC 3101: 529 records × 0x184. First 357 rivals: kind 0 = 210, 1 = 25, 2 = 25, 
 | 0 | SP (msg 0x39E) | SP bars; drain to zero or first to the goal (§5). **Port first** |
 | 1, 8 | CA | point scoring against a time, flags 0x100 etc. (GUESS) |
 | 2 | TA / TIME | beat a target time (GUESS) |
-| 3 / 4 | FL / LF | gap battle: win at gap ≥ +200 / +100 m, lose at ≤ −100 / −150 m (FACT, FUN_001B1900/1B3E40; gap = own − rival progress) |
+| 3 / 4 | FL / LF | **rules ported**, panel 19197 not; gap battle: win at gap ≥ +200 / +100 m, lose at ≤ −100 / −150 m (FACT, FUN_001B1900/1B3E40; gap = own − rival progress) |
 | 5, 6, 7 | TAC, CAT, — | not in the first 357 (OPEN) |
 
 ## 5. Race rules for kind 0 (FACT unless marked)
@@ -180,10 +180,10 @@ The car with the higher value gets the first number:
 |---|---|---|---|---|---|
 | higher / lower | 2.0/1.0 | 1.8/1.2 | 1.7/1.3 | 1.6/1.4 | 1.5/1.5 |
 
-**Contact damage** (per car, when *( *(car+0x15C)+0xE4) is non-null; GUESS: a contact record):
-FUN_001581D0(obj)==0 → dmg = k1·40; else only if SP > 3000, dmg = k2·10. Then dmg = max(dmg, dmg·x/1000),
-x = obj+0x40. SP = max(SP−dmg, 0). k1 = k2 = 1.0, except k1 = 0.5 if car0 descriptor byte +0x6A0 bit 1.
-Which contact is which (wall or car) is **OPEN**.
+**Contact damage** (per car, when *( *(car+0x15C)+0xE4) is non-null = the last contact record of the frame; the walls are done after the cars, so a wall
+wins over the other car): FUN_001581D0(obj)==0 (no other body = **wall**) → dmg = k1·40; else (**other car**) only if SP > 3000, dmg = k2·10. Then
+dmg = max(dmg, dmg·x/1000), x = obj+0x40 = the impulse along the normal without the restitution (FUN_0016E540 wall, FUN_0016E310 car). SP = max(SP−dmg, 0). k1 = k2 = 1.0, except k1 = 0.5 if car0 descriptor byte +0x6A0 bit 1.
+Only the wall sets the bit for the trail on the bar.
 
 **End** (order per frame): desc+0xF00 ≠ 0 early rule (SP0 > 9000 and SP1 < 3000 → win; meaning OPEN);
 gap drain: SP0 = 0 → lose, else SP1 = 0 → win; then per car: goal (FUN_001B8350, finish segment
@@ -277,12 +277,24 @@ purpose OPEN); else return screen FUN_0031CF00() (GUESS 0x09).
    CP as above; second reward id stake[2] ≥ 0 → `sys+0xC3C`++, FUN_003531E0(`sys+0xCE5C`). Each queues event 0.
 8. Mark 9 → FUN_0023A1B0 when the rival's level matches; marks 12/11/10 → `sys+0xCD4` |= 4/1/2; queue event 5.
 
-### 6.3 Loss, FUN_00234A00
+### 6.3 Loss, FUN_00234A00 (FACT)
 
-Fans `sys+0xD6C` −= x (≥0; x GUESS FUN_00327DD0()); history FUN_003528C0; status ≥ 2; **losses** s16
-`sys+0x49CC+6·id` += 1; same ratio check; stake value added to `sys+0xC2C`, `+0xC7C` and subtracted from CP
-(≥0). Never-beaten rival: at 10 losses (mark 9) or 5 losses (marks 0..5,8,14,15) → FUN_00239E70(sys,0,id).
-Loss of a bet car or part was not found here (OPEN).
+Fans `sys+0xD6C` −= FUN_00327E50(mark) (≥0); history FUN_003528C0; status ≥ 2; **losses** s16 `sys+0x49CC+6·id` += 1; same
+ratio check; the value of the stake is added to `sys+0xC2C`, `+0xC7C` and taken from the CP (≥0). A part or a car at stake is
+never lost: its **price** is paid (part FUN_0031F6D0, car cardb+0x2DC). Never-beaten rival of the present level: at 10 losses
+(mark 9) or 5 losses (marks 0..5,8,14,15) → FUN_00239E70(sys,0,id).
+
+### 6.3.1 Port (`battle_reward.cpp`)
+
+- Fans by mark 0..15, won FUN_00327F00: 1 1 2 3 5 3 10 40 20 2 30 30 30 30 15 10; lost: 2 2 4 6 6 6 25 50 5 10 100 100 100 100 15 10.
+- The odds of 6.2 step 3 depend on desc+0xECC = power of the own car (+0x123c) less that of the rival.
+- A member (mark 1) races for the stake of the leader until the leader is beaten; the leader's stake is always CP and a win over a member
+  gives none. The first win over a leader (mark 2) takes the whole team out of the parking. CP stakes are halved once the level has failed.
+- FUN_00239E70 (level failed): `+0xCD0/1` keep `+0x17/18`, `+0xC10` = 1, bit in `+0xC88+4·level`, a fifth of the fans leave, bit `+0xCA0`.
+- FUN_0023A1B0 (mark 9): counters `+0xC48..0xC53` and `+0xCA0..` = 0, `+0x5680` bit 4, bonus 1500/2500/3500 (failed level 3900/6500/9100).
+- Checked in the port: loss, rematch, a part (16), a car (65). Not seen: a prize (raw+8), level bonus.
+- **Not ported**: the events queued for the pages after the race (type 0 item won, 1, 5 conversation), so the pages 0x12..0x1D do not
+  show; `+0xC34` (desc+0xE18), `+0xC08` (230 km/h reached), best values FUN_00352730 / 00352670, wear FUN_0032CA30.
 
 Today's list `sys+0x5254`, weekly stats `+0x58..`/`+0xBC0..`, clock and day advance: none seen in these
 functions (OPEN).
@@ -347,3 +359,15 @@ wandering; tyre exchange detail; conversations (screen 0x35); COURSE INFO; resul
 | drain rate, contact k1/k2 kinds, shared multiplier | RAM dumps during a run with a gap and after a wall hit |
 
 Saving must not be triggered during captures.
+
+## 10. TIRE EXCHANGE (states 6, 7, 8), compared with PCSX2_ref
+
+| State | Drawing |
+|---|---|
+| 6 rows | 19389 stays with title and label lifted by 16 (sequence 0x303 with the exit of the menu, 0x304 on the way back, 10 frames); 19670: white plates 0x2FE in (18) / 0x2FF out (14), texts 0x31B..0x31D, yellow plates 12..14 blink; none once a row is chosen |
+| 7 list | 19671 (0x300, loop 0x301), 19580 (0x20C, texts and light from frame 30, thumb from the start, light and arrows count from there), 19672 (0x302): types 0x9BD + type, level in blue, from frame 60 |
+| 8 notice | 19306 (0x8): 0xE87 (side), part name, 0xE88; light and arrows of the list go on under it |
+
+Rows → list and OK → menu are fades inside the screen (40 out, 20 in; the label of the menu is there at once). The row is kept between
+visits, the list starts on its first entry. The change is written when state 8 is left, in memory only.
+Capture te1, 124 frames, without the film: 45 dB or more except single frames whose lines come from the neighbouring field (33-44).

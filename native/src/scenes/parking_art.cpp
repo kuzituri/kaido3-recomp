@@ -7,7 +7,10 @@
 #include "formats/car_db.h"
 #include "formats/toc.h"
 #include "platform/log.h"
+#include "scenes/car_pages_art.h"
 #include "scenes/info_text.h"
+#include "scenes/parts_art.h"
+#include "scenes/parts_state.h"
 #include "scenes/test_run_art.h"
 
 namespace garage {
@@ -16,12 +19,16 @@ namespace {
 // Packages for GO PASS (0x0B) and Parking Area (0x09) (go_pass.md 1-2, parking.md 2-3, 5).
 constexpr uint32_t kTocHeader = 19301;
 constexpr uint32_t kTocHelp = 19241;
+constexpr uint32_t kTocNotice = 19306;
 constexpr uint32_t kTocPopup = 19307;
 constexpr uint32_t kTocGpNames = 19386;     // a8
 constexpr uint32_t kTocGpFrame = 19387;     // a9
 constexpr uint32_t kTocGpMap = 19388;       // aa
 constexpr uint32_t kTocGpMenu = 19389;      // ab
 constexpr uint32_t kTocGpPractice = 19537;  // 13b: TA ATTACK / CA ATTACK sub-menu
+constexpr uint32_t kTocGpTyreSide = 19670;  // TIRE EXCHANGE side menu
+constexpr uint32_t kTocGpTyreBg = 19671;    // TIRE EXCHANGE list background
+constexpr uint32_t kTocGpTyreBar = 19672;   // TIRE EXCHANGE fitted tyres bar
 
 constexpr uint32_t kTocPkFrame = 19543;     // 12b
 constexpr uint32_t kTocPkMap = 19524;       // 12c
@@ -36,20 +43,28 @@ constexpr uint32_t kTocPkMark = 19536;      // 139
 constexpr uint32_t kTocPkTalk = 19445;      // ad
 
 constexpr uint32_t kLoadList[] = {
-    19386, 19387, 19388, 19389, 19537,
+    19386, 19387, 19388, 19389, 19537, 19670, 19671, 19672, 19580,
     19543, 19524, 19525, 19526, 19527, 19528, 19529, 19533, 19530, 19531, 19532, 19536, 19445,
-    19307,
+    19306, 19307,
 };
 
 // Sequences (parking.md 2, 3, 5).
 constexpr int kSeqBlink = 0;
-constexpr int kBlinkPeriod = 31;
 constexpr int kSeqArrows = 0x2B;
 constexpr int kSeqGpNamesIn = 0x90, kSeqGpNamesRight = 0x92, kSeqGpNamesLeft = 0x93;
 constexpr int kSeqGpFrameIn = 0x94, kSeqGpFrameLoop = 0x95;
 constexpr int kSeqGpMapIn = 0x96, kSeqGpMapMark = 0x98;
 constexpr int kSeqGpMenuIn = 0x99, kSeqGpMenuOut = 0x9B;
 constexpr int kSeqGpPracticeIn = 0x1D1, kSeqGpPracticeOut = 0x1D2;
+constexpr int kSeqGpTyreSideIn = 0x2FE, kSeqGpTyreSideOut = 0x2FF;
+constexpr int kPropY = 3;
+constexpr double kGpTitleLift = -16.0;
+constexpr int kSeqGpTitleUp = 0x303, kSeqGpTitleDown = 0x304;   // the title and its label make room for the three rows
+constexpr int kSeqGpTyreBgIn = 0x300, kSeqGpTyreBgLoop = 0x301;
+constexpr int kSeqGpTyreBarIn = 0x302;
+constexpr int kSeqSpareRowsIn = 0x20C;
+constexpr int kSeqNoticeIn = 0x8;
+constexpr uint32_t kNoticeText = 17;
 
 constexpr uint32_t kMsgTwo = 0x35F, kMsgTa = 0x3A3, kMsgCa = 0x369, kMsgAttack = 0x361;   // TA / CA ATTACK (19537)
 
@@ -830,29 +845,34 @@ bool ParkingArt::load(home::HomeArt& kit, const IFileSource& game, std::string& 
 }
 
 void ParkingArt::draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassState& st,
-                              const GpuTexture& fb, std::vector<GsDraw>& out, const GsDraw* film) const {
+                              const GpuTexture& fb, std::vector<GsDraw>& out, const GsDraw* film,
+                              const saveio::SaveData* save, const partslib::PartsData* parts) const {
     home::HomeArt::Ctx cx;
     cx.L = L;
     cx.first = st.first;
     cx.fb = &fb;
     cx.out = &out;
 
-    // 19387 frame over film (0x94 once per visit, 0x95 looping).
-    const int64_t fc = std::max<int64_t>(L - st.frame_first, 0);
-    kit.play_seq(cx, kTocGpFrame, kSeqGpFrameIn, st.fresh_entry ? fc : kSeqGpFrameIn, false);
-    kit.play_seq(cx, kTocGpFrame, kSeqGpFrameLoop, fc, true);
-    if (film != nullptr) {   // the ground (shape 16), the film, then the cover that fades away (15) and the plates
-        home::HomeArt::Ctx base = cx;
-        for (uint32_t p = 0; p < 16; ++p) base.ov[{kTocGpFrame, p}][kPropAlpha] = 0.0;
-        kit.walk(base, kTocGpFrame, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-        out.push_back(*film);
-        cx.ov[{kTocGpFrame, 16}][kPropAlpha] = 0.0;
-    }
-    kit.walk(cx, kTocGpFrame, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-
-    const bool on_course = (st.page == GoPassState::Page::kCourse);
+    const bool on_tyre_list = (st.page == GoPassState::Page::kTyreList || st.page == GoPassState::Page::kTyreDone);
     const int64_t c = std::max<int64_t>(L - st.first, 0);
     const uint32_t cur = static_cast<uint32_t>(std::clamp(st.course, 0, kGoPassCourseCount - 1));
+
+    if (!on_tyre_list) {
+        // 19387 frame over film (0x94 once per visit, 0x95 looping).
+        const int64_t fc = std::max<int64_t>(L - st.frame_first, 0);
+        kit.play_seq(cx, kTocGpFrame, kSeqGpFrameIn, st.fresh_entry ? fc : kSeqGpFrameIn, false);
+        kit.play_seq(cx, kTocGpFrame, kSeqGpFrameLoop, fc, true);
+        if (film != nullptr) {   // the ground (shape 16), the film, then the cover that fades away (15) and the plates
+            home::HomeArt::Ctx base = cx;
+            for (uint32_t p = 0; p < 16; ++p) base.ov[{kTocGpFrame, p}][kPropAlpha] = 0.0;
+            kit.walk(base, kTocGpFrame, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+            out.push_back(*film);
+            cx.ov[{kTocGpFrame, 16}][kPropAlpha] = 0.0;
+        }
+        kit.walk(cx, kTocGpFrame, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    }
+
+    const bool on_course = (st.page == GoPassState::Page::kCourse);
 
     if (on_course) {
         const int64_t mc = (st.course_step != 0 && st.course_move >= 0) ? (L - st.course_move) : kLenGpMove;
@@ -930,6 +950,115 @@ void ParkingArt::draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassS
         kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         kit.cp_text(cx);
         draw_help(kit, cx, 0xE83u + 2u, true);
+    } else if (st.page == GoPassState::Page::kTyreSide) {
+        // State 6: 19386 held + 19389 label bar + 19670 FRONT & REAR / FRONT / REAR.
+        kit.play_seq(cx, kTocGpNames, kSeqGpNamesIn, kLenGpNamesIn, false);
+        const uint32_t base[3] = {19, 0, 40};
+        for (uint32_t i = 0; i < 3; ++i) {
+            cx.frame_ov[{kTocGpNames, 2 + 2 * i}] = base[i] + cur;
+            cx.frame_ov[{kTocGpNames, 3 + 2 * i}] = base[i] + cur;
+        }
+        cx.ov[{kTocGpNames, 8}][kPropAlpha] = 0.0;
+        kit.walk(cx, kTocGpNames, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        kit.play_seq(cx, kTocGpMenu, kSeqGpMenuOut, kLenGpMenuOut, false);
+        kit.play_seq(cx, kTocGpMenu, kSeqGpTitleUp, kLenGpMenuOut, false);
+        for (uint32_t i = 0; i < static_cast<uint32_t>(kGoPassMenuItems); ++i) cx.ov[{kTocGpMenu, 6 + i}][kPropAlpha] = 0.0;
+        kit.walk(cx, kTocGpMenu, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        {
+            TestRunArt::Boxes mboxes;
+            TestRunArt::collect_boxes(kit, kTocGpMenu, -1, 0.0, kGpTitleLift, mboxes);
+            TestRunArt::text_at(kit, cx, kTocGpMenu, mboxes, 14, 0xE7Fu + 3u, kLabelFont);
+        }
+
+        const bool leaving = st.exit_at >= 0;
+        kit.play_seq(cx, kTocGpTyreSide, leaving ? kSeqGpTyreSideOut : kSeqGpTyreSideIn, leaving ? (L - st.exit_at) : c, false);
+        for (uint32_t i = 0; i < 3; ++i) cx.ov[{kTocGpTyreSide, 12u + i}][kPropAlpha] = 0.0;
+        const bool open = !leaving && L >= st.input_from();
+        if (open && st.inner_fade_at < 0) {   // no light once a row has been chosen
+            const int64_t bk = std::max<int64_t>(L - st.blink_origin, 0) % kBlinkPeriod;
+            const double ba = kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
+            const uint32_t side = static_cast<uint32_t>(std::clamp(st.tyre_side, 0, 2));
+            cx.ov[{kTocGpTyreSide, 12u + side}][kPropAlpha] = ba;
+        }
+        kit.walk(cx, kTocGpTyreSide, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (open) {
+            TestRunArt::Boxes tboxes;
+            TestRunArt::collect_boxes(kit, kTocGpTyreSide, -1, 0.0, 0.0, tboxes);
+            for (uint32_t i = 0; i < 3; ++i) {
+                const auto it = tboxes.find(i);
+                if (it == tboxes.end()) continue;
+                const home::HomeArt::Box b = kit.box(kTocGpTyreSide, i);
+                InfoText::put(kit, cx, kTocGpTyreSide, i, it->second.first - b.x, it->second.second - b.y,
+                              InfoText::message(kit, 0x31Bu + i), InfoText::kLatin);
+            }
+        }
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+        draw_help(kit, cx, 0xE83u + 3u, true);
+    } else if (on_tyre_list) {
+        // States 7 & 8: 19671 background, 19580 spares list, 19672 fitted tyres bar, optional 19306 popup.
+        kit.play_seq(cx, kTocGpTyreBg, kSeqGpTyreBgIn, c, false);
+        kit.play_seq(cx, kTocGpTyreBg, kSeqGpTyreBgLoop, c, true);
+        kit.walk(cx, kTocGpTyreBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        if (parts && parts->valid) {
+            CarPagesArt::SparesDraw sd;
+            sd.list = &st.tyre_spares;
+            sd.parts = &parts->parts;
+            sd.view = &st.tyre_list;
+            sd.page_from = st.first;
+            sd.page_out = -1;
+            sd.steady_from = st.first + kGpTyreTextsFrom - 1;
+            sd.thumb_from = st.first;
+            sd.seq_in = kSeqSpareRowsIn;
+            sd.texts_from = st.first + kGpTyreTextsFrom;
+            sd.show_fitted = false;
+            sd.show_title = false;
+            CarPagesArt::draw_spares(kit, cx, sd);
+        }
+
+        kit.play_seq(cx, kTocGpTyreBar, kSeqGpTyreBarIn, c, false);
+        kit.walk(cx, kTocGpTyreBar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (save && save->usable() && parts && parts->valid && c >= kLenGpTyreListIn) {
+            const uint8_t* rec = save->car_record();
+            if (rec) {
+                auto blue = [](InfoText::Glyphs g) {
+                    for (uint32_t& code : g) code = (code & 0xFFFFu) | (4u << 16);
+                    return g;
+                };
+                const auto tyre = [&](uint32_t box, int type, int level) {
+                    if (level != 0) partslib::PartsArt::put_msg(kit, cx, kTocGpTyreBar, box, 0x9BDu + static_cast<uint32_t>(type));
+                    partslib::PartsArt::put_glyphs(kit, cx, kTocGpTyreBar, box + 1u,
+                        blue(level == 0 ? InfoText::message(kit, 0x98Eu) : CarPagesArt::part_level(kit, 0x19 + type, level)));
+                };
+                tyre(0u, rec[0x29], rec[0x2A]);
+                tyre(2u, rec[0x2D], rec[0x2E]);
+            }
+        }
+
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+        kit.help_panel(cx, home::HomeArt::HelpBar::kClosed);
+        cx.ov[{kTocHelp, 0}][kPropBank] = 1;
+        if (st.page == GoPassState::Page::kTyreDone) cx.ov[{kTocHelp, 2}][kPropBank] = 1;
+        kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+
+        if (st.page == GoPassState::Page::kTyreDone && st.tyre_popup_at >= 0) {
+            const int64_t pc = std::max<int64_t>(L - st.tyre_popup_at, 0);
+            kit.play_seq(cx, kTocNotice, kSeqNoticeIn, pc, false);
+            kit.walk(cx, kTocNotice, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+            if (pc >= kLenGpTyreDoneIn) {
+                InfoText::Glyphs done_text = InfoText::message(kit, 0xE87u, {kit.msg(0x31Bu + static_cast<uint32_t>(std::clamp(st.tyre_side, 0, 2)))});
+                if (parts && parts->valid && st.tyre_part >= 0) {
+                    const InfoText::Glyphs name = CarPagesArt::part_name(kit, parts->parts, parts->parts.part(st.tyre_part));
+                    done_text.insert(done_text.end(), name.begin(), name.end());
+                }
+                const InfoText::Glyphs tail = InfoText::message(kit, 0xE88u);
+                done_text.insert(done_text.end(), tail.begin(), tail.end());
+                partslib::PartsArt::question(kit, cx, kTocNotice, kNoticeText, done_text);
+            }
+        }
     } else {
         // State 1: 19386 held (it comes in on a fresh entry) + 19389 submenu.
         kit.play_seq(cx, kTocGpNames, kSeqGpNamesIn, st.fresh_entry ? c : kLenGpNamesIn, false);
@@ -943,6 +1072,14 @@ void ParkingArt::draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassS
 
         const bool leaving = st.exit_at >= 0;
         kit.play_seq(cx, kTocGpMenu, leaving ? kSeqGpMenuOut : kSeqGpMenuIn, leaving ? (L - st.exit_at) : c, false);
+        double label_dy = 0.0;
+        if ((leaving && st.exit_to == GoPassState::Page::kTyreSide) || (!leaving && st.from_tyres)) {
+            const int seq = leaving ? kSeqGpTitleUp : kSeqGpTitleDown;
+            const int64_t mc = std::min<int64_t>(leaving ? L - st.exit_at : c, kit.seqs_.at(seq).length);
+            kit.play_seq(cx, kTocGpMenu, seq, mc, false);
+            const double label_y = kit.box(kTocGpMenu, 14).y;
+            label_dy = kit.seqs_.at(seq).value(14, kPropY, mc, label_y) - label_y;
+        }
         for (uint32_t i = 0; i < static_cast<uint32_t>(kGoPassMenuItems); ++i) {
             if (((st.menu_mask >> i) & 1u) == 0) cx.ov[{kTocGpMenu, 2 + i}][kPropAlpha] = kDisabledAlpha;
             cx.ov[{kTocGpMenu, 6 + i}][kPropAlpha] = 0.0;   // cursor
@@ -954,9 +1091,10 @@ void ParkingArt::draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassS
                 kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
         }
         kit.walk(cx, kTocGpMenu, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-        if (open || (leaving && st.exit_to == GoPassState::Page::kPractice) || (!leaving && (st.label_held || st.fresh_entry))) {
+        if (open || (leaving && (st.exit_to == GoPassState::Page::kPractice || st.exit_to == GoPassState::Page::kTyreSide)) ||
+            (!leaving && (st.label_held || st.fresh_entry))) {
             TestRunArt::Boxes boxes;
-            TestRunArt::collect_boxes(kit, kTocGpMenu, -1, 0.0, 0.0, boxes);
+            TestRunArt::collect_boxes(kit, kTocGpMenu, -1, 0.0, label_dy, boxes);
             TestRunArt::text_at(kit, cx, kTocGpMenu, boxes, 14, 0xE7Fu + static_cast<uint32_t>(st.menu_cursor), kLabelFont);
         }
         kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);

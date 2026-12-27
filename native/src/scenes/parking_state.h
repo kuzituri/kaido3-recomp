@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "formats/save_data.h"
+#include "game/part_list.h"
+#include "scenes/list_view.h"
 #include "scenes/load_waits.h"
 #include "scenes/rival_info.h"
 
@@ -28,9 +30,15 @@ constexpr int64_t kLenGpMapIn = 50;         // 19388 seq 0x96
 constexpr int64_t kLenGpMove = 11;          // 19386 seq 0x92 / 0x93
 constexpr int64_t kLenGpMenuIn = 42;        // 19389 seq 0x99
 constexpr int64_t kLenGpMenuOut = 17;       // 19389 seq 0x9B
+constexpr int64_t kLenGpTyreSideIn = 18;    // 19670 seq 0x2FE
+constexpr int64_t kLenGpTyreSideOut = 14;   // 19670 seq 0x2FF
+constexpr int64_t kLenGpTyreListIn = 60;    // 19671 seq 0x300
+constexpr int64_t kLenGpTyreDoneIn = 17;    // 19306 seq 0x8
+constexpr int64_t kGpTyreTextsFrom = 30;   // the rows of the list are written, the light starts
+constexpr int kGpTyreLines = 10;
 
 struct GoPassState {
-    enum class Page { kCourse = 0, kMenu = 1, kPractice = 3 };
+    enum class Page { kCourse = 0, kMenu = 1, kPractice = 3, kTyreSide = 6, kTyreList = 7, kTyreDone = 8 };
     enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kEnterParking, kEnterPractice, kExitHome };
 
     Page page = Page::kCourse;
@@ -39,8 +47,16 @@ struct GoPassState {
     int course_step = 0;        // -1 left, +1 right, 0 none
     int64_t course_move = -1;
     int menu_cursor = 1;        // scr+0x1F1 (0..3)
-    bool label_held = false;     // the menu comes back from PRACTICE: its label is there from the first frame
+    bool label_held = false;     // the menu comes back from PRACTICE / TIRE EXCHANGE: its label is there from the first frame
+    bool from_tyres = false;    // the menu comes back from the rows of TIRE EXCHANGE: the title slides down
     int practice_kind = 0;      // scr+0x1F3 (0 TA ATTACK, 1 CA ATTACK)
+    int tyre_side = 0;          // 0 both, 1 front, 2 rear
+    ListView tyre_list;
+    std::vector<game::PartList::Spare> tyre_spares;
+    int tyre_part = -1;         // chosen part id for kTyreDone
+    int64_t tyre_popup_at = -1; // 19306 seq 8 start label
+    int64_t tyre_popup_out = -1;
+    bool tyre_committed = false;
     int night = 1;              // scr+0x1F4 (sys+0xD14)
     uint32_t course_mask = 0x7FFu;   // scr+0x1EC
     uint32_t menu_mask = 0x6u;       // scr+0x1F8
@@ -49,9 +65,14 @@ struct GoPassState {
     int64_t first = 0;          // first draw label of current state
     int64_t frame_first = 0;    // first draw label of 19387 (plays once per visit)
     int64_t blink_origin = 0;
-    int64_t exit_at = -1;       // 19389 exit (0x9B), 19537 exit (0x1D2) or fade-out start
+    int64_t exit_at = -1;       // 19389 exit (0x9B), 19537 exit (0x1D2), 19670 exit (0x2FF) or fade-out start
     Page exit_to = Page::kCourse;
     int64_t fade_out_at = -1;   // fade to HOME, screen 9 or screen 0x1A
+    int64_t inner_fade_at = -1;     // inner fade-out start (between tyre pages / back to menu)
+    int64_t inner_fade_in_at = -1;  // label when the inner fade target opens
+    int64_t inner_fade_in_from = -1;// first label of the 20-label inner fade-in
+    Page inner_fade_to = Page::kTyreSide;
+    bool inner_fade_commit = false; // write the chosen tyre change when inner fade finishes
     bool fade_to_parking = false;
     bool fade_to_practice = false;
     int64_t practice_in_len = 0;    // 19537 seq 0x1D1 length (filled from sequence bank)
@@ -60,8 +81,8 @@ struct GoPassState {
     void open_from_home(int64_t first_L, const saveio::SaveData& save);
     void open_from_parking(int64_t first_L, const saveio::SaveData& save, int prev_course);
     void open_from_practice(int64_t first_L, const saveio::SaveData& save, int prev_course, int prev_kind);
-    void update(int64_t L, const saveio::SaveData& save);
-    Event tick(int64_t L, uint16_t edges, saveio::SaveData& save);
+    void update(int64_t L, saveio::SaveData& save, const game::PartList* parts = nullptr);
+    Event tick(int64_t L, uint16_t edges, saveio::SaveData& save, const game::PartList* parts = nullptr);
 
     int64_t input_from() const;
     int64_t fade_exit_label() const { return fade_out_at >= 0 ? fade_out_at + kGoPassFadeLen + go_pass_black() + (fade_to_practice ? load_waits::frames(21, 0) : 0) : -1; }
@@ -72,6 +93,7 @@ struct GoPassState {
 private:
     int step_course(int dir) const;
     int step_menu(int dir) const;
+    void build_tyre_list(const saveio::SaveData& save, const game::PartList* parts, int64_t first_L);
 };
 
 // ------------------------------------------------------------------ Parked rivals (FUN_0022EFF0)
@@ -99,11 +121,6 @@ struct RivalStake {
     bool conquest = false;      // wins >= 1
 };
 RivalStake rival_stake(const saveio::SaveData& save, const RivalTable& rivals, int rival_id);
-
-// In-memory post-race writes (FUN_0022C2F0, FUN_00233A90, FUN_00234A00; go_pass.md 6.1-6.3).
-// Does NOT write to the memory card.
-void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, int rival_id,
-                         bool win, int32_t final_sp, uint32_t battle_kind);
 
 // ------------------------------------------------------------------ Screen 0x09: Parking Area
 // Sequence lengths from parking.md sections 2 and 3 (in frames).

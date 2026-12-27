@@ -323,7 +323,7 @@ void CarPagesArt::draw_spares(const home::HomeArt& kit, home::HomeArt::Ctx& cx, 
     show(0, top > 0);
     show(1, top + l.lines < l.total);
     for (uint32_t k = 0; k < 2; ++k) {
-        show(kSpareThumb + k, L > s.steady_from);   // not before the page has come in
+        show(kSpareThumb + k, s.thumb_from >= 0 ? L >= s.thumb_from : L > s.steady_from);   // not before the page has come in
         cx.ov[{kTocSpare, kSpareThumb + k}][kPropSy] = kTrackLen / kThumbLen * std::min(1.0, static_cast<double>(l.lines) / std::max(l.total, 1));
         cx.ov[{kTocSpare, kSpareThumb + k}][kPropY] = kTrackY + kTrackLen / std::max(l.total, 1) * l.bar(L);
     }

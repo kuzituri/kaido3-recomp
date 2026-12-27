@@ -24,6 +24,10 @@
 
 #include "scenes/test_run_art.h"
 
+namespace partslib {
+struct PartsData;
+}
+
 namespace garage {
 
 class Parking3D {
@@ -108,9 +112,10 @@ class ParkingArt {
 public:
     static bool load(home::HomeArt& kit, const IFileSource& game, std::string& err);
 
-    // Screen 0x0B: GO PASS (states 0 and 1). Draws film (if non-null) behind frame 19387.
+    // Screen 0x0B: GO PASS (states 0, 1, 3, 6, 7, 8). Draws film (if non-null) behind frame 19387.
     void draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassState& st,
-                      const GpuTexture& fb, std::vector<GsDraw>& out, const GsDraw* film = nullptr) const;
+                      const GpuTexture& fb, std::vector<GsDraw>& out, const GsDraw* film = nullptr,
+                      const saveio::SaveData* save = nullptr, const partslib::PartsData* parts = nullptr) const;
 
     // Screen 0x09: Parking Area map (state 0) or card view (states 1, 2, 3, 6, 0xF).
     void draw_parking(const home::HomeArt& kit, int64_t L, const ParkingState& st,

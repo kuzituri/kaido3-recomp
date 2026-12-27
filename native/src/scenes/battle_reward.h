@@ -1,0 +1,23 @@
+#pragma once
+// What a rival race changes in the system data (FUN_0022C2F0, FUN_00233A90, FUN_00234A00; go_pass.md 6.1-6.3). In memory only.
+#include <cstdint>
+
+#include "formats/save_data.h"
+#include "game/dealer.h"
+#include "scenes/rival_info.h"
+
+namespace garage {
+
+struct BattleOutcome {
+    int rival_id = -1;
+    bool win = false;
+    int32_t final_sp = 0;
+    uint32_t battle_kind = 0;
+    float power_diff = 0.0f;   // desc+0xECC: power of the own car less that of the rival
+    float distance_km = 0.0f;  // desc+0xE1C
+};
+
+void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, const game::DealerData& prices, const BattleOutcome& r,
+                         uint32_t& rng);
+
+}  // namespace garage

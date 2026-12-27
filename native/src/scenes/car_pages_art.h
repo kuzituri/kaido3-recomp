@@ -23,6 +23,7 @@ public:
         int64_t page_from = 0;      // label origin for seq 0x20E (CarPages passes page_from - 1)
         int64_t page_out = -1;
         int64_t steady_from = 0;
+        int64_t thumb_from = -1;    // the thumb of the bar from this label on, -1 = after steady_from
         int seq_in = 0x20E;         // SCRAP PARTS: 0x20C
         int64_t texts_from = 0;     // names and badges from this label on
         bool active = true;         // light and arrows enabled (false under a popup)

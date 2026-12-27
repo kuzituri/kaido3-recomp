@@ -45,7 +45,7 @@ Full bar = 272 px. No upper clamp, no colour change, no low-SP blink. **FACT**
 3. prevSP = SP.
 
 Bit 0x02 is set for a contact record whose test (FUN_001581D0) returns 0 = the hit that costs SP (go_pass damage).
-The bits are cleared every frame. SP drained by the gap alone leaves no trail. **FACT** (class of contact: GUESS)
+The bits are cleared every frame. SP drained by the gap alone leaves no trail. **FACT** (only a wall sets the bit, go_pass.md 5)
 
 ### 1.2 Names (only when byte hud+0x490 == 0)
 | Text | Message | Mark |

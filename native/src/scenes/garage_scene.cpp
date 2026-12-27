@@ -1,5 +1,7 @@
 #include "scenes/garage_scene.h"
 
+#include "scenes/battle_reward.h"
+
 #include <algorithm>
 #include <chrono>
 #include <climits>
@@ -172,6 +174,9 @@ void GarageScene::start_go_pass(int64_t first_label) {
     go_pass_.practice_in_len = practice_lens_.gp_in;
     go_pass_.practice_out_len = practice_lens_.gp_out;
     go_pass_.open_from_home(first_label, *save_);
+    std::string perr;
+    if (!parts_data_.valid && !partslib::load_data(*game_, *save_, parts_data_, perr)) log_info("parts: %s", perr.c_str());
+    if (parts_data_.valid) partslib::PartsArt::fill_lengths(art_.kit(), parts_data_);
     if (log_) log_info("go_pass: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
@@ -451,9 +456,10 @@ void GarageScene::finish_battle(bool win, int64_t L) {
         return;
     }
     if (parking_battle_ && battle_rival_id_ >= 0 && dev_battle_id_ < 0) {
-        const int32_t final_sp = battle_.sp().sp[0];
-        const uint32_t kind = static_cast<uint32_t>(battle_hud_state_.battle_kind);
-        apply_battle_result(*save_, art_.info().rivals(), battle_rival_id_, win, final_sp, kind);
+        const auto& sp = battle_.sp();
+        apply_battle_result(*save_, art_.info().rivals(), dealer_data_,
+                            {battle_rival_id_, win, sp.sp[0], static_cast<uint32_t>(battle_hud_state_.battle_kind), sp.power_diff, sp.distance_km}, parking_rng_);
+        art_.kit().cars_changed();
         const int ret_course = parking_.course;
         const int ret_area = parking_.area;
         leave_race(L);
@@ -2428,7 +2434,12 @@ void GarageScene::tick_go_pass(int64_t L, const PadFrame& in) {
         }
         return;
     }
-    const Event e = go_pass_.tick(L, in.triggered, *save_);
+    const Event e = go_pass_.tick(L, in.triggered, *save_, parts_data_.valid ? &parts_data_.parts : nullptr);
+    if (go_pass_.tyre_committed) {
+        go_pass_.tyre_committed = false;
+        art_.kit().cars_changed();
+        if (log_) log_info("go_pass: tyre side=%d part=%d", go_pass_.tyre_side, go_pass_.tyre_part);
+    }
     switch (e) {
     case Event::kNone: break;
     case Event::kMove: audio::sound().cue(audio::kCueMove); break;
@@ -2587,15 +2598,16 @@ void GarageScene::draw_go_pass(int64_t L, GsBatch& gs) {
         gs.clear_target(fb_);
         return;
     }
-    if (r_) preview_.update(*r_, *game_, true, now.black(L), now.course, now.night, now.frame_first, L);
+    const bool on_tyre_list = (now.page == GoPassState::Page::kTyreList || now.page == GoPassState::Page::kTyreDone);
+    if (r_ && !on_tyre_list) preview_.update(*r_, *game_, true, now.black(L), now.course, now.night, now.frame_first, L);
     std::vector<GsDraw> ui;
     GsDraw clear;
     clear.clear = true;
     clear.target = &fb_;
     ui.push_back(clear);
     GsDraw film;
-    const bool has_film = !now.black(L) && preview_.picture(fb_, film);
-    parking_art_.draw_go_pass(art_.kit(), L, now, fb_, ui, has_film ? &film : nullptr);
+    const bool has_film = !on_tyre_list && !now.black(L) && preview_.picture(fb_, film);
+    parking_art_.draw_go_pass(art_.kit(), L, now, fb_, ui, has_film ? &film : nullptr, save_.get(), &parts_data_);
     for (const GsDraw& d : ui) emit_draw(d, gs);
 }
 

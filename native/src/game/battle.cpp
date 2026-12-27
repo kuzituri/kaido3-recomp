@@ -212,6 +212,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     else if (diff > 20.0f) { hi = 1.8f; lo = 1.2f; }
     else if (diff > 10.0f) { hi = 1.7f; lo = 1.3f; }
     else if (diff > 5.0f) { hi = 1.6f; lo = 1.4f; }
+    sp_.power_diff = p0 - p1;
     sp_.mult[0] = (p0 >= p1) ? hi : lo;
     sp_.mult[1] = (p0 >= p1) ? lo : hi;
 
@@ -226,6 +227,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
 void Battle::contact_step() {
     cars_[0].state_mut().contact_bits = 0;
     cars_[1].state_mut().contact_bits = 0;
+    pair_impulse_ = 0.0f;
 
     const Obb box_a = cars_[0].box_pose();
     const Obb box_b = cars_[1].box_pose();
@@ -261,7 +263,9 @@ void Battle::contact_step() {
             const V3 tb = ee::cross(ee::mul(ib, ee::cross(rb, n)), rb);
             const F den = inv_ma + inv_mb + ee::dot(n, ee::add(ta, tb));
             if (den > F(1e-6f)) {
-                const F j = (c / den) * F(1.1f);  // restitution 0.1, no friction (section 7.2)
+                const F j0 = c / den;
+                pair_impulse_ = j0.v;
+                const F j = j0 * F(1.1f);  // restitution 0.1, no friction (section 7.2)
                 const V3 J = ee::scale(n, j);
                 cars_[0].apply_contact_impulse(J, ee::cross(ra, J));
                 cars_[1].apply_contact_impulse(ee::neg(J), ee::cross(rb, ee::neg(J)));
@@ -400,12 +404,13 @@ void Battle::update_car_view(int i) {
     has_last_pos_[i] = true;
 }
 
-// go_pass.md section 5: SP rules for battle kind 0.
+// go_pass.md section 5: SP rules for battle kind 0, the gap for kinds 3 and 4.
 void Battle::update_sp_rules(bool go) {
     sp_.contact_dmg[0] = false;
     sp_.contact_dmg[1] = false;
     if (!go || sp_.ended) return;
     sp_.clock_ticks += 1;
+    sp_.distance_km += std::fabs(cars_[0].state().speed_ms) / 60.0f / 1000.0f;
     if (solo_) {
         if (caps_) {
             const int rest = ca_.rest(), had = ca_.section();
@@ -423,8 +428,20 @@ void Battle::update_sp_rules(bool go) {
         return;
     }
 
+    // Kinds 3 and 4: the first to be far enough ahead wins (200 m to 100 m, 100 m to 150 m), otherwise the first at the goal.
+    const bool gap_battle = info_.battle_kind == 3 || info_.battle_kind == 4;
+    if (gap_battle) {
+        const float gap = views_[0].dist - views_[1].dist;
+        const float win_at = info_.battle_kind == 4 ? 100.0f : 200.0f, lose_at = info_.battle_kind == 4 ? -150.0f : -100.0f;
+        if (gap >= win_at || gap <= lose_at) {
+            sp_.ended = true;
+            (gap > 0.0f ? sp_.player_won : sp_.rival_won) = true;
+            return;
+        }
+    }
+
     // Gap drain (FUN_001B63F0): mult is read from car0 for both cars (as decompiled in go_pass.md 5).
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 2 && !gap_battle; ++i) {
         const int o = (i + 1) & 1;
         const float behind = views_[o].dist - views_[i].dist;
         if (behind > 50.0f) {
@@ -456,18 +473,16 @@ void Battle::update_sp_rules(bool go) {
         return;
     }
 
-    // Contact damage (go_pass.md 5; GUESS: wall = k1*40, car = k2*10 when SP > 3000).
-    for (int i = 0; i < 2; ++i) {
-        const uint8_t c = cars_[i].state().contact_bits;
-        if (!c) continue;
-        int32_t dmg = 0;
-        if ((c & 2u) && !(c & 1u)) {
-            dmg = 40;
-        } else if ((c & 1u) && sp_.sp[i] > 3000) {
-            dmg = 10;
-        }
+    // Contact damage (go_pass.md 5): only the last contact of the frame counts, and the walls come after the other car.
+    for (int i = 0; i < 2 && !gap_battle; ++i) {
+        const CarPhysicsState& cs = cars_[i].state();
+        const bool wall = cs.wall_hit_count > 0;
+        if (!wall && !(cs.contact_bits & 1u)) continue;
+        int32_t dmg = wall ? 40 : sp_.sp[i] > 3000 ? 10 : 0;
+        const float impulse = wall ? cs.wall_hits[cs.wall_hit_count - 1].impulse : pair_impulse_;
+        if (impulse > 1000.0f) dmg = static_cast<int32_t>(static_cast<float>(dmg) * impulse / 1000.0f);
         sp_.sp[i] = std::max<int32_t>(0, sp_.sp[i] - dmg);
-        sp_.contact_dmg[i] = (dmg > 0);   // GUESS: any SP-costing contact sets bit 0x02 for the trail (battle_hud.md 1.1)
+        sp_.contact_dmg[i] = wall;   // only a wall leaves the trail on the bar (battle_hud.md 1.1)
     }
     if (sp_.sp[0] == 0) {
         sp_.ended = true;
