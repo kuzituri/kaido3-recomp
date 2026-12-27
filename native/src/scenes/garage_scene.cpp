@@ -2623,6 +2623,16 @@ void GarageScene::draw_parking(int64_t L, GsBatch& gs) {
         parking_3d_.load_area_cars(*r_, toc_, *game_, *save_, art_.info().rivals(), now.area);
         parking_3d_.emit(gs, g3d_.target(), g3d_.depth(), now, L);
         composite_3d(gs);
+        const float cover = now.cars_ready >= 0 ? static_cast<float>(art_.car_select().cover_alpha(art_.kit(), L - now.cars_ready)) : 0.0f;
+        if (cover > 0.0f) {   // black at the top, grey 64 at the bottom
+            const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
+            const float a = std::floor(128.0f * cover + 0.5f);
+            const auto vtx = [&](float x, float y) { const float g = y > 0.0f ? 64.0f : 0.0f; return GsVertex{x * W, y * H, 0, 0, g, g, g, a, 0}; };
+            const GsVertex c1[3] = {vtx(0, 0), vtx(1, 0), vtx(0, 1)}, c2[3] = {vtx(1, 0), vtx(0, 1), vtx(1, 1)};
+            gs.add_triangle(fb_, nullptr, GsBlend::kNormal, c1);
+            gs.add_triangle(fb_, nullptr, GsBlend::kNormal, c2);
+        }
+        if (now.cars_ready >= 0) art_.car_select().loading(art_.kit(), L, now.cars_from, now.cars_ready, fb_, ui, false, true);
     } else {
         GsDraw clear;
         clear.clear = true;

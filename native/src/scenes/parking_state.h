@@ -202,6 +202,7 @@ struct ParkingState {
 
     void open_from_go_pass(int64_t first_L, int course_idx, const saveio::SaveData& save);
     void open_after_battle(int64_t first_L, int course_idx, int prev_area, const saveio::SaveData& save);
+    int64_t cars_from = -1, cars_ready = -1;   // the ring covers the cars while the original reads them again
     void back_from_info(int64_t first_L);   // screen 4 -> submenu with the cursor on item 2
     void update(int64_t L, const saveio::SaveData& save, const RivalTable& rivals);
     Event tick(int64_t L, uint16_t edges, saveio::SaveData& save, const RivalTable& rivals);

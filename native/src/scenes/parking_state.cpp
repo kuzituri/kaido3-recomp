@@ -643,11 +643,17 @@ int64_t ParkingState::input_from() const {
     return first;
 }
 
+constexpr int64_t kCarsBlack = 6, kCarsRead = 41;
+
 void ParkingState::back_from_info(int64_t first_L) {
     info_at = -1;
     from_info = true;
     state = State::kSubmenu;
     submenu = 2;
+    // The original reads the cars again: black, then the ring in place of the picture (SEEN gp6).
+    first_L += load_waits::frames(kCarsBlack);
+    cars_ready = load_waits::reference ? first_L + kCarsRead : -1;
+    cars_from = first_L;
     first = sub_first = map_frame_first = first_L;
     blink_origin = first_L + kLenPkSubIn;
 }
@@ -661,6 +667,7 @@ int ParkingState::a128(int64_t L) const {
         return 0;
     }
     const int64_t c = L - map_frame_first + 1;
+    if (c < 1 && cars_ready >= 0) return 128;
     if (c >= 1 && c < kGoPassFadeInLen - 1) return static_cast<int>(128 * (kGoPassFadeInLen - c) / kGoPassFadeInLen);
     return 0;
 }
