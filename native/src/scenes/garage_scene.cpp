@@ -2899,6 +2899,14 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     // The drawn car and camera use the body origin; st.pos is the centre of mass (FUN_0016DF60).
                     const std::array<double, 3> body_pos = player_car().spec().body_position(st.pos, st.rot);
                     const int64_t display_tick = sn ? sn->n + race_first_ - modesel::kLabelOfTick : static_cast<int64_t>(clock_);
+                    if (battle_on_ && rival_g3d_ok_) {
+                        const game::CarPhysicsState& rst = sn ? sn->rival_st : battle_.car(1).state();
+                        const std::array<double, 3> rbody_pos = battle_.car(1).spec().body_position(rst.pos, rst.rot);
+                        course_.set_other_car(rbody_pos.data(), rst.rot, (sn ? sn->rival_lamps : rival_lamps_).head);
+                    } else {
+                        const double none[3] = {};
+                        course_.set_other_car(none, st.rot, 0.0f);
+                    }
                     course_.update_car_pose(g3d_, body_pos.data(), st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamps : lamps_,
                                             &st.ground_point[0][0], st.ground_shade, sn ? &sn->smoke : &smoke_.particles(),
                                             st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega,

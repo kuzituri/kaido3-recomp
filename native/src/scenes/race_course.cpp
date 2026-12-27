@@ -1716,6 +1716,27 @@ void RaceCourse::update_env(const RaceCamera& cam) {
 }
 
 // The sun reaches the car as far as the road under it is brighter than the ambient light; the light from above follows the road.
+void RaceCourse::set_other_car(const double pos[3], const float rot[9], float head) {
+    for (int i = 0; i < 3; ++i) {
+        other_pos_[i] = static_cast<float>(pos[i]);
+        other_forward_[i] = rot[i];
+    }
+    other_head_ = head;
+}
+
+// The second light of a car, dark in a test run: the headlights of the other car (GUESS), level and fading are a FIT.
+float RaceCourse::headlight_glow(const float lit[3], const float lamp[3], const float forward[3], float head, float from[3]) {
+    float len = 0.0f, ahead = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        from[i] = lamp[i] - lit[i];
+        len += from[i] * from[i];
+        ahead -= from[i] * forward[i];
+    }
+    len = std::max(std::sqrt(len), 0.1f);
+    for (int i = 0; i < 3; ++i) from[i] /= len;
+    return kHeadlightOnCar * head * std::clamp(2.0f * ahead / len, 0.0f, 1.0f) * std::min(1.0f, kHeadlightReach / len);
+}
+
 void RaceCourse::set_car_light(garage::Garage3D& g, const float* shade, float glow, const float* from) {
     const float road = shade ? (shade[0] + shade[1] + shade[2]) / 3.0f : 1.0f;
     ModelDrawSpec::RaceLight l = car_light_;
@@ -1863,7 +1884,12 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     set_headlights(cam.car, lamps);
     road_mirror_ = road_color_.tex && ground && !view.seat();   // GUESS: from the seat the road mirrors no car
     set_camera(cam);
-    set_car_light(g, shade);
+    float glow = 0.0f, from[3] = {1.0f, 0.0f, 0.0f};
+    if (other_head_ > 0.0f) {
+        const float own[3] = {static_cast<float>(pos[0]), static_cast<float>(pos[1]), static_cast<float>(pos[2])};
+        glow = headlight_glow(own, other_pos_, other_forward_, other_head_, from);
+    }
+    set_car_light(g, shade, glow, from);
     if (view.seat()) env_pass_.draws.clear();   // the car is not seen
     else update_env(cam);
 
@@ -1985,20 +2011,8 @@ void RaceCourse::append_rival_car(garage::Garage3D& rival_g, const double pos[3]
         v.shadow_alpha = std::clamp(0.587f * shade[0] + 0.114f * shade[1] + 0.29f * shade[2], dark ? 0.7f : 0.5f, dark ? 1.0f : 0.9f);
     }
     if (lamps.night) lamp_shadows(v);
-    // The second light of a car, dark in a test run: here our headlights (GUESS), level and fading are a FIT.
     float glow = 0.0f, from[3] = {1.0f, 0.0f, 0.0f};
-    if (last_race_view_.lamps.head > 0.0f) {
-        const modelxf::Mat4& own = last_race_view_.car;
-        float len = 0.0f, ahead = 0.0f;
-        for (int i = 0; i < 3; ++i) {
-            from[i] = own.m[3][i] - v.car.m[3][i];
-            len += from[i] * from[i];
-            ahead -= from[i] * own.m[0][i];
-        }
-        len = std::max(std::sqrt(len), 0.1f);
-        for (float& x : from) x /= len;
-        glow = kHeadlightOnCar * last_race_view_.lamps.head * std::clamp(2.0f * ahead / len, 0.0f, 1.0f) * std::min(1.0f, kHeadlightReach / len);
-    }
+    if (last_race_view_.lamps.head > 0.0f) glow = headlight_glow(v.car.m[3], last_race_view_.car.m[3], last_race_view_.car.m[0], last_race_view_.lamps.head, from);
     set_car_light(rival_g, shade, glow, from);
     rival_g.race_draws(v, car_pass_.draws);
 }

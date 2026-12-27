@@ -93,6 +93,8 @@ public:
                          const float* wheel_omega = nullptr,
                          const game::RaceFlame::Particles* flames = nullptr, const game::ViewState& view = {});
     // Appends the rival car draws (body, wheels, lights, shadow) into the same race pass after update_car_pose().
+    // The other car, whose headlights fall on ours; head = 0: none. Set before update_car_pose.
+    void set_other_car(const double pos[3], const float rot[9], float head);
     void append_rival_car(garage::Garage3D& rival_g, const double pos[3], const float rot[9], const float wheel_spin[4],
                           const garage::Garage3D::CarLamps& lamps = {}, const float* ground = nullptr, const float* shade = nullptr,
                           float steer_vis = 0.0f, const float* wheel_susp = nullptr, const float* wheel_omega = nullptr);
@@ -283,6 +285,8 @@ private:
     ModelDrawSpec::RaceLight car_light_{};   // sun at full strength
     float sun_level_ = 0.0f;                    // light of the sun on the car, this frame
     void set_car_light(garage::Garage3D& g, const float* shade, float glow = 0.0f, const float* from = nullptr);
+    static float headlight_glow(const float lit[3], const float lamp[3], const float forward[3], float head, float from[3]);
+    float other_pos_[3] = {}, other_forward_[3] = {}, other_head_ = 0.0f;
     void update_env(const RaceCamera& cam);
     void set_glow(const RaceCamera& cam);
     GpuTexture headlight_tex_;                  // beam of the headlights, raw alpha

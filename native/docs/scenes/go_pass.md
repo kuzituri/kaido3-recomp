@@ -271,7 +271,7 @@ points desc+0xED8. Order in a frame: time over the limit → lost, clock set to 
 
 Panels (FUN_001F3510, FUN_001F30D0): 19199 = name of the player's car as in 19292 (texts 20..22, icon 26), CLEAR TIME 0..6, PLAYER'S TIME 7..13;
 19195 = TOTAL POINT 30..35, CLEAR POINT 0..5 (frames 2..11), REST THE CAP 28, 29, CLEAR TIME 6..12, PLAYER'S TIME 15..21 (frames 13..22).
-SEEN (rk2, rk9): both panels, the start and the colours are the same; the ghost starts in the same place as the car, is drawn solid and has its
+SEEN (rk2, rk9; start screen 39.2-39.9 dB): both panels, the start and the colours are the same; the ghost starts in the same place as the car, is drawn solid and has its
 markers on the map and the bar. Counter and words are those of CA ATTACK. The page after the race shows BATTLE TIME for both (GUESS for CA). Seen only in the port: lost by
 time; a win was not run.
 
