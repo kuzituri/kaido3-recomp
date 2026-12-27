@@ -5,13 +5,13 @@ From static reading (Ghidra, RAM addresses) and the PCSX2_ref capture `pr2` (inp
 
 ## 1. In GO PASS (screen 0x0B)
 Menu item 2 (PRACTICE) → state 3: two buttons TA ATTACK / CA ATTACK (package id 13b = TOC 19537, sequences 0x1D1 / 0x1D2; SEEN 3230..3560),
-cursor `scr+0x1F3`; the SELECT hint is dimmed; help text as for the menu item. OK → fade → screen 0x1A. CANCEL → menu.
+texts 0 / 1 = message 0x35F ("%s %s") with 0x3A3 (TA) / 0x369 (CA) and 0x361 (ATTACK), cursor `scr+0x1F3`; the SELECT hint is dimmed; help text as for the menu item. OK → fade → screen 0x1A. CANCEL → menu.
 
 ## 2. Screen 0x1A (FACT)
 Ctor 002C3F10, vtable 0x3E2890: build 2C39A0, update 2C10B0, redraw 2C38B0 (courses < 11: 2C1F40, others 2C1860), state-enter 2C2D50, in-poll 2C2AB0,
 out-poll 2C2840, OK 2C0EA0, race request 2C3A50, marker glide 2C13F0.
 Packages (list 0x3C5890): common 0..9, 25, 26, 27, F1..F7, 143, own 13C..141 (13C background, 13D course bar for < 11, 13E the same for >= 11,
-13F markers for < 11, 140 markers for >= 11, 141 submenu); 7 = popup. TOC numbers: OPEN (resolve through the package table).
+13F markers for < 11, 140 markers for >= 11, 141 submenu); 7 = popup. TOC: 13C 19538, 13D 19539, 13E 19540, 13F 19461, 140 19541, 141 19542, popup 19307.
 
 | Field | Content |
 |---|---|
@@ -54,4 +54,7 @@ to the shown x; input is held until it ends. In state 1 GOAL never stays on STAR
 Request: course = FUN_0022A0C0(course), direction byte = START <= GOAL, +2 weather = FUN_0022A200(course, `sys+0xCD8`), +3 night = `sys+0xD14`,
 u16 +4 / +6 = START / GOAL, +8 = night ? `sys+0xCE4 + course * 4` : 0. Player's car record (compound by weather for +0xC4 = 2 or 3), start and goal points in the car
 entry too. Rule block: kind byte 2 for TA ATTACK, 1 for CA ATTACK, +0x14 = 4. Shift assist = 1 - (+0xC5).
-Rules, HUD and results of the two kinds during the race: OPEN.
+TA ATTACK is the race of TEST RUN (kind 2: PLAYER'S TIME, corner arrows, course map with GOAL distance, progress bar; SEEN in capture `pr3`, HAKONE 9 -> 0, night), with
+two differences seen: the words under the countdown are SECTION / PRACTICE in place of RUN / FOR / TRIAL, and the race may begin and end at any point.
+From OK on the question (pr3 4600) the screen is black until about 4950; GO at about 5190. CA ATTACK during the race, what happens at the goal, and the way back
+(screen 0x0B, state 3): OPEN.
