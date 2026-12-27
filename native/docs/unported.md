@@ -8,7 +8,7 @@
 
 ## B. 大きいもの（A のあと。順番はユーザーが決める）
 
-- 本物のレース（HOME → GO PASS、0x0B）: パーキング → SP BATTLE → 結果 → パーキングは一周できる（`scenes/parking.md`、`scenes/battle_hud.md`、`scenes/rival_drive.md`）。残りは接触の判定（いまは推定）、後ろの相手のライトの光、ほかの賭けと会話、CATEGORY RACE、PRACTICE、TIRE EXCHANGE、リプレイ
+- 本物のレース（HOME → GO PASS、0x0B）: パーキング → SP BATTLE → 結果 → パーキングは一周できる（`scenes/parking.md`、`scenes/battle_hud.md`、`scenes/rival_drive.md`）。SP / CA / TA / FL / LF の対戦、PRACTICE、TIRE EXCHANGE、勝敗でパーツや車が動くところも実装済み（`scenes/go_pass.md`、`scenes/practice.md`）。残りは CA / TA の相手のゴースト（ディスクの記録）、後ろの相手のライトが自分の車に当たる光（FL の開始で車が暗い）、獲得を知らせる画面（パーキングの状態 0x12〜0x1D）、接触の判定（いまは推定）、会話、CATEGORY RACE、リプレイ
 - KAIDO THEATER の RIVAL BATTLE（0x24、レース）
 - モード選択の RECORD CHALLENGE、RECORD TOUR、REPLAY THEATER、VS BATTLE
 - 社外のホイールとマフラー、ハンドル型コントローラー

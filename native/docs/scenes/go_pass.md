@@ -248,7 +248,7 @@ under it. Map scale to be measured from captures.
 
 The same banner is used for a win. Exact banner keys (motion bank 19077) and fade lengths: **OPEN**.
 
-### 5.3 Panel of the gap battles, 19197 (FUN_001F2DE0, flags FUN_001DA700) (FACT; seen only in the port)
+### 5.3 Panel of the gap battles, 19197 (FUN_001F2DE0, flags FUN_001DA700) (FACT; SEEN rk10: top of the screen 44 dB)
 
 | Part | What |
 |---|---|
@@ -262,7 +262,8 @@ Flashing (bank 0 → 2 → 0 in 25 frames, TOC 19077): sequence 0x19 on 0..4 whi
 ### 5.4 CA and TA battles (kinds 1, 2)
 
 FUN_002715D0 gives the rival's car flag 8 (ghost) and, when table 0x3D71B0 (`{u32 toc, toc_easier}` per rival, 0x15C rows) has an entry, 0x20
-and that number: **the rival is a recorded run**, BUILD.TOC 18861..18960, one pair per CA / TA rival. **The ghost is not drawn in the port.**
+and that number: **the rival is a recorded run**, BUILD.TOC 18861..18960, one pair per CA / TA rival. **The ghost is not drawn in the port** (file: header of
+u32[0] = 0xF70 or 0xF90 bytes, then packed input channels such as 00 3F 7F BF FF with run lengths, then records of 0x84 bytes; not read yet; option `sys+0x21D5C` = show it).
 Start on the centre line at `E - 3*dir`. Only the player's car has rules (FUN_001B3E40, +0xEE4 = 2): goal, time limit desc+0xED4, CA also the
 points desc+0xED8. Order in a frame: time over the limit → lost, clock set to the limit; then the goal (FUN_001B8350).
 "Easier" values rival+0x1C / +0x24, and AI speed × 0.8 (0 → 1.0 first), apply to a rival never beaten whose bit in `sys+0xCA0` is set
@@ -270,7 +271,8 @@ points desc+0xED8. Order in a frame: time over the limit → lost, clock set to 
 
 Panels (FUN_001F3510, FUN_001F30D0): 19199 = name of the player's car as in 19292 (texts 20..22, icon 26), CLEAR TIME 0..6, PLAYER'S TIME 7..13;
 19195 = TOTAL POINT 30..35, CLEAR POINT 0..5 (frames 2..11), REST THE CAP 28, 29, CLEAR TIME 6..12, PLAYER'S TIME 15..21 (frames 13..22).
-Counter and words are those of CA ATTACK. The page after the race shows BATTLE TIME for both (GUESS for CA). Seen only in the port: lost by
+SEEN (rk2, rk9): both panels, the start and the colours are the same; the ghost starts in the same place as the car, is drawn solid and has its
+markers on the map and the bar. Counter and words are those of CA ATTACK. The page after the race shows BATTLE TIME for both (GUESS for CA). Seen only in the port: lost by
 time; a win was not run.
 
 ## 6. After the race
