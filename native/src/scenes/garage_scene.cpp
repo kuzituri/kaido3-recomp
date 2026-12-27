@@ -77,6 +77,12 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     if (!stickertune::StickerTuneArt::load(art_.kit(), *game_, err)) return false;
     stickertune::StickerTuneArt::fill_lengths(art_.kit(), sticker_tune_lens_);
     if (!ParkingArt::load(art_.kit(), *game_, err)) return false;
+    if (!PracticeArt::load(art_.kit(), *game_, err)) return false;
+    PracticeArt::fill_lengths(art_.kit(), practice_lens_);
+    go_pass_.practice_in_len = practice_lens_.gp_in;
+    go_pass_.practice_out_len = practice_lens_.gp_out;
+    std::string ept;
+    if (!practice_table_.load(*game_, ept)) log_info("practice: course table not loaded: %s", ept.c_str());
     std::string est;
     if (!sticker_bonus_.load(*game_, est)) log_info("sticker_tune: bonus table not loaded: %s", est.c_str());
     std::string ed;
@@ -157,9 +163,13 @@ void GarageScene::start_go_pass(int64_t first_label) {
     go_pass_on_ = true;
     go_pass_log_ = {};
     parking_on_ = false;
+    practice_on_ = false;
+    practice_log_ = {};
     parking_battle_ = false;
     battle_rival_id_ = -1;
     parking_race_load_at_ = -1;
+    go_pass_.practice_in_len = practice_lens_.gp_in;
+    go_pass_.practice_out_len = practice_lens_.gp_out;
     go_pass_.open_from_home(first_label, *save_);
     if (log_) log_info("go_pass: start, first draw label %lld", static_cast<long long>(first_label));
 }
@@ -195,6 +205,11 @@ void GarageScene::tick() {
     if (parking_on_) {
         tick_parking(L, in);
         parking_log_.keep(L, parking_);
+        return;
+    }
+    if (practice_on_) {
+        tick_practice(L, in);
+        practice_log_.keep(L, practice_);
         return;
     }
     if (setting_on_) {
@@ -2348,6 +2363,12 @@ void GarageScene::tick_go_pass(int64_t L, const PadFrame& in) {
             fill_parked_rivals(save_->sys, art_.info().rivals(), go_pass_.course, parking_rng_);
             parking_.open_from_go_pass(ex, go_pass_.course, *save_);
             if (log_) log_info("go_pass: ENTER PARKING course=%d (label %lld)", go_pass_.course, static_cast<long long>(ex));
+        } else if (go_pass_.fade_to_practice) {
+            go_pass_on_ = false;
+            practice_on_ = true;
+            practice_log_ = {};
+            practice_.open(ex, go_pass_.course, go_pass_.practice_kind, *save_, practice_lens_);
+            if (log_) log_info("go_pass: PRACTICE course=%d kind=%d (label %lld)", go_pass_.course, go_pass_.practice_kind, static_cast<long long>(ex));
         } else {
             go_pass_on_ = false;
         }
@@ -2359,7 +2380,8 @@ void GarageScene::tick_go_pass(int64_t L, const PadFrame& in) {
     case Event::kMove: audio::sound().cue(audio::kCueMove); break;
     case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;
     case Event::kOk:
-    case Event::kEnterParking: audio::sound().cue(audio::kCueOk); break;
+    case Event::kEnterParking:
+    case Event::kEnterPractice: audio::sound().cue(audio::kCueOk); break;
     case Event::kCancel:
     case Event::kExitHome: audio::sound().cue(audio::kCueCancel); break;
     }
@@ -2424,7 +2446,10 @@ void GarageScene::open_course_data(int64_t L) {
 void GarageScene::tick_course_data(int64_t L, const PadFrame& in) {
     const uint16_t edges = info_pad_.edges(in);
     if (info_.leave >= 0) {
-        if (L >= info_.end()) parking_.back_from_info(info_.end());   // the original reads the cars again
+        if (L >= info_.end()) {
+            if (practice_on_) practice_.back_from_info(info_.end(), practice_lens_);
+            else parking_.back_from_info(info_.end());   // the original reads the cars again
+        }
         return;
     }
     const CourseInfo::Event e = info_.course.tick(L, edges);
@@ -2434,6 +2459,71 @@ void GarageScene::tick_course_data(int64_t L, const PadFrame& in) {
     audio::sound().cue(e == CourseInfo::Event::kMove ? audio::kCueMove : e == CourseInfo::Event::kBlocked ? audio::kCueBlocked
                        : left && info_.course.leave_ok ? audio::kCueOk : audio::kCueCancel);
     if (left) info_.leave = L;
+}
+
+void GarageScene::tick_practice(int64_t L, const PadFrame& in) {
+    using Event = PracticeState::Event;
+    const int64_t ex = practice_.fade_exit_label();
+    if (ex >= 0 && L >= ex && practice_.fade_to_go_pass) {
+        practice_on_ = false;
+        go_pass_on_ = true;
+        go_pass_log_ = {};
+        go_pass_.practice_in_len = practice_lens_.gp_in;
+        go_pass_.practice_out_len = practice_lens_.gp_out;
+        go_pass_.open_from_practice(ex, *save_, practice_.course, practice_.kind);
+        if (log_) log_info("practice: back to GO PASS course=%d kind=%d (label %lld)",
+                           practice_.course, practice_.kind, static_cast<long long>(ex));
+        return;
+    }
+    if (practice_.info_at >= 0) {
+        tick_course_data(L, in);
+        return;
+    }
+    const Event e = practice_.tick(L, in.triggered, *save_, practice_lens_);
+    switch (e) {
+    case Event::kNone: break;
+    case Event::kMove: audio::sound().cue(audio::kCueMove); break;
+    case Event::kBlocked: audio::sound().cue(audio::kCueBlocked); break;
+    case Event::kOk: audio::sound().cue(audio::kCueOk); break;
+    case Event::kCancel:
+    case Event::kBackToGoPass: audio::sound().cue(audio::kCueCancel); break;
+    case Event::kCourseData:
+        audio::sound().cue(audio::kCueOk);
+        open_course_data_practice(L);
+        break;
+    case Event::kStartPractice:
+        start_practice(practice_.course, practice_.start, practice_.goal, practice_.kind, 1 - practice_.assist);
+        break;
+    }
+}
+
+void GarageScene::open_course_data_practice(int64_t L) {
+    info_ = {};
+    info_.item = kCourseInfoItem;
+    info_.first = L + kCancelFade + load_waits::frames(1, 1);
+    info_.course.open_battle(info_.first, practice_.course, practice_.start, practice_.goal, practice_.kind == 1);
+    info_.keep(L);
+    info_pad_.reset();
+    if (log_) log_info("practice: COURSE DATA course=%d points %d to %d kind=%d (label %lld)",
+                       practice_.course, practice_.start, practice_.goal, practice_.kind, static_cast<long long>(L));
+}
+
+void GarageScene::start_practice(int course, int start, int goal, int kind, int assist) {
+    audio::sound().cue(audio::kCueBlocked);
+    log_info("practice: start requested (not yet ported) course=%d start=%d goal=%d kind=%d assist=%d",
+             course, start, goal, kind, assist);
+}
+
+void GarageScene::draw_practice(int64_t L, GsBatch& gs) {
+    const PracticeState& now = practice_log_.at(L, practice_);
+    if (r_) preview_.close(*r_);
+    std::vector<GsDraw> ui;
+    GsDraw clear;
+    clear.clear = true;
+    clear.target = &fb_;
+    ui.push_back(clear);
+    practice_art_.draw(art_.kit(), L, now, practice_table_, practice_lens_, fb_, ui);
+    for (const GsDraw& d : ui) emit_draw(d, gs);
 }
 
 void GarageScene::draw_go_pass(int64_t L, GsBatch& gs) {
@@ -2854,6 +2944,8 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             draw_go_pass(L, gs);
         } else if (parking_on_) {
             draw_parking(L, gs);
+        } else if (practice_on_) {
+            draw_practice(L, gs);
         } else if (parts_on_ && L >= parts_.first && (parts_.leave < 0 || L < parts_.leave + partslib::kFadeOut)) {
             const partslib::Parts& pv = parts_log_.at(L);
             const auto kind = partslib::PartsPreview::kind_of(pv);

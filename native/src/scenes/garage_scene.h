@@ -46,6 +46,7 @@
 #include "scenes/parts_state.h"
 #include "scenes/parking_art.h"
 #include "scenes/parking_state.h"
+#include "scenes/practice.h"
 #include "scenes/doll_state.h"
 #include "scenes/plate_state.h"
 #include "scenes/rom_state.h"
@@ -83,8 +84,10 @@ public:
     void start_dev_battle(int rival_id, int64_t first_label);
     // Night HOME -> GO PASS (screen 0x0B) and parking area (screen 0x09).
     void start_go_pass(int64_t first_label);
-    bool go_pass_on() const { return go_pass_on_ || parking_on_; }
-    int64_t go_pass_exit_label() const { return (go_pass_on_ && !go_pass_.fade_to_parking) ? go_pass_.fade_exit_label() : -1; }
+    bool go_pass_on() const { return go_pass_on_ || parking_on_ || practice_on_; }
+    int64_t go_pass_exit_label() const {
+        return (go_pass_on_ && !go_pass_.fade_to_parking && !go_pass_.fade_to_practice) ? go_pass_.fade_exit_label() : -1;
+    }
     // Day HOME SHOP menu (screen 0x27) and NEW CAR DEALER (screen 0x14), hosted using GarageScene's 3D layer & plate editor.
     void start_day_shop(int64_t first_label);
     bool day_shop_on() const { return day_shop_on_ || used_dealer_on_ || tuning_dealer_on_ || parts_shop_on_ || dress_up_on_ || body_color_on_ || sticker_tune_on_; }
@@ -151,13 +154,17 @@ private:
     void tick_tune_up(int64_t L, const PadFrame& in);
     // TEST RUN (screen 0x2A, tune_up.md 9): input while it is on screen (fades refuse input).
     void tick_test_run(int64_t L, const PadFrame& in);
-    // GO PASS (0x0B) and parking area (0x09).
+    // GO PASS (0x0B), parking area (0x09) and PRACTICE (0x1A).
     void tick_go_pass(int64_t L, const PadFrame& in);
     void tick_parking(int64_t L, const PadFrame& in);
+    void tick_practice(int64_t L, const PadFrame& in);
     void open_course_data(int64_t L);
+    void open_course_data_practice(int64_t L);
     void tick_course_data(int64_t L, const PadFrame& in);
+    void start_practice(int course, int start, int goal, int kind, int assist);
     void draw_go_pass(int64_t L, GsBatch& gs);
     void draw_parking(int64_t L, GsBatch& gs);
+    void draw_practice(int64_t L, GsBatch& gs);
     // SETTING (screen 0x26, setting.md): input while it is open.
     void tick_setting(int64_t L, const PadFrame& in);
     // ROM SETTING (screen 0x25, rom_setting.md): input while it is open.
@@ -249,8 +256,14 @@ private:
     StateLog<GoPassState> go_pass_log_;
     ParkingState parking_;
     StateLog<ParkingState> parking_log_;
+    PracticeArt practice_art_;
+    PracticeSeqLens practice_lens_;
+    CourseTable practice_table_;
+    PracticeState practice_;
+    StateLog<PracticeState> practice_log_;
     bool go_pass_on_ = false;
     bool parking_on_ = false;
+    bool practice_on_ = false;
     bool parking_battle_ = false;
     int battle_rival_id_ = -1;
     bool battle_shift_assist_ = false;

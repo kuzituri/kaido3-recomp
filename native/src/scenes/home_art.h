@@ -32,6 +32,7 @@ class GarageArt;  // reuses the HOME kit (walker, emitters, text helpers) for th
 class TuneUpArt;  // and for the TUNE UP 2D art (tune_up_art.h)
 class TestRunArt; // and for the TEST RUN 2D art (test_run_art.h)
 class ParkingArt; // and for GO PASS (0x0B) and parking area (0x09) 2D art
+class PracticeArt;// and for PRACTICE (0x1A) 2D art
 class CarSelectArt; // and for PLAYER'S CAR (car_select_art.h)
 class InfoArt;      // and for the information screens (info_screens.h)
 class InfoText;
@@ -123,6 +124,7 @@ class HomeArt {
     friend class garage::TuneUpArt;  // TUNE UP art (tune_up_art.h) too
     friend class garage::TestRunArt; // TEST RUN art (test_run_art.h) too
     friend class garage::ParkingArt; // GO PASS / parking art (parking_art.h) too
+    friend class garage::PracticeArt;// PRACTICE art (practice.h) too
     friend class garage::CarSelectArt;
     friend class garage::InfoArt;
     friend class garage::CarPagesArt;
@@ -185,6 +187,7 @@ private:
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> frame_ov;
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> colour_ov;   // 0xBBGGRR
         std::map<std::pair<uint32_t, uint32_t>, uint32_t> shape_rgb_ov; // 0xRRGGBB for all vertices of a shape
+        std::map<std::pair<uint32_t, uint32_t>, std::map<int, double>> shape_vtx_ov; // vertex coords: 0x1C+i (x), 0x2C+i (y)
         const GpuTexture* fb = nullptr;
         std::vector<GsDraw>* out = nullptr;
         enum class LayerFilter : uint8_t { kAll, kOnly15, kSkip15 };

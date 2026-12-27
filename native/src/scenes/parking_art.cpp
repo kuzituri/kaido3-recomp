@@ -21,6 +21,7 @@ constexpr uint32_t kTocGpNames = 19386;     // a8
 constexpr uint32_t kTocGpFrame = 19387;     // a9
 constexpr uint32_t kTocGpMap = 19388;       // aa
 constexpr uint32_t kTocGpMenu = 19389;      // ab
+constexpr uint32_t kTocGpPractice = 19537;  // 13b: TA ATTACK / CA ATTACK sub-menu
 
 constexpr uint32_t kTocPkFrame = 19543;     // 12b
 constexpr uint32_t kTocPkMap = 19524;       // 12c
@@ -35,7 +36,7 @@ constexpr uint32_t kTocPkMark = 19536;      // 139
 constexpr uint32_t kTocPkTalk = 19445;      // ad
 
 constexpr uint32_t kLoadList[] = {
-    19386, 19387, 19388, 19389,
+    19386, 19387, 19388, 19389, 19537,
     19543, 19524, 19525, 19526, 19527, 19528, 19529, 19533, 19530, 19531, 19532, 19536, 19445,
     19307,
 };
@@ -48,6 +49,9 @@ constexpr int kSeqGpNamesIn = 0x90, kSeqGpNamesRight = 0x92, kSeqGpNamesLeft = 0
 constexpr int kSeqGpFrameIn = 0x94, kSeqGpFrameLoop = 0x95;
 constexpr int kSeqGpMapIn = 0x96, kSeqGpMapMark = 0x98;
 constexpr int kSeqGpMenuIn = 0x99, kSeqGpMenuOut = 0x9B;
+constexpr int kSeqGpPracticeIn = 0x1D1, kSeqGpPracticeOut = 0x1D2;
+
+constexpr uint32_t kMsgTwo = 0x35F, kMsgTa = 0x3A3, kMsgCa = 0x369, kMsgAttack = 0x361;   // TA / CA ATTACK (19537)
 
 constexpr int kSeqPkFrameIn = 0x1B3, kSeqPkFrameLoop = 0x1B4;
 constexpr int kSeqPkMapIn = 0x1B5, kSeqPkAreaBlink = 0x1B6;
@@ -881,6 +885,51 @@ void ParkingArt::draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassS
         kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         kit.cp_text(cx);
         draw_help(kit, cx, 0xE7Eu, true);
+    } else if (st.page == GoPassState::Page::kPractice) {
+        // State 3: 19386 held + 19389 label bar + 19537 TA ATTACK / CA ATTACK.
+        kit.play_seq(cx, kTocGpNames, kSeqGpNamesIn, kLenGpNamesIn, false);
+        const uint32_t base[3] = {19, 0, 40};
+        for (uint32_t i = 0; i < 3; ++i) {
+            cx.frame_ov[{kTocGpNames, 2 + 2 * i}] = base[i] + cur;
+            cx.frame_ov[{kTocGpNames, 3 + 2 * i}] = base[i] + cur;
+        }
+        cx.ov[{kTocGpNames, 8}][kPropAlpha] = 0.0;
+        kit.walk(cx, kTocGpNames, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        kit.play_seq(cx, kTocGpMenu, kSeqGpMenuOut, kLenGpMenuOut, false);
+        for (uint32_t i = 0; i < static_cast<uint32_t>(kGoPassMenuItems); ++i) cx.ov[{kTocGpMenu, 6 + i}][kPropAlpha] = 0.0;   // cursor
+        kit.walk(cx, kTocGpMenu, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        {
+            TestRunArt::Boxes mboxes;
+            TestRunArt::collect_boxes(kit, kTocGpMenu, -1, 0.0, 0.0, mboxes);
+            TestRunArt::text_at(kit, cx, kTocGpMenu, mboxes, 14, 0xE7Fu + 2u, kLabelFont);
+        }
+
+        const bool leaving = st.exit_at >= 0;
+        kit.play_seq(cx, kTocGpPractice, leaving ? kSeqGpPracticeOut : kSeqGpPracticeIn, leaving ? (L - st.exit_at) : c, false);
+        cx.ov[{kTocGpPractice, 8}][kPropAlpha] = 0.0;
+        cx.ov[{kTocGpPractice, 9}][kPropAlpha] = 0.0;
+        const bool open = !leaving && L >= st.input_from();
+        if (open) {
+            const int64_t bk = std::max<int64_t>(L - st.blink_origin, 0) % kBlinkPeriod;
+            cx.ov[{kTocGpPractice, 8u + static_cast<uint32_t>(st.practice_kind)}][kPropAlpha] =
+                kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
+        }
+        kit.walk(cx, kTocGpPractice, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (open) {
+            TestRunArt::Boxes pboxes;
+            TestRunArt::collect_boxes(kit, kTocGpPractice, -1, 0.0, 0.0, pboxes);
+            for (uint32_t i = 0; i < 2; ++i) {
+                const auto it = pboxes.find(i);
+                if (it == pboxes.end()) continue;
+                const home::HomeArt::Box b = kit.box(kTocGpPractice, i);
+                InfoText::put(kit, cx, kTocGpPractice, i, it->second.first - b.x, it->second.second - b.y,
+                              InfoText::message(kit, kMsgTwo, {kit.msg(i == 0 ? kMsgTa : kMsgCa), kit.msg(kMsgAttack)}), InfoText::kLatin);
+            }
+        }
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+        draw_help(kit, cx, 0xE83u + 2u, true);
     } else {
         // State 1: 19386 held + 19389 submenu.
         kit.play_seq(cx, kTocGpNames, kSeqGpNamesIn, kLenGpNamesIn, false);
@@ -905,7 +954,7 @@ void ParkingArt::draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassS
                 kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
         }
         kit.walk(cx, kTocGpMenu, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-        if (open) {
+        if (open || (leaving && st.exit_to == GoPassState::Page::kPractice) || (!leaving && st.label_held)) {
             TestRunArt::Boxes boxes;
             TestRunArt::collect_boxes(kit, kTocGpMenu, -1, 0.0, 0.0, boxes);
             TestRunArt::text_at(kit, cx, kTocGpMenu, boxes, 14, 0xE7Fu + static_cast<uint32_t>(st.menu_cursor), kLabelFont);

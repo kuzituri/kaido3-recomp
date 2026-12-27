@@ -58,3 +58,23 @@ TA ATTACK is the race of TEST RUN (kind 2: PLAYER'S TIME, corner arrows, course 
 two differences seen: the words under the countdown are SECTION / PRACTICE in place of RUN / FOR / TRIAL, and the race may begin and end at any point.
 From OK on the question (pr3 4600) the screen is black until about 4950; GO at about 5190. CA ATTACK during the race, what happens at the goal, and the way back
 (screen 0x0B, state 3): OPEN.
+
+## 4. After the goal (SEEN in capture `pr4`, HAKONE P7 -> P6, shift assist on)
+The points may be moved while the marker glides about 10 frames per step; LENGTH / INTERVAL change at the press. The race starts at the START gate of the chosen
+point and the map counts the distance to the chosen GOAL (0.32 km). Goal crossed at about 6690 (time 18.174 s); the result page is there from about 6800:
+header, course name with PRACTICE beside it, bar TIME ATTACK, three cells DOWNHILL / FINE / NIGHTTIME, bar TOTAL TIME with the time; help bar without a
+message (SELECT and CANCEL dimmed, OK lit). It waits for OK.
+At the goal the word CONCLUDE comes over the race as after a battle and the picture fades out (6700..6780). OK on the page (pr5 7200): the page is
+darkened and the menu of four icons opens: RETRY, replay, save replay, exit (help of RETRY: run once more under the same conditions); RETRY (7600) starts the
+same race again (countdown at 7800). The save icon writes a replay to the memory card: never choose it in a capture. Exit → GO PASS: not captured.
+
+## 5. CA ATTACK (SEEN in capture `pr6`, same section)
+Words under the countdown: SECTION / PRACTICE / (a third word at 0, not read). HUD: TOTAL POINT with "0 pts" in the place of the car name, a large "0 pts" at the top right,
+REST THE CAP with the number of gates left (03 at the start of P7 -> P6, 00 before the goal), then PLAYER'S TIME. Page: bar CA ATTACK, the same three cells,
+TOTAL CA POINT "0pts". How points are given: OPEN.
+
+## 6. Native version: the menus (compared with capture `pr7`, 2026-12-27)
+`practice.h/.cpp` and the PRACTICE page of `parking_state` / `parking_art`. Course 0, even rows: GO PASS page 50..56 dB (without the film), screen 0x1A 36..43 dB, the menu
+leaving and coming back 50 dB and more. One frame at the end of the entry animation is 34.7 dB (light of the first point). The load before screen 0x1A is 21 frames
+longer than the common one (`fade_exit_label`); the load on the way back to GO PASS is longer in the original too and is not measured.
+Not compared: circuits (courses 11 and up), GOAL stepping over START, the way back from COURSE DATA.

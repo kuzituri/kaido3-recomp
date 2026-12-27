@@ -30,8 +30,8 @@ constexpr int64_t kLenGpMenuIn = 42;        // 19389 seq 0x99
 constexpr int64_t kLenGpMenuOut = 17;       // 19389 seq 0x9B
 
 struct GoPassState {
-    enum class Page { kCourse = 0, kMenu = 1 };
-    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kEnterParking, kExitHome };
+    enum class Page { kCourse = 0, kMenu = 1, kPractice = 3 };
+    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kEnterParking, kEnterPractice, kExitHome };
 
     Page page = Page::kCourse;
     int course = 0;             // scr+0x1F0
@@ -39,6 +39,8 @@ struct GoPassState {
     int course_step = 0;        // -1 left, +1 right, 0 none
     int64_t course_move = -1;
     int menu_cursor = 1;        // scr+0x1F1 (0..3)
+    bool label_held = false;     // the menu comes back from PRACTICE: its label is there from the first frame
+    int practice_kind = 0;      // scr+0x1F3 (0 TA ATTACK, 1 CA ATTACK)
     int night = 1;              // scr+0x1F4 (sys+0xD14)
     uint32_t course_mask = 0x7FFu;   // scr+0x1EC
     uint32_t menu_mask = 0x6u;       // scr+0x1F8
@@ -47,18 +49,22 @@ struct GoPassState {
     int64_t first = 0;          // first draw label of current state
     int64_t frame_first = 0;    // first draw label of 19387 (plays once per visit)
     int64_t blink_origin = 0;
-    int64_t exit_at = -1;       // 19389 exit (0x9B) or fade-out start
+    int64_t exit_at = -1;       // 19389 exit (0x9B), 19537 exit (0x1D2) or fade-out start
     Page exit_to = Page::kCourse;
-    int64_t fade_out_at = -1;   // fade to HOME or screen 9
+    int64_t fade_out_at = -1;   // fade to HOME, screen 9 or screen 0x1A
     bool fade_to_parking = false;
+    bool fade_to_practice = false;
+    int64_t practice_in_len = 0;    // 19537 seq 0x1D1 length (filled from sequence bank)
+    int64_t practice_out_len = 0;   // 19537 seq 0x1D2 length (filled from sequence bank)
 
     void open_from_home(int64_t first_L, const saveio::SaveData& save);
     void open_from_parking(int64_t first_L, const saveio::SaveData& save, int prev_course);
+    void open_from_practice(int64_t first_L, const saveio::SaveData& save, int prev_course, int prev_kind);
     void update(int64_t L, const saveio::SaveData& save);
     Event tick(int64_t L, uint16_t edges, saveio::SaveData& save);
 
     int64_t input_from() const;
-    int64_t fade_exit_label() const { return fade_out_at >= 0 ? fade_out_at + kGoPassFadeLen + go_pass_black() : -1; }
+    int64_t fade_exit_label() const { return fade_out_at >= 0 ? fade_out_at + kGoPassFadeLen + go_pass_black() + (fade_to_practice ? load_waits::frames(21, 0) : 0) : -1; }
     int a128(int64_t L) const;
     bool black(int64_t L) const { return fade_out_at >= 0 && L >= fade_out_at + kGoPassFadeLen; }
     void update_menu_mask(const saveio::SaveData& save);

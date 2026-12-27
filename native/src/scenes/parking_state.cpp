@@ -90,7 +90,11 @@ int find_team_leader(const RivalTable& rivals, int team_id) {
 
 // ------------------------------------------------------------------ GoPassState (screen 0x0B)
 void GoPassState::open_from_home(int64_t first_L, const saveio::SaveData& save) {
+    const int64_t p_in = practice_in_len;
+    const int64_t p_out = practice_out_len;
     *this = GoPassState{};
+    practice_in_len = p_in;
+    practice_out_len = p_out;
     night = save.usable() && save.night() ? 1 : 0;
     uint32_t mask = save.usable() ? save.u32(0x49C4) : 0x7FFu;
     if (night || (save.usable() && save.weather() != 0)) mask &= 0x7FFu;  // FUN_00327240(0)
@@ -127,6 +131,20 @@ void GoPassState::open_from_parking(int64_t first_L, const saveio::SaveData& sav
     update_menu_mask(save);
 }
 
+void GoPassState::open_from_practice(int64_t first_L, const saveio::SaveData& save, int prev_course, int prev_kind) {
+    open_from_home(first_L, save);
+    course = std::clamp(prev_course, 0, kGoPassCourseCount - 1);
+    if (((course_mask >> course) & 1u) == 0) course = 0;
+    course_prev = course;
+    page = Page::kPractice;
+    menu_cursor = 2;  // PRACTICE
+    practice_kind = std::clamp(prev_kind, 0, 1);
+    fresh_entry = false;
+    first = frame_first = first_L;
+    blink_origin = first_L + practice_in_len;
+    update_menu_mask(save);
+}
+
 void GoPassState::update_menu_mask(const saveio::SaveData& save) {
     uint32_t m = 0;
     if (course < kGoPassLongCount && night == 0) m |= 1u << 0;  // CATEGORY RACE
@@ -144,6 +162,7 @@ int64_t GoPassState::input_from() const {
         if (course_step != 0 && course_move >= 0) at = std::max(at, course_move + kLenGpMove);
         return at;
     }
+    if (page == Page::kPractice) return first + practice_in_len;
     return first + kLenGpMenuIn;
 }
 
@@ -178,13 +197,19 @@ int GoPassState::step_menu(int dir) const {
 }
 
 void GoPassState::update(int64_t L, const saveio::SaveData& save) {
-    if (exit_at >= 0 && L >= exit_at + kLenGpMenuOut) {
-        exit_at = -1;
-        page = exit_to;
-        first = L;
-        blink_origin = first + (page == Page::kCourse ? kLenGpNamesIn : kLenGpMenuIn);
-        fresh_entry = false;
-        update_menu_mask(save);
+    if (exit_at >= 0) {
+        const int64_t len = (page == Page::kPractice) ? practice_out_len : kLenGpMenuOut;
+        if (L >= exit_at + len) {
+            const Page from = page;
+            exit_at = -1;
+            page = exit_to;
+            first = L;
+            if (page == Page::kMenu && from == Page::kPractice) menu_cursor = 2;
+            label_held = page == Page::kMenu && from == Page::kPractice;
+            blink_origin = input_from();
+            fresh_entry = false;
+            update_menu_mask(save);
+        }
     }
 }
 
@@ -193,6 +218,8 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
     if (fade_out_at >= 0 || exit_at >= 0 || L < input_from()) return Event::kNone;
     const bool left = (edges & pad::kLeft) != 0;
     const bool right = (edges & pad::kRight) != 0;
+    const bool up = (edges & pad::kUp) != 0;
+    const bool down = (edges & pad::kDown) != 0;
     const bool ok = (edges & pad::kCross) != 0;
     const bool cancel = (edges & pad::kTriangle) != 0;
 
@@ -226,6 +253,26 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
         return Event::kNone;
     }
 
+    if (page == Page::kPractice) {
+        if (up || down) {
+            practice_kind = 1 - practice_kind;
+            blink_origin = L;
+            return Event::kMove;
+        }
+        if (ok) {
+            fade_out_at = L;
+            fade_to_parking = false;
+            fade_to_practice = true;
+            return Event::kEnterPractice;
+        }
+        if (cancel) {
+            exit_at = L;
+            exit_to = Page::kMenu;
+            return Event::kCancel;
+        }
+        return Event::kNone;
+    }
+
     // Page::kMenu
     if (left || right) {
         const int next = step_menu(right ? 1 : -1);
@@ -238,9 +285,16 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
         if (menu_cursor == 1) {  // ENTER PARKING
             fade_out_at = L;
             fade_to_parking = true;
+            fade_to_practice = false;
             return Event::kEnterParking;
         }
-        // Items 0 (CATEGORY RACE), 2 (PRACTICE), 3 (TIRE EXCHANGE) are not ported -> blocked cue 8.
+        if (menu_cursor == 2) {  // PRACTICE: menu leaves (0x9B), then page kPractice opens
+            exit_at = L;
+            exit_to = Page::kPractice;
+            practice_kind = 0;
+            return Event::kOk;
+        }
+        // Items 0 (CATEGORY RACE) and 3 (TIRE EXCHANGE) are not ported -> blocked cue 8.
         return Event::kBlocked;
     }
     if (cancel) {

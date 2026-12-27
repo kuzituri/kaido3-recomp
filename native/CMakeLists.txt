@@ -186,6 +186,7 @@ add_executable(kaido_native
     src/scenes/test_run_art.cpp
     src/scenes/parking_state.cpp
     src/scenes/parking_art.cpp
+    src/scenes/practice.cpp
     src/scenes/garage3d.cpp
     src/scenes/race_cones.cpp
     src/scenes/race_course.cpp

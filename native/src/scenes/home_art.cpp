@@ -560,10 +560,16 @@ void HomeArt::emit_shape(Ctx& cx, uint32_t pkid, uint32_t p, size_t off, double 
         s = std::sin(rad);
     }
     const auto rgb_it = cx.shape_rgb_ov.find({pkid, p});
+    const auto vtx_it = cx.shape_vtx_ov.find({pkid, p});
     std::vector<GsVtx> vs;
     for (uint32_t i = 0; i < nverts; ++i) {
         const size_t q = off + 0x4C + 12 * size_t(i);
-        const double px = sx * f32_at(d, q), py = sy * f32_at(d, q + 4);
+        double vx = f32_at(d, q), vy = f32_at(d, q + 4);
+        if (vtx_it != cx.shape_vtx_ov.end() && i < 16) {
+            if (const auto fx = vtx_it->second.find(0x1C + static_cast<int>(i)); fx != vtx_it->second.end()) vx = fx->second;
+            if (const auto fy = vtx_it->second.find(0x2C + static_cast<int>(i)); fy != vtx_it->second.end()) vy = fy->second;
+        }
+        const double px = sx * vx, py = sy * vy;
         const double rx = rot_deg != 0.0 ? (px * c - py * s) : px;
         const double ry = rot_deg != 0.0 ? (px * s + py * c) : py;
         const uint32_t col = u32_at(d, q + 8);
