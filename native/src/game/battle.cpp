@@ -159,9 +159,12 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     // the piece before the goal point, so the goal counts one point early there.
     goal_dist_ = rev ? std::fabs(road_.length_to(std::min(goal_idx_ + 1, road_.total() - 1)) - road_.length_to(line_idx_)) : race_length_;
 
+    // Gap battles stand on the centre line, 4 indices (10 m) apart: FL (3) has the player in front, LF (4) the rival.
+    const bool gap_start = !solo_ && (setup.battle_kind == 3 || setup.battle_kind == 4);
+    const auto slots_back = [&](int i) { return setup.battle_kind == 3 ? 4 * i : setup.battle_kind == 4 ? 4 * (1 - i) : 2 * (1 - i); };
     for (int i = 0; i < (solo_ ? 1 : 2); ++i) {
-        const int slot_idx = std::clamp(solo_ ? start_idx_ : start_idx_ - 2 * dir * (1 - i), 1, std::max(1, road_.total() - 2));
-        const int lane = rev ? (i == 0 ? 8 : 7) : (i == 0 ? 7 : 8);
+        const int slot_idx = std::clamp(solo_ ? start_idx_ : start_idx_ - dir * slots_back(i), 1, std::max(1, road_.total() - 2));
+        const int lane = gap_start ? 0 : rev ? (i == 0 ? 8 : 7) : (i == 0 ? 7 : 8);
         float slot[3], ahead[3], behind[3], right[3], left[3];
         road_.line(lane, slot_idx, slot);
         road_.line(lane, slot_idx + dir, ahead);

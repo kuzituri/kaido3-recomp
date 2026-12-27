@@ -16,6 +16,9 @@ namespace {
 constexpr uint32_t kTocHud = 19190;
 constexpr uint32_t kTocMapScene = 19194;
 constexpr uint32_t kTocSpPanel = 19198;
+constexpr uint32_t kTocGapPanel = 19197;
+constexpr int kSeqWarnGoal = 0x19;   // TOC 19077
+constexpr int kSeqWarnGap = 0x1A;
 constexpr uint32_t kTocBanner = 19212;
 constexpr uint32_t kTocResBg = 19214;
 constexpr uint32_t kTocPopup = 19221, kTocPopupSolo = 19220;
@@ -241,7 +244,7 @@ bool BattleHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, i
 
     if (!r.create_render_target(160, 208, map_rt_, err)) return false;
     course_name_toc_ = course_name_toc(course);
-    for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocBanner, kTocResBg,
+    for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocGapPanel, kTocBanner, kTocResBg,
                         kTocPopup, kTocPopupSolo, kTocTotal, kTocResult, kTocBattleTime}) {
         if (!load_pkg_if_needed(toc, game, kit.pk_, id, err)) return false;
     }
@@ -495,7 +498,10 @@ void BattleHud::draw(const home::HomeArt& kit, const BattleHudState& st, const G
                      std::vector<GsDraw>& out) const {
     if (!loaded_) return;
     draw_sg_bar(kit, st, fb, out);
-    if (!st.solo) draw_sp_panel(kit, st, fb, out);
+    if (!st.solo) {
+        if (st.battle_kind == 3 || st.battle_kind == 4) draw_gap_panel(kit, st, fb, out);
+        else draw_sp_panel(kit, st, fb, out);
+    }
     draw_map(kit, st, fb, out);
 }
 
@@ -522,6 +528,59 @@ void BattleHud::draw_sg_bar(const home::HomeArt& kit, const BattleHudState& st, 
     cx.ov[{kTocHud, 42}][kPropSy] = 12.0 * std::fabs(p1 - p0);
     cx.ov[{kTocHud, 42}][kPropY] = 408.0 - 195.0 * pmin;
     kit.walk(cx, kTocHud, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+}
+
+void BattleHud::step_warnings(BattleHudState& st) {
+    if (st.ended) return;   // they stand still after the end
+    const bool on[2] = {st.race_length - st.dist[0] < 500.0f,
+                        (st.battle_kind == 3 && st.gap_m < 5.0f) || (st.battle_kind == 4 && st.gap_m < -120.0f)};
+    for (int i = 0; i < 2; ++i) st.warn_c[i] = on[i] ? st.warn_c[i] + 1 : -1;
+}
+
+namespace {
+// FUN_001EE070: five places from the right one down, value in thousandths, the dot moves right as the number grows.
+template <class Ctx>
+void put_number(Ctx& cx, uint32_t pkid, uint32_t right, int v) {
+    int dot = 3;
+    while (dot > 0 && v / 10000 > 0) {
+        v /= 10;
+        --dot;
+    }
+    for (int s = 0; s < 5; ++s) {
+        uint32_t frame = 14;
+        if (s != dot) {
+            frame = static_cast<uint32_t>(v % 10);
+            v /= 10;
+        }
+        cx.frame_ov[{pkid, right - static_cast<uint32_t>(s)}] = frame;
+    }
+}
+
+// Clock, clamped at 99'59"999: seven digits from the part first (FUN_001EE300).
+template <class Ctx>
+void put_clock(Ctx& cx, uint32_t pkid, uint32_t first, uint32_t digit0, int64_t ticks) {
+    constexpr int64_t kMaxMs = 99LL * 60000 + 59LL * 1000 + 999;
+    const int64_t t = std::clamp<int64_t>(ticks * 1000 / 60, 0, kMaxMs);
+    const int64_t mins = t / 60000, secs = (t / 1000) % 60, ms = t % 1000;
+    const int64_t d[7] = {mins / 10, mins % 10, secs / 10, secs % 10, ms / 100, (ms % 100) / 10, ms % 10};
+    for (uint32_t i = 0; i < 7; ++i) cx.frame_ov[{pkid, first + i}] = digit0 + static_cast<uint32_t>(d[i]);
+}
+}  // namespace
+
+// Gap battles, kinds 3 and 4 (19197, FUN_001F2DE0): km to the goal, gap in m, clock.
+void BattleHud::draw_gap_panel(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb,
+                               std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    put_number(cx, kTocGapPanel, 4, std::max(0, static_cast<int>(st.race_length - st.dist[0])));
+    cx.frame_ov[{kTocGapPanel, 28}] = st.gap_m < 0.0f ? 12u : 13u;
+    if (st.gap_m == 0.0f) cx.ov[{kTocGapPanel, 28}][kPropAlpha] = 0.0;
+    put_number(cx, kTocGapPanel, 21, std::abs(static_cast<int>(st.gap_m * 1000.0f)));
+    put_clock(cx, kTocGapPanel, 7, 15, st.clock_ticks);
+    if (st.warn_c[0] >= 0) play_seq(kit, cx, kTocGapPanel, kSeqWarnGoal, st.warn_c[0], true);
+    if (st.warn_c[1] >= 0) play_seq(kit, cx, kTocGapPanel, kSeqWarnGap, st.warn_c[1], true);
+    kit.walk(cx, kTocGapPanel, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 }
 
 // Section 1: SP panel (19198, FUN_001F3610).
@@ -561,19 +620,7 @@ void BattleHud::draw_sp_panel(const home::HomeArt& kit, const BattleHudState& st
     }
 
     // 1.4 Clock (sprites 20..26, frame 17 + digit, clamped at 99'59"999).
-    int64_t total_ms = st.clock_ticks * 1000 / 60;
-    constexpr int64_t kMaxMs = 99LL * 60000 + 59LL * 1000 + 999;
-    total_ms = std::clamp<int64_t>(total_ms, 0, kMaxMs);
-    const int mins = static_cast<int>(total_ms / 60000);
-    const int secs = static_cast<int>((total_ms / 1000) % 60);
-    const int ms = static_cast<int>(total_ms % 1000);
-    cx.frame_ov[{kTocSpPanel, 20}] = 17u + static_cast<uint32_t>(mins / 10);
-    cx.frame_ov[{kTocSpPanel, 21}] = 17u + static_cast<uint32_t>(mins % 10);
-    cx.frame_ov[{kTocSpPanel, 22}] = 17u + static_cast<uint32_t>(secs / 10);
-    cx.frame_ov[{kTocSpPanel, 23}] = 17u + static_cast<uint32_t>(secs % 10);
-    cx.frame_ov[{kTocSpPanel, 24}] = 17u + static_cast<uint32_t>(ms / 100);
-    cx.frame_ov[{kTocSpPanel, 25}] = 17u + static_cast<uint32_t>((ms % 100) / 10);
-    cx.frame_ov[{kTocSpPanel, 26}] = 17u + static_cast<uint32_t>(ms % 10);
+    put_clock(cx, kTocSpPanel, 20, 17, st.clock_ticks);
 
     // Hide sprites 7..10 from kit.walk so we can draw their negative-scale mirroring and custom anchor_x.
     for (uint32_t p = 7; p <= 10; ++p) cx.ov[{kTocSpPanel, p}][kPropAlpha] = 0.0;

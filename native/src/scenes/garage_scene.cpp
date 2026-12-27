@@ -631,6 +631,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
             battle_hud_state_.dist[1] = rv.dist;
             battle_hud_state_.race_length = battle_.race_length();
             battle_hud_state_.gap_m = pv.dist - rv.dist;
+            race::BattleHud::step_warnings(battle_hud_state_);
             battle_hud_state_.clock_ticks = sp.clock_ticks;
             battle_hud_state_.goal_ms = sp.goal_ms;
             if (race_hud_state_.caps) {

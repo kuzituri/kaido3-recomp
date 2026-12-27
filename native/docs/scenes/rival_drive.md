@@ -419,7 +419,8 @@ car_s+0x96C = a > 0 ? clamp(1 - (0.2*a*a*dot(v_s, v_o)) / (d*d*d * |v_o|*|v_s|*|
 FUN_0013EC20 (FACT): E = course index of the start slot (table 0x3B0A98, entry R+8). `dir` as above.
 Two cars, normal battle (no ghost): car i sits at `E - 3*dir - 2*dir*(1 - i)`: car 1 (rival) is 2 indices (5 m) AHEAD
 of car 0 (player). Lanes: forward course car 0 = line type 8, car 1 = type 7; reversed 7 / 8 (1.5 m off the centre).
-One car or ghost: centre line (type 0), no 2-index stagger. info+1 == 4 / info+0 == 3 / 4 use other spacings.
+One car or ghost: centre line (type 0), no 2-index stagger. info+0 == 4 (LF): centre line, car 0 at `E - 3*dir - 4*dir`, car 1 at `E - 3*dir`;
+info+0 == 3 (FL): the other way round (**FACT**, ported). info+1 == 4 uses no stagger.
 Each car then gets 60 physics steps without input (car 0 first, then car 1). Before GO both are held (car+0x958); the
 rival runs the rev script of section 4 (state 5) and leaves N as the player does.
 

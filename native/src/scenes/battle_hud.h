@@ -24,6 +24,7 @@ struct BattleHudState {
     int32_t trail[2] = {0, 0};
     float dist[2] = {0.0f, 0.0f};
     float race_length = 1.0f;
+    int64_t warn_c[2] = {-1, -1};      // kinds 3 and 4: frames since the numbers began to flash (distance left, gap), -1 = steady
     float gap_m = 0.0f;                // player progress - rival progress (negative = rival ahead)
     int64_t clock_ticks = 0;           // 1/60 s ticks, frozen at end
     float player_pos[3] = {};
@@ -102,7 +103,10 @@ public:
     void step_trails(const game::Battle& battle, bool hold);
     int32_t trail(int i) const { return (i >= 0 && i < 2) ? trail_[i] : 0; }
 
-    // Draws S..G bar (19190 parts 40..44), SP panel (19198) and course map (19194 + line/markers).
+    // FUN_001DA700: the numbers that flash in a gap battle.
+    static void step_warnings(BattleHudState& st);
+
+    // Draws S..G bar (19190 parts 40..44), SP panel (19198; gap battles 19197) and course map (19194 + line/markers).
     void draw(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     // Draws CONCLUDE banner (19212), fade, result page (19214/19240/19225/19229) and popup (19221).
     void draw_overlay(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
@@ -113,6 +117,7 @@ private:
         float x[3], z[3];
     };
 
+    void draw_gap_panel(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_sp_panel(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_sg_bar(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_map(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;

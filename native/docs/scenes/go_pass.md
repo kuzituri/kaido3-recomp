@@ -154,7 +154,7 @@ TOC 3101: 529 records × 0x184. First 357 rivals: kind 0 = 210, 1 = 25, 2 = 25, 
 | 0 | SP (msg 0x39E) | SP bars; drain to zero or first to the goal (§5). **Port first** |
 | 1, 8 | CA | point scoring against a time, flags 0x100 etc. (GUESS) |
 | 2 | TA / TIME | beat a target time (GUESS) |
-| 3 / 4 | FL / LF | **rules ported**, panel 19197 not; gap battle: win at gap ≥ +200 / +100 m, lose at ≤ −100 / −150 m (FACT, FUN_001B1900/1B3E40; gap = own − rival progress) |
+| 3 / 4 | FL / LF | **ported** (rules, start, panel 5.3); FL = the player leads, LF = the player follows; gap battle: win at gap ≥ +200 / +100 m, lose at ≤ −100 / −150 m (FACT, FUN_001B1900/1B3E40; gap = own − rival progress) |
 | 5, 6, 7 | TAC, CAT, — | not in the first 357 (OPEN) |
 
 ## 5. Race rules for kind 0 (FACT unless marked)
@@ -247,6 +247,17 @@ under it. Map scale to be measured from captures.
 | ≈ 94..200 | black, then the result page fades in (seen complete at +204) |
 
 The same banner is used for a win. Exact banner keys (motion bank 19077) and fade lengths: **OPEN**.
+
+### 5.3 Panel of the gap battles, 19197 (FUN_001F2DE0, flags FUN_001DA700) (FACT; seen only in the port)
+
+| Part | What |
+|---|---|
+| 0..4 | GOAL DISTANCE: metres left / 1000, five places, the dot moves right as the number grows (FUN_001EE070; frames 0..9, 14 = dot) |
+| 28, 17..21 | RIVAL DISTANCE: sign (frame 12 −, 13 +, hidden at 0), own − rival progress in m, same number rule |
+| 7..13 | clock, frames 15..24 |
+
+Flashing (bank 0 → 2 → 0 in 25 frames, TOC 19077): sequence 0x19 on 0..4 while less than 500 m are left; 0x1A on 17..21 while the gap is below
+5 m (FL) or below −120 m (LF). Both stand still after the end. Start: rival_drive.md 8.
 
 ## 6. After the race
 
