@@ -38,6 +38,7 @@ struct RaceSetup {
     CarSoundSetup car;
     int course = 7;
     bool night = false;
+    int mark = 0;       // mark of the rival (record +0x17D): some have a song of their own
     unsigned pick = 0;  // the game draws one of three songs at random; the caller gives the number
 };
 

@@ -182,8 +182,19 @@ void SoundSystem::set_ports(uint16_t volume) {
     }
 }
 
-// FUN_001E0D50: rain and the second bad weather have their own song, otherwise one of three; day and night differ.
+// FUN_001E0D50: special rivals have their own song; rain and the second bad weather have their own song, otherwise one of three; day and night differ.
 int SoundSystem::race_song(const RaceSetup& s) const {
+    switch (s.mark) {
+    case 3: return 0x10;
+    case 9: return 0x11;
+    case 10:
+    case 11:
+    case 12: return 0x15;
+    case 13: return 0x14;
+    case 14: return 0x13;
+    case 15: return 0x12;
+    default: break;
+    }
     const uint32_t night = s.night ? 1u : 0u;
     uint32_t va = 0x3D5738u + 3u * night + s.pick % 3u;
     if (s.car.weather == 1 || s.car.weather == 4) va = 0x3D5740u + night;

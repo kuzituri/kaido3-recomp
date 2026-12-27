@@ -2854,6 +2854,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         rs.car.outside_only = save.usable() && save.u32(0x21D70) != 0;
         rs.course = sel.course;
         rs.night = sel.night;
+        if (is_battle && !solo) rs.mark = art_.info().rivals().rival(active_rival).mark;
         rs.pick = static_cast<unsigned>(clock_ % 3);
         audio::sound().race_begin(rs);
         if (phys_ready_ && !battle_on_) {
