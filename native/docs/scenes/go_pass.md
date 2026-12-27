@@ -152,8 +152,8 @@ TOC 3101: 529 records × 0x184. First 357 rivals: kind 0 = 210, 1 = 25, 2 = 25, 
 | Kind | Screen name | Rule |
 |---|---|---|
 | 0 | SP (msg 0x39E) | SP bars; drain to zero or first to the goal (§5). **Port first** |
-| 1, 8 | CA | point scoring against a time, flags 0x100 etc. (GUESS) |
-| 2 | TA / TIME | beat a target time (GUESS) |
+| 1 | CA | the player alone (5.4): win = at the goal with at least rival+0x20 points inside rival+0x18 frames; else lost (FACT, **ported**) |
+| 2 | TA | the player alone (5.4): win = at the goal inside rival+0x18 frames (FACT, **ported**) |
 | 3 / 4 | FL / LF | **ported** (rules, start, panel 5.3); FL = the player leads, LF = the player follows; gap battle: win at gap ≥ +200 / +100 m, lose at ≤ −100 / −150 m (FACT, FUN_001B1900/1B3E40; gap = own − rival progress) |
 | 5, 6, 7 | TAC, CAT, — | not in the first 357 (OPEN) |
 
@@ -258,6 +258,20 @@ The same banner is used for a win. Exact banner keys (motion bank 19077) and fad
 
 Flashing (bank 0 → 2 → 0 in 25 frames, TOC 19077): sequence 0x19 on 0..4 while less than 500 m are left; 0x1A on 17..21 while the gap is below
 5 m (FL) or below −120 m (LF). Both stand still after the end. Start: rival_drive.md 8.
+
+### 5.4 CA and TA battles (kinds 1, 2)
+
+FUN_002715D0 gives the rival's car flag 8 (ghost) and, when table 0x3D71B0 (`{u32 toc, toc_easier}` per rival, 0x15C rows) has an entry, 0x20
+and that number: **the rival is a recorded run**, BUILD.TOC 18861..18960, one pair per CA / TA rival. **The ghost is not drawn in the port.**
+Start on the centre line at `E - 3*dir`. Only the player's car has rules (FUN_001B3E40, +0xEE4 = 2): goal, time limit desc+0xED4, CA also the
+points desc+0xED8. Order in a frame: time over the limit → lost, clock set to the limit; then the goal (FUN_001B8350).
+"Easier" values rival+0x1C / +0x24, and AI speed × 0.8 (0 → 1.0 first), apply to a rival never beaten whose bit in `sys+0xCA0` is set
+(the level was failed by losing to them, FUN_00239E70).
+
+Panels (FUN_001F3510, FUN_001F30D0): 19199 = name of the player's car as in 19292 (texts 20..22, icon 26), CLEAR TIME 0..6, PLAYER'S TIME 7..13;
+19195 = TOTAL POINT 30..35, CLEAR POINT 0..5 (frames 2..11), REST THE CAP 28, 29, CLEAR TIME 6..12, PLAYER'S TIME 15..21 (frames 13..22).
+Counter and words are those of CA ATTACK. The page after the race shows BATTLE TIME for both (GUESS for CA). Seen only in the port: lost by
+time; a win was not run.
 
 ## 6. After the race
 

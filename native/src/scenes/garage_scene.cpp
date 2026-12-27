@@ -644,7 +644,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
                 if (race_hud_state_.ca.sound == Sound::kLost) audio::sound().cue(audio::kCueCapLost);
                 if (race_hud_state_.ca.rising() != rose) audio::sound().loop_cue(audio::kCueCapRise, !rose);
             }
-            if (practice_race_) race_hud_state_.time_ms = sp.goal_ms >= 0 ? sp.goal_ms : sp.clock_ticks * 1000 / 60;
+            if (battle_.solo()) race_hud_state_.time_ms = sp.goal_ms >= 0 ? sp.goal_ms : sp.clock_ticks * 1000 / 60;
             for (int i = 0; i < 3; ++i) {
                 battle_hud_state_.player_pos[i] = pv.pos[i];
                 battle_hud_state_.rival_pos[i] = rv.pos[i];
@@ -655,7 +655,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
             }
             battle_hud_state_.ended = sp.ended;
             battle_hud_state_.player_won = sp.player_won;
-            const bool r_brake = !practice_race_ && go && (sp.ended || battle_.last_ai_output().input.brake > 0.0f || rst.held);   // dark while it waits for GO (SEEN gp2)
+            const bool r_brake = !battle_.solo() && go && (sp.ended || battle_.last_ai_output().input.brake > 0.0f || rst.held);   // dark while it waits for GO (SEEN gp2)
             rival_lamps_.brake = std::clamp(rival_lamps_.brake + (r_brake ? 0.2f : -0.2f), 0.0f, 1.0f);
             rival_lamps_.reverse = std::clamp(rival_lamps_.reverse + (rst.gear < 0 ? 0.2f : -0.2f), 0.0f, 1.0f);
         }
@@ -2638,6 +2638,11 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     const int active_rival = (dev_battle_id_ >= 0) ? dev_battle_id_ : (parking_battle_ ? battle_rival_id_ : -1);
     const bool solo = practice_race_;
     const bool is_battle = active_rival >= 0 || solo;
+    // Kinds 1 (CA) and 2 (TA): against the clock and a mark. A rival never beaten who failed the level for us asks less (FUN_00327940).
+    const auto params = is_battle && !solo ? art_.info().rivals().battle_params(active_rival) : RivalTable::BattleParams{};
+    const bool alone = solo || params.battle_kind == 1 || params.battle_kind == 2;
+    const bool easier = is_battle && !solo && save_->usable() && save_->u32(0x49CC + 6 * static_cast<size_t>(active_rival)) >> 16 == 0 &&
+                        (save_->u32(0xCA0 + static_cast<size_t>(active_rival) / 32 * 4) >> (active_rival % 32) & 1u) != 0;
     game::CourseSelect sel;
     if (solo) {
         const saveio::SaveData& save = art_.kit().save();
@@ -2680,8 +2685,10 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         race_ready_ = course_.loaded();
     }
     race_hud_state_ = race::HudState{};
-    race_hud_state_.time_ms = solo ? 0 : -1;
-    race_hud_state_.caps = solo && practice_.kind == 1;
+    race_hud_state_.time_ms = alone ? 0 : -1;
+    race_hud_state_.limit_ms = alone && !solo ? static_cast<int64_t>(params.limit[easier]) * 1000 / 60 : -1;
+    race_hud_state_.target_points = params.points[easier];
+    race_hud_state_.caps = solo ? practice_.kind == 1 : params.battle_kind == 1;
     race_hud_state_.ca.reset();
     battle_hud_state_.points = race_hud_state_.caps ? 0 : -1;
     race_hud_state_.mt = solo ? practice_.assist != 0 : parking_battle_ ? !battle_shift_assist_ : !r.shift_assist;
@@ -2753,7 +2760,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
             if (game::load_course_info(*game_, sel, ci, ec)) {
                 if (!course_col_.load(*game_, ci.road, ec) && log_) log_info("race: course_collision not loaded: %s", ec.c_str());
                 if (!arrows_.load(*game_, ci, ec)) log_info("race: %s", ec.c_str());
-                const auto bp = solo ? RivalTable::BattleParams{} : art_.info().rivals().battle_params(active_rival);
+                const auto& bp = params;
                 game::BattleSetup bs;
                 bs.rival_id = active_rival;
                 bs.player_car_id = car_id;
@@ -2764,12 +2771,17 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     bs.caps = practice_.kind == 1;
                     bs.solo_grid = {sc.slot, sc.slot_ahead, sc.slot_behind, sc.slot_right, sc.slot_left};
                 } else {
+                    bs.solo = alone;
+                    bs.caps = bp.battle_kind == 1;
+                    if (alone) bs.limit_ticks = bp.limit[easier];
+                    if (bs.caps) bs.target_points = bp.points[easier];
                     bs.rival_car_id = static_cast<uint32_t>(art_.info().rivals().rival(active_rival).car);
                     bs.rival_record = art_.info().rivals().record(active_rival);
                 }
                 bs.battle_kind = bp.battle_kind;
                 bs.ability = bp.ability;
                 bs.speed_factor = (sel.weather == 0 || sel.weather == 3) ? bp.speed_dry : bp.speed_wet;
+                if (easier) bs.speed_factor = (bs.speed_factor == 0.0f ? 1.0f : bs.speed_factor) * 0.8f;
                 bs.hard = 0;
                 bs.sel = sel;
                 battle_on_ = battle_.init(*game_, bs, ci, course_col_.loaded() ? &course_col_ : nullptr, ep);
@@ -2781,6 +2793,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     vibration_on_ = !save.usable() || (save.u8(0x21D64) | save.u8(0x21D65) | save.u8(0x21D66) | save.u8(0x21D67)) != 0;
                     race_hud_state_.brake_frac = 0.0;
                     battle_hud_state_.solo = solo;
+                    battle_hud_state_.alone = alone;
                     battle_hud_state_.rival_id = active_rival;
                     battle_hud_state_.battle_kind = static_cast<int>(bp.battle_kind);
                     battle_hud_state_.course = sel.course;
@@ -2802,7 +2815,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                         battle_hud_state_.rival_rot[i] = battle_.car(1).state().rot[i];
                     }
                     // Load rival 3D model from RivalTable::record without mutating the active save.
-                    if (r_ && !solo) {
+                    if (r_ && !alone) {
                         saveio::SaveData rival_sv = save_with_car(kRivalCar + active_rival);
                         std::string er3;
                         rival_g3d_ok_ = rival_g3d_.load(*r_, *game_, rival_sv, er3);

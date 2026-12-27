@@ -99,6 +99,8 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
                   const CourseCollision* col, std::string& err) {
     ready_ = false;
     solo_ = setup.solo;
+    limit_ticks_ = setup.limit_ticks;
+    target_points_ = setup.target_points;
     BuildToc toc;
     std::vector<uint8_t> line_raw;
     if (!toc.load(game, err) || !toc.read_entry(game, ci.line, line_raw, err)) return false;
@@ -164,7 +166,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     const auto slots_back = [&](int i) { return setup.battle_kind == 3 ? 4 * i : setup.battle_kind == 4 ? 4 * (1 - i) : 2 * (1 - i); };
     for (int i = 0; i < (solo_ ? 1 : 2); ++i) {
         const int slot_idx = std::clamp(solo_ ? start_idx_ : start_idx_ - dir * slots_back(i), 1, std::max(1, road_.total() - 2));
-        const int lane = gap_start ? 0 : rev ? (i == 0 ? 8 : 7) : (i == 0 ? 7 : 8);
+        const int lane = gap_start || solo_ ? 0 : rev ? (i == 0 ? 8 : 7) : (i == 0 ? 7 : 8);
         float slot[3], ahead[3], behind[3], right[3], left[3];
         road_.line(lane, slot_idx, slot);
         road_.line(lane, slot_idx + dir, ahead);
@@ -172,7 +174,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
         road_.line(setup.sel.dir ? 2 : 1, slot_idx, right);
         road_.line(setup.sel.dir ? 1 : 2, slot_idx, left);
         // Each reset() performs 60 settle steps without input (car 0 first, then car 1).
-        if (solo_) cars_[0].reset(setup.solo_grid[0], setup.solo_grid[1], setup.solo_grid[2], setup.solo_grid[3], setup.solo_grid[4]);
+        if (solo_ && setup.solo_grid[0] != nullptr) cars_[0].reset(setup.solo_grid[0], setup.solo_grid[1], setup.solo_grid[2], setup.solo_grid[3], setup.solo_grid[4]);
         else cars_[i].reset(slot, ahead, behind, right, left);
 
         views_[i] = AiCarView{};
@@ -198,7 +200,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     }
     if (solo_) {
         ready_ = true;
-        log_info("practice: ready (course=%d dir=%d len=%.1fm)", setup.sel.course, setup.sel.dir, race_length_);
+        log_info("solo race: ready (course=%d dir=%d len=%.1fm, limit %lld ticks, %d points)", setup.sel.course, setup.sel.dir, race_length_, static_cast<long long>(limit_ticks_), target_points_);
         return true;
     }
     ai_.init(1, info_);
@@ -420,12 +422,18 @@ void Battle::update_sp_rules(bool go) {
             ca_.tick(cars_[0], views_[0].course_idx, views_[0].slip_rad, cars_[0].state().wall_hit_count > 0);
             if (ca_.rest() != rest) log_info("practice: cap %s at %lld, %d points, total %d, %d in a row", ca_.lost() ? "lost" : "done", static_cast<long long>(sp_.clock_ticks), ca_.lost() ? had : ca_.section(), ca_.total(), ca_.combo());
         }
+        if (limit_ticks_ >= 0 && sp_.clock_ticks > limit_ticks_) {   // FUN_001B1900, flag 2: time up, before the goal is looked at
+            sp_.clock_ticks = limit_ticks_;
+            sp_.ended = true;
+            sp_.rival_won = true;
+            return;
+        }
         const float d = views_[0].dist;
         if (d >= goal_dist_) {
             const float part = d > solo_dist_ ? (goal_dist_ - solo_dist_) / (d - solo_dist_) : 1.0f;
             sp_.goal_ms = static_cast<int64_t>(static_cast<float>(sp_.clock_ticks * 1000 / 60) - (1.0f - part) * 0.016666668f * 1000.0f);
             sp_.ended = true;
-            sp_.player_won = true;
+            (target_points_ < 0 || ca_.total() >= target_points_ ? sp_.player_won : sp_.rival_won) = true;   // FUN_001B8350
         }
         solo_dist_ = d;
         return;

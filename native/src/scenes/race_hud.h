@@ -50,6 +50,8 @@ struct HudState {
     bool plan = false;         // GYMKHANA: the plan with the cones, the car at plan_at (0..1 of its sides), turned plan_deg clockwise from up
     double plan_at[2] = {0.0, 0.0}, plan_deg = 0.0;
     int64_t time_ms = -1;      // PRACTICE: PLAYER'S TIME at the top right, -1 = none
+    int64_t limit_ms = -1;     // battle of kind 1 or 2: CLEAR TIME
+    int target_points = 0;     // battle of kind 1: CLEAR POINT
     bool caps = false;         // CA ATTACK: the points in place of the names
     game::CaView ca;
     int wrong_way = -1;        // ticks since the sign for the wrong way appeared, -1 = none
@@ -79,6 +81,7 @@ public:
 
 private:
     void draw_plan(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_points_panel(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, bool battle, std::vector<GsDraw>& out) const;
     void draw_points(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_wrong_way(const home::HomeArt& kit, int age, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_arrows(const home::HomeArt& kit, const std::array<game::CornerArrow, 2>& arrows, const GpuTexture& fb, std::vector<GsDraw>& out) const;

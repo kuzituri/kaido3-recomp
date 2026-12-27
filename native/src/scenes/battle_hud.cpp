@@ -92,6 +92,7 @@ uint32_t battle_kind_msg(int kind) {
     case 0: return 0x39E;  // SP
     case 1:
     case 8: return 0x369;
+    case 2: return 0x3A3;
     case 3: return 0x37E;
     case 4: return 0x38A;
     case 5: return 0x3A4;
@@ -498,7 +499,7 @@ void BattleHud::draw(const home::HomeArt& kit, const BattleHudState& st, const G
                      std::vector<GsDraw>& out) const {
     if (!loaded_) return;
     draw_sg_bar(kit, st, fb, out);
-    if (!st.solo) {
+    if (!st.alone) {
         if (st.battle_kind == 3 || st.battle_kind == 4) draw_gap_panel(kit, st, fb, out);
         else draw_sp_panel(kit, st, fb, out);
     }
@@ -514,11 +515,11 @@ void BattleHud::draw_sg_bar(const home::HomeArt& kit, const BattleHudState& st, 
     for (uint32_t p = 0; p < 40; ++p) cx.ov[{kTocHud, p}][kPropAlpha] = 0.0;
     const float len = std::max(st.race_length, 1.0f);
     const double p0 = std::clamp(static_cast<double>(st.dist[0] / len), 0.0, 1.0);
-    const double p1 = st.solo ? p0 : std::clamp(static_cast<double>(st.dist[1] / len), 0.0, 1.0);
+    const double p1 = st.alone ? p0 : std::clamp(static_cast<double>(st.dist[1] / len), 0.0, 1.0);
     const double pmin = std::min(p0, p1);
     // Player marker (41): x = 24 with a rival, y = 405 - p0*195.
-    cx.ov[{kTocHud, 41}][kPropX] = st.solo ? 28.0 : 24.0;
-    if (st.solo) cx.ov[{kTocHud, 40}][kPropAlpha] = 0.0;
+    cx.ov[{kTocHud, 41}][kPropX] = st.alone ? 28.0 : 24.0;
+    if (st.alone) cx.ov[{kTocHud, 40}][kPropAlpha] = 0.0;
     cx.ov[{kTocHud, 41}][kPropY] = 405.0 - p0 * 195.0;
     // Rival marker (40): y = 405 - p1*195, x from package (32).
     cx.ov[{kTocHud, 40}][kPropY] = 405.0 - p1 * 195.0;
@@ -775,7 +776,7 @@ void BattleHud::draw_map(const home::HomeArt& kit, const BattleHudState& st, con
             emit_tri(wx, wz, r, g, b);
         }
     };
-    if (!st.solo) draw_arrow(st.rival_pos, st.rival_rot, 0x07, 0x5A, 0x93);
+    if (!st.alone) draw_arrow(st.rival_pos, st.rival_rot, 0x07, 0x5A, 0x93);
     draw_arrow(st.player_pos, st.player_rot, 0x9F, 0x04, 0x2A);
 
     // Scissor to map box [24, 72]..[152, 200].
@@ -883,7 +884,7 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
             draw_text_box(kit, cx, kTocResult, part, gx, gy, codes, bank);
         };
         // "SP BATTLE" in dark blue (bank 4, same as page titles); course conditions stay black (bank 0).
-        if (st.points >= 0) put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x369), plain_msg(kit, 0x361)}), 4);   // CA ATTACK
+        if (st.solo && st.points >= 0) put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x369), plain_msg(kit, 0x361)}), 4);   // CA ATTACK
         else if (st.solo) put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A5), plain_msg(kit, 0x361)}), 4);   // TIME ATTACK
         else put(10, format_msg(kit, 0x35F, {plain_msg(kit, battle_kind_msg(st.battle_kind)), plain_msg(kit, 0x363)}), 4);
         const uint32_t dir_msg = (st.course == 8) ? 0x371u : (st.dir != 0 ? 0x334u : 0x333u);
@@ -912,7 +913,7 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
             draw_text_box(kit, cx, bar, part, gx, gy, codes, bank);
         };
         // "BATTLE TIME" in light grey on the blue bar (bank 1); time stays black (bank 0).
-        if (st.points >= 0) {
+        if (st.solo && st.points >= 0) {
             put(4, format_msg(kit, 0x360, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x369), plain_msg(kit, 0x395)}), 1);   // TOTAL CA POINT
             const home::HomeArt::Box b = kit.box(bar, 5);
             const auto at = boxes.find(5);

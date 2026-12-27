@@ -40,6 +40,7 @@ struct BattleHudState {
     bool ended = false;
     bool player_won = false;
     bool solo = false;                 // PRACTICE: no rival, the page of TIME ATTACK
+    bool alone = false;                // no rival on the road: PRACTICE, battles of kinds 1 and 2
     int points = -1;                   // CA ATTACK: the total of the points, -1 = TIME ATTACK
     int64_t goal_ms = -1;              // solo: the time at the goal line
 };

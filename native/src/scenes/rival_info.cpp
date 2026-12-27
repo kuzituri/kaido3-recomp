@@ -163,6 +163,10 @@ RivalTable::BattleParams RivalTable::battle_params(int id) const {
     bp.start_pos[1] = u16(p + 0x2E);
     bp.uphill = (p[0x37] & 0x20) != 0;
     bp.course = p[0x48];
+    for (int i = 0; i < 2; ++i) {
+        bp.limit[i] = static_cast<int32_t>(u32(p + 0x18 + 4 * i));
+        bp.points[i] = static_cast<int32_t>(u32(p + 0x20 + 4 * i));
+    }
     return bp;
 }
 

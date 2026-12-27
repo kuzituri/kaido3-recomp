@@ -29,8 +29,10 @@ struct BattleSetup {
     uint32_t hard = 0;                                  // R+0xF38
     CourseSelect sel;
     bool caps = false;           // CA ATTACK: points for sliding
-    bool solo = false;           // PRACTICE: our car alone, against the clock; it stands on the five points of solo_grid
-    std::array<const float*, 5> solo_grid{};   // slot, ahead, behind, right, left (CarPhysics::reset)
+    bool solo = false;           // our car alone, against the clock: PRACTICE and the battles of kinds 1 and 2
+    std::array<const float*, 5> solo_grid{};   // PRACTICE: slot, ahead, behind, right, left (CarPhysics::reset); empty = the start of a battle, centre line
+    int64_t limit_ticks = -1;    // kinds 1 and 2: the race is lost when the clock passes it (rival+0x18, easier +0x1C)
+    int target_points = -1;      // kind 1: points needed at the goal (rival+0x20, easier +0x24)
 };
 
 struct BattleSpState {
@@ -79,6 +81,8 @@ private:
 
     bool ready_ = false;
     bool solo_ = false;
+    int64_t limit_ticks_ = -1;
+    int target_points_ = -1;
     bool caps_ = false;
     CaPoints ca_;
     CarPhysics cars_[2];

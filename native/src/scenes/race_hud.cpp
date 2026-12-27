@@ -18,6 +18,8 @@ constexpr uint32_t kTocCountdown = 19191;
 constexpr uint32_t kTocLabel = 19272;
 constexpr uint32_t kTocPoints = 19291;      // CA ATTACK: TOTAL POINT, REST THE CAP, PLAYER'S TIME
 constexpr uint32_t kTocCap = 19269;         // the counter of a cap, the words beside the car
+constexpr uint32_t kTocBattlePoints = 19195;   // CA battle: TOTAL POINT, CLEAR POINT, REST THE CAP, CLEAR TIME, PLAYER'S TIME
+constexpr uint32_t kTocBattleTimes = 19199;    // TA battle: car, CLEAR TIME, PLAYER'S TIME
 constexpr uint32_t kTocLabelTime = 19292;   // the same with PLAYER'S TIME
 constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
@@ -87,7 +89,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -222,16 +224,22 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
 
     // 6. Top-left label (19272): car icon (prim=4) + TOC 19074 texts with narrow font 19067 (font 3, CLUT bank 3).
     // Hidden in a rival battle (19198 names replace it, go_pass.md 5.1).
-    if (!battle && st.caps) draw_points(kit, st, fb, out);
-    else if (!battle) {
-        const bool timed = st.time_ms >= 0;
-        const uint32_t label = timed ? kTocLabelTime : kTocLabel, first = timed ? 10u : 0u;
+    if (st.caps) {
+        draw_points_panel(kit, st, fb, battle, out);
+        draw_points(kit, st, fb, out);
+    } else if (!battle || st.limit_ms >= 0) {
+        const bool timed = st.time_ms >= 0, target = st.limit_ms >= 0;   // 19199: FUN_001F3510
+        const uint32_t label = target ? kTocBattleTimes : timed ? kTocLabelTime : kTocLabel, first = target ? 20u : timed ? 10u : 0u;
         if (timed) {
-            const int64_t t = std::min<int64_t>(st.time_ms, 99LL * 60000 + 59999);
-            const int64_t m = t / 60000, s = t / 1000 % 60, ms = t % 1000;
-            const int64_t d[7] = {m / 10, m % 10, s / 10, s % 10, ms / 100, ms / 10 % 10, ms % 10};
-            for (uint32_t i = 0; i < 7; ++i) cx.frame_ov[{label, i}] = static_cast<uint32_t>(d[i]);
-            cx.frame_ov[{label, 15}] = 12u + static_cast<uint32_t>(st.drive_icon);
+            const auto clock = [&](uint32_t part, int64_t value) {
+                const int64_t t = std::min<int64_t>(value, 99LL * 60000 + 59999);
+                const int64_t m = t / 60000, s = t / 1000 % 60, ms = t % 1000;
+                const int64_t d[7] = {m / 10, m % 10, s / 10, s % 10, ms / 100, ms / 10 % 10, ms % 10};
+                for (uint32_t i = 0; i < 7; ++i) cx.frame_ov[{label, part + i}] = static_cast<uint32_t>(d[i]);
+            };
+            if (target) clock(0, st.limit_ms);
+            clock(target ? 7 : 0, st.time_ms);
+            cx.frame_ov[{label, target ? 26u : 15u}] = 12u + static_cast<uint32_t>(st.drive_icon);
         } else {
             cx.frame_ov[{label, 3}] = 11u + static_cast<uint32_t>(st.drive_icon);
         }
@@ -251,7 +259,39 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     if (st.wrong_way >= 0) draw_wrong_way(kit, st.wrong_way, fb, out);
 }
 
-// CA ATTACK (FUN_001EEFA0; practice.md section 8).
+// The panel of CA ATTACK, or that of a CA battle (FUN_001F30D0).
+void RaceHud::draw_points_panel(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, bool battle, std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    const auto digits = [&](uint32_t toc, uint32_t last, uint32_t count, int value, uint32_t frame, bool zeros) {
+        for (uint32_t i = 0; i < count; ++i, value /= 10) {
+            cx.frame_ov[{toc, last - i}] = frame + static_cast<uint32_t>(value % 10);
+            if (i > 0 && value == 0 && !zeros) cx.ov[{toc, last - i}][kPropAlpha] = 0.0;
+        }
+    };
+    const auto clock = [&](uint32_t toc, uint32_t first, int64_t value, uint32_t frame) {
+        const int64_t t = std::clamp<int64_t>(value, 0, 99LL * 60000 + 59999);
+        digits(toc, first + 1, 2, static_cast<int>(t / 60000), frame, true);
+        digits(toc, first + 3, 2, static_cast<int>(t / 1000 % 60), frame, true);
+        digits(toc, first + 6, 3, static_cast<int>(t % 1000), frame, true);
+    };
+    if (battle) {
+        digits(kTocBattlePoints, 35, 6, st.ca.total, 2, false);
+        digits(kTocBattlePoints, 5, 6, st.target_points, 2, false);
+        digits(kTocBattlePoints, 29, 2, st.ca.rest, 13, true);
+        clock(kTocBattlePoints, 6, st.limit_ms, 13);
+        clock(kTocBattlePoints, 15, st.time_ms, 13);
+        kit.walk(cx, kTocBattlePoints, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+        return;
+    }
+    digits(kTocPoints, 18, 6, st.ca.total, 0, false);
+    clock(kTocPoints, 1, st.time_ms, 11);
+    digits(kTocPoints, 12, 2, st.ca.rest, 11, true);
+    kit.walk(cx, kTocPoints, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+}
+
+// The counter and the words of the points (FUN_001EEFA0; practice.md section 8).
 void RaceHud::draw_points(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const {
     home::HomeArt::Ctx cx;
     cx.fb = &fb;
@@ -262,15 +302,6 @@ void RaceHud::draw_points(const home::HomeArt& kit, const HudState& st, const Gp
             if (i > 0 && value == 0 && !zeros) cx.ov[{toc, last - i}][kPropAlpha] = 0.0;
         }
     };
-    const int64_t t = std::clamp<int64_t>(st.time_ms, 0, 99LL * 60000 + 59999);
-    const int time[3] = {static_cast<int>(t / 60000), static_cast<int>(t / 1000 % 60), static_cast<int>(t % 1000)};
-    digits(kTocPoints, 18, 6, st.ca.total, 0, false);
-    digits(kTocPoints, 2, 2, time[0], 11, true);
-    digits(kTocPoints, 4, 2, time[1], 11, true);
-    digits(kTocPoints, 7, 3, time[2], 11, true);
-    digits(kTocPoints, 12, 2, st.ca.rest, 11, true);
-    kit.walk(cx, kTocPoints, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
-
     using View = game::CaView;
     digits(kTocCap, 16, 5, st.ca.shown, 19, false);
     cx.frame_ov[{kTocCap, 2}] = cx.frame_ov[{kTocCap, 3}] = static_cast<uint32_t>(st.ca.praise);

@@ -38,6 +38,8 @@ public:
         uint16_t start_pos[2] = {}; // rival+0x2C, +0x2E
         bool uphill = false;        // rival+0x34 bit 29
         int course = 0;             // rival+0x48
+        int32_t limit[2] = {};      // rival+0x18, +0x1C (easier): time of kinds 1 and 2 in 1/60 s
+        int32_t points[2] = {};     // rival+0x20, +0x24 (easier): points of kind 1
     };
     struct CarFacts {
         uint8_t drive_class = 0, turbo = 0, maker = 0, secret = 0;
