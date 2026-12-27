@@ -1,6 +1,7 @@
 #pragma once
 // Course table of the executable (0x3B0A90, 16 bytes per entry: {package group, course resources, checkpoint lists, scene record}).
 // Spec: native/docs/scenes/race_courses.md. Everything is read from the ELF and BUILD.DAT at run time.
+#include <array>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -47,6 +48,7 @@ struct CourseInfo {
     int start_section = 0, start_point = 0;   // start slot on the course line
     int goal_section = 0, goal_point = 0;     // entry of the GOAL gate
     std::vector<uint32_t> gates;              // models of the START and the GOAL gate (none on the test course)
+    std::vector<std::array<int, 4>> caps;     // CA ATTACK: {section, point} of the first and of the last road piece of each cap
     uint32_t hides = 0;                       // walls and hills that hide sections behind them
     uint32_t banner_places = 0, banner_models = 0, banner_pictures = 0;   // banners over the road (0 = none)
 };
@@ -133,6 +135,17 @@ inline bool load_course_info(const IFileSource& game, const CourseSelect& sel, C
         return false;
     out.goal_section = static_cast<int>(sec);
     out.goal_point = static_cast<int>(pt);
+    uint32_t caps = 0;
+    if (!word(lists + 0x20u, n) || !word(lists + 0x24u, caps)) return false;
+    for (uint32_t i = 0; i < std::min(n, 256u); ++i) {   // {number, section, point, section, point}
+        std::array<int, 4> c{};
+        for (uint32_t k = 0; k < 4; ++k) {
+            uint32_t v = 0;
+            if (!word(caps + 20u * i + 4u * (k + 1), v)) return false;
+            c[k] = static_cast<int>(v);
+        }
+        out.caps.push_back(c);
+    }
     for (uint32_t g : {start_gate, goal_gate})
         if (g != 0 && g != 0xFFFFFFFFu) out.gates.push_back(g);
     // Banners (FUN_0013A3D0): places by course, models by weather and night, pictures by race event (the first one without an event).

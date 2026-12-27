@@ -39,6 +39,7 @@ struct BattleHudState {
     bool ended = false;
     bool player_won = false;
     bool solo = false;                 // PRACTICE: no rival, the page of TIME ATTACK
+    int points = -1;                   // CA ATTACK: the total of the points, -1 = TIME ATTACK
     int64_t goal_ms = -1;              // solo: the time at the goal line
 };
 
@@ -126,8 +127,9 @@ private:
                                      const std::vector<std::vector<uint32_t>>& sargs,
                                      const std::vector<int>& iargs = {}) const;
     const GpuTexture* cell_tex(int big, uint32_t code, int bank) const;
+    // The last tail glyphs take tail_bank.
     void draw_text_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part,
-                       double gx, double gy, const std::vector<uint32_t>& codes, int bank, int force_big = -1) const;
+                       double gx, double gy, const std::vector<uint32_t>& codes, int bank, int force_big = -1, size_t tail = 0, int tail_bank = 0) const;
     void play_seq(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, int seq_id, int64_t cc, bool loop) const;
 
     bool loaded_ = false;

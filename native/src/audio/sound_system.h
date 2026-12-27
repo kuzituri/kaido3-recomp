@@ -30,7 +30,8 @@ enum Song : int { kSongNone = -1, kSongTitle = 0, kSongHomeDay = 1, kSongHomeNig
 constexpr int kRaceFadeOut = 42;   // ticks from the OK that leaves a screen to the stop of its music
 
 // Menu sounds (program numbers of bank 0), as the game's FUN_0020CFD0 numbers them.
-enum Cue : int { kCueCount = 1, kCueGo = 2, kCueWrongWay = 3, kCueBack = 4, kCueOk = 5, kCueCancel = 6, kCueMove = 7, kCueBlocked = 8, kCuePause = 9 };
+enum Cue : int { kCueCount = 1, kCueGo = 2, kCueWrongWay = 3, kCueBack = 4, kCueOk = 5, kCueCancel = 6, kCueMove = 7, kCueBlocked = 8, kCuePause = 9,
+                 kCueCapGood = 10, kCueCapRise = 11, kCueCapLost = 13, kCueCapIn = 14 };
 
 // What a race needs to know once.
 struct RaceSetup {
@@ -73,6 +74,7 @@ public:
     void cue(int program);
     // S.E. TEST of KAIDO THEATER: another program of bank 0, until it ends or is stopped (with every other one-shot).
     void effect(int program, int note);
+    void loop_cue(int program, bool on);   // a cue that sounds until it is turned off
     bool effect_playing();
     void effects_stop();
     // Thunder of a storm (FUN_001D7510): like a cue, with its own volume 0..0x60. The view from the car would take program 0x11.

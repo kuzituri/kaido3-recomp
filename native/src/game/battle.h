@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 
+#include "game/ca_points.h"
 #include "game/car_physics.h"
 #include "game/car_tuning.h"
 #include "game/course_collision.h"
@@ -27,6 +28,7 @@ struct BattleSetup {
     float speed_factor = 0.0f;                          // rival+0x10 (dry) or +0x14 (wet)
     uint32_t hard = 0;                                  // R+0xF38
     CourseSelect sel;
+    bool caps = false;           // CA ATTACK: points for sliding
     bool solo = false;           // PRACTICE: our car alone, against the clock; it stands on the five points of solo_grid
     std::array<const float*, 5> solo_grid{};   // slot, ahead, behind, right, left (CarPhysics::reset)
 };
@@ -59,6 +61,7 @@ public:
     const BattleSpState& sp() const { return sp_; }
     const AiInfo& info() const { return info_; }
     bool solo() const { return solo_; }
+    const CaPoints& ca() const { return ca_; }
     float race_length() const { return race_length_; }
     bool sp_contact_hit(int i) const { return (i >= 0 && i < 2) ? sp_.contact_dmg[i] : false; }
     bool active() const { return ready_ && !sp_.ended; }
@@ -73,6 +76,8 @@ private:
 
     bool ready_ = false;
     bool solo_ = false;
+    bool caps_ = false;
+    CaPoints ca_;
     CarPhysics cars_[2];
     AiCarView views_[2];
     GlobalCourseLine road_;

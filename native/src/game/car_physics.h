@@ -279,6 +279,7 @@ public:
     void step(const CarInput& in, bool control_active);
 
     const CarSpec& spec() const { return spec_; }
+    float front_share_now() const { return front_share_now_; }   // phys+0x7D4: torque share of the front axle in the last step
     const CarPhysicsState& state() const { return st_; }
     CarPhysicsState& state_mut() { return st_; }
     ee::V3 body_origin() const;
@@ -291,6 +292,7 @@ private:
     CarSpec spec_;
     CarPhysicsState st_;
     const CourseCollision* col_ = nullptr;
+    float front_share_now_ = 0.0f;
     void update_camera_filter();
     ee::F engine_torque();
     void turn_engine(ee::F dw);

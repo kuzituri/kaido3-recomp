@@ -186,6 +186,13 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
 
     last_ai_ = AiOutput{};
     sp_ = BattleSpState{};
+    caps_ = setup.caps;
+    if (caps_) {
+        std::vector<std::pair<int, int>> caps;
+        for (const auto& c : ci.caps) caps.emplace_back(road_.global_index(c[0], c[1]), road_.global_index(c[2], c[3]));
+        ca_.init(caps, line_idx_, goal_idx_);
+        log_info("practice: %d caps of %d", ca_.rest(), static_cast<int>(caps.size()));
+    }
     if (solo_) {
         ready_ = true;
         log_info("practice: ready (course=%d dir=%d len=%.1fm)", setup.sel.course, setup.sel.dir, race_length_);
@@ -400,6 +407,11 @@ void Battle::update_sp_rules(bool go) {
     if (!go || sp_.ended) return;
     sp_.clock_ticks += 1;
     if (solo_) {
+        if (caps_) {
+            const int rest = ca_.rest(), had = ca_.section();
+            ca_.tick(cars_[0], views_[0].course_idx, views_[0].slip_rad, cars_[0].state().wall_hit_count > 0);
+            if (ca_.rest() != rest) log_info("practice: cap %s at %lld, %d points, total %d, %d in a row", ca_.lost() ? "lost" : "done", static_cast<long long>(sp_.clock_ticks), ca_.lost() ? had : ca_.section(), ca_.total(), ca_.combo());
+        }
         const float d = views_[0].dist;
         if (d >= goal_dist_) {
             const float part = d > solo_dist_ ? (goal_dist_ - solo_dist_) / (d - solo_dist_) : 1.0f;

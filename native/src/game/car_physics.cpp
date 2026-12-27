@@ -645,6 +645,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         if (sum > F(0.0f)) front_share = ee::fmin(wr / sum, 0.5f);
     }
     if (spec_.drive_layout != 2) rear_share = F(1.0f) - front_share;
+    front_share_now_ = front_share.v;
     const F t_eng = engine_torque();
 
     F ratio = 0.0f;   // negative in reverse (0x0016A220)

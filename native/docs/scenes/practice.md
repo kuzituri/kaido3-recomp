@@ -1,7 +1,7 @@
 # PRACTICE (GO PASS → PRACTICE), screen 0x1A
 
 From static reading (Ghidra, RAM addresses) and the PCSX2_ref capture `pr2` (inputs in `build/native_ref/pcsx2/menu/pr1.in`). **SEEN** = in the capture,
-**FACT** = in the code, **OPEN** = not determined. Nothing here is implemented yet.
+**FACT** = in the code, **OPEN** = not determined. Sections 6 to 8 are the native version.
 
 ## 1. In GO PASS (screen 0x0B)
 Menu item 2 (PRACTICE) → state 3: two buttons TA ATTACK / CA ATTACK (package id 13b = TOC 19537, sequences 0x1D1 / 0x1D2; SEEN 3230..3560),
@@ -69,9 +69,9 @@ darkened and the menu of four icons opens: RETRY, replay, save replay, exit (hel
 same race again (countdown at 7800). The save icon writes a replay to the memory card: never choose it in a capture. Exit → GO PASS: not captured.
 
 ## 5. CA ATTACK (SEEN in capture `pr6`, same section)
-Words under the countdown: SECTION / PRACTICE / (a third word at 0, not read). HUD: TOTAL POINT with "0 pts" in the place of the car name, a large "0 pts" at the top right,
+Words under the countdown: SECTION / PRACTICE / (READY). HUD: TOTAL POINT with "0 pts" in the place of the car name, a large "0 pts" at the top right,
 REST THE CAP with the number of gates left (03 at the start of P7 -> P6, 00 before the goal), then PLAYER'S TIME. Page: bar CA ATTACK, the same three cells,
-TOTAL CA POINT "0pts". How points are given: OPEN.
+TOTAL CA POINT "0pts". How points are given: section 8.
 
 ## 6. Native version: the menus (compared with capture `pr7`, 2026-12-27)
 `practice.h/.cpp` and the PRACTICE page of `parking_state` / `parking_art`. Course 0, even rows: GO PASS page 50..56 dB (without the film), screen 0x1A 36..43 dB, the menu
@@ -103,3 +103,23 @@ Not compared: circuits (courses 11 and up), GOAL stepping over START, the way ba
 Compared with PCSX2_ref (HAKONE, P7 to P6, throttle only; the fields of the reference lie on the other rows there): countdown 40-41 dB, drive 32-41,
 page 35.3, popup 35-41, dark 42-50, GO PASS 37-56. Below 35: moving frames at places (smoke, 32), a late frame of the reference (27), the second after
 the goal (20-32: the car stands a few degrees off).
+
+## 8. CA ATTACK race (ported: `game/ca_points.h`)
+
+The race of section 7 with points for sliding (FUN_001B7880, FUN_001B65F0).
+
+- Caps: course lists + 0x20 = {count, pointer}, entries of 20 bytes {number, section, point, section, point}: first and last road piece. Only the caps with
+  both ends between the start and the goal count (P7 to P6 of HAKONE: 3 of 21).
+- Each tick inside a cap: slip angle in degrees (none below 10, none below 30 km/h) * v * (1 + (v - 8.33) / 27.8) * 1.5 with counter steer
+  * (1 + 0.2 per spinning front/first wheel) * 1.2 with the throttle open * (1 + 0.3 * front share) * 0.02, cut to a whole number.
+- Leaving the cap adds its points, and from the second cap in a row with 1000 points or more also +1000, +1500, +2000, then +3000. A wall or less than
+  3 km/h ends the cap without points (STOP JUDGMENT!) and ends the row.
+- HUD: 19291 instead of 19292 (TOTAL POINT, REST THE CAP, time) and 19269 (counter and words) with the sequences 7..12 of the bank 19077: counter white
+  while it rises, counter jumps, ACTION!, praise, COMBO BONUS, STOP JUDGMENT!. After a cap the counter runs over into the total, 20 a frame.
+  Praise by the points of the cap: up to 1000, 2500, 4000, 7500, more; nothing below 100.
+- Cues: 14 into a cap, 11 (loop) while the points rise, 10 for a good cap, 13 for a lost one.
+- Page: bar CA ATTACK (0x369 + 0x361), TOTAL CA POINT (0x3A6), the points with "pts" in blue.
+
+Compared with PCSX2_ref: without points (pr6) countdown 40-41 dB, page 36. With a slide in the first cap (ca1; the car does not take quite the same line, so no
+dB): counter 441 / 895-995 / 1427 / 2324 / 2703, port 453 / 889 / 1356 / 2340 / 2772 in the same frames; ACTION!, STOP JUDGMENT! and REST THE CAP alike.
+SEEN only in the port: praise, COMBO BONUS, the counter running over into the total.

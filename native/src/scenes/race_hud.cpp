@@ -16,6 +16,8 @@ namespace {
 constexpr uint32_t kTocHud = 19190;
 constexpr uint32_t kTocCountdown = 19191;
 constexpr uint32_t kTocLabel = 19272;
+constexpr uint32_t kTocPoints = 19291;      // CA ATTACK: TOTAL POINT, REST THE CAP, PLAYER'S TIME
+constexpr uint32_t kTocCap = 19269;         // the counter of a cap, the words beside the car
 constexpr uint32_t kTocLabelTime = 19292;   // the same with PLAYER'S TIME
 constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
@@ -85,7 +87,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -220,7 +222,8 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
 
     // 6. Top-left label (19272): car icon (prim=4) + TOC 19074 texts with narrow font 19067 (font 3, CLUT bank 3).
     // Hidden in a rival battle (19198 names replace it, go_pass.md 5.1).
-    if (!battle) {
+    if (!battle && st.caps) draw_points(kit, st, fb, out);
+    else if (!battle) {
         const bool timed = st.time_ms >= 0;
         const uint32_t label = timed ? kTocLabelTime : kTocLabel, first = timed ? 10u : 0u;
         if (timed) {
@@ -246,6 +249,48 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     if (st.plan && plan_tex_[0].tex) draw_plan(kit, st, fb, out);
     if (st.corner_arrows) draw_arrows(kit, st.arrows, fb, out);
     if (st.wrong_way >= 0) draw_wrong_way(kit, st.wrong_way, fb, out);
+}
+
+// CA ATTACK (FUN_001EEFA0; practice.md section 8).
+void RaceHud::draw_points(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    const auto digits = [&](uint32_t toc, uint32_t last, uint32_t count, int value, uint32_t frame, bool zeros) {
+        for (uint32_t i = 0; i < count; ++i, value /= 10) {
+            cx.frame_ov[{toc, last - i}] = frame + static_cast<uint32_t>(value % 10);
+            if (i > 0 && value == 0 && !zeros) cx.ov[{toc, last - i}][kPropAlpha] = 0.0;
+        }
+    };
+    const int64_t t = std::clamp<int64_t>(st.time_ms, 0, 99LL * 60000 + 59999);
+    const int time[3] = {static_cast<int>(t / 60000), static_cast<int>(t / 1000 % 60), static_cast<int>(t % 1000)};
+    digits(kTocPoints, 18, 6, st.ca.total, 0, false);
+    digits(kTocPoints, 2, 2, time[0], 11, true);
+    digits(kTocPoints, 4, 2, time[1], 11, true);
+    digits(kTocPoints, 7, 3, time[2], 11, true);
+    digits(kTocPoints, 12, 2, st.ca.rest, 11, true);
+    kit.walk(cx, kTocPoints, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+
+    using View = game::CaView;
+    digits(kTocCap, 16, 5, st.ca.shown, 19, false);
+    cx.frame_ov[{kTocCap, 2}] = cx.frame_ov[{kTocCap, 3}] = static_cast<uint32_t>(st.ca.praise);
+    cx.frame_ov[{kTocCap, 4}] = 9;    // COMBO BONUS, two digits and "00"
+    cx.frame_ov[{kTocCap, 10}] = 10;
+    cx.frame_ov[{kTocCap, 5}] = 11u + static_cast<uint32_t>(st.ca.bonus / 10);
+    cx.frame_ov[{kTocCap, 6}] = 11u + static_cast<uint32_t>(st.ca.bonus % 10);
+    cx.frame_ov[{kTocCap, 7}] = cx.frame_ov[{kTocCap, 8}] = 11;
+    cx.frame_ov[{kTocCap, 11}] = 18;
+    static constexpr int kSeq[View::kSlots] = {7, 8, 9, 10, 11, 12};
+    for (int s = 0; s < View::kSlots; ++s) {
+        const auto it = hud_seqs_.find(kSeq[s]);
+        if (it == hud_seqs_.end()) continue;
+        for (const modesel::MotionTrack& tr : it->second.tracks) {
+            const int prop = static_cast<int>(tr.prop);
+            const double v = it->second.value_bezier(tr.obj, tr.prop, st.ca.at[s], kit.node_default(kTocCap, tr.obj, prop));
+            cx.ov[{kTocCap, tr.obj}][prop] = prop == kPropBank ? std::floor(v) : prop == kPropAlpha ? std::clamp(v, 0.0, 1.0) : v;
+        }
+    }
+    kit.walk(cx, kTocCap, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 }
 
 // FUN_001F4DD0: the panel, the numbers of the cones and the car, which is cut off at the edge of the panel.

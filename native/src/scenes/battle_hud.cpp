@@ -441,7 +441,8 @@ const GpuTexture* BattleHud::cell_tex(int big, uint32_t code, int bank) const {
 }
 
 void BattleHud::draw_text_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part,
-                              double gx, double gy, const std::vector<uint32_t>& codes, int bank, int force_big) const {
+                              double gx, double gy, const std::vector<uint32_t>& codes, int bank, int force_big, size_t tail,
+                              int tail_bank) const {
     const UiPackage& pk = kit.pkg(pkid);
     int type = 0;
     uint32_t idx = 0;
@@ -466,7 +467,8 @@ void BattleHud::draw_text_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, 
     for (size_t i = 0; i < codes.size(); ++i) {
         const uint32_t c = codes[i];
         if (c != 0) {
-            const GpuTexture* t = (latin && c < 128) ? kit.cell_texture(2, c, bank) : cell_tex(big, c, bank);
+            const int cb = i + tail >= codes.size() ? tail_bank : bank;
+            const GpuTexture* t = (latin && c < 128) ? kit.cell_texture(2, c, cb) : cell_tex(big, c, cb);
             if (t && t->tex) kit.emit_glyph(cx, t, pen, y, 128);
         }
         pen += advs[i];
@@ -834,7 +836,8 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
             draw_text_box(kit, cx, kTocResult, part, gx, gy, codes, bank);
         };
         // "SP BATTLE" in dark blue (bank 4, same as page titles); course conditions stay black (bank 0).
-        if (st.solo) put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A5), plain_msg(kit, 0x361)}), 4);   // TIME ATTACK
+        if (st.points >= 0) put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x369), plain_msg(kit, 0x361)}), 4);   // CA ATTACK
+        else if (st.solo) put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A5), plain_msg(kit, 0x361)}), 4);   // TIME ATTACK
         else put(10, format_msg(kit, 0x35F, {plain_msg(kit, battle_kind_msg(st.battle_kind)), plain_msg(kit, 0x363)}), 4);
         const uint32_t dir_msg = (st.course == 8) ? 0x371u : (st.dir != 0 ? 0x334u : 0x333u);
         put(11, plain_msg(kit, dir_msg));
@@ -862,8 +865,16 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
             draw_text_box(kit, cx, bar, part, gx, gy, codes, bank);
         };
         // "BATTLE TIME" in light grey on the blue bar (bank 1); time stays black (bank 0).
-        put(4, format_msg(kit, 0x35F, {plain_msg(kit, st.solo ? 0x3A6 : 0x363), plain_msg(kit, 0x3A5)}), 1);
-        put(5, format_msg(kit, 0x3B5, {}, {mins, secs, ms}));
+        if (st.points >= 0) {
+            put(4, format_msg(kit, 0x360, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x369), plain_msg(kit, 0x395)}), 1);   // TOTAL CA POINT
+            const home::HomeArt::Box b = kit.box(bar, 5);
+            const auto at = boxes.find(5);
+            draw_text_box(kit, cx, bar, 5, at != boxes.end() ? at->second.first - b.x : 0.0, at != boxes.end() ? at->second.second - b.y : 0.0,
+                          format_msg(kit, 0x3BA, {}, {0, st.points}), 0, -1, 3, 4);   // "pts" in blue
+        } else {
+            put(4, format_msg(kit, 0x35F, {plain_msg(kit, st.solo ? 0x3A6 : 0x363), plain_msg(kit, 0x3A5)}), 1);
+            put(5, format_msg(kit, 0x3B5, {}, {mins, secs, ms}));
+        }
     }
 
     // Narrow help bar: SELECT / SHORT CUT MENU and CANCEL are off.

@@ -297,6 +297,18 @@ void SoundSystem::effect(int program, int note) {
     synth_.note_on(kCuePort, 0, note, race_ports_ ? kCueVelocity : kCueVelocity * effects15_ / 15);
 }
 
+void SoundSystem::loop_cue(int program, bool on) {
+    if (!open_) return;
+    constexpr int kChannel = 1;   // beside the short cues
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!on) {
+        synth_.note_off(kCuePort, kChannel, kCueNote);
+        return;
+    }
+    synth_.program(kCuePort, kChannel, program);
+    synth_.note_on(kCuePort, kChannel, kCueNote, race_ports_ ? kCueVelocity : kCueVelocity * effects15_ / 15);
+}
+
 bool SoundSystem::effect_playing() {
     std::lock_guard<std::mutex> lock(mu_);
     return open_ && synth_.active(kCuePort) > 0;
