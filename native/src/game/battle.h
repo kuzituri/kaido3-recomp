@@ -91,6 +91,7 @@ private:
     AiLine ai_line_;
     AiInfo info_;
     RivalAi ai_;
+    RivalAi stop_ai_;   // drives our car after the end
     AiOutput last_ai_;
     BattleSpState sp_;
     int start_idx_ = 0;

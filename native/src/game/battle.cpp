@@ -517,9 +517,10 @@ void Battle::step(const CarInput& player_in, bool go) {
     // 3. Physics car 0 (player). After end, car brakes itself (go_pass.md 5.2).
     CarInput p0 = player_in;
     if (sp_.ended) {
-        p0 = CarInput{};
-        p0.brake = 1.0f;
-        p0.handbrake = 1.0f;
+        AiCarView own = views_[0];
+        float frac = 0.0f;   // the point changes one frame earlier than with the last position (SEEN pr8)
+        own.course_idx = road_.track(own.course_idx, own.pos[0] + cars_[0].state().vel[0] / 60.0f, own.pos[2] + cars_[0].state().vel[2] / 60.0f, frac);
+        p0 = stop_ai_.update(8, own, views_[1], road_, ai_line_, info_).input;   // both brakes, steers along the road (FUN_001C30F0)
         p0.automatic = player_in.automatic;   // the gears go down as the wheels stop (SEEN pr5)
         p0.no_ramp = true;
     }

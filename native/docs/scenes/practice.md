@@ -87,7 +87,8 @@ Not compared: circuits (courses 11 and up), GOAL stepping over START, the way ba
   `clock - (1 - part) * 16.67 ms`. SEEN 18.174 s, port 18.173 s.
 - 19292 replaces 19272: names, drive icon, PLAYER'S TIME (digits 0..6, frame = digit). The bar and the map have no rival; our marker at x = 28.
 - Words of the countdown (19191): frames 20 SECTION, 21 PRACTICE, 22 READY.
-- From the goal to the banner 7 frames (FIT), then as in a battle. The car brakes with both brakes, the gearbox goes on by itself, the lamp of the hand
+- From the goal to the banner 7 frames (FIT), then as in a battle. The car is driven by the stop driver of the AI (FUN_001C30F0: both brakes,
+steers to the road point 5 ahead; its point changes one frame earlier than with the last position, SEEN pr8), the gearbox goes on by itself, the lamp of the hand
   brake stays dark.
 - Page: 19214, course name, 19225 without the banner (TIME ATTACK), 19228 (word PRACTICE, TOTAL TIME), header 19301 over everything (the shade of
   the popup does not reach it, in battles neither).
@@ -102,7 +103,7 @@ Not compared: circuits (courses 11 and up), GOAL stepping over START, the way ba
 
 Compared with PCSX2_ref (HAKONE, P7 to P6, throttle only; the fields of the reference lie on the other rows there): countdown 40-41 dB, drive 32-41,
 page 35.3, popup 35-41, dark 42-50, GO PASS 37-56. Below 35: moving frames at places (smoke, 32), a late frame of the reference (27), the second after
-the goal (20-32: the car stands a few degrees off).
+the goal (26-31: place within 2 cm, steering equal, heading 0.6 degrees off).
 
 ## 8. CA ATTACK race (ported: `game/ca_points.h`)
 
