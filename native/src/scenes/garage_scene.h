@@ -15,6 +15,7 @@
 #include "game/battle.h"
 #include "game/car_physics.h"
 #include "game/category.h"
+#include "game/gymkhana.h"
 #include "game/dealer.h"
 #include "game/dress_up.h"
 #include "game/drive_input.h"
@@ -294,6 +295,7 @@ private:
     PracticeState practice_;
     StateLog<PracticeState> practice_log_;
     game::CategoryTable category_table_;
+    game::GymkhanaTable gymkhana_table_;
     CategorySeqLens category_lens_;
     CategoryState category_;
     StateLog<CategoryState> category_log_;
@@ -316,6 +318,9 @@ private:
     int category_race_index_ = 0;
     int category_race_screen_type_ = 0;
     int category_race_assist_ = 1;
+    bool category_race_gym_ = false;
+    int category_race_gym_level_ = 0;
+    int32_t category_race_sponsor_bonus_ = 0;
     enum class FilmNext { kNone, kGoPassMenu, kStartBattle, kDayHome };
     FilmPlayer film_;
     FilmNext film_next_ = FilmNext::kNone;

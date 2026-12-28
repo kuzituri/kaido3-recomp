@@ -66,7 +66,7 @@ cursor = `desc+0xF78` - first table index of the course, any queued award page o
 | 0 | event choice, help "choose the race" (SEEN) | checks below → 1 | 0x105, 0x106, 0x107, 0x112, 0x10A (or 0x10C), 0x10B, 0x12E |
 | 1 | three icons, cursor `+0x2D0` | 0 → 6; 1 → 10; 2 → screen 4 | 0x123, 0x124 |
 | 2 | CATEGORY HELP (R1 from state 0; R1 or OK returns) | back | 0x125..0x128 |
-| 3, 4, 5 | GYMKHANA level, TA/CA choice, its help | not studied | 0x11B..0x122, 0x285, 0x286 |
+| 3, 4, 5 | GYMKHANA level and TA/CA, icons, help | gymkhana.md | 0x11B..0x122, 0x285, 0x286 |
 | 6 | shift assist YES / NO, msg 0x343 | request, → screen 0x34 | popup 0x2C7 / 0x2C8 |
 | 7, 8, 9 | refusal popup | back to 0 | popup |
 | 10, 11 | PADDOCK: today's rivals of this course and type (`sys+0x52D0 + course*0x54 + table*0x1C`, 7 ids), then one profile | 10 → 11 | — |
@@ -198,7 +198,7 @@ State 12 PRIZE item (ae, b0: msg 0xF1B {5, 4, id+1}, 0x9C6+id, event name, day 0
 package 6, name + 0xF20); 16 C-Lv up (ae, af: 0xF1D, 0xF1E with the level). Item page first; OK → level page if queued, else state 0.
 Same look as go_pass.md 6.5 (GUESS for sequences and timing).
 
-## 8. GYMKHANA (low priority, not studied)
+## 8. GYMKHANA (first notes; gymkhana.md is the later and correct study)
 
 Type 1 of the list → screen 2 states 3..5 (draw 24E130 / 24DDD0 / 24D420), request 2526B0; blocks built in code from course and level by
 FUN_001B1000 / FUN_001B1200 (TA / CA, GUESS), kinds 7 / 8 (rules 001B3E40 cases 7, 8; end 001B7400), bits `sys+0xD05C` / `+0xD088`, table number 3.
@@ -224,4 +224,4 @@ SEEN: levels 1, 2, .. with TA ATTACK / CA ATTACK, 2 icons, own arena and HUD (LE
 - Popup of the result: 19221 with two icons, 36 pixels to the right.
 - Compared with PCSX2_ref: event page 39-41 dB, icons 36-37, shift assist 45, CATEGORY HELP 44-46, result page 36, popup 36-40. Not compared: the race
   itself (TA HUD, damage of TAC), a result with a rank, the refusal popup in detail, the type list (its film runs at another moment).
-- Not ported: GYMKHANA, MASTER races (FL / LF), PADDOCK, sponsor bonus (0), page of a higher C-Lv, replay.
+- Not ported: MASTER races (FL / LF), PADDOCK, page of a higher C-Lv, replay.

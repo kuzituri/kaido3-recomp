@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "game/category.h"
+#include "game/gymkhana.h"
 #include "game/part_list.h"
 #include "scenes/category_state.h"
 #include "scenes/home_art.h"
@@ -25,7 +26,8 @@ public:
     static void draw(const home::HomeArt& kit, int64_t L, const CategoryState& st,
                      const game::CategoryTable& table, const CategorySeqLens& lens,
                      const game::PartList* parts, const std::vector<uint8_t>* car_db,
-                     const GpuTexture& fb, std::vector<GsDraw>& out);
+                     const GpuTexture& fb, std::vector<GsDraw>& out,
+                     const game::GymkhanaTable* gym = nullptr);
 
 private:
     static void put_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const TestRunArt::Boxes& boxes, uint32_t part,
@@ -40,6 +42,12 @@ private:
     static void draw_category_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const CategoryState& st,
                                    const game::CategoryTable& table, const CategorySeqLens& lens,
                                    const game::PartList* parts, const std::vector<uint8_t>* car_db);
+    static void draw_gymkhana_base(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const CategoryState& st,
+                                   const game::GymkhanaTable* gym, const CategorySeqLens& lens, bool hide_arrows);
+    static void draw_gymkhana_icons(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const CategoryState& st,
+                                    const CategorySeqLens& lens, bool under_popup);
+    static void draw_gymkhana_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const CategoryState& st,
+                                   const game::GymkhanaTable* gym, const CategorySeqLens& lens);
 };
 
 }  // namespace garage

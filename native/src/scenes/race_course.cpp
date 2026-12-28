@@ -894,6 +894,42 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
     }
     if (!cones_.load(r, part(d1, 5), err)) return false;
     for (int i = 0; i < RaceCones::kCones && cones_.any(); ++i) add_model(cones_.model(), cones_.place(i));
+    // GYMKHANA arrow model (4th item of part 5, gymkhana.md 4.2): kept in local coordinates for per-frame placement.
+    Builder arrow_bld;
+    std::vector<Run> arrow_runs;
+    arrow_draws_.clear();
+    if (cones_.any() && !cones_.arrow_model().empty()) {
+        const std::vector<uint8_t>& d = cones_.arrow_model();
+        arrow_bld.runs = &arrow_runs;
+        if (d.size() >= 0x90 && std::memcmp(d.data(), "0IVX", 4) == 0) {
+            const uint32_t meshes = le32(d.data() + 0x24);
+            size_t p = 0x30 + static_cast<size_t>(le32(d.data() + 0x2C)) + 0x30 * static_cast<size_t>(le32(d.data() + 0x20));
+            for (uint32_t m = 0; m < meshes && p + 0x80 <= d.size(); ++m) {
+                if (!(le32(d.data() + p) & 0x10)) {
+                    p += 0x50;
+                    continue;
+                }
+                const uint32_t subs = le32(d.data() + p + 0x5C);
+                size_t q = p + 0x80;
+                for (uint32_t s = 0; s < subs && q + 0xB0 <= d.size(); ++s) {
+                    const size_t dd = q + 0xA0 + (le32(d.data() + q) & 0x10000 ? 0x10 + static_cast<size_t>(le32(d.data() + q + 0xA0)) : 0);
+                    if (dd + 0x10 > d.size()) break;
+                    const size_t chain = dd + 0x30, end = chain + 0x10 * (static_cast<size_t>(le32(d.data() + dd + 8)) + 1);
+                    if (end > d.size()) break;
+                    arrow_bld.split = true;
+                    const Key key = add_rule(model_rule, d.data() + q, 0) ? rule_key(1, model_rule) : Key{};
+                    rules[model_rule++].road = false;
+                    for (VBatch& b : decode_chain(d, chain, end)) {
+                        // Half the alpha: measured against PCSX2_ref, the reason is not found in the code (gymkhana.md 4.2).
+                        for (size_t i = 3; i < b.col.size(); i += 4) b.col[i] = static_cast<uint8_t>(((b.col[i] >> 2) << 1) | (b.col[i] & 1));
+                        arrow_bld.add(b, key);
+                    }
+                    q = end;
+                }
+                p = q + 0x30;
+            }
+        }
+    }
     // Part 7 of the texture package holds one line model per corner; TEST RUN does not show them.
     bld.split = true;
     {   // hills: drawn with the course matrix and a fog of their own
@@ -917,6 +953,11 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         return false;
     if (!banners_.empty() && !r.create_static_buffer(banner_bld.idx.data(), static_cast<uint32_t>(banner_bld.idx.size() * 4), BufferUsage::kIndex, banner_ib_, err))
         return false;
+    if (!arrow_bld.idx.empty() &&
+        (!r.create_static_buffer(arrow_bld.verts.data(), static_cast<uint32_t>(arrow_bld.verts.size() * sizeof(ModelVertex)), BufferUsage::kVertex, arrow_vb_, err) ||
+         !r.create_static_buffer(arrow_bld.idx.data(), static_cast<uint32_t>(arrow_bld.idx.size() * 4), BufferUsage::kIndex, arrow_ib_, err))) {
+        return false;
+    }
     banner_rest_ = std::move(banner_bld.verts);
     pics_.resize(texs.size());
     // The pictures hold the alpha of the GS (128 = 1.0, up to 255: road paint is added twice, the filtered edge of the cherry blossom passes
@@ -1160,6 +1201,17 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
         for (BannerPlace& b : banners_) b.box.far = fog_course.draw > 0.0f ? fog_course.draw : fog_course.farv;
         move_banners(0);
     }
+    if (!arrow_runs.empty()) {
+        const size_t n0 = all_draws_.size(), b0 = boxes_.size();
+        add_runs(arrow_runs, false);
+        arrow_draws_.assign(all_draws_.begin() + static_cast<std::ptrdiff_t>(n0), all_draws_.end());
+        all_draws_.resize(n0);
+        boxes_.resize(b0);
+        for (ModelDraw& d : arrow_draws_) {
+            d.vb = arrow_vb_;
+            d.ib = arrow_ib_;
+        }
+    }
     set_camera(start_cam_);
     loaded_ = true;
     log_info("race course: %d sections, %zu triangles, %zu vertices, %zu draws (%zu sky), %zu pictures, %zu rules", sections,
@@ -1344,6 +1396,46 @@ void RaceCourse::set_camera(const RaceCamera& cam) {
         if (!is_sky && boxes_[i - sky_draws_].lit) light_draw(pass_.draws.back(), nullptr);
     }
     add_banners(pass_, cam.eye, course, half_w, half_h, nullptr);
+    if (gate_arrow_on_ && !arrow_draws_.empty()) {
+        const double yaw = static_cast<double>(gate_arrow_yaw_deg_) * kDegToRad;
+        const float cs = static_cast<float>(std::cos(yaw)), sn = static_cast<float>(std::sin(yaw));
+        const float world[16] = {
+            cs, 0.0f, -sn, 0.0f,
+            0.0f, 1.0f, 0.0f, 0.0f,
+            sn, 0.0f, cs, 0.0f,
+            gate_arrow_pos_[0], gate_arrow_pos_[1], gate_arrow_pos_[2], 1.0f,
+        };
+        Box box;
+        for (int a = 0; a < 3; ++a) {
+            box.lo[a] = gate_arrow_pos_[a] - (a == 1 ? 1.0f : 10.0f);
+            box.hi[a] = gate_arrow_pos_[a] + (a == 1 ? 1.0f : 10.0f);
+        }
+        box.far = draw_distance_ > 0.0f ? draw_distance_ : 1600.0f;
+        if (visible(box, course, half_w, half_h)) {
+            for (const ModelDraw& base : arrow_draws_) {
+                ModelDraw d = base;
+                for (int i = 0; i < 4; ++i) {
+                    for (int j = 0; j < 4; ++j) {
+                        double s = 0.0;
+                        for (int k = 0; k < 4; ++k) s += static_cast<double>(world[4 * i + k]) * course[4 * k + j];
+                        d.cvs.mvp[4 * i + j] = static_cast<float>(s);
+                    }
+                }
+                set_limits(d, box, course);
+                pass_.draws.push_back(d);
+            }
+        }
+    }
+}
+
+void RaceCourse::set_gate_arrow(bool show, const float pos[3], float yaw_deg) {
+    gate_arrow_on_ = show;
+    if (show && pos) {
+        gate_arrow_pos_[0] = pos[0];
+        gate_arrow_pos_[1] = pos[1];
+        gate_arrow_pos_[2] = pos[2];
+        gate_arrow_yaw_deg_ = yaw_deg;
+    }
 }
 
 // FUN_0018A7B0: a wave runs over the cloth, the whole banner rises and falls slowly; the two ends stay in place.
@@ -2947,6 +3039,10 @@ void RaceCourse::unload(Renderer& r) {
     banner_rest_.clear();
     r.release_buffer(banner_vb_);
     r.release_buffer(banner_ib_);
+    arrow_draws_.clear();
+    gate_arrow_on_ = false;
+    r.release_buffer(arrow_vb_);
+    r.release_buffer(arrow_ib_);
     sun_ = SunGlow{};
     r.release_texture(headlight_tex_);
     r.release_texture(color_);

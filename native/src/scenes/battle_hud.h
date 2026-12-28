@@ -40,6 +40,7 @@ struct BattleHudState {
     bool ended = false;
     bool player_won = false;
     bool solo = false;                 // PRACTICE: no rival, the page of TIME ATTACK
+    bool gymkhana = false;             // GYMKHANA: no course map or progress bar (RaceHud draws plan and top panel)
     bool alone = false;                // no rival on the road: PRACTICE, battles of kinds 1 and 2
     bool ghost = false;                // alone, but the recorded run of the rival is shown
     int points = -1;                   // CA ATTACK: the total of the points, -1 = TIME ATTACK
@@ -71,7 +72,8 @@ public:
         int32_t prize_k = 0;     // units of 1,000 CP
         int32_t bonus_k = 0;
         int32_t c_exp = 0;       // shown C-EXP (non-zero only for 1ST)
-        int kind = 1;            // 1 CA, 2 TA, 3 FL, 4 LF, 5 TAC
+        int kind = 1;            // 1 CA, 2 TA, 3 FL, 4 LF, 5 TAC, 7 GYM TA, 8 GYM CA
+        int gym_level = 0;       // GYMKHANA level 0..9 (table == 3)
     };
     void set_category_info(const CategoryInfo& info) { cat_ = info; }
     const CategoryInfo& category_info() const { return cat_; }

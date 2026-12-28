@@ -65,6 +65,7 @@ public:
               bool spectators = false);
     void unload(Renderer& r);
     const RaceCones& cones() const { return cones_; }
+    void set_gate_arrow(bool show, const float pos[3], float yaw_deg);
     bool loaded() const { return loaded_; }
 
     // The start camera (14190 polyline start slot + follow constants, race_start.md 12.2 / 13.1).
@@ -161,6 +162,12 @@ private:
     std::vector<std::array<float, 3>> shadow_lamps_;   // the lamps of them that throw shadows (flag 1)
     void lamp_shadows(garage::Garage3D::RaceView& v) const;
     RaceCones cones_;   // GYMKHANA
+    bool gate_arrow_on_ = false;
+    float gate_arrow_pos_[3] = {};
+    float gate_arrow_yaw_deg_ = 0.0f;
+    std::vector<ModelDraw> arrow_draws_;
+    GpuBufferObj* arrow_vb_ = nullptr;
+    GpuBufferObj* arrow_ib_ = nullptr;
     game::RaceWeather weather_;
     int64_t weather_tick_ = -1;
     GpuTexture weather_tex_;                    // white (rain)

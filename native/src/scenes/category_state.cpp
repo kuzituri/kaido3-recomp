@@ -12,14 +12,40 @@ void CategoryState::open(int64_t first_L, int course_idx, int scr_type,
     *this = CategoryState{};
     course = std::clamp(course_idx, 0, kGoPassLongCount - 1);
     screen_type = scr_type;
-    table_idx = std::max(0, game::CategoryTable::screen_type_to_table(scr_type));
-    event_list = table.course_events(save, course, table_idx);
-    cursor = 0;
-    icon = 0;
     assist = (save.usable() && save.u32(0x21D40) != 0) ? 0 : 1;
-    state = State::kEvents;
     prev_state = -1;
     from_info = false;
+    if (scr_type == 1) {
+        table_idx = 3;
+        gym_level = 0;
+        gym_mode = 0;
+        gym_prev_level = 0;
+        state = State::kGymkhana;
+    } else {
+        table_idx = std::max(0, game::CategoryTable::screen_type_to_table(scr_type));
+        event_list = table.course_events(save, course, table_idx);
+        cursor = 0;
+        state = State::kEvents;
+    }
+    icon = 0;
+    frame_first = first = first_L;
+    blink_origin = input_from(lens);
+}
+
+void CategoryState::open_gymkhana_after_race(int64_t first_L, int course_idx, int level, int mode,
+                                             const saveio::SaveData& save, const CategorySeqLens& lens) {
+    *this = CategoryState{};
+    course = std::clamp(course_idx, 0, kGoPassLongCount - 1);
+    screen_type = 1;
+    table_idx = 3;
+    gym_level = std::clamp(level, 0, 9);
+    gym_prev_level = gym_level;
+    gym_mode = std::clamp(mode, 0, 1);
+    assist = (save.usable() && save.u32(0x21D40) != 0) ? 0 : 1;
+    state = State::kGymkhana;
+    prev_state = -1;
+    from_info = false;
+    icon = 0;
     frame_first = first = first_L;
     blink_origin = input_from(lens);
 }
@@ -70,13 +96,26 @@ int64_t CategoryState::input_from(const CategorySeqLens& lens) const {
     case State::kIcons:
         if (prev_state == static_cast<int>(State::kAssist)) return first;
         return first + lens.icons_in;
-    case State::kHelp: {
+    case State::kHelp:
+    case State::kGymkhanaHelp: {
         int64_t at = first + std::max(lens.help_in, lens.help_data_in);
         if (help_scroll_at >= 0) {
             at = std::max(at, help_scroll_at + std::max(lens.help_scroll_up, lens.help_scroll_down));
         }
         return at;
     }
+    case State::kGymkhana: {
+        int64_t at = first;
+        if (prev_state < 0) at += std::max({lens.events_in, lens.gym_in, lens.gym_photo_in});
+        else if (prev_state == static_cast<int>(State::kGymkhanaIcons)) at += lens.gym_from_icons;
+        if (gym_move_at >= 0) {
+            at = std::max(at, gym_move_at + std::max(lens.gym_level_next, lens.gym_level_prev));
+        }
+        return at;
+    }
+    case State::kGymkhanaIcons:
+        if (prev_state == static_cast<int>(State::kAssist)) return first;
+        return first + lens.gym_icons_in;
     case State::kAssist:
         return first + lens.popup_in;
     case State::kRefused:
@@ -118,10 +157,19 @@ void CategoryState::update(int64_t L, const CategorySeqLens& lens) {
             help_scroll_dir = 0;
         }
     }
+    if (gym_move_at >= 0) {
+        const int64_t len = gym_move_dir > 0 ? lens.gym_level_next : lens.gym_level_prev;
+        if (L >= gym_move_at + len) {
+            gym_move_at = -1;
+            gym_move_dir = 0;
+            gym_prev_level = gym_level;
+        }
+    }
     if (exit_at >= 0) {
         int64_t len = 0;
         if (state == State::kIcons) len = lens.icons_out;
-        else if (state == State::kHelp) len = std::max(lens.help_out, lens.help_data_out);
+        else if (state == State::kGymkhanaIcons) len = lens.gym_icons_out;
+        else if (state == State::kHelp || state == State::kGymkhanaHelp) len = std::max(lens.help_out, lens.help_data_out);
         else if (state == State::kAssist) len = lens.popup_out;
         else if (state == State::kRefused) len = lens.notice_out;
         if (L >= exit_at + len) {
@@ -255,7 +303,89 @@ CategoryState::Event CategoryState::tick(int64_t L, uint16_t edges,
         return Event::kNone;
     }
 
-    if (state == State::kHelp) {
+    if (state == State::kGymkhana) {
+        if (left || right) {
+            const int dir = right ? 1 : -1;
+            const int next = std::clamp(gym_level + dir, 0, 9);
+            if (next == gym_level) return Event::kNone;
+            gym_prev_level = gym_level;
+            gym_level = next;
+            gym_move_dir = dir;
+            gym_move_at = L;
+            return Event::kMove;
+        }
+        if (up || down) {
+            const int next = std::clamp(gym_mode + (down ? 1 : -1), 0, 1);
+            if (next == gym_mode) return Event::kNone;
+            gym_mode = next;
+            blink_origin = L;
+            return Event::kMove;
+        }
+        if (r1) {
+            push(State::kGymkhana);
+            prev_state = static_cast<int>(State::kGymkhana);
+            state = State::kGymkhanaHelp;
+            first = L;
+            help_top = 0;
+            help_scroll_at = -1;
+            help_scroll_dir = 0;
+            help_total = 0;
+            if (save.usable()) {
+                const int owned = save.owned_cars();
+                help_total = owned - std::min(save.current_index(), 0);
+            }
+            return Event::kOk;
+        }
+        if (ok) {
+            // gymkhana.md 1.1: no check at all in state 3.
+            push(State::kGymkhana);
+            prev_state = static_cast<int>(State::kGymkhana);
+            from_info = false;
+            state = State::kGymkhanaIcons;
+            icon = 0;
+            first = icons_first = L;
+            blink_origin = input_from(lens);
+            return Event::kOk;
+        }
+        if (cancel) {
+            fade_out_at = L;
+            fade_to_go_pass = true;
+            return Event::kBackToGoPass;
+        }
+        return Event::kNone;
+    }
+
+    if (state == State::kGymkhanaIcons) {
+        if (left || right) {
+            const int dir = right ? 1 : -1;
+            const int next = std::clamp(icon + dir, 0, 1);
+            if (next == icon) return Event::kNone;
+            icon = next;
+            blink_origin = L;
+            return Event::kMove;
+        }
+        if (ok) {
+            if (icon == 0) {  // ENTRY
+                push(State::kGymkhanaIcons);
+                prev_state = static_cast<int>(State::kGymkhanaIcons);
+                assist = (save.usable() && save.u32(0x21D40) != 0) ? 0 : 1;
+                state = State::kAssist;
+                first = L;
+                blink_origin = input_from(lens);
+                return Event::kOk;
+            }
+            // icon == 1: COURSE DATA for gymkhana (screen 4) is not known.
+            return Event::kBlocked;
+        }
+        if (cancel) {
+            exit_at = L;
+            exit_to = pop();
+            return Event::kCancel;
+        }
+        return Event::kNone;
+    }
+
+    if (state == State::kHelp || state == State::kGymkhanaHelp) {
         if (up || down) {
             const int max_top = std::max(0, help_total - 3);
             const int dir = down ? 1 : -1;

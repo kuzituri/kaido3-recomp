@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "game/ca_points.h"
 #include "game/car_physics.h"
@@ -13,6 +14,7 @@
 #include "game/course_collision.h"
 #include "game/course_table.h"
 #include "game/ghost_run.h"
+#include "game/gymkhana.h"
 #include "game/rival_ai.h"
 #include "vfs/file_source.h"
 
@@ -32,6 +34,10 @@ struct BattleSetup {
     bool caps = false;           // CA ATTACK: points for sliding
     bool solo = false;           // our car alone, against the clock: PRACTICE and the battles of kinds 1 and 2
     bool solo_damage = false;    // TAC (category kind 5): SP 12000, wall damage x1.5, 0 = lost
+    bool gymkhana = false;       // GYMKHANA (category kinds 7/8): gate crossing, no goal gate
+    bool gymkhana_ca = false;    // GYMKHANA CA (kind 8): drift points every tick while not in reverse
+    std::vector<GymkhanaGate> gymkhana_gates;
+    std::vector<std::array<float, 3>> gymkhana_grid;
     std::array<const float*, 5> solo_grid{};   // PRACTICE: slot, ahead, behind, right, left (CarPhysics::reset); empty = the start of a battle, centre line
     int64_t limit_ticks = -1;    // kinds 1 and 2: the race is lost when the clock passes it (rival+0x18, easier +0x1C)
     int target_points = -1;      // kind 1: points needed at the goal (rival+0x20, easier +0x24)
@@ -72,6 +78,9 @@ public:
     bool has_ghost() const { return ghost_.loaded(); }   // the rival is a recorded run: nothing touches it
     bool rival_brakes() const { return solo_ ? ghost_in_.brake > 0.0f || ghost_in_.handbrake > 0.0f : last_ai_.input.brake > 0.0f; }
     const CaPoints& ca() const { return ca_; }
+    bool gymkhana() const { return gymkhana_; }
+    const GymkhanaRun& gym() const { return gym_; }
+    int32_t gym_points() const { return gym_points_; }
     float race_length() const { return race_length_; }
     bool sp_contact_hit(int i) const { return (i >= 0 && i < 2) ? sp_.contact_dmg[i] : false; }
     bool active() const { return ready_ && !sp_.ended; }
@@ -87,6 +96,10 @@ private:
     bool ready_ = false;
     bool solo_ = false;
     bool solo_damage_ = false;
+    bool gymkhana_ = false;
+    bool gymkhana_ca_ = false;
+    GymkhanaRun gym_;
+    int32_t gym_points_ = 0;
     int64_t limit_ticks_ = -1;
     int target_points_ = -1;
     bool caps_ = false;

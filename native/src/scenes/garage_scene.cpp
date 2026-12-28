@@ -92,6 +92,8 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     go_pass_.category_type_out_len = category_lens_.type_out;
     std::string ecat;
     if (!category_table_.load(*game_, ecat)) log_info("category: event table not loaded: %s", ecat.c_str());
+    std::string egym;
+    if (!gymkhana_table_.load(*game_, egym)) log_info("gymkhana: tables not loaded: %s", egym.c_str());
     std::string ept;
     if (!practice_table_.load(*game_, ept)) log_info("practice: course table not loaded: %s", ept.c_str());
     std::string est;
@@ -451,23 +453,26 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
     if (battle_on_ && battle_.sp().ended) {
         if (category_race_ && !category_result_set_) {
             const bool won = battle_.sp().player_won;
-            const int32_t points = battle_.ca().total();
+            const int32_t points = category_race_gym_ ? battle_.gym_points() : battle_.ca().total();
             const int64_t time_frames = battle_.sp().clock_ticks;
             const int rnk = game::category_rank(category_race_ev_, won, false, points, time_frames);
-            const bool was_cleared = game::CategoryTable::cleared(*save_, category_race_table_, category_race_index_);
+            const bool was_cleared = category_race_gym_
+                ? game::GymkhanaTable::cleared(*save_, category_race_ev_.course, category_race_gym_level_, category_race_ev_.kind == 8)
+                : game::CategoryTable::cleared(*save_, category_race_table_, category_race_index_);
             int32_t prize_k = 0;
             if (rnk >= 0 && rnk <= 4) prize_k = static_cast<int32_t>(category_race_ev_.prizes[static_cast<size_t>(rnk)]);
             else if (rnk == 5) prize_k = 1;
-            if (rnk == 0 && !was_cleared && category_race_ev_.item_type != 0) prize_k = 0;
+            if (!category_race_gym_ && rnk == 0 && !was_cleared && category_race_ev_.item_type != 0) prize_k = 0;
             race::BattleResult::CategoryInfo ci;
             ci.table = category_race_table_;
             ci.event_index = category_race_index_;
-            ci.name_msg = game::CategoryTable::name_msg(category_race_table_, category_race_index_);
+            ci.name_msg = category_race_gym_ ? 0u : game::CategoryTable::name_msg(category_race_table_, category_race_index_);
             ci.rank = rnk;
             ci.prize_k = prize_k;
-            ci.bonus_k = 0;  // sponsor bonus is 0 until FUN_0031F910 is ported
-            ci.c_exp = (rnk == 0) ? static_cast<int32_t>(category_race_ev_.c_exp) : 0;
+            ci.bonus_k = (rnk == 0) ? category_race_sponsor_bonus_ : 0;
+            ci.c_exp = (!category_race_gym_ && rnk == 0) ? static_cast<int32_t>(category_race_ev_.c_exp) : 0;
             ci.kind = static_cast<int>(category_race_ev_.kind);
+            ci.gym_level = category_race_gym_level_;
             battle_result_.set_category_info(ci);
             category_result_set_ = true;
         }
@@ -777,18 +782,23 @@ void GarageScene::close_race() {
 
 void GarageScene::leave_category_race(int64_t L, bool retired) {
     const bool won = battle_.sp().player_won;
-    const int32_t points = battle_.ca().total();
+    const bool was_gym = category_race_gym_;
+    const int gym_lv = category_race_gym_level_;
+    const int gym_mode = category_race_ev_.kind == 8 ? 1 : 0;
+    const int32_t points = was_gym ? battle_.gym_points() : battle_.ca().total();
     const int64_t time_frames = battle_.sp().clock_ticks;
+    const int32_t sponsor_bonus = category_race_sponsor_bonus_;
     close_race();
     category_race_ = false;
+    category_race_gym_ = false;
     category_result_set_ = false;
     audio::sound().loop_cue(audio::kCueCapRise, false);
 
     const int rnk = game::category_rank(category_race_ev_, won, retired, points, time_frames);
     std::vector<WonItem> won_items;
-    // sponsor_bonus is 0 until FUN_0031F910 is ported.
-    const game::CategoryAward aw = game::category_apply_award(
-        *save_, category_table_, category_race_table_, category_race_index_, rnk, 0, dealer_data_, won_items);
+    const game::CategoryAward aw = was_gym
+        ? game::gymkhana_apply_award(*save_, category_table_, category_race_ev_, category_race_ev_.course, gym_lv, gym_mode == 1, rnk, sponsor_bonus)
+        : game::category_apply_award(*save_, category_table_, category_race_table_, category_race_index_, rnk, sponsor_bonus, dealer_data_, won_items);
     if (!won_items.empty()) art_.kit().cars_changed();
     log_info("category: rank=%d won=%d retired=%d pts=%d frames=%lld award cp=%d bonus=%d c_exp=%d lv=%d%s",
              rnk, won ? 1 : 0, retired ? 1 : 0, points, static_cast<long long>(time_frames),
@@ -806,8 +816,12 @@ void GarageScene::leave_category_race(int64_t L, bool retired) {
     const int64_t first = L + load_waits::frames(1, 1);
     category_on_ = true;
     category_log_ = {};
-    category_.open_after_race(first, category_race_ev_.course, category_race_screen_type_,
-                              category_race_index_, category_table_, *save_, category_lens_);
+    if (was_gym) {
+        category_.open_gymkhana_after_race(first, category_race_ev_.course, gym_lv, gym_mode, *save_, category_lens_);
+    } else {
+        category_.open_after_race(first, category_race_ev_.course, category_race_screen_type_,
+                                  category_race_index_, category_table_, *save_, category_lens_);
+    }
     const bool day = save_->usable() && save_->u8(0xD14) == 0;
     audio::sound().music(rival_waits() ? audio::kSongRivalWaits : day ? audio::kSongHomeDay : audio::kSongHomeNight,
                          0, static_cast<int>(first - L) + 16);
@@ -895,6 +909,21 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
             race_hud_state_.plan = true;
             course_.cones().plan(org.x.v, org.z.v, race_hud_state_.plan_at);
             race_hud_state_.plan_deg = std::atan2(st.rot[0], -st.rot[2]) * 180.0 / 3.14159265358979323846;   // the plan has -z up
+            if (battle_on_ && battle_.gymkhana()) {
+                int ga = 0, gb = 0;
+                float yaw_deg = 0.0f;
+                if (battle_.gym().current_gate(ga, gb) && ga >= 0 && gb >= 0 && ga < 25 && gb < 25 &&
+                    game::gymkhana_arrow_yaw(ga, gb, yaw_deg)) {
+                    const float* pa = course_.cones().grid_point(ga);
+                    const float* pb = course_.cones().grid_point(gb);
+                    const float mid[3] = {0.5f * (pa[0] + pb[0]), 0.5f * (pa[1] + pb[1]), 0.5f * (pa[2] + pb[2])};
+                    course_.set_gate_arrow(true, mid, yaw_deg);
+                } else {
+                    course_.set_gate_arrow(false, nullptr, 0.0f);
+                }
+            } else {
+                course_.set_gate_arrow(false, nullptr, 0.0f);
+            }
         }
         if (has_wrong_way_) wrong_way_.step(st.speed_ms * 3.6f, st.vel, arrows_.direction());
         if (wrong_way_.beep()) audio::sound().cue(audio::kCueWrongWay);
@@ -938,6 +967,10 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
             race::BattleHud::step_warnings(battle_hud_state_);
             battle_hud_state_.clock_ticks = sp.clock_ticks;
             battle_hud_state_.goal_ms = sp.goal_ms;
+            if (battle_on_ && battle_.gymkhana()) {
+                race_hud_state_.gym_next_gate = battle_.gym().next();
+                race_hud_state_.gym_points = battle_.gym_points();
+            }
             if (race_hud_state_.caps) {
                 const bool rose = race_hud_state_.ca.rising();
                 race_hud_state_.ca.tick(battle_.ca(), sp.ended);
@@ -2974,7 +3007,10 @@ void GarageScene::tick_category(int64_t L, const PadFrame& in) {
         open_course_data_category(L);
         break;
     case Event::kStartRace:
-        if (const auto* ev = category_.current_event(category_table_)) {
+        if (category_.is_gymkhana()) {
+            const game::CategoryEvent ev = gymkhana_table_.make_event(category_.course, category_.gym_level, category_.gym_mode == 1);
+            start_category_race(ev, 1 - category_.assist);
+        } else if (const auto* ev = category_.current_event(category_table_)) {
             start_category_race(*ev, 1 - category_.assist);
         }
         break;
@@ -2998,12 +3034,16 @@ void GarageScene::start_category_race(const game::CategoryEvent& ev, int assist)
     audio::sound().cue(audio::kCueOk);
     category_race_ev_ = ev;
     category_race_table_ = category_.table_idx;
-    category_race_index_ = category_.current_event_index();
+    category_race_gym_ = category_.is_gymkhana();
+    category_race_gym_level_ = category_.gym_level;
+    category_race_index_ = category_race_gym_ ? category_.gym_level : category_.current_event_index();
     category_race_screen_type_ = category_.screen_type;
     category_race_assist_ = assist;
+    const uint8_t* car_rec = save_->usable() ? save_->car_record() : nullptr;
+    category_race_sponsor_bonus_ = gymkhana_table_.sponsor_bonus(car_rec, category_race_table_, category_race_gym_level_);
     category_load_at_ = static_cast<int64_t>(clock_) + modesel::kLabelOfTick + kGoPassFadeLen + modesel::kDisplayLag + 1;
-    log_info("category: race start table=%d idx=%d course=%u kind=%u start=%u goal=%u assist=%d",
-             category_race_table_, category_race_index_, ev.course, ev.kind, ev.start_pt, ev.goal_pt, assist);
+    log_info("category: race start table=%d idx=%d course=%u kind=%u start=%u goal=%u assist=%d bonus=%d",
+             category_race_table_, category_race_index_, ev.course, ev.kind, ev.start_pt, ev.goal_pt, assist, category_race_sponsor_bonus_);
 }
 
 void GarageScene::draw_category_page(int64_t L, GsBatch& gs) {
@@ -3019,7 +3059,7 @@ void GarageScene::draw_category_page(int64_t L, GsBatch& gs) {
     clear.target = &fb_;
     ui.push_back(clear);
     CategoryArt::draw(art_.kit(), L, now, category_table_, category_lens_,
-                      parts_data_.valid ? &parts_data_.parts : nullptr, &dealer_data_.car_db, fb_, ui);
+                      parts_data_.valid ? &parts_data_.parts : nullptr, &dealer_data_.car_db, fb_, ui, &gymkhana_table_);
     for (const GsDraw& d : ui) emit_draw(d, gs);
 }
 
@@ -3093,6 +3133,8 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     const TestRaceRequest r = test_.race();
     const int active_rival = (dev_battle_id_ >= 0) ? dev_battle_id_ : (parking_battle_ ? battle_rival_id_ : -1);
     const bool solo = practice_race_ || category_race_;
+    const bool gym_ta = category_race_ && category_race_gym_ && category_race_ev_.kind == 7;
+    const bool gym_ca = category_race_ && category_race_gym_ && category_race_ev_.kind == 8;
     const bool cat_ca = category_race_ && category_race_ev_.kind == 1;
     const bool cat_ta = category_race_ && (category_race_ev_.kind == 2 || category_race_ev_.kind == 5);
     const bool cat_tac = category_race_ && category_race_ev_.kind == 5;
@@ -3103,7 +3145,16 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     const bool easier = is_battle && !solo && save_->usable() && save_->u32(0x49CC + 6 * static_cast<size_t>(active_rival)) >> 16 == 0 &&
                         (save_->u32(0xCA0 + static_cast<size_t>(active_rival) / 32 * 4) >> (active_rival % 32) & 1u) != 0;
     game::CourseSelect sel;
-    if (category_race_) {
+    if (category_race_ && category_race_gym_) {
+        const saveio::SaveData& save = art_.kit().save();
+        const int go_course = game::course_of_list(category_race_ev_.course);
+        sel.course = game::kCourseGymkhana;
+        sel.dir = 1;
+        sel.start_entry = 0;
+        sel.goal_entry = 1;
+        sel.weather = save.usable() ? game::course_weather(go_course, save.weather()) : 0;
+        sel.night = 0;  // gymkhana is daytime
+    } else if (category_race_) {
         const saveio::SaveData& save = art_.kit().save();
         sel.course = game::course_of_list(category_race_ev_.course);
         sel.dir = category_race_ev_.start_pt <= category_race_ev_.goal_pt ? 1 : 0;
@@ -3155,12 +3206,16 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     }
     race_hud_state_ = race::HudState{};
     race_hud_state_.time_ms = alone ? 0 : -1;
-    race_hud_state_.limit_ms = cat_ca ? static_cast<int64_t>(category_race_ev_.ca_limit_frames) * 1000 / 60
-                             : cat_ta ? static_cast<int64_t>(category_race_ev_.targets[0]) * 1000 / 60
+    race_hud_state_.limit_ms = (cat_ca || gym_ca) ? static_cast<int64_t>(category_race_ev_.ca_limit_frames) * 1000 / 60
+                             : (cat_ta || gym_ta) ? static_cast<int64_t>(category_race_ev_.targets[0]) * 1000 / 60
                              : (alone && !solo) ? static_cast<int64_t>(params.limit[easier]) * 1000 / 60 : -1;
-    race_hud_state_.target_points = cat_ca ? static_cast<int>(category_race_ev_.targets[0]) : params.points[easier];
+    race_hud_state_.target_points = (cat_ca || gym_ca) ? static_cast<int>(category_race_ev_.targets[0]) : params.points[easier];
     race_hud_state_.sp = cat_tac ? 1.0 : -1.0;
     race_hud_state_.caps = category_race_ ? cat_ca : solo ? practice_.kind == 1 : params.battle_kind == 1;
+    race_hud_state_.gym_level = category_race_gym_ ? category_race_gym_level_ : -1;
+    race_hud_state_.gym_ca = gym_ca;
+    race_hud_state_.gym_next_gate = 0;
+    race_hud_state_.gym_points = 0;
     race_hud_state_.ca.reset();
     battle_hud_state_.points = race_hud_state_.caps ? 0 : -1;
     race_hud_state_.mt = category_race_ ? category_race_assist_ == 0 : solo ? practice_.assist != 0 : parking_battle_ ? !battle_shift_assist_ : !r.shift_assist;
@@ -3170,7 +3225,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         course_.set_mirror(!save.usable() || (save.u8(0x21D44) | save.u8(0x21D45) | save.u8(0x21D46) | save.u8(0x21D47)) != 0);
         race_hud_state_.meter = !save.usable() || save.u32(0x21D60) != 0;
         race_hud_state_.caution = !save.usable() || save.u32(0x21D4C) != 0;
-        race_hud_state_.corner_arrows = !save.usable() || save.u32(0x21D58) != 0;
+        race_hud_state_.corner_arrows = sel.course != game::kCourseGymkhana && (!save.usable() || save.u32(0x21D58) != 0);
         if (save.usable()) {
             drive_setup_.map = keymap::load(save, 0, 0);
             drive_setup_.right_stick = save.u32(0x21DC8) != 0;
@@ -3244,7 +3299,15 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     bs.solo = true;
                     bs.caps = cat_ca;
                     bs.solo_damage = cat_tac;
-                    if (cat_ca) bs.limit_ticks = static_cast<int64_t>(category_race_ev_.ca_limit_frames);
+                    if (category_race_gym_) {
+                        bs.gymkhana = true;
+                        bs.gymkhana_ca = gym_ca;
+                        bs.gymkhana_gates = gymkhana_table_.level(category_race_gym_level_).gates;
+                        bs.gymkhana_grid = course_.cones().grid();
+                        if (gym_ca) bs.limit_ticks = static_cast<int64_t>(category_race_ev_.ca_limit_frames);
+                    } else if (cat_ca) {
+                        bs.limit_ticks = static_cast<int64_t>(category_race_ev_.ca_limit_frames);
+                    }
                     bs.target_points = -1;  // goal inside limit wins; rank is computed after
                     bs.solo_grid = {sc.slot, sc.slot_ahead, sc.slot_behind, sc.slot_right, sc.slot_left};
                     bs.battle_kind = category_race_ev_.kind;
@@ -3278,6 +3341,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     vibration_on_ = !save.usable() || (save.u8(0x21D64) | save.u8(0x21D65) | save.u8(0x21D66) | save.u8(0x21D67)) != 0;
                     race_hud_state_.brake_frac = 0.0;
                     battle_hud_state_.solo = solo;
+                    battle_hud_state_.gymkhana = category_race_gym_;
                     battle_hud_state_.alone = alone;
                     battle_hud_state_.ghost = battle_.has_ghost();
                     battle_hud_state_.rival_id = active_rival;
@@ -3360,7 +3424,8 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     race_hud_state_.drive_icon = player_car().spec().drive_icon;
     if (r_ && !hud_ready_) {
         std::string eh;
-        hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), player_car().spec().tach_type, player_car().spec().speed_dial, course_.cones().any(), eh);
+        hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), player_car().spec().tach_type, player_car().spec().speed_dial, course_.cones().any(), eh,
+                                    category_race_gym_ ? category_race_gym_level_ : -1);
         if (!hud_ready_) log_info("race: HUD not loaded: %s", eh.c_str());
     }
     if (log_) log_info("test_run: race start requested (label %lld): course=%d direction=%d weather=%d night=%d shift_assist=%d",

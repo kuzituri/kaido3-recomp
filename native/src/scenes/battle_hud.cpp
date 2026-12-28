@@ -94,7 +94,8 @@ uint32_t battle_kind_msg(int kind) {
     case 0: return 0x39E;  // SP
     case 1:
     case 8: return 0x369;
-    case 2: return 0x3A3;
+    case 2:
+    case 7: return 0x3A3;
     case 3: return 0x37E;
     case 4: return 0x38A;
     case 5: return 0x3A4;
@@ -500,7 +501,7 @@ void BattleHud::play_seq(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint3
 
 void BattleHud::draw(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb,
                      std::vector<GsDraw>& out) const {
-    if (!loaded_) return;
+    if (!loaded_ || st.gymkhana) return;
     draw_sg_bar(kit, st, fb, out);
     if (!st.alone) {
         if (st.battle_kind == 3 || st.battle_kind == 4) draw_gap_panel(kit, st, fb, out);
@@ -931,17 +932,25 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
             for (uint32_t c : g) out.push_back(c & 0xFFFFu);
             return out;
         };
-        const uint32_t table_word = ci.table == 0 ? 0x391u : (ci.table == 1 ? 0x362u : 0x38Eu);
-        put(16u, format_msg(kit, 0x35F, {plain_msg(kit, table_word), plain_msg(kit, 0x398u)}), 3);
-        if (ci.name_msg != 0) put(17u, plain_msg(kit, ci.name_msg), 0);
+        if (ci.table == 3 || st.course == 8) {
+            // GYMKHANA result variant (gymkhana.md 5): part 0x10 = 0x382, part 0x11 = 0x3AD with L+1; C-EXP row blank.
+            put(16u, plain_msg(kit, 0x382u), 3);
+            put(17u, format_msg(kit, 0x3ADu, {}, {ci.gym_level + 1}), 0);
+        } else {
+            const uint32_t table_word = ci.table == 0 ? 0x391u : (ci.table == 1 ? 0x362u : 0x38Eu);
+            put(16u, format_msg(kit, 0x35F, {plain_msg(kit, table_word), plain_msg(kit, 0x398u)}), 3);
+            if (ci.name_msg != 0) put(17u, plain_msg(kit, ci.name_msg), 0);
+        }
         put(18u, plain_msg(kit, 0x396u), 1);
         put(19u, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A0u), plain_msg(kit, 0x367u)}), 1);
         put(20u, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A6u), plain_msg(kit, 0x396u)}), 1);
-        put(21u, plain_msg(kit, 0x368u), 1);
         put(22u, cp_text(ci.prize_k), 0, 1, 4);
         put(23u, cp_text(ci.bonus_k), 0, 1, 4);
         put(24u, cp_text(ci.prize_k + ci.bonus_k), 0, 1, 4);
-        put(25u, format_msg(kit, 0x3BAu, {}, {0, ci.rank == 0 ? ci.c_exp : 0}), 0, 3, 4);
+        if (ci.table != 3 && st.course != 8) {
+            put(21u, plain_msg(kit, 0x368u), 1);
+            put(25u, format_msg(kit, 0x3BAu, {}, {0, ci.rank == 0 ? ci.c_exp : 0}), 0, 3, 4);
+        }
     } else {
         // Battle time bar (19229); PRACTICE has the bar of the total time and its name beside the course.
         const uint32_t bar = st.solo ? kTocTotal : kTocBattleTime;

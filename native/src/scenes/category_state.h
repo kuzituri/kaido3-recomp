@@ -40,18 +40,40 @@ struct CategorySeqLens {
     int64_t popup_out = 0;        // 19307 seq 0xB
     int64_t notice_in = 0;        // 19306 seq 0x8
     int64_t notice_out = 0;       // 19306 seq 0x9
+    int64_t gym_in = 0;           // fa (19439) seq 0x11B
+    int64_t gym_out = 0;          // fa seq 0x11C
+    int64_t gym_from_icons = 0;   // fa seq 0x11D
+    int64_t gym_level_next = 0;   // fa seq 0x11E
+    int64_t gym_level_prev = 0;   // fa seq 0x11F
+    int64_t gym_photo_in = 0;     // fb (19440) seq 0x122
+    int64_t gym_icons_in = 0;     // fd (19613) seq 0x285
+    int64_t gym_icons_out = 0;    // fd seq 0x286
 };
 
 struct CategoryState {
-    enum class State { kEvents = 0, kIcons = 1, kHelp = 2, kAssist = 6, kRefused = 7 };
+    enum class State {
+        kEvents = 0,
+        kIcons = 1,
+        kHelp = 2,
+        kGymkhana = 3,
+        kGymkhanaIcons = 4,
+        kGymkhanaHelp = 5,
+        kAssist = 6,
+        kRefused = 7,
+    };
     enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kBackToGoPass, kCourseData, kStartRace };
 
     State state = State::kEvents;
     int prev_state = -1;             // -1 on fresh entry, else previous State value
     bool from_info = false;          // returned from course data (screen 4): bars gone immediately
     int course = 0;                  // 0..10
-    int screen_type = 0;             // GO PASS type cursor: 0 NORMAL, 2 ADVANCE, 3 MASTER
-    int table_idx = 0;               // 0 NORMAL, 1 ADVANCE, 2 MASTER
+    int screen_type = 0;             // GO PASS type cursor: 0 NORMAL, 1 GYMKHANA, 2 ADVANCE, 3 MASTER
+    int table_idx = 0;               // 0 NORMAL, 1 ADVANCE, 2 MASTER, 3 GYMKHANA
+    int gym_level = 0;               // GYMKHANA level 0..9
+    int gym_mode = 0;                // GYMKHANA mode: 0 TA ATTACK, 1 CA ATTACK
+    int gym_prev_level = 0;
+    int gym_move_dir = 0;
+    int64_t gym_move_at = -1;
     std::vector<int> event_list;     // open event indices in table_idx for `course`
     int cursor = 0;                  // index in event_list
     int event_prev_cursor = 0;       // previous cursor during slide transition
@@ -87,6 +109,9 @@ struct CategoryState {
     void open_after_race(int64_t first_L, int course_idx, int scr_type, int event_index,
                          const game::CategoryTable& table, const saveio::SaveData& save,
                          const CategorySeqLens& lens);
+    void open_gymkhana_after_race(int64_t first_L, int course_idx, int level, int mode,
+                                  const saveio::SaveData& save, const CategorySeqLens& lens);
+    bool is_gymkhana() const { return screen_type == 1; }
     void back_from_info(int64_t first_L, const CategorySeqLens& lens);
     void update(int64_t L, const CategorySeqLens& lens);
     Event tick(int64_t L, uint16_t edges, const game::CategoryTable& table,

@@ -55,6 +55,10 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     ready_ = false;
     solo_ = setup.solo;
     solo_damage_ = setup.solo && setup.solo_damage;
+    gymkhana_ = setup.solo && setup.gymkhana;
+    gymkhana_ca_ = gymkhana_ && setup.gymkhana_ca;
+    gym_points_ = 0;
+    gym_.clear();
     limit_ticks_ = setup.limit_ticks;
     target_points_ = setup.target_points;
     ghost_ = GhostRun{};
@@ -161,6 +165,14 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
         for (const auto& c : ci.caps) caps.emplace_back(road_.global_index(c[0], c[1]), road_.global_index(c[2], c[3]));
         ca_.init(caps, line_idx_, goal_idx_);
         log_info("practice: %d caps of %d", ca_.rest(), static_cast<int>(caps.size()));
+    }
+    if (gymkhana_) {
+        const auto org = cars_[0].body_origin();
+        gym_.reset(setup.gymkhana_gates, setup.gymkhana_grid, org.x.v, org.z.v);
+        ready_ = true;
+        log_info("gymkhana: ready (ca=%d gates=%d limit=%lld ticks)",
+                 gymkhana_ca_ ? 1 : 0, gym_.count(), static_cast<long long>(limit_ticks_));
+        return true;
     }
     if (solo_) {
         ready_ = true;
@@ -409,6 +421,24 @@ void Battle::update_sp_rules(bool go) {
     sp_.clock_ticks += 1;
     sp_.distance_km += std::fabs(cars_[0].state().speed_ms) / 60.0f / 1000.0f;
     if (solo_) {
+        if (gymkhana_) {
+            // FUN_001B65F0: CA points every tick while not in reverse, no caps or combo.
+            if (gymkhana_ca_ && cars_[0].state().gear != -1) {
+                gym_points_ += CaPoints::drift_points(cars_[0], views_[0].slip_rad);
+            }
+            if (limit_ticks_ >= 0 && sp_.clock_ticks > limit_ticks_) {
+                sp_.clock_ticks = limit_ticks_;
+                sp_.ended = true;
+                sp_.rival_won = true;
+                return;
+            }
+            if (gym_.tick(views_[0].pos[0], views_[0].pos[2])) {
+                sp_.goal_ms = sp_.clock_ticks * 1000 / 60;
+                sp_.ended = true;
+                sp_.player_won = true;
+            }
+            return;
+        }
         if (caps_) {
             const int rest = ca_.rest(), had = ca_.section();
             ca_.tick(cars_[0], views_[0].course_idx, views_[0].slip_rad, cars_[0].state().wall_hit_count > 0);

@@ -49,6 +49,10 @@ struct HudState {
     std::array<game::CornerArrow, 2> arrows;   // corners ahead
     bool plan = false;         // GYMKHANA: the plan with the cones, the car at plan_at (0..1 of its sides), turned plan_deg clockwise from up
     double plan_at[2] = {0.0, 0.0}, plan_deg = 0.0;
+    int gym_level = -1;        // GYMKHANA (0..9): draws HUD panel 19202 (TA) or 19201 (CA); -1 = none
+    bool gym_ca = false;       // true = CA (19201), false = TA (19202)
+    int gym_next_gate = 0;     // next gate index for route line on the plan
+    int gym_points = 0;        // CA total points (no caps)
     int64_t time_ms = -1;      // PRACTICE: PLAYER'S TIME at the top right, -1 = none
     int64_t limit_ms = -1;     // battle of kind 1 or 2: CLEAR TIME
     int target_points = 0;     // battle of kind 1: CLEAR POINT
@@ -68,8 +72,8 @@ double speed_dial_max(int speed_dial);
 
 class RaceHud {
 public:
-    // tach_type = CarSpec::tach_type; plan: with the pictures of the GYMKHANA plan.
-    bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, int speed_dial, bool plan, std::string& err);
+    // tach_type = CarSpec::tach_type; plan: with the pictures of the GYMKHANA plan; gym_level >= 0 loads route legs 19079+L.
+    bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, int speed_dial, bool plan, std::string& err, int gym_level = -1);
     void unload(Renderer& r);
 
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out, bool battle = false) const;
@@ -82,6 +86,7 @@ public:
 
 private:
     void draw_plan(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_gym_panel(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_points_panel(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, bool battle, std::vector<GsDraw>& out) const;
     void draw_points(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_wrong_way(const home::HomeArt& kit, int age, const GpuTexture& fb, std::vector<GsDraw>& out) const;
@@ -91,6 +96,7 @@ private:
     uint8_t maker_id_ = 0;
     GpuTexture tach_tex_[2], boost_tex_[2], speed_tex_[2];   // day, night
     std::array<GpuTexture, 10> plan_tex_;     // numbers of the cones, the car
+    std::vector<GpuTexture> route_tex_;       // GYMKHANA route legs (TOC 19079+L)
     std::map<int, modesel::MotionSeq> hud_seqs_;
 };
 

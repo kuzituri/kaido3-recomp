@@ -21,6 +21,8 @@ constexpr uint32_t kTocCap = 19269;         // the counter of a cap, the words b
 constexpr uint32_t kTocBattlePoints = 19195;   // CA battle: TOTAL POINT, CLEAR POINT, REST THE CAP, CLEAR TIME, PLAYER'S TIME
 constexpr uint32_t kTocBattleTimes = 19199;    // TA battle: car, CLEAR TIME, PLAYER'S TIME
 constexpr uint32_t kTocSpTimes = 19200;        // race of kind 5: SP bar, CLEAR TIME, PLAYER'S TIME
+constexpr uint32_t kTocGymCa = 19201;          // GYMKHANA CA panel
+constexpr uint32_t kTocGymTa = 19202;          // GYMKHANA TA panel
 constexpr uint32_t kTocLabelTime = 19292;   // the same with PLAYER'S TIME
 constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
@@ -28,7 +30,7 @@ constexpr uint32_t kTocWrongWay = 19192, kTocPause = 19243;
 constexpr uint32_t kTocTachFace = 19111, kTocTachFaceLow = 19123;   // type 4..15; type 1..3
 constexpr uint32_t kTocBoostFace = 19101;
 constexpr uint32_t kTocSpeedFace = 19103;
-constexpr uint32_t kTocPlan = 19247, kTocPlanPictures = 19078;
+constexpr uint32_t kTocPlan = 19247, kTocPlanPictures = 19078, kTocGymRouteBase = 19079;
 constexpr int kSeqCountdown = 27;
 constexpr int kSeqWrongWay = 0x1C, kSeqPauseIn = 0x1F, kSeqPauseOut = 0x20, kSeqSquareMusic = 0x21, kSeqSquareEffects = 0x24, kSeqMark = 0x29;
 
@@ -86,11 +88,11 @@ double speed_dial_max(int speed_dial) {
     return speed_dial == 4 ? 250.0 : speed_dial == 3 ? 230.0 : speed_dial == 2 ? 210.0 : 180.0;
 }
 
-bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, int speed_dial, bool plan, std::string& err) {
+bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, int speed_dial, bool plan, std::string& err, int gym_level) {
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -115,6 +117,8 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
             r.release_texture(speed_tex_[i]);
         }
         for (GpuTexture& t : plan_tex_) r.release_texture(t);
+        for (GpuTexture& t : route_tex_) r.release_texture(t);
+        route_tex_.clear();
     };
     const uint32_t tach_face = tach_type >= 4 && tach_type <= 15 ? kTocTachFace + static_cast<uint32_t>(tach_type - 4)
                                                                  : kTocTachFaceLow + static_cast<uint32_t>(tach_type == 2 || tach_type == 3 ? tach_type - 1 : 0);
@@ -130,6 +134,28 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
             drop();
             return false;
         }
+    }
+    if (plan && gym_level >= 0 && gym_level < 10) {
+        std::vector<uint8_t> rdata;
+        if (toc.read_entry(game, kTocGymRouteBase + static_cast<uint32_t>(gym_level), rdata, err)) {
+            std::vector<Tim2Picture> pics;
+            if (tim2_parse(rdata, pics, err)) {
+                route_tex_.resize(pics.size());
+                for (size_t i = 0; i < pics.size(); ++i) {
+                    std::vector<uint8_t> rgba, alpha_raw;
+                    if (tim2_decode_rgba(rdata, pics[i], rgba, err, &alpha_raw)) {
+                        if (alpha_raw.size() * 4 == rgba.size()) {
+                            for (size_t k = 0; k < alpha_raw.size(); ++k) rgba[4 * k + 3] = alpha_raw[k];
+                        }
+                        if (!r.create_texture(pics[i].width, pics[i].height, rgba.data(), route_tex_[i], err)) {
+                            drop();
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        err.clear();
     }
     car_model_ = static_cast<uint32_t>(kit.save().car_model());
     if (!cardb::maker_id_of_car(game, car_model_, maker_id_, err)) {
@@ -148,6 +174,8 @@ void RaceHud::unload(Renderer& r) {
         r.release_texture(speed_tex_[i]);
     }
     for (GpuTexture& t : plan_tex_) r.release_texture(t);
+    for (GpuTexture& t : route_tex_) r.release_texture(t);
+    route_tex_.clear();
     loaded_ = false;
 }
 
@@ -225,7 +253,9 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
 
     // 6. Top-left label (19272): car icon (prim=4) + TOC 19074 texts with narrow font 19067 (font 3, CLUT bank 3).
     // Hidden in a rival battle (19198 names replace it, go_pass.md 5.1).
-    if (st.caps) {
+    if (st.gym_level >= 0) {
+        draw_gym_panel(kit, st, fb, out);
+    } else if (st.caps) {
         draw_points_panel(kit, st, fb, battle, out);
         draw_points(kit, st, fb, out);
     } else if (st.sp >= 0.0) {
@@ -270,6 +300,51 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     if (st.plan && plan_tex_[0].tex) draw_plan(kit, st, fb, out);
     if (st.corner_arrows) draw_arrows(kit, st.arrows, fb, out);
     if (st.wrong_way >= 0) draw_wrong_way(kit, st.wrong_way, fb, out);
+}
+
+// GYMKHANA top panels (19202 TA, 19201 CA; FUN_001FD860 table 0x3D6140, gymkhana.md 4.2).
+// Digits start at frame 1 (19202) and 13 (19201), the large ones of 19201 at 0.
+void RaceHud::draw_gym_panel(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    const uint32_t pk = st.gym_ca ? kTocGymCa : kTocGymTa;
+    const auto digits = [&](uint32_t last, uint32_t count, int value, uint32_t frame, bool zeros) {
+        for (uint32_t i = 0; i < count; ++i, value /= 10) {
+            cx.frame_ov[{pk, last - i}] = frame + static_cast<uint32_t>(value % 10);
+            if (i > 0 && value == 0 && !zeros) cx.ov[{pk, last - i}][kPropAlpha] = 0.0;
+        }
+    };
+    const auto clock = [&](uint32_t first, int64_t value, uint32_t frame) {
+        const int64_t t = std::clamp<int64_t>(value, 0, 99LL * 60000 + 59999);
+        digits(first + 1, 2, static_cast<int>(t / 60000), frame, true);
+        digits(first + 3, 2, static_cast<int>(t / 1000 % 60), frame, true);
+        digits(first + 6, 3, static_cast<int>(t % 1000), frame, true);
+    };
+    const int lv = std::clamp(st.gym_level + 1, 1, 99);
+    if (st.gym_ca) {
+        // 19201: g0 (p0..p5) target points, g6 (p31..p36) total points, g2 (p14..p15) level, g1 (p6..p12) limit time, g3 (p16..p22) player time.
+        digits(5, 6, st.target_points, 0, false);
+        digits(36, 6, st.gym_points, 0, false);
+        digits(15, 2, lv, 13, true);
+        if (st.limit_ms >= 0) clock(6, st.limit_ms, 13);
+        if (st.time_ms >= 0) clock(16, st.time_ms, 13);
+    } else {
+        // 19202: g0 (p1..p2) level, g1 (p3..p9) 1ST time, g2 (p10..p16) player time.
+        digits(2, 2, lv, 1, true);
+        if (st.limit_ms >= 0) clock(3, st.limit_ms, 1);
+        if (st.time_ms >= 0) clock(10, st.time_ms, 1);
+    }
+    kit.walk(cx, pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    if (st.gym_ca) return;
+    const auto name = [&](uint32_t part, const std::vector<uint32_t>& codes) {
+        std::vector<int> advs;
+        for (uint32_t c : codes) advs.push_back(c < 100 ? kPitchSmall : 24);
+        kit.line(cx, codes, advs, kit.box(pk, part), 24, 16, 0, kLabelFont, kLabelBank);
+    };
+    name(24, kit.msg(maker_id_));
+    name(23, kit.msg(0x16u + car_model_));
+    name(25, kit.msg(0x142u + car_model_));
 }
 
 // The panel of CA ATTACK, or that of a CA battle (FUN_001F30D0).
@@ -344,6 +419,20 @@ void RaceHud::draw_plan(const home::HomeArt& kit, const HudState& st, const GpuT
     cx.fb = &fb;
     cx.out = &out;
     kit.walk(cx, kTocPlan, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    // GYMKHANA route line (TOC 19079+L, gymkhana.md 4.2): three legs between the plan picture and the numbers / car.
+    if (!route_tex_.empty()) {
+        const int n = static_cast<int>(route_tex_.size());
+        const int idx = std::clamp(st.gym_next_gate, 0, n);
+        const double uv_r[4] = {0.0, 0.0, kSide, kPanelH};
+        const auto emit_leg = [&](int leg, double val) {
+            if (leg < 0 || leg >= n || !route_tex_[static_cast<size_t>(leg)].tex) return;
+            const int rgba[4] = {128, 128, 128, static_cast<int>(val * 128.0 + 0.5)};
+            kit.emit_quad(cx, true, &route_tex_[static_cast<size_t>(leg)], kX, kY, kX + kSide, kY + kPanelH, uv_r, rgba);
+        };
+        emit_leg(n - 1, 0.5);
+        if (idx < n - 1) emit_leg(idx, 0.5);
+        if (idx >= 1) emit_leg(idx - 1, 1.0);
+    }
     const int white[4] = {128, 128, 128, 128};
     const double uv[4] = {0.0, 0.0, kSide, kSide};
     for (size_t i = 0; i < 9; ++i) kit.emit_quad(cx, true, &plan_tex_[i], kX, kY, kX + kSide, kY + kSide, uv, white);

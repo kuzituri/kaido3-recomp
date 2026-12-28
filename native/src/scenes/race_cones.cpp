@@ -45,6 +45,7 @@ bool RaceCones::load(Renderer& r, const std::vector<uint8_t>& blob, std::string&
     points_.resize(kPoints);
     for (size_t i = 0; i < kPoints; ++i) std::memcpy(points_[i].data(), blob.data() + at[0] + 16 * i, 12);
     model_.assign(blob.begin() + static_cast<std::ptrdiff_t>(at[2]), blob.begin() + static_cast<std::ptrdiff_t>(at[3]));
+    arrow_model_.assign(blob.begin() + static_cast<std::ptrdiff_t>(at[3]), blob.begin() + static_cast<std::ptrdiff_t>(at[4]));
     return true;
 }
 
@@ -54,6 +55,7 @@ void RaceCones::unload(Renderer& r) {
     r.release_buffer(ib_);
     points_.clear();
     model_.clear();
+    arrow_model_.clear();
 }
 
 void RaceCones::plan(double x, double z, double out[2]) const {

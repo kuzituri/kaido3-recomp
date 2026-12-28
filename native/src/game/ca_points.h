@@ -62,6 +62,9 @@ public:
     bool inside() const { return inside_; }
     bool lost() const { return lost_; }        // the last cap ended at a wall or at a standstill
 
+    // FUN_001B65F0: drift points for one tick (used by caps and GYMKHANA CA).
+    static int drift_points(const CarPhysics& car, float slip) { return points(car, slip); }
+
 private:
     static constexpr int kGood = 1000;
 

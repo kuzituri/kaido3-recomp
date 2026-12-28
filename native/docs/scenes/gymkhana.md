@@ -158,31 +158,28 @@ GYMKHANA: (int)((float)sum * f32[min(L, 9)] at ELF 0x3B1EA0) // FUN_001B1000 / 0
 ```
 Unit = the CP prize unit (×1000). Stored in event +0x30; FUN_001B0DC0 returns it for rank 0, else 0. `car_record` = the 0xD8-byte record of the car in use.
 
-## 7. Port: existing and missing
-| Existing | Where |
-|---|---|
-| course 8 load, start/goal (TEST RUN uses the same), weather variants | `course_table.h`, `garage_scene.cpp` |
-| nine cone models, numbers, cylinder collision, HUD plan with car | `race_cones.*`, `course_collision.cpp`, `race_hud.cpp` |
-| TA/CA rank helpers, drift formula, category page parts, award skeleton, result page | `category.*`, `ca_points.h`, `category_state.*`, `BattleResult::CategoryInfo` |
+## 7. Native port (2026-12-28)
+Code: `src/game/gymkhana.*` (tables, gate rule, award, sponsor bonus), `category_state.*`, `category_art.*`, `battle.*`, `race_cones.*`, `race_course.*`, `race_hud.*`.
+Complete from the level page to the return after the race, with the CLEAR mark. Not ported: COURSE DATA (screen 4) for this mode (blocked cue), replay.
 
-| Missing | Size |
+| Checked against PCSX2_ref | Result |
 |---|---|
-| unmask type 1 (`parking_state.cpp`), screen 2 states 3..5 with 19439 / 19440 / 19613, return from race | large |
-| tables 3103, 3104, 19239; request (section 3) | small |
-| gate rules, CA time limit and points | small-medium |
-| route line on the plan (19079+L) | small |
-| arrow model | small |
-| HUD panels 19202 / 19201 | medium |
-| result variant, award table 3, cleared bits | small-medium |
-| sponsor bonus (all tables) | small |
+| level page, levels 1 and 2 (blinking button and arrows masked) | 38.6..38.7 dB |
+| icon page | 38.1 dB |
+| gate arrow: gates 1..3 of level 2, place, direction, brightness | same; mean colour within about 5 (one frame 15) at the nearest frame |
+| plan legs, top panel TA | by eye |
+
+- Arrow: yaw +90 / -90 / 0 / 180 degrees around Y as in 4.2, at the height of the grid points. Its vertex alpha is halved; this factor is measured, the reason
+  is not found in the code. D3D12 and Vulkan differ by 1 level in 17..20 pixels of a race frame.
+- The title "GYMKHANA LEVEL n" slides inside its plate and is cut there. The digits start at frame 1 in 19202 and 13 in 19201 (large ones 0).
+- 19201 (CA), as drawn by the port: TOTAL POINT, 1ST POINT, LEVEL CAnn, CLEAR TIME, PLAYER'S TIME.
+- The way to 1ST place was run in native with a gate list cut to three gates; a whole level was not driven.
 
 ## 8. Open
 | Item | How to close |
 |---|---|
-| keys and wrap of TA/CA and icon widgets; layout positions of 19439 / 19613 | widget code of FUN_00221590 / 002202A0, `kaido_ui.py`, capture |
-| arrow yaw sense, height, any animation; arrow in a TA capture | FUN_0018C600, FUN_00141870, capture |
-| gate-pass cue (none found) ; exact look of the three route legs | FUN_001BC2B0, capture |
-| CA HUD content and its LEVEL format | 19201, FUN_001F4DD0 family, capture |
-| result page: mode bar, popup, blank C-EXP row for course 8 | capture |
+| CA race screen, help, result page (mode bar, popup, blank C-EXP row): never compared | capture |
+| gate-pass cue (none found) | FUN_001BC2B0 |
 | COURSE DATA (screen 4) for the gymkhana | screen 4 |
-| GYMKHANA with a rank / CLEAR mark never captured | capture |
+| why the arrow has half the alpha | VU program of the 0IVX draw |
+| sponsor bonus with stickers on the car: the test car has none (0) | capture |

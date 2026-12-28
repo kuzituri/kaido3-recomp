@@ -292,14 +292,14 @@ CategoryCheck CategoryTable::check(const saveio::SaveData& save, const CategoryE
 int category_rank(const CategoryEvent& rec, bool won, bool retired, int32_t points, int64_t time_frames) {
     if (retired) return 6;
     if (!won) return 5;
-    if (rec.kind == 1) {  // CA
+    if (rec.kind == 1 || rec.kind == 8) {  // CA / GYMKHANA CA
         if (time_frames > static_cast<int64_t>(rec.ca_limit_frames)) return 5;
         for (int i = 0; i < 5; ++i) {
             if (points >= static_cast<int32_t>(rec.targets[static_cast<size_t>(i)])) return i;
         }
         return 5;
     }
-    if (rec.kind == 2 || rec.kind == 5) {  // TA / TAC
+    if (rec.kind == 2 || rec.kind == 5 || rec.kind == 7) {  // TA / TAC / GYMKHANA TA
         for (int i = 0; i < 5; ++i) {
             if (time_frames <= static_cast<int64_t>(rec.targets[static_cast<size_t>(i)])) return i;
         }

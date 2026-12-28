@@ -20,14 +20,17 @@ constexpr uint32_t kTocNotice = 19306;
 constexpr uint32_t kTocPopup = 19307;
 constexpr uint32_t kTocBg = 19437;          // f8
 constexpr uint32_t kTocData = 19438;        // f9
+constexpr uint32_t kTocGymData = 19439;     // fa
+constexpr uint32_t kTocGymPhoto = 19440;    // fb
 constexpr uint32_t kTocIcons = 19441;       // fc
+constexpr uint32_t kTocGymIcons = 19613;    // fd
 constexpr uint32_t kTocHelpBg = 19442;      // fe
 constexpr uint32_t kTocHelpData = 19443;    // ff
 constexpr uint32_t kTocLogoBase = 19462;    // + course
 constexpr uint32_t kTocPhotoBase = 19473;   // + course
 
 constexpr uint32_t kLoadList[] = {
-    kTocBg, kTocData, kTocIcons, kTocHelpBg, kTocHelpData, kTocNotice, kTocPopup,
+    kTocBg, kTocData, kTocGymData, kTocGymPhoto, kTocIcons, kTocGymIcons, kTocHelpBg, kTocHelpData, kTocNotice, kTocPopup,
 };
 
 // Sequences (TOC 19297, category_race_layout.md 2.3, 3, 4, 5).
@@ -45,6 +48,15 @@ constexpr int kSeqPhotoSwap = 0x10F;
 constexpr int kSeqLogoIn = 0x112;
 constexpr int kSeqLogoNext = 0x113;
 constexpr int kSeqLogoPrev = 0x114;
+constexpr int kSeqGymIn = 0x11B;
+constexpr int kSeqGymOut = 0x11C;
+constexpr int kSeqGymFromIcons = 0x11D;
+constexpr int kSeqGymLevelNext = 0x11E;
+constexpr int kSeqGymLevelPrev = 0x11F;
+constexpr int kSeqGymLoop = 0x120;
+constexpr int kSeqGymPhotoIn = 0x122;
+constexpr int kSeqGymIconsIn = 0x285;
+constexpr int kSeqGymIconsOut = 0x286;
 constexpr int kSeqIconsIn = 0x123;
 constexpr int kSeqIconsOut = 0x124;
 constexpr int kSeqHelpIn = 0x125;
@@ -71,6 +83,7 @@ constexpr int kHelpY = 393;
 constexpr int kBlinkLoop = 31;
 
 constexpr int64_t kHelpScrollLen = 6;
+constexpr uint32_t kGymTitle = 56;   // group "GYMKHANA LEVEL n" of 19439
 constexpr int kWhite = 1, kGold = 2;   // CLUT banks of the fonts
 constexpr uint32_t kMsgDashes = 0x371;
 constexpr uint32_t kMsgWin = 0x374;
@@ -87,7 +100,15 @@ constexpr uint32_t kMsgNo = 0x2C8;
 constexpr uint32_t kMsgAssistQ = 0x343;
 constexpr uint32_t kMsgHelpEvents = 0xEDC;
 constexpr uint32_t kMsgIconLabel = 0xEDD;
+constexpr uint32_t kMsgGymIconLabel = 0xEE0;
 constexpr uint32_t kMsgIconHelp = 0xEE2;
+constexpr uint32_t kMsgGymIconHelp = 0xEE7;
+constexpr uint32_t kMsgGymTa = 0x3A3;
+constexpr uint32_t kMsgGymCa = 0x369;
+constexpr uint32_t kMsgGymAttack = 0x361;
+constexpr uint32_t kMsgGymDescBase = 0x272;
+constexpr uint32_t kMsgGymHelpTa = 0xF17;
+constexpr uint32_t kMsgGymHelpCa = 0xF18;
 constexpr uint32_t kMsgModel = 0x16;
 constexpr uint32_t kMsgGrade = 0x142;
 
@@ -213,6 +234,14 @@ void CategoryArt::fill_lengths(const home::HomeArt& kit, CategorySeqLens& out) {
     out.popup_out = seq_len(kit, kSeqPopupClose);
     out.notice_in = seq_len(kit, kSeqNoticeOpen);
     out.notice_out = seq_len(kit, kSeqNoticeClose);
+    out.gym_in = seq_len(kit, kSeqGymIn);
+    out.gym_out = seq_len(kit, kSeqGymOut);
+    out.gym_from_icons = seq_len(kit, kSeqGymFromIcons);
+    out.gym_level_next = seq_len(kit, kSeqGymLevelNext);
+    out.gym_level_prev = seq_len(kit, kSeqGymLevelPrev);
+    out.gym_photo_in = seq_len(kit, kSeqGymPhotoIn);
+    out.gym_icons_in = seq_len(kit, kSeqGymIconsIn);
+    out.gym_icons_out = seq_len(kit, kSeqGymIconsOut);
 }
 
 void CategoryArt::draw_help_bar(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t msg_id, bool dim_shortcuts) {
@@ -529,32 +558,252 @@ void CategoryArt::draw_category_help(const home::HomeArt& kit, home::HomeArt::Ct
     }
 }
 
+void CategoryArt::draw_gymkhana_base(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const CategoryState& st,
+                                     const game::GymkhanaTable* gym, const CategorySeqLens& lens, bool hide_arrows) {
+    const int64_t fc = std::max<int64_t>(L - st.frame_first, 0);
+    const int64_t c = std::max<int64_t>(L - st.first, 0);
+    const bool fresh = (st.state == CategoryState::State::kGymkhana && st.prev_state < 0);
+    const bool from_icons = (st.state == CategoryState::State::kGymkhana &&
+                             st.prev_state == static_cast<int>(CategoryState::State::kGymkhanaIcons));
+    const bool sliding = (st.gym_move_at >= 0);
+    const int64_t mt = sliding ? std::max<int64_t>(L - st.gym_move_at, 0) : 0;
+    const bool is_ca = (st.gym_mode == 1);
+    const int lv = std::clamp(st.gym_level, 0, 9);
+
+    // 1. Background f8 (19437).
+    kit.play_seq(cx, kTocBg, kSeqBgIn, fresh ? c : lens.events_in, false);
+    kit.play_seq(cx, kTocBg, kSeqBgLoop, fc, true);
+    kit.walk(cx, kTocBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    // 2. Photo fb (19440): frame 1 - m (TA = 1, CA = 0).
+    kit.play_seq(cx, kTocGymPhoto, kSeqGymPhotoIn, fresh ? c : lens.gym_photo_in, false);
+    cx.frame_ov[{kTocGymPhoto, 0u}] = static_cast<uint32_t>(1 - st.gym_mode);
+    cx.frame_ov[{kTocGymPhoto, 1u}] = static_cast<uint32_t>(1 - st.gym_mode);
+    kit.walk(cx, kTocGymPhoto, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    // 3. Level page fa (19439).
+    if (fresh) kit.play_seq(cx, kTocGymData, kSeqGymIn, c, false);
+    else if (from_icons) kit.play_seq(cx, kTocGymData, kSeqGymFromIcons, c, false);
+    else if (hide_arrows) kit.play_seq(cx, kTocGymData, kSeqGymOut, std::max<int64_t>(L - st.icons_first, 0), false);
+    else kit.play_seq(cx, kTocGymData, kSeqGymIn, lens.gym_in, false);
+    kit.play_seq(cx, kTocGymData, kSeqGymLoop, fc, true);
+    if (sliding) {
+        kit.play_seq(cx, kTocGymData, st.gym_move_dir > 0 ? kSeqGymLevelNext : kSeqGymLevelPrev, mt, false);
+    }
+
+    // Level picture parts 0x14 (20), 0x15 (21): frame L + 0x10.
+    cx.frame_ov[{kTocGymData, 20u}] = static_cast<uint32_t>((sliding ? std::clamp(lv - st.gym_move_dir, 0, 9) : lv) + 0x10);
+    cx.frame_ov[{kTocGymData, 21u}] = static_cast<uint32_t>(lv + 0x10);
+
+    // Arrows group 0x36 (54): parts 0x12 (18) left, 0x13 (19) right.
+    if (hide_arrows) {
+        cx.ov[{kTocGymData, 54u}][kPropAlpha] = 0.0;
+    } else {
+        const double arrow_a = kit.seqs_.count(kSeqArrows)
+                                   ? kit.seqs_.at(kSeqArrows).value(2, kPropAlpha, fc % 120, 1.0)
+                                   : 1.0;
+        cx.ov[{kTocGymData, 18u}][kPropAlpha] = lv > 0 ? arrow_a : 0.0;
+        cx.ov[{kTocGymData, 19u}][kPropAlpha] = lv < 9 ? arrow_a : 0.0;
+    }
+
+    // TA/CA cursor parts 8 / 9 inside group 0x34 (52).
+    const double gold = st.state == CategoryState::State::kGymkhana
+                            ? kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, std::max<int64_t>(L - st.blink_origin, 0) % kBlinkLoop, 1.0)
+                            : 1.0;
+    cx.ov[{kTocGymData, 8u}][kPropAlpha] = is_ca ? 0.0 : gold;
+    cx.ov[{kTocGymData, 9u}][kPropAlpha] = is_ca ? gold : 0.0;
+
+    // CLEAR marks: part 0x31 (49) = TA bit (D088), part 0x32 (50) = CA bit (D05C).
+    const bool ta_clr = game::GymkhanaTable::cleared(kit.save(), st.course, lv, false);
+    const bool ca_clr = game::GymkhanaTable::cleared(kit.save(), st.course, lv, true);
+    if (!ta_clr) cx.ov[{kTocGymData, 49u}][kPropAlpha] = 0.0;
+    if (!ca_clr) cx.ov[{kTocGymData, 50u}][kPropAlpha] = 0.0;
+
+    // "pts" group 0x2F (47): hidden for TA.
+    if (!is_ca) cx.ov[{kTocGymData, 47u}][kPropAlpha] = 0.0;
+
+    // Part 0x37 (55): shown in state 3.
+    if (hide_arrows) cx.ov[{kTocGymData, 55u}][kPropAlpha] = 0.0;
+
+    // The title (group 0x38) slides inside its plate: drawn on its own and cut there.
+    const auto title = [&](int prop) {
+        const auto& node = cx.ov[{kTocGymData, kGymTitle}];
+        const auto it = node.find(prop);
+        return it != node.end() ? it->second : kit.node_default(kTocGymData, kGymTitle, prop);
+    };
+    const double title_x = title(kPropX), title_y = title(kPropY), title_a = title(kPropAlpha);
+    cx.ov[{kTocGymData, kGymTitle}][kPropAlpha] = 0.0;
+    kit.walk(cx, kTocGymData, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    const size_t title_from = cx.out->size();
+    kit.walk(cx, kTocGymData, 8, title_x, title_y, 1.0, 1.0, title_a, true);
+    InfoText::cut(*cx.out, title_from, 48.0, 304.0, true);
+
+    const bool steady = (st.state == CategoryState::State::kGymkhana && L >= st.input_from(lens) && st.exit_at < 0);
+    const bool show_common = steady || st.prev_state >= 0 || st.state != CategoryState::State::kGymkhana;
+    if (show_common) {
+        TestRunArt::Boxes boxes;
+        TestRunArt::collect_boxes(kit, kTocGymData, -1, 0.0, 0.0, boxes);
+
+        // Button texts (p0 TA ATTACK, p1 CA ATTACK).
+        auto make_attack = [&](uint32_t word_msg) {
+            InfoText::Glyphs g = InfoText::message(kit, word_msg);
+            g.push_back(0u);
+            const InfoText::Glyphs atk = InfoText::message(kit, kMsgGymAttack);
+            g.insert(g.end(), atk.begin(), atk.end());
+            return g;
+        };
+        put_box(kit, cx, kTocGymData, boxes, 0u, make_attack(kMsgGymTa));
+        put_box(kit, cx, kTocGymData, boxes, 1u, make_attack(kMsgGymCa));
+
+        if (!hide_arrows && gym && gym->loaded()) {
+            const game::CategoryEvent ev = gym->make_event(st.course, lv, is_ca);
+            for (int i = 0; i < 5; ++i) {
+                const uint32_t ui = static_cast<uint32_t>(i);
+                // CP prizes (0x16..0x1A = 22..26): blue.
+                put_box(kit, cx, kTocGymData, boxes, 22u + ui,
+                        InfoText::money(kit, static_cast<int>(ev.prizes[ui]), 0, kBlue));
+                // Target rows: white numbers on the bars (TA 0x1B..0x1F = 27..31, CA 0x20..0x24 = 32..36).
+                if (is_ca) {
+                    put_box(kit, cx, kTocGymData, boxes, 32u + ui,
+                            InfoText::message(kit, kMsgNumber, {static_cast<int>(ev.targets[ui])}, kWhite));
+                } else {
+                    put_box(kit, cx, kTocGymData, boxes, 27u + ui,
+                            time_glyphs(kit, ev.targets[ui], kWhite));
+                }
+            }
+        }
+        kit.car_block(cx);
+    }
+}
+
+void CategoryArt::draw_gymkhana_icons(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const CategoryState& st,
+                                      const CategorySeqLens& lens, bool under_popup) {
+    const bool leaving = (!under_popup && st.exit_at >= 0);
+    const int64_t ic = leaving ? std::max<int64_t>(L - st.exit_at, 0)
+                     : under_popup ? lens.gym_icons_in
+                     : (st.prev_state == static_cast<int>(CategoryState::State::kAssist)) ? lens.gym_icons_in
+                     : std::max<int64_t>(L - st.icons_first, 0);
+    kit.play_seq(cx, kTocGymIcons, leaving ? kSeqGymIconsOut : kSeqGymIconsIn, ic, false);
+    // Two icons: cursor plates p4, p5.
+    for (uint32_t i = 0; i < 2; ++i) cx.ov[{kTocGymIcons, 4u + i}][kPropAlpha] = 0.0;
+    const bool open = !leaving && !under_popup && L >= st.input_from(lens);
+    const int icon_cur = std::clamp(st.icon, 0, 1);
+    if (open) {
+        const int64_t bk = std::max<int64_t>(L - st.blink_origin, 0) % kBlinkLoop;
+        cx.ov[{kTocGymIcons, 4u + static_cast<uint32_t>(icon_cur)}][kPropAlpha] =
+            kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
+    }
+    kit.walk(cx, kTocGymIcons, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    const bool show_label = open || under_popup ||
+                            (!leaving && st.prev_state == static_cast<int>(CategoryState::State::kAssist));
+    if (show_label) {
+        TestRunArt::Boxes iboxes;
+        TestRunArt::collect_boxes(kit, kTocGymIcons, -1, 0.0, 0.0, iboxes);
+        TestRunArt::text_at(kit, cx, kTocGymIcons, iboxes, 9u, kMsgGymIconLabel + static_cast<uint32_t>(icon_cur), kLabelFont);
+    }
+}
+
+void CategoryArt::draw_gymkhana_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const CategoryState& st,
+                                     const game::GymkhanaTable* gym, const CategorySeqLens& lens) {
+    const bool leaving = (st.exit_at >= 0);
+    const int64_t t = std::max<int64_t>(L - (leaving ? st.exit_at : st.first), 0);
+    kit.play_seq(cx, kTocHelpBg, leaving ? kSeqHelpOut : kSeqHelpIn, t, false);
+    kit.walk(cx, kTocHelpBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    const bool is_ca = (st.gym_mode == 1);
+    const int lv = std::clamp(st.gym_level, 0, 9);
+
+    kit.play_seq(cx, kTocHelpData, leaving ? kSeqHelpDataOut : kSeqHelpDataIn, t, false);
+    if (st.help_scroll_at >= 0) {
+        kit.play_seq(cx, kTocHelpData, st.help_scroll_dir < 0 ? kSeqHelpScrollUp : kSeqHelpScrollDown,
+                     std::max<int64_t>(L - st.help_scroll_at, 0), false);
+    }
+    if (!is_ca) cx.ov[{kTocHelpData, 12u}][kPropAlpha] = 0.0;
+    const bool open = !leaving && L >= st.first + std::max(lens.help_in, lens.help_data_in);
+    const int max_top = std::max(0, st.help_total - 3);
+    const bool fourth = st.help_scroll_at >= 0 && st.help_scroll_dir < 0 && L - st.help_scroll_at < kHelpScrollLen;
+    if (!fourth) for (const uint32_t p : {33u, 65u}) cx.ov[{kTocHelpData, p}][kPropAlpha] = 0.0;
+    const double arrow_a = (open && kit.seqs_.count(kSeqArrows))
+                               ? kit.seqs_.at(kSeqArrows).value(2, kPropAlpha, t % 120, 1.0)
+                               : 0.0;
+    cx.ov[{kTocHelpData, 16u}][kPropAlpha] = (open && st.help_top > 0) ? arrow_a : 0.0;
+    cx.ov[{kTocHelpData, 17u}][kPropAlpha] = (open && st.help_top < max_top) ? arrow_a : 0.0;
+    kit.walk(cx, kTocHelpData, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    if (!open) return;
+
+    TestRunArt::Boxes boxes;
+    TestRunArt::collect_boxes(kit, kTocHelpData, -1, 0.0, 0.0, boxes);
+    // gymkhana.md 1.4: part 0x43 (67) = msg 0x272+L, 0x45 (69) = msg 0xF17 (TA) / 0xF18 (CA),
+    // parts 9, 10, 11 = "------" (0x371), part 0x42 (66) = CA time limit (CA only).
+    put_box(kit, cx, kTocHelpData, boxes, 67u, InfoText::message(kit, kMsgGymDescBase + static_cast<uint32_t>(lv)));
+    put_box(kit, cx, kTocHelpData, boxes, 69u, InfoText::message(kit, is_ca ? kMsgGymHelpCa : kMsgGymHelpTa));
+    if (is_ca && gym && gym->loaded()) {
+        put_box(kit, cx, kTocHelpData, boxes, 66u, time_glyphs(kit, gym->ca(lv, st.course).limit_frames));
+    }
+    put_box(kit, cx, kTocHelpData, boxes, 9u, InfoText::message(kit, kMsgDashes));
+    put_box(kit, cx, kTocHelpData, boxes, 10u, InfoText::message(kit, kMsgDashes));
+    put_box(kit, cx, kTocHelpData, boxes, 11u, InfoText::message(kit, kMsgDashes));
+
+    // All player's cars with no condition filter (rival's car -1 stands first when in use).
+    if (kit.save().usable()) {
+        std::vector<int> cars;
+        const int owned = kit.save().owned_cars();
+        for (int i = std::min(kit.save().current_index(), 0); i < owned; ++i) cars.push_back(i);
+        for (int r = 0; r < (fourth ? 4 : 3); ++r) {
+            const int idx = st.help_top + r;
+            if (idx < 0 || idx >= static_cast<int>(cars.size())) break;
+            const auto& ci = kit.car(cars[static_cast<size_t>(idx)]);
+            const uint32_t base = 18u + static_cast<uint32_t>(r * 3);
+            put_box(kit, cx, kTocHelpData, boxes, base + 0u, InfoText::message(kit, static_cast<uint32_t>(ci.stats.maker_msg)), InfoText::Font::kNarrow, false);
+            put_box(kit, cx, kTocHelpData, boxes, base + 1u, InfoText::message(kit, kMsgModel + ci.car_id), InfoText::Font::kNarrow, false);
+            put_box(kit, cx, kTocHelpData, boxes, base + 2u, InfoText::message(kit, kMsgGrade + ci.car_id, {}, kBlue), InfoText::Font::kNarrow, false);
+        }
+    }
+}
+
 void CategoryArt::draw(const home::HomeArt& kit, int64_t L, const CategoryState& st,
                        const game::CategoryTable& table, const CategorySeqLens& lens,
                        const game::PartList* parts, const std::vector<uint8_t>* car_db,
-                       const GpuTexture& fb, std::vector<GsDraw>& out) {
+                       const GpuTexture& fb, std::vector<GsDraw>& out,
+                       const game::GymkhanaTable* gym) {
     home::HomeArt::Ctx cx;
     cx.L = L;
     cx.first = st.first;
     cx.fb = &fb;
     cx.out = &out;
 
+    const bool is_gym = st.is_gymkhana();
     const bool on_events = (st.state == CategoryState::State::kEvents);
     const bool on_icons = (st.state == CategoryState::State::kIcons);
     const bool on_help = (st.state == CategoryState::State::kHelp);
+    const bool on_gym = (st.state == CategoryState::State::kGymkhana);
+    const bool on_gym_icons = (st.state == CategoryState::State::kGymkhanaIcons);
+    const bool on_gym_help = (st.state == CategoryState::State::kGymkhanaHelp);
     const bool on_assist = (st.state == CategoryState::State::kAssist);
     const bool on_refused = (st.state == CategoryState::State::kRefused);
 
-    draw_event_base(kit, cx, L, st, table, lens, parts,
-                    /*hide_arrows=*/on_icons || on_assist || on_refused,
-                    /*hide_rows_immediately=*/on_icons || on_assist);
+    if (is_gym) {
+        draw_gymkhana_base(kit, cx, L, st, gym, lens,
+                           /*hide_arrows=*/on_gym_icons || on_assist);
+        if (on_gym_icons || on_assist) {
+            draw_gymkhana_icons(kit, cx, L, st, lens, /*under_popup=*/on_assist);
+        }
+        if (on_gym_help) {
+            draw_gymkhana_help(kit, cx, L, st, gym, lens);
+        }
+    } else {
+        draw_event_base(kit, cx, L, st, table, lens, parts,
+                        /*hide_arrows=*/on_icons || on_assist || on_refused,
+                        /*hide_rows_immediately=*/on_icons || on_assist);
 
-    if (on_icons || on_assist) {
-        draw_icons(kit, cx, L, st, lens, /*under_popup=*/on_assist);
-    }
+        if (on_icons || on_assist) {
+            draw_icons(kit, cx, L, st, lens, /*under_popup=*/on_assist);
+        }
 
-    if (on_help) {
-        draw_category_help(kit, cx, L, st, table, lens, parts, car_db);
+        if (on_help) {
+            draw_category_help(kit, cx, L, st, table, lens, parts, car_db);
+        }
     }
 
     // Shift assist dialog (19307, state 6).
@@ -599,9 +848,12 @@ void CategoryArt::draw(const home::HomeArt& kit, int64_t L, const CategoryState&
 
     uint32_t help_msg = 0;
     bool dim_select = true;
-    if (on_events) {
+    if (on_events || on_gym) {
         help_msg = kMsgHelpEvents;
         dim_select = false;
+    } else if (on_gym_icons || (is_gym && on_assist)) {
+        help_msg = kMsgGymIconHelp + static_cast<uint32_t>(std::clamp(st.icon, 0, 1));
+        dim_select = true;
     } else if (on_icons || on_assist) {
         help_msg = kMsgIconHelp + static_cast<uint32_t>(std::clamp(st.icon, 0, 2));
         dim_select = true;

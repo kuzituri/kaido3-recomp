@@ -133,8 +133,8 @@ void GoPassState::open_from_category(int64_t first_L, const saveio::SaveData& sa
     course_prev = course;
     page = Page::kCategoryType;
     menu_cursor = 0;  // CATEGORY RACE
-    // GYMKHANA (bit 1) and PADDOCK (bit 4) are not ported yet.
-    category_type_mask = raw_type_mask & ~((1u << 1) | (1u << 4));
+    // PADDOCK (bit 4) is not ported yet; GYMKHANA (bit 1) is enabled.
+    category_type_mask = raw_type_mask & ~(1u << 4);
     category_type = std::clamp(prev_type, 0, 4);
     if (((category_type_mask >> category_type) & 1u) == 0) {
         for (int i = 0; i < 5; ++i) {
@@ -467,7 +467,7 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
     }
     if (ok) {
         if (menu_cursor == 0) {  // CATEGORY RACE (day only, guarded by menu_mask)
-            category_type_mask = raw_category_mask & ~((1u << 1) | (1u << 4));
+            category_type_mask = raw_category_mask & ~(1u << 4);
             if (category_type_mask == 0) return Event::kBlocked;
             category_type = 0;
             if (((category_type_mask >> category_type) & 1u) == 0) {

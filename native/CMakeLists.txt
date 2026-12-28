@@ -100,6 +100,7 @@ add_executable(kaido_native
     src/game/ghost_run.cpp
     src/game/car_tuning.cpp
     src/game/category.cpp
+    src/game/gymkhana.cpp
     src/game/part_list.cpp
     src/game/part_change.cpp
     src/game/parts_shop.cpp
