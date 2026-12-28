@@ -39,7 +39,7 @@ constexpr int kGpTyreLines = 10;
 
 struct GoPassState {
     enum class Page { kCourse = 0, kMenu = 1, kPractice = 3, kTyreSide = 6, kTyreList = 7, kTyreDone = 8 };
-    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kEnterParking, kEnterPractice, kExitHome };
+    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kEnterParking, kEnterPractice, kEnterFilm, kExitHome };
 
     Page page = Page::kCourse;
     int course = 0;             // scr+0x1F0
@@ -75,6 +75,7 @@ struct GoPassState {
     bool inner_fade_commit = false; // write the chosen tyre change when inner fade finishes
     bool fade_to_parking = false;
     bool fade_to_practice = false;
+    bool fade_to_film = false;
     int64_t practice_in_len = 0;    // 19537 seq 0x1D1 length (filled from sequence bank)
     int64_t practice_out_len = 0;   // 19537 seq 0x1D2 length (filled from sequence bank)
 

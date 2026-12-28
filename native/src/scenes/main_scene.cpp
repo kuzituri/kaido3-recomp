@@ -23,8 +23,6 @@ constexpr int kMenuMusicDelay = 23;
 constexpr int kHomeMusicStop = 42;
 constexpr int kOptionItem = 5;    // OPTION in the row of HOME
 constexpr int kTheaterItem = 6;   // KAIDO THEATER in the row of HOME
-constexpr int kFilmFade = 30;
-constexpr uint64_t kSoundPerTick = 800, kSoundLead = 1600;   // stereo frames, as in TheaterScene
 constexpr const char* kNewGameFilmPath = "MOV/MV0/02_CNQOP.PSS";
 
 }  // namespace
@@ -75,10 +73,7 @@ void MainScene::unload(Renderer& r) {
     if (theater_) theater_->unload(r);
     if (option_) option_->unload(r);
     if (name_entry_) name_entry_->unload(r);
-    if (ng_film_) {
-        ng_film_->close(r);
-        ng_film_.reset();
-    }
+    ng_film_.close(r);
     if (home_) home_->unload(r);
     if (garage_) garage_->unload(r);
     if (flow_.enabled) r.release_texture(white_);
@@ -86,48 +81,12 @@ void MainScene::unload(Renderer& r) {
 }
 
 void MainScene::open_new_game_film(int64_t L) {
-    ng_film_ = std::make_unique<FilmClip>();
-    ng_film_from_ = L;
-    ng_film_skip_ = -1;
-    ng_film_pushed_ = 0;
-    std::string err;
-    if (!ng_film_->open(*game_, kNewGameFilmPath, err)) {
-        log_error("new-game: %s: %s", kNewGameFilmPath, err.c_str());
-        ng_film_.reset();
-        return;
-    }
+    ng_film_.open(*game_, {kNewGameFilmPath}, L);
     if (flow_.log_events) log_info("flow: new-game film %s from label %lld", kNewGameFilmPath, static_cast<long long>(L));
 }
 
 void MainScene::new_game_film_tick(int64_t L) {
-    const int64_t shown = L - modesel::kDisplayLag;
-    if (!ng_film_) {
-        ng_home_label_ = L + load_waits::frames(125, 1);
-        leave(Phase::kNewGameBlack, ticks_ - 1);
-        return;
-    }
-    if (ng_film_skip_ < 0 && L >= ng_film_from_ && (pad().triggered & pad::kStart) != 0) {
-        ng_film_skip_ = L - std::max<int64_t>(kFilmFade - (L - ng_film_from_), 0);
-    }
-    const int64_t local = shown - ng_film_from_;
-    if (local < 0) return;
-    std::string err;
-    const int picture = static_cast<int>(local / 2);
-    bool good = ng_film_->decode_to(*renderer_, picture, err);
-    ng_film_->release_before(*renderer_, picture);
-    const uint64_t target = static_cast<uint64_t>(local + 1) * kSoundPerTick + kSoundLead;
-    if (good && ng_film_pushed_ < target) {
-        const size_t n = static_cast<size_t>(target - ng_film_pushed_);
-        ng_pcm_.assign(n * AudioOut::kChannels, 0);
-        good = ng_film_->add_sound(ng_pcm_.data(), n, err);
-        audio::sound().movie(ng_pcm_.data(), n);
-        ng_film_pushed_ = target;
-    }
-    if (!good) log_error("new-game film: %s", err.c_str());
-    if (!good || (ng_film_->ended() && picture >= ng_film_->decoded()) ||
-        (ng_film_skip_ >= 0 && shown - ng_film_skip_ > kFilmFade)) {
-        ng_film_->close(*renderer_);
-        ng_film_.reset();
+    if (ng_film_.tick(*renderer_, L, (pad().triggered & pad::kStart) != 0)) {
         ng_home_label_ = L + load_waits::frames(125, 1);
         leave(Phase::kNewGameBlack, ticks_ - 1);
         if (flow_.log_events) {
@@ -139,12 +98,7 @@ void MainScene::new_game_film_tick(int64_t L) {
 
 int MainScene::new_game_film_black() const {
     const int64_t shown = static_cast<int64_t>(ticks_) - 1 - modesel::kDisplayLag + modesel::kLabelOfTick;
-    const int64_t local = shown - ng_film_from_;
-    if (!ng_film_ || local < 0) return 128;
-    const int64_t out = ng_film_skip_ >= 0 ? shown - ng_film_skip_ : 0;
-    const int64_t fade = ng_film_skip_ >= 0 && shown >= ng_film_skip_ ? std::max<int64_t>(out, kFilmFade - local)
-                                                                      : kFilmFade - local;
-    return modesel::skip_fade_alpha(static_cast<int>(std::min<int64_t>(fade, kFilmFade)));
+    return ng_film_.black(shown);
 }
 
 void MainScene::jump(int frame) {
@@ -331,9 +285,10 @@ void MainScene::flow_tick(uint64_t t) {
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const int64_t ex = garage_->go_pass_exit_label();
             if (ex >= 0 && L >= ex) {
+                const int cursor = garage_->consume_film_home() ? 0 : 2;  // 0 = GARAGE (day HOME), 2 = GO PASS (night HOME)
                 leave(Phase::kHome, t);
                 home_->cars_changed();
-                home_->start(ex, 2);  // cursor on GO PASS (item 2)
+                home_->start(ex, cursor);
                 if (flow_.log_events) log_info("flow: GO PASS -> HOME tick=%llu (first draw label %lld)",
                                                static_cast<unsigned long long>(t), static_cast<long long>(ex));
             }
@@ -447,15 +402,14 @@ uint8_t MainScene::vibration() const { return phase_ == Phase::kGarage ? garage_
 
 bool MainScene::movie(MoviePass& out) const {
     if (flow_.enabled && phase_ == Phase::kTheater) return theater_->movie(out);
+    if (flow_.enabled && (phase_ == Phase::kGarage || phase_ == Phase::kDayShop || phase_ == Phase::kGoPass) &&
+        garage_ && garage_->film_active()) {
+        const int64_t shown = static_cast<int64_t>(ticks_) - 1 - modesel::kDisplayLag + modesel::kLabelOfTick;
+        return garage_->film_movie(out, shown);
+    }
     if (flow_.enabled && phase_ == Phase::kNewGameFilm) {
         const int64_t shown = static_cast<int64_t>(ticks_) - 1 - modesel::kDisplayLag + modesel::kLabelOfTick;
-        const int64_t local = shown - ng_film_from_;
-        if (!ng_film_ || local < 0) return false;
-        const GpuTexture* p = ng_film_->picture(static_cast<int>(local / 2));
-        if (p == nullptr) return false;
-        out.active = true;
-        out.a = out.b = p;
-        return true;
+        return ng_film_.movie(out, shown);
     }
     // The movie is drawn until the black fade is complete; under the black and on the select screen it is off.
     if (flow_.enabled && phase_ != Phase::kMovie && phase_ != Phase::kSkipFade) return false;
@@ -498,6 +452,10 @@ void MainScene::draw(SpriteBatch& batch) {
     case Phase::kGarage:
     case Phase::kDayShop:
     case Phase::kGoPass:
+        if (garage_ && garage_->film_active()) {
+            const int64_t shown = static_cast<int64_t>(ticks_) - 1 - modesel::kDisplayLag + modesel::kLabelOfTick;
+            modesel::draw_black_overlay(batch, white_, garage_->film_black(shown), Renderer::kTargetW, Renderer::kTargetH);
+        }
         break;  // GARAGE / day SHOP / GO PASS: drawn by draw_gs()
     case Phase::kTheater:   // the film is drawn over the GS picture, its fades over the film
         modesel::draw_black_overlay(batch, white_, theater_->film_black(), Renderer::kTargetW, Renderer::kTargetH);

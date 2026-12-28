@@ -10,7 +10,7 @@
 
 #include "render/sprite_batch.h"
 #include "scenes/boot_scene.h"
-#include "scenes/film_clip.h"
+#include "scenes/film_player.h"
 #include "scenes/garage_scene.h"
 #include "scenes/home_scene.h"
 #include "scenes/mode_select_scene.h"
@@ -90,12 +90,8 @@ private:
     std::unique_ptr<theater::TheaterScene> theater_;
     std::unique_ptr<option::OptionScene> option_;
     std::unique_ptr<nameentry::NameEntryScene> name_entry_;
-    std::unique_ptr<FilmClip> ng_film_;
+    garage::FilmPlayer ng_film_;
     Renderer* renderer_ = nullptr;
-    int64_t ng_film_from_ = 0;
-    int64_t ng_film_skip_ = -1;
-    uint64_t ng_film_pushed_ = 0;
-    std::vector<int16_t> ng_pcm_;
     int64_t ng_home_label_ = -1;
     GpuTexture white_;        // 1x1 white texture for the black fade quad (flow enabled only)
 };

@@ -327,7 +327,7 @@ with 10-frame moves, lamp lights, and the pin map.
 ## 6. Native state
 
 Files `parking_state`, `parking_art` (2D and `Parking3D`), hosted by `garage_scene`; HOME by night -> GO PASS -> parking -> battle -> result ->
-parking works. Results (CP, wins, SP mean, parked list) change in memory only. Other stakes, conversations, rival data, profile, CATEGORY RACE,
+parking works. Results (CP, wins, SP mean, parked list) change in memory only. Other stakes, rival data, profile, CATEGORY RACE,
 PRACTICE: practice.md. TIRE EXCHANGE: go_pass.md 10.
 
 - Items in packages 19389, 19532 and 19221 come as icons, yellow plates (cursor only), shadows, e.g. 19532: 2..4, 5..7, 8..10.

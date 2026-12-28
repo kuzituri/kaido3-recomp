@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "audio/sound_system.h"
+#include "game/day_advance.h"
+#include "game/day_internal.h"
 #include "game/new_game.h"
 #include "game/part_change.h"
 #include "game/drive_input.h"
@@ -119,6 +121,7 @@ void GarageScene::unload(Renderer& r) {
     if (battle_hud_ready_) battle_hud_.unload(r);
     if (rival_g3d_ok_) rival_g3d_.unload(r);
     if (course_.loaded()) course_.unload(r);
+    film_.close(r);
     preview_.close(r);
     prize_model_.release(r);
     course_map_.release(r);
@@ -172,6 +175,8 @@ void GarageScene::start_go_pass(int64_t first_label) {
     parking_battle_ = false;
     battle_rival_id_ = -1;
     parking_race_load_at_ = -1;
+    film_next_ = FilmNext::kNone;
+    film_home_at_ = -1;
     go_pass_.practice_in_len = practice_lens_.gp_in;
     go_pass_.practice_out_len = practice_lens_.gp_out;
     go_pass_.open_from_home(first_label, *save_);
@@ -186,6 +191,11 @@ void GarageScene::tick() {
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;  // press label Lp = V + 1
     const PadFrame in = pad();
     vibration_ = 0;
+    if (film_.active()) {
+        if (r_ && film_.tick(*r_, L, (in.triggered & pad::kStart) != 0)) film_done(L);
+        return;
+    }
+    if (film_home_at_ >= 0) return;
     if (race_load_at_ >= 0 && L >= race_load_at_) {
         race_load_at_ = -1;
         start_race(L, L + 1);
@@ -197,6 +207,21 @@ void GarageScene::tick() {
         parking_battle_ = true;
         battle_rival_id_ = parking_.battle_req.rival_id;
         battle_shift_assist_ = parking_.battle_req.shift_assist;
+        if (dev_battle_id_ < 0 && save_ && save_->usable() && battle_rival_id_ >= 0 && battle_rival_id_ < RivalTable::kCount) {
+            const uint8_t* raw = art_.info().rivals().raw_row(battle_rival_id_);
+            const int mark = raw ? (raw[0x17D] & 15) : 0;
+            const int losses = RivalTable::losses(*save_, battle_rival_id_);
+            const int wins = RivalTable::wins(*save_, battle_rival_id_);
+            const int c = parking_.battle_req.course;
+            if (mark >= 9 && mark <= 12 && losses == 0 && wins == 0 && c >= 0 && c < 11) {
+                char path[64];
+                std::snprintf(path, sizeof(path), "MOV/MV1/06_BOS%02d.PSS", c + 1);
+                audio::sound().music(audio::kSongNone, 0);
+                film_next_ = FilmNext::kStartBattle;
+                film_.open(*game_, {path}, L + load_waits::frames(28, 1));
+                return;
+            }
+        }
         start_race(L, L + 1);
         return;
     }
@@ -462,12 +487,48 @@ void GarageScene::finish_battle(bool win, int64_t L) {
     }
     if (parking_battle_ && battle_rival_id_ >= 0 && dev_battle_id_ < 0) {
         const auto& sp = battle_.sp();
+        const uint8_t* raw = art_.info().rivals().raw_row(battle_rival_id_);
+        const int mark = raw ? (raw[0x17D] & 15) : 0;
+        const int wins_before = save_->usable() ? RivalTable::wins(*save_, battle_rival_id_) : 0;
+        const int k = raw ? static_cast<int>(raw[0x48]) : -1;
+        int cur_level = 1;
+        if (save_->usable()) {
+            const game::day_impl::Sys s(save_->sys);
+            cur_level = game::day_impl::current_level(s);
+        }
         std::vector<WonItem> won;
         apply_battle_result(*save_, art_.info().rivals(), dealer_data_,
                             {battle_rival_id_, win, sp.sp[0], static_cast<uint32_t>(battle_hud_state_.battle_kind), sp.power_diff, sp.distance_km}, parking_rng_, won);
         art_.kit().cars_changed();
         notice_course_ = parking_.course;
         notice_area_ = parking_.area;
+        if (win && wins_before == 0 && mark >= 9 && mark <= 12) {
+            close_race();
+            audio::sound().music(audio::kSongNone, 0);
+            std::vector<std::string> paths;
+            if (mark == 9) {
+                if (k >= 0 && k < 11) {
+                    char p[64];
+                    std::snprintf(p, sizeof(p), "MOV/MV0/04_CLA%02d.PSS", k + 1);
+                    paths.emplace_back(p);
+                }
+                if (game::day_impl::course_level(k) == cur_level && cur_level >= 1 && cur_level <= 3) {
+                    char p[64];
+                    std::snprintf(p, sizeof(p), "MOV/MV1/05_IM%02d.PSS", cur_level);
+                    paths.emplace_back(p);
+                }
+            } else if (mark == 10) {
+                paths = {"MOV/MV1/07_BED01.PSS", "MOV/MV1/08_STF01.PSS"};
+            } else if (mark == 11) {
+                paths = {"MOV/MV1/07_BED03.PSS", "MOV/MV1/08_STF01.PSS"};
+            } else if (mark == 12) {
+                paths = {"MOV/MV1/07_BED02.PSS", "MOV/MV1/08_STF02.PSS"};
+            }
+            log_info("parking: boss beaten, films then day HOME");
+            film_next_ = FilmNext::kDayHome;
+            film_.open(*game_, std::move(paths), L + load_waits::frames(75, 1));
+            return;
+        }
         leave_race(L);
         if (!won.empty()) {
             notice_on_ = true;
@@ -481,6 +542,41 @@ void GarageScene::finish_battle(bool win, int64_t L) {
         return;
     }
     leave_race(L);
+}
+
+void GarageScene::film_done(int64_t L) {
+    const FilmNext next = film_next_;
+    film_next_ = FilmNext::kNone;
+    if (next == FilmNext::kGoPassMenu) {
+        const int64_t first = L + load_waits::frames(184, 1);
+        go_pass_on_ = true;
+        go_pass_log_ = {};
+        go_pass_.practice_in_len = practice_lens_.gp_in;
+        go_pass_.practice_out_len = practice_lens_.gp_out;
+        go_pass_.open_from_parking(first, *save_, film_course_);
+        const bool day = save_->usable() && save_->u8(0xD14) == 0;
+        audio::sound().music(rival_waits() ? audio::kSongRivalWaits : day ? audio::kSongHomeDay : audio::kSongHomeNight, 0,
+                             static_cast<int>(first - L) + 16);
+    } else if (next == FilmNext::kStartBattle) {
+        film_black_to_ = L + 1;
+        start_race(L, L + 1);
+    } else if (next == FilmNext::kDayHome) {
+        if (parking_rng_ == 0) {
+            parking_rng_ = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+            if (parking_rng_ == 0) parking_rng_ = 1u;
+        }
+        if (save_) game::advance_day(*save_, parking_rng_, *game_);
+        go_pass_on_ = false;
+        parking_on_ = false;
+        notice_on_ = false;
+        practice_on_ = false;
+        practice_race_ = false;
+        if (r_) parking_3d_.unload(*r_);
+        film_home_at_ = L + load_waits::frames(85, 1);
+        const bool day = save_->usable() && save_->u8(0xD14) == 0;
+        audio::sound().music(rival_waits() ? audio::kSongRivalWaits : day ? audio::kSongHomeDay : audio::kSongHomeNight, 0,
+                             static_cast<int>(film_home_at_ - L) + 16);
+    }
 }
 
 void GarageScene::open_parking_after_battle(int64_t first) {
@@ -2533,6 +2629,14 @@ void GarageScene::tick_go_pass(int64_t L, const PadFrame& in) {
             practice_log_ = {};
             practice_.open(ex, go_pass_.course, go_pass_.practice_kind, *save_, practice_lens_);
             if (log_) log_info("go_pass: PRACTICE course=%d kind=%d (label %lld)", go_pass_.course, go_pass_.practice_kind, static_cast<long long>(ex));
+        } else if (go_pass_.fade_to_film) {
+            go_pass_on_ = false;
+            film_course_ = go_pass_.course;
+            film_next_ = FilmNext::kGoPassMenu;
+            if (r_) preview_.close(*r_);   // the course film starts again after it
+            char path[64];
+            std::snprintf(path, sizeof(path), "MOV/MV0/03_CRS%02d.PSS", go_pass_.course + 1);
+            film_.open(*game_, {path}, ex + load_waits::frames(37, 1));
         } else {
             go_pass_on_ = false;
         }
@@ -2551,6 +2655,10 @@ void GarageScene::tick_go_pass(int64_t L, const PadFrame& in) {
     case Event::kOk:
     case Event::kEnterParking:
     case Event::kEnterPractice: audio::sound().cue(audio::kCueOk); break;
+    case Event::kEnterFilm:
+        audio::sound().cue(audio::kCueOk);
+        audio::sound().music(audio::kSongNone, audio::kRaceFadeOut);
+        break;
     case Event::kCancel:
     case Event::kExitHome: audio::sound().cue(audio::kCueCancel); break;
     }
@@ -3010,6 +3118,18 @@ double GarageScene::turntable_yaw(int64_t L) const {
 }
 
 void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
+    const int64_t shown_label = static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
+    if (film_.active() || film_home_at_ >= 0 || shown_label < film_black_to_) {
+        gs.clear_target(fb_);
+        const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
+        const GsVertex t1[3] = {{0, 0, 0, 0, 128, 128, 128, 128, 32}, {W, 0, 1, 0, 128, 128, 128, 128, 32},
+                                {0, H, 0, 1, 128, 128, 128, 128, 32}};
+        const GsVertex t2[3] = {{W, 0, 1, 0, 128, 128, 128, 128, 32}, {0, H, 0, 1, 128, 128, 128, 128, 32},
+                                {W, H, 1, 1, 128, 128, 128, 128, 32}};
+        gs.add_triangle(out_, &fb_, GsBlend::kNormal, t1);
+        gs.add_triangle(out_, &fb_, GsBlend::kNormal, t2);
+        return;
+    }
     bool race_shown = false;
     if (started_ && race_ready_) {
         const int64_t Lr = static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;

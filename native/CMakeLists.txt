@@ -119,6 +119,7 @@ add_executable(kaido_native
     src/scenes/dev_garage3d_scene.cpp
     src/scenes/main_scene.cpp
     src/scenes/film_clip.cpp
+    src/scenes/film_player.cpp
     src/scenes/movie_scene.cpp
     src/scenes/theater_state.cpp
     src/scenes/theater_art.cpp

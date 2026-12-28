@@ -289,7 +289,14 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
             return Event::kMove;
         }
         if (ok) {
-            // Note: first-visit event/screen 0x35 intro (sys+0x49C8) is not ported; enter menu directly.
+            if (course < kGoPassLongCount && save.usable() && ((save.u32(0x49C8) >> course) & 1u) == 0) {
+                save.set_s32(0x49C8, static_cast<int32_t>(save.u32(0x49C8) | (1u << course)));
+                fade_out_at = L;
+                fade_to_parking = false;
+                fade_to_practice = false;
+                fade_to_film = true;
+                return Event::kEnterFilm;
+            }
             page = Page::kMenu;
             menu_cursor = 1;  // ENTER PARKING
             first = L;

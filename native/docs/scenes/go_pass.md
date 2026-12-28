@@ -11,8 +11,8 @@ Pad: 0x10 OK, 0x20 CANCEL.
 ## 0. Path (night)
 
 HOME 0x0D item 2 → GO PASS 0x0B (course → menu) → parking area 0x09 (area → rival → submenu → 3 steps)
-→ [intro 0x35] → fade, NOW LOADING → race 0x34 → CONCLUDE → result page → popup (CONTINUE) →
-post-race dispatcher FUN_00210bb0 → [conversation 0x35] → parking area 0x09 (SEEN: area page, gp3 7450).
+→ [film 0x35, 6.6] → fade, NOW LOADING → race 0x34 → CONCLUDE → result page → popup (CONTINUE) →
+post-race dispatcher FUN_00210bb0 → [film 0x35, 6.6] → parking area 0x09 (SEEN: area page, gp3 7450).
 
 `sys+0xD14`: **1 = night** (HOME 0x0D), 0 = day (HOME 0x0C). HOME → 0x0B uses a 40-frame fade-out, generic fade-in.
 
@@ -138,7 +138,7 @@ Condition block (defaults FUN_001B0D70, then FUN_00327900, FUN_00327940):
 | +0x68 | already beaten |
 | kind 1,2,5,6,7 | time / points / count parameters from rival+0x18..+0x24 |
 
-Screen after submit: 0x35 if +0xF04 == 1, else 0x34. Unbeaten team members queue several slots (relay);
+Screen after submit: 0x35 (film, 6.6) if +0xF04 == 1, else 0x34. Unbeaten team members queue several slots (relay);
 rival+0x38 bit 0x10 chains two.
 
 Player car = current record (`sys+0x387C`==−1 ? +0x3880 : owned list), passed through FUN_00327370 if
@@ -326,7 +326,7 @@ never lost: its **price** is paid (part FUN_0031F6D0, car cardb+0x2DC). Never-be
 - FUN_00239E70 (level failed): `+0xCD0/1` keep `+0x17/18`, `+0xC10` = 1, bit in `+0xC88+4·level`, a fifth of the fans leave, bit `+0xCA0`.
 - FUN_0023A1B0 (mark 9): counters `+0xC48..0xC53` and `+0xCA0..` = 0, `+0x5680` bit 4, bonus 1500/2500/3500 (failed level 3900/6500/9100).
 - Checked in the port: loss, rematch, a part (16), a car (65). Not seen: a prize (raw+8), level bonus.
-- **Not ported**: event 5 (conversation); `+0xC34` (desc+0xE18), `+0xC08` (230 km/h reached), best values FUN_00352730 / 00352670,
+- **Not ported**: `+0xC34` (desc+0xE18), `+0xC08` (230 km/h reached), best values FUN_00352730 / 00352670,
   wear FUN_0032CA30. The events 0 (item won) and 8 (rival became a friend) are not queued: they go straight to the pages of 6.5.
 
 Today's list `sys+0x5254`, weekly stats `+0x58..`/`+0xBC0..`, clock and day advance: none seen in these
@@ -371,6 +371,24 @@ map of the parking area. A rematch and a loss show nothing. The first page comes
 
 Against PCSX2_ref: part 46..50 dB, prize 40..47, car 38..51, friend 44..48 (rivals 94, 13, 65; the win was forced in the reference).
 
+### 6.6 Films (screen 0x35)
+
+Screen 0x35 plays PSS films from a 2-entry ring at 0x4FEBD8 (0x30 bytes: count, position, film numbers). Film numbers: 3 + course = `03_CRS`,
+0xE + course = `04_CLA`, 0x15 + level = `05_IM`, 0x19 + course = `06_BOS`, 0x24.. = `07_BED01`, `02`, `03`, 0x27 / 0x28 = `08_STF01` / `02` (FACT).
+START skips one film. There is no other kind of "conversation" screen.
+
+| When | Films | Then |
+| --- | --- | --- |
+| OK on a course 0..10 for the first time (bit of `sys+0x49C8`) | `MV0/03_CRS{c+1}` | GO PASS menu, cursor on ENTER PARKING |
+| Battle against mark 9..12 without a win or a loss before (FUN_00327940, `+0x34` = 1) | `MV1/06_BOS{c+1}` | race |
+| First win over mark 9 (event 5, FUN_00210BB0) | `MV0/04_CLA{c+1}`; if the level of the course is the current one also `MV1/05_IM{level}` | the time goes on (FUN_00239940), day HOME (0x0C) |
+| First win over mark 10 / 11 / 12 | `07_BED01`, `08_STF01` / `07_BED03`, `08_STF01` / `07_BED02`, `08_STF02` | the same |
+
+No notice pages (6.5) come between the race and the films. Ported: `film_player.*` (also the NEW GAME film), `GarageScene::film_done`.
+Compared with PCSX2_ref for course 0 and rival 12 (films 41 to 72 dB, fade-out 48, HOME after it 42 to 50); the course film behind the menu
+after the visit film starts a little differently (30 to 32 dB for some frames). Films of mark 10..12 and `05_IM` were not run. The mark 2 value
+of `+0x34` (marks 3, 4, 7, 13..15) and 3 (relay) have another meaning: OPEN.
+
 ## 7. Parking area and GO PASS pages as captured
 
 Layout only; part indices, message ids, sequences were **not** dumped (see §9).
@@ -393,7 +411,7 @@ map-marker positions: **OPEN**.
 ## 8. Left out
 
 Sponsor, story, boss, team-relay and day category races; kinds 1..8 beyond §4; PRACTICE / free-run CA
-wandering; tyre exchange detail; conversations (screen 0x35); COURSE INFO; result page layout and messages.
+wandering; tyre exchange detail; COURSE INFO; result page layout and messages.
 
 ## 9. OPEN and how to close it
 

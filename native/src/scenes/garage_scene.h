@@ -34,6 +34,7 @@
 #include "scenes/tuning_dealer_state.h"
 #include "scenes/used_dealer_state.h"
 #include "scenes/course_preview.h"
+#include "scenes/film_player.h"
 #include "scenes/garage3d.h"
 #include "scenes/garage_art.h"
 #include "scenes/garage_state.h"
@@ -87,8 +88,17 @@ public:
     void start_go_pass(int64_t first_label);
     bool go_pass_on() const { return go_pass_on_ || parking_on_ || practice_on_; }
     int64_t go_pass_exit_label() const {
-        return (go_pass_on_ && !go_pass_.fade_to_parking && !go_pass_.fade_to_practice) ? go_pass_.fade_exit_label() : -1;
+        if (film_home_at_ >= 0) return film_home_at_;
+        return (go_pass_on_ && !go_pass_.fade_to_parking && !go_pass_.fade_to_practice && !go_pass_.fade_to_film) ? go_pass_.fade_exit_label() : -1;
     }
+    bool consume_film_home() {
+        const bool yes = film_home_at_ >= 0;
+        film_home_at_ = -1;
+        return yes;
+    }
+    bool film_active() const { return film_.active(); }
+    int film_black(int64_t shown) const { return film_.black(shown); }
+    bool film_movie(MoviePass& out, int64_t shown) const { return film_.movie(out, shown); }
     // Day HOME SHOP menu (screen 0x27) and NEW CAR DEALER (screen 0x14), hosted using GarageScene's 3D layer & plate editor.
     void start_day_shop(int64_t first_label);
     bool day_shop_on() const { return day_shop_on_ || used_dealer_on_ || tuning_dealer_on_ || parts_shop_on_ || dress_up_on_ || body_color_on_ || sticker_tune_on_; }
@@ -215,6 +225,7 @@ private:
     void close_race();
     void leave_practice(int64_t L);
     void finish_battle(bool win, int64_t L);   // hook for post-race writes (CP, records); leaves the race without writing save data
+    void film_done(int64_t L);
     void use_options(const game::RacePause::Values& v);   // heard and felt at once
     int course_song() const;                               // music of the course lists
 
@@ -283,6 +294,12 @@ private:
     int64_t parking_race_load_at_ = -1;
     int64_t practice_load_at_ = -1;
     bool practice_race_ = false;   // the race is that of PRACTICE (practice_ holds its request)
+    enum class FilmNext { kNone, kGoPassMenu, kStartBattle, kDayHome };
+    FilmPlayer film_;
+    FilmNext film_next_ = FilmNext::kNone;
+    int film_course_ = 0;
+    int64_t film_home_at_ = -1;
+    int64_t film_black_to_ = -1;   // black until the race after the film is on the screen
     setting::Setting setting_; // SETTING screen (entered by OK on TUNE UP row 0)
     setting::SettingLog setting_log_;
     PadRepeat setting_pad_;
