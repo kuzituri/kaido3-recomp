@@ -262,11 +262,14 @@ Flashing (bank 0 → 2 → 0 in 25 frames, TOC 19077): sequence 0x19 on 0..4 whi
 ### 5.4 CA and TA battles (kinds 1, 2)
 
 FUN_002715D0 gives the rival's car flag 8 (ghost) and, when table 0x3D71B0 (`{u32 toc, toc_easier}` per rival, 0x15C rows) has an entry, 0x20
-and that number: **the rival is a recorded run**, BUILD.TOC 18861..18960, one pair per CA / TA rival. **The ghost is not drawn in the port** (file: header of
-u32[0] = 0xF70 or 0xF90 bytes, then packed input channels such as 00 3F 7F BF FF with run lengths, then records of 0x84 bytes; not read yet; option `sys+0x21D5C` = show it).
-The file number comes from FUN_0023C120 (table 0x3D71B0), called only by the code that fills the race request (around 0x271DCC): u16 at request
-`+0xED0 + 0xB8` (FACT; request = `*0x4C9188 + n * 0xFB0`). The header is about as large as a race request, so the file is probably a whole recorded race:
-request, inputs, corrections (GUESS). Next step: who reads request `+0xF88`.
+and that number: **the rival is a recorded run**, BUILD.TOC 18861..18960, one pair per CA / TA rival (`game/ghost_run.cpp`). FACT, file:
+u32 offset h (0xF70 / 0xF90), then a race request; at h the controls: u32 n, n records of 0x84 bytes {u32 channel, 64 values, 64 run lengths},
+room for 512. Channels: 0 throttle, 1 brake, 2 handbrake, 3 steering (128 = middle), 4 buttons, 5 unused. At h + 4 + 512 * 0x84 + 12: u32 number of
+frames, then 0x70 bytes per 10 frames: 3 floats body origin, 5 * 3 s16 displacement in mm (every 2 frames, the first is 0), 5 * 3 s16 (unknown),
+5 quaternions s16 / 32767. The clock of the record says GO at frame 210; it goes on past the goal until the car stands. The port steps the car with the
+recorded controls (wheels, revs, lamps) and then puts it on the recorded place; PCSX2_ref follows the record within 1.5 mm.
+Drawing (FACT, FUN_0013AE20, SCANMSK 3): shown when `sys+0x21D5C` is on, only on every second row, so the field copy makes it half through; left out
+when a corner of its box is in front of the near plane. The port takes the mean of the picture with and without the ghost.
 Start on the centre line at `E - 3*dir`. Only the player's car has rules (FUN_001B3E40, +0xEE4 = 2): goal, time limit desc+0xED4, CA also the
 points desc+0xED8. Order in a frame: time over the limit → lost, clock set to the limit; then the goal (FUN_001B8350).
 "Easier" values rival+0x1C / +0x24, and AI speed × 0.8 (0 → 1.0 first), apply to a rival never beaten whose bit in `sys+0xCA0` is set
@@ -274,8 +277,8 @@ points desc+0xED8. Order in a frame: time over the limit → lost, clock set to 
 
 Panels (FUN_001F3510, FUN_001F30D0): 19199 = name of the player's car as in 19292 (texts 20..22, icon 26), CLEAR TIME 0..6, PLAYER'S TIME 7..13;
 19195 = TOTAL POINT 30..35, CLEAR POINT 0..5 (frames 2..11), REST THE CAP 28, 29, CLEAR TIME 6..12, PLAYER'S TIME 15..21 (frames 13..22).
-SEEN (rk2, rk9; start screen 39.2-39.9 dB): both panels, the start and the colours are the same; the ghost starts in the same place as the car, is drawn solid and has its
-markers on the map and the bar. Counter and words are those of CA ATTACK. The page after the race shows BATTLE TIME for both (GUESS for CA). Seen only in the port: lost by
+SEEN (rk2, rk9; start screen 39.2-39.9 dB): both panels, the start and the colours are the same; the ghost starts in the same place as the car, is half through and has its
+markers on the map and the bar. Ghost with our car standing: 38.0-39.3 dB (rk2), 36.1-39.3 dB (rk9); a picture while driving beside it was not measured. Counter and words are those of CA ATTACK. The page after the race shows BATTLE TIME for both (GUESS for CA). Seen only in the port: lost by
 time; a win was not run.
 
 ## 6. After the race

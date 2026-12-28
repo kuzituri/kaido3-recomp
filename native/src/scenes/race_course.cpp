@@ -1985,6 +1985,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         }
     }
     car_pass_.draws.clear();
+    ghost_pass_.draws.clear();
     mirror_pass_.draws.clear();
     if (mirror_wanted_ && view.driver && !view.back) update_mirror(cam, up0);
     const FxTarget to{&car_pass_, &street_vb_, &street_ib_, &smoke_vb_, &smoke_ib_};
@@ -2003,9 +2004,23 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
 
 void RaceCourse::append_rival_car(garage::Garage3D& rival_g, const double pos[3], const float rot[9], const float wheel_spin[4],
                                   const garage::Garage3D::CarLamps& lamps, const float* ground, const float* shade,
-                                  float steer_vis, const float* wheel_susp, const float* wheel_omega) {
+                                  float steer_vis, const float* wheel_susp, const float* wheel_omega, const float* ghost_box) {
     if (!loaded_ || !has_last_view_ || !rival_g.loaded()) return;
     garage::Garage3D::RaceView v = last_race_view_;
+    if (ghost_box) {
+        // FUN_0013AE20: a ghost is left out as soon as a corner of its box is in front of the near plane.
+        for (int c = 0; c < 8; ++c) {
+            float depth = v.view.m[3][2];
+            for (int i = 0; i < 3; ++i) {
+                double at = pos[i];
+                for (int k = 0; k < 3; ++k) at += ghost_box[(c >> k & 1) ? 3 + k : k] * rot[3 * k + i];
+                depth += static_cast<float>(at) * v.view.m[i][2];
+            }
+            if (depth < v.near) return;
+        }
+        std::string e;
+        if (!ghost_under_.tex && r_ && !r_->create_render_target(Renderer::kTargetW, Renderer::kTargetH, ghost_under_, e)) return;
+    }
     v.car = modelxf::identity();
     for (int i = 0; i < 3; ++i) {
         v.car.m[0][i] = rot[i];
@@ -2035,7 +2050,7 @@ void RaceCourse::append_rival_car(garage::Garage3D& rival_g, const double pos[3]
     float glow = 0.0f, from[3] = {1.0f, 0.0f, 0.0f};
     if (last_race_view_.lamps.head > 0.0f) glow = headlight_glow(v.car.m[3], last_race_view_.car.m[3], last_race_view_.car.m[0], last_race_view_.lamps.head, from);
     set_car_light(rival_g, shade, glow, from);
-    rival_g.race_draws(v, car_pass_.draws);
+    rival_g.race_draws(v, ghost_box ? ghost_pass_.draws : car_pass_.draws);
 }
 
 // Tyre skid marks (SLPM_660.22 FUN_00371cf0 / 0037b1d0, desc 0x003CB550): dark ribbon quads on the asphalt surface,
@@ -2895,6 +2910,22 @@ void RaceCourse::emit(GsBatch& gs) {
         gs.add_triangle(mist_sum_, &mist_target_, GsBlend::kNormal, {q[1], q[3], q[2]});
     }
     if (!car_pass_.draws.empty()) gs.add_model(car_pass_);
+    if (!ghost_pass_.draws.empty()) {
+        // The game draws a ghost on every second row only (SCANMSK 3), and the copy to the field takes the mean of two rows: half through.
+        const auto copy = [&](const GpuTexture& to, const GpuTexture& from, float flags, float a) {
+            const float w = static_cast<float>(Renderer::kTargetW), h = static_cast<float>(Renderer::kTargetH);
+            const auto vtx = [&](float x, float y) { return GsVertex{x * w, y * h, x, y, 128, 128, 128, a, flags}; };
+            const GsVertex t1[3] = {vtx(0, 0), vtx(1, 0), vtx(0, 1)}, t2[3] = {vtx(1, 0), vtx(0, 1), vtx(1, 1)};
+            gs.add_triangle(to, &from, GsBlend::kNormal, t1);
+            gs.add_triangle(to, &from, GsBlend::kNormal, t2);
+        };
+        copy(ghost_under_, color_, 32, 128.0f);   // opaque, alpha 1
+        ghost_pass_.color = &color_;
+        ghost_pass_.depth = &depth_;
+        ghost_pass_.clear_color = ghost_pass_.clear_depth = false;
+        gs.add_model(ghost_pass_);
+        copy(color_, ghost_under_, 1, 128.0f * 128.0f / 255.0f * 0.5f);
+    }
 }
 
 void RaceCourse::unload(Renderer& r) {
@@ -2928,6 +2959,8 @@ void RaceCourse::unload(Renderer& r) {
     r.release_texture(depth_);
     pass_ = ModelPass{};
     car_pass_ = ModelPass{};
+    ghost_pass_ = ModelPass{};
+    r.release_texture(ghost_under_);
     env_pass_ = ModelPass{};
     road_mirror_ = false;
     road_pass_ = ModelPass{};

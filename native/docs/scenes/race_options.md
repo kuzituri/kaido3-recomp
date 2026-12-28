@@ -154,7 +154,7 @@ GUESS (sound.md: bank 0, port 0, program = cue): bank 0, program 14.
 ### 4.3 GHOST (`sys+0x21D5C`)
 FACT: FUN_00139CC0 sets the ghost flag, and FUN_0032DEE0 adds the second (ghost) car, only for a race record with flag 8
 (`+0x6A0` / `race+0xD70`) and (GHOST ON or DAT_003B1E94 == 4, which ignores the option). These are record / time-trial races.
-GUESS: TEST RUN has no such record, so the option does nothing there. Which menu modes set flag 8 was not traced.
+CA and TA battles set the flag (go_pass.md 5.4). GUESS: TEST RUN has no such record, so the option does nothing there.
 
 ## 5. Open
 - Where the popup answer is written to `scr+0x23C`; a PCSX2_ref AT run should check 1.3 and 1.4 (thresholds were never compared).
@@ -166,4 +166,4 @@ GUESS: TEST RUN has no such record, so the option does nothing there. Which menu
 - AT: thresholds (`phys+0xA38`), upshifts (gears 1..6) and downshifts under braking agree with the native car in position, speed and revs. Straight full braking is unstable: one frame of difference in the pedal decides if the car turns, in both versions.
 - The HUD shows the gear number also in AT, with the tag AT.
 - After ALL DEFAULT: CROSS accelerates, SQUARE brakes, TRIANGLE changes the view, the race starts from the seat. With METER, CAUTION BAR and COURSE PICT OFF only the car label and the mirror stay.
-- Not in the native version: COURSE GUIDE, CA SIGN, GHOST (nothing of the TEST RUN uses them), the ratio of a car without gears.
+- Not in the native version: COURSE GUIDE, CA SIGN (nothing of the TEST RUN uses them), the ratio of a car without gears.

@@ -656,7 +656,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
             }
             battle_hud_state_.ended = sp.ended;
             battle_hud_state_.player_won = sp.player_won;
-            const bool r_brake = !battle_.solo() && go && (sp.ended || battle_.last_ai_output().input.brake > 0.0f || rst.held);   // dark while it waits for GO (SEEN gp2)
+            const bool r_brake = go && ((!battle_.solo() && sp.ended) || battle_.rival_brakes() || rst.held);   // dark while it waits for GO (SEEN gp2)
             rival_lamps_.brake = std::clamp(rival_lamps_.brake + (r_brake ? 0.2f : -0.2f), 0.0f, 1.0f);
             rival_lamps_.reverse = std::clamp(rival_lamps_.reverse + (rst.gear < 0 ? 0.2f : -0.2f), 0.0f, 1.0f);
         }
@@ -2789,6 +2789,8 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     bs.caps = bp.battle_kind == 1;
                     if (alone) bs.limit_ticks = bp.limit[easier];
                     if (bs.caps) bs.target_points = bp.points[easier];
+                    bs.easier = easier;
+                    bs.ghost = alone && (!save.usable() || save.u32(0x21D5C) != 0);   // OPTION: GHOST
                     bs.rival_car_id = static_cast<uint32_t>(art_.info().rivals().rival(active_rival).car);
                     bs.rival_record = art_.info().rivals().record(active_rival);
                 }
@@ -2808,6 +2810,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     race_hud_state_.brake_frac = 0.0;
                     battle_hud_state_.solo = solo;
                     battle_hud_state_.alone = alone;
+                    battle_hud_state_.ghost = battle_.has_ghost();
                     battle_hud_state_.rival_id = active_rival;
                     battle_hud_state_.battle_kind = static_cast<int>(bp.battle_kind);
                     battle_hud_state_.course = sel.course;
@@ -2829,7 +2832,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                         battle_hud_state_.rival_rot[i] = battle_.car(1).state().rot[i];
                     }
                     // Load rival 3D model from RivalTable::record without mutating the active save.
-                    if (r_ && !alone) {
+                    if (r_ && (!alone || battle_.has_ghost())) {
                         saveio::SaveData rival_sv = save_with_car(kRivalCar + active_rival);
                         std::string er3;
                         rival_g3d_ok_ = rival_g3d_.load(*r_, *game_, rival_sv, er3);
@@ -2930,9 +2933,11 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                     if (battle_on_ && rival_g3d_ok_) {
                         const game::CarPhysicsState& rst = sn ? sn->rival_st : battle_.car(1).state();
                         const std::array<double, 3> rbody_pos = battle_.car(1).spec().body_position(rst.pos, rst.rot);
+                        const auto& rsp = battle_.car(1).spec();
+                        const float rbox[6] = {rsp.box_min[0], rsp.box_min[1], rsp.box_min[2], rsp.box_max[0], rsp.box_max[1], rsp.box_max[2]};
                         course_.append_rival_car(rival_g3d_, rbody_pos.data(), rst.rot, rst.wheel_spin,
                                                  sn ? sn->rival_lamps : rival_lamps_, &rst.ground_point[0][0], rst.ground_shade,
-                                                 rst.steer_vis, rst.susp_z, rst.wheel_omega);
+                                                 rst.steer_vis, rst.susp_z, rst.wheel_omega, battle_.has_ghost() ? rbox : nullptr);
                     }
                 }
             }

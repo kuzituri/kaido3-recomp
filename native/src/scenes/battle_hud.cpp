@@ -515,11 +515,12 @@ void BattleHud::draw_sg_bar(const home::HomeArt& kit, const BattleHudState& st, 
     for (uint32_t p = 0; p < 40; ++p) cx.ov[{kTocHud, p}][kPropAlpha] = 0.0;
     const float len = std::max(st.race_length, 1.0f);
     const double p0 = std::clamp(static_cast<double>(st.dist[0] / len), 0.0, 1.0);
-    const double p1 = st.alone ? p0 : std::clamp(static_cast<double>(st.dist[1] / len), 0.0, 1.0);
+    const bool one = st.alone && !st.ghost;
+    const double p1 = one ? p0 : std::clamp(static_cast<double>(st.dist[1] / len), 0.0, 1.0);
     const double pmin = std::min(p0, p1);
     // Player marker (41): x = 24 with a rival, y = 405 - p0*195.
-    cx.ov[{kTocHud, 41}][kPropX] = st.alone ? 28.0 : 24.0;
-    if (st.alone) cx.ov[{kTocHud, 40}][kPropAlpha] = 0.0;
+    cx.ov[{kTocHud, 41}][kPropX] = one ? 28.0 : 24.0;
+    if (one) cx.ov[{kTocHud, 40}][kPropAlpha] = 0.0;
     cx.ov[{kTocHud, 41}][kPropY] = 405.0 - p0 * 195.0;
     // Rival marker (40): y = 405 - p1*195, x from package (32).
     cx.ov[{kTocHud, 40}][kPropY] = 405.0 - p1 * 195.0;
@@ -776,7 +777,7 @@ void BattleHud::draw_map(const home::HomeArt& kit, const BattleHudState& st, con
             emit_tri(wx, wz, r, g, b);
         }
     };
-    if (!st.alone) draw_arrow(st.rival_pos, st.rival_rot, 0x07, 0x5A, 0x93);
+    if (!st.alone || st.ghost) draw_arrow(st.rival_pos, st.rival_rot, 0x07, 0x5A, 0x93);
     draw_arrow(st.player_pos, st.player_rot, 0x9F, 0x04, 0x2A);
 
     // Scissor to map box [24, 72]..[152, 200].

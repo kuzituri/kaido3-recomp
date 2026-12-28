@@ -97,6 +97,7 @@ add_executable(kaido_native
     src/game/rival_ai.cpp
     src/game/battle.cpp
     src/game/box_contact.cpp
+    src/game/ghost_run.cpp
     src/game/car_tuning.cpp
     src/game/part_list.cpp
     src/game/part_change.cpp

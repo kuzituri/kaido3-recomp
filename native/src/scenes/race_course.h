@@ -97,7 +97,8 @@ public:
     void set_other_car(const double pos[3], const float rot[9], float head);
     void append_rival_car(garage::Garage3D& rival_g, const double pos[3], const float rot[9], const float wheel_spin[4],
                           const garage::Garage3D::CarLamps& lamps = {}, const float* ground = nullptr, const float* shade = nullptr,
-                          float steer_vis = 0.0f, const float* wheel_susp = nullptr, const float* wheel_omega = nullptr);
+                          float steer_vis = 0.0f, const float* wheel_susp = nullptr, const float* wheel_omega = nullptr,
+                          const float* ghost_box = nullptr);   // ghost: {min, max} of the car in its frame
     void set_mirror(bool on) { mirror_wanted_ = on; }   // the mirror of the view from the seat (OPTION)
     bool mirror_on() const { return mirror_wanted_; }
     void emit_mirror(GsBatch& gs, const GpuTexture& fb) const;
@@ -117,6 +118,8 @@ private:
     RaceCamera start_cam_;
     ModelPass pass_;
     ModelPass car_pass_;
+    ModelPass ghost_pass_;    // the ghost of a CA / TA rival, half through
+    GpuTexture ghost_under_;  // the picture without it
     ModelPass env_pass_;      // the rear-view picture (128 x 128): the car's reflection map (race_start.md 14)
     GpuTexture env_color_, env_depth_;
     float window_rgb_[3] = {0.0f, 0.0f, 0.0f}, window_refl_ = 0.0f, window_near_ = 0.0f, window_far_ = 0.0f;

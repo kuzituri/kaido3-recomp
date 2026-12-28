@@ -12,6 +12,7 @@
 #include "game/car_tuning.h"
 #include "game/course_collision.h"
 #include "game/course_table.h"
+#include "game/ghost_run.h"
 #include "game/rival_ai.h"
 #include "vfs/file_source.h"
 
@@ -33,6 +34,8 @@ struct BattleSetup {
     std::array<const float*, 5> solo_grid{};   // PRACTICE: slot, ahead, behind, right, left (CarPhysics::reset); empty = the start of a battle, centre line
     int64_t limit_ticks = -1;    // kinds 1 and 2: the race is lost when the clock passes it (rival+0x18, easier +0x1C)
     int target_points = -1;      // kind 1: points needed at the goal (rival+0x20, easier +0x24)
+    bool easier = false;         // a rival who won before
+    bool ghost = false;          // kinds 1 and 2: show the recorded run of the rival
 };
 
 struct BattleSpState {
@@ -65,6 +68,8 @@ public:
     const BattleSpState& sp() const { return sp_; }
     const AiInfo& info() const { return info_; }
     bool solo() const { return solo_; }
+    bool has_ghost() const { return ghost_.loaded(); }   // the rival is a recorded run: nothing touches it
+    bool rival_brakes() const { return solo_ ? ghost_in_.brake > 0.0f || ghost_in_.handbrake > 0.0f : last_ai_.input.brake > 0.0f; }
     const CaPoints& ca() const { return ca_; }
     float race_length() const { return race_length_; }
     bool sp_contact_hit(int i) const { return (i >= 0 && i < 2) ? sp_.contact_dmg[i] : false; }
@@ -84,6 +89,9 @@ private:
     int target_points_ = -1;
     bool caps_ = false;
     CaPoints ca_;
+    GhostRun ghost_;
+    CarInput ghost_in_;
+    int ghost_frame_ = 0;
     CarPhysics cars_[2];
     AiCarView views_[2];
     GlobalCourseLine road_;

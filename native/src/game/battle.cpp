@@ -56,6 +56,13 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     solo_ = setup.solo;
     limit_ticks_ = setup.limit_ticks;
     target_points_ = setup.target_points;
+    ghost_ = GhostRun{};
+    ghost_in_ = CarInput{};
+    ghost_frame_ = 0;
+    if (solo_ && setup.ghost) {
+        std::string ge;
+        if (!ghost_.load(game, setup.rival_id, setup.easier, ge) && !ge.empty()) log_info("battle: %s", ge.c_str());
+    }
     BuildToc toc;
     std::vector<uint8_t> line_raw;
     if (!toc.load(game, err) || !toc.read_entry(game, ci.line, line_raw, err)) return false;
@@ -97,7 +104,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     rival_rec[0xC4] = 3;   // its own part levels: 1.04 road grip for rival 1 in PCSX2
     const auto s8 = [&](size_t o) { return static_cast<int8_t>(rival_rec[o]); };
     const CarTune rival_tune{s8(0x58), s8(0x59), s8(0x5A), s8(0x5B), s8(0x68), s8(0x69), s8(0x1B), rival_rec.data(), true};
-    if (!solo_ && !cars_[1].load_spec(game, setup.rival_car_id, rival_tune, setup.sel.course, setup.sel.weather, err)) {
+    if ((!solo_ || ghost_.loaded()) && !cars_[1].load_spec(game, setup.rival_car_id, rival_tune, setup.sel.course, setup.sel.weather, err)) {
         return false;
     }
     cars_[1].set_collision(col);
@@ -119,7 +126,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     // Gap battles stand on the centre line, 4 indices (10 m) apart: FL (3) has the player in front, LF (4) the rival.
     const bool gap_start = !solo_ && (setup.battle_kind == 3 || setup.battle_kind == 4);
     const auto slots_back = [&](int i) { return setup.battle_kind == 3 ? 4 * i : setup.battle_kind == 4 ? 4 * (1 - i) : 2 * (1 - i); };
-    for (int i = 0; i < (solo_ ? 1 : 2); ++i) {
+    for (int i = 0; i < (solo_ && !ghost_.loaded() ? 1 : 2); ++i) {
         const int slot_idx = std::clamp(solo_ ? start_idx_ : start_idx_ - dir * slots_back(i), 1, std::max(1, road_.total() - 2));
         const int lane = gap_start || solo_ ? 0 : rev ? (i == 0 ? 8 : 7) : (i == 0 ? 7 : 8);
         float slot[3], ahead[3], behind[3], right[3], left[3];
@@ -141,6 +148,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
         last_pos_[i][1] = org.y.v;
         last_pos_[i][2] = org.z.v;
         has_last_pos_[i] = true;
+        if (i == 1 && ghost_.loaded()) ghost_.place(0, cars_[1]);
         update_car_view(i);
     }
 
@@ -510,6 +518,14 @@ void Battle::step(const CarInput& player_in, bool go) {
     cars_[0].step(p0, go);
 
     if (solo_) {
+        if (ghost_.loaded()) {
+            // The recorded controls drive the engine, the gears and the wheels; the place comes from the recording as well.
+            ghost_frame_ = go ? std::max(ghost_frame_ + 1, GhostRun::kGoFrame) : std::min(ghost_frame_ + 1, GhostRun::kGoFrame - 1);
+            ghost_in_ = ghost_.input(ghost_frame_);
+            cars_[1].step(ghost_in_, go);
+            ghost_.place(ghost_frame_, cars_[1]);
+            update_car_view(1);
+        }
         update_car_view(0);
         update_sp_rules(go);
         return;
