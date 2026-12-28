@@ -39,4 +39,4 @@ libmc の書き込みの関数を呼ぶのは FUN_0014D3C0 だけで、そこへ
 - レースのあとのリプレイの保存（FUN_001D8770）。セーブとは別のファイル（RCQ、RTA、RCA、REC、T、C）に書く。
 画面 0x01 は実装済み（2026-12-26。`<ゲームのフォルダー>/mc0` に書き、直前のセーブを `mc0_backup/<日時>/` に残す）。リプレイの保存は未実装。NEW GAME にはセーブを書く道がない。
 
-- CATEGORY RACE（`scenes/category_race.md` 10 章）: NORMAL と ADVANCE（CA / TA / TAC）、GYMKHANA（`scenes/gymkhana.md` 7 章）、スポンサーボーナスは移植済み。残り: GYMKHANA の COURSE DATA、MASTER の FL / LF の対戦（ENTRY は拒否音）、PADDOCK（元のゲームでも選べるようにならない）、C-Lv が上がったときの画面、リプレイ。
+- CATEGORY RACE（`scenes/category_race.md` 10 章）: NORMAL と ADVANCE（CA / TA / TAC）、GYMKHANA（`scenes/gymkhana.md` 7 章）、スポンサーボーナスは移植済み。MASTER（FL / LF）も移植済み（元のゲームとの見比べはまだ）。残り: GYMKHANA の COURSE DATA、PADDOCK（元のゲームでも選べるようにならない）、C-Lv が上がったときの画面、リプレイ。

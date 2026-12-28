@@ -136,13 +136,13 @@ bool RivalTable::rival_waits(const saveio::SaveData& s) const {
 }
 
 const uint8_t* RivalTable::raw_row(int id) const {
-    if (id < 0 || id >= kCount || rows_.size() < static_cast<size_t>(id + 1) * kRowBytes) return nullptr;
+    if (id < 0 || rows_.size() < static_cast<size_t>(id + 1) * kRowBytes) return nullptr;
     return &rows_[static_cast<size_t>(id) * kRowBytes];
 }
 
 RivalTable::BattleParams RivalTable::battle_params(int id) const {
     BattleParams bp;
-    if (id < 0 || id >= kCount || rows_.size() < static_cast<size_t>(id + 1) * kRowBytes) return bp;
+    if (id < 0 || rows_.size() < static_cast<size_t>(id + 1) * kRowBytes) return bp;
     const uint8_t* p = &rows_[static_cast<size_t>(id) * kRowBytes];
     const auto u16 = [](const uint8_t* q) { return static_cast<uint16_t>(q[0] | (q[1] << 8)); };
     const auto u32 = [](const uint8_t* q) {
@@ -172,6 +172,7 @@ RivalTable::BattleParams RivalTable::battle_params(int id) const {
 
 std::array<uint8_t, game::kSaveCarBytes> RivalTable::record(int id) const {
     std::array<uint8_t, game::kSaveCarBytes> r{};
+    if (id < 0 || rows_.size() < static_cast<size_t>(id + 1) * kRowBytes) return r;
     const uint8_t* b = &rows_[static_cast<size_t>(id) * kRowBytes + kSetup];
     const auto w = [&](size_t k) { return i16(b + 2 * k); };
     const auto put = [&](size_t at, int v) { r[at] = static_cast<uint8_t>(v), r[at + 1] = static_cast<uint8_t>(v >> 8); };

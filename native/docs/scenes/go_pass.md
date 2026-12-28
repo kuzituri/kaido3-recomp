@@ -345,8 +345,8 @@ Packages: common header (day/night, days, CP), course-name pack, **19225**, **19
 | "BATTLE TIME" + final clock | 19226 (one label/value bar, y ≈ 296..316) |
 | popup | 19224: help strip group 0 at y 240, three 64×64 icons parts 2..4 (CONTINUE, replay, save replay) at x 248/320/392, y 312; frames parts 5..7, highlight 8..10; label text 11 at (192,249) |
 
-Course-name pack (race+4 id → TOC): 0:19251 1:19249 2:19256 3:19254 4:19252 5:19258 6:19257 8:19268 10:19253
-11:19259 12:19255.
+Course-name pack (race+4 id → TOC): 0:19251 1:19249 2:19256 3:19254 4:19252 5:19258 6:19257 8:19268 9:19250 10:19253
+11:19259 12:19255 13:19261 14:19262 15:19263 16:19264 17:19267 18:19265 19:19266 20:19260 (table 0x3BF368, read completely).
 
 Flow: page waits for OK → popup (label "CONTINUE", help "次のフェイズに進みます", cursor on CONTINUE) → OK → black →
 parking area page (≈ 300 vsync later). CANCEL is shown in the help bar (closes the popup, GUESS).

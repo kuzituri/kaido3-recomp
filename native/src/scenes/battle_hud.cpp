@@ -73,9 +73,18 @@ uint32_t course_name_toc(int course) {
     case 5: return 19258;
     case 6: return 19257;
     case 8: return 19268;
+    case 9: return 19250;
     case 10: return 19253;
     case 11: return 19259;
     case 12: return 19255;
+    case 13: return 19261;
+    case 14: return 19262;
+    case 15: return 19263;
+    case 16: return 19264;
+    case 17: return 19267;
+    case 18: return 19265;
+    case 19: return 19266;
+    case 20: return 19260;
     default: return 0;
     }
 }
@@ -895,8 +904,9 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
         };
         // "SP BATTLE" in dark blue (bank 4, same as page titles); course conditions stay black (bank 0).
         if (res.category()) {
-            const uint32_t mode_w = battle_kind_msg(res.category_info().kind);
-            put(10, format_msg(kit, 0x35F, {plain_msg(kit, mode_w), plain_msg(kit, 0x361)}), 4);
+            const int k = res.category_info().kind;
+            const uint32_t mode_w = battle_kind_msg(k);
+            put(10, format_msg(kit, 0x35F, {plain_msg(kit, mode_w), plain_msg(kit, (k == 3 || k == 4) ? 0x363u : 0x361u)}), 4);
         } else if (st.solo && st.points >= 0) {
             put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x369), plain_msg(kit, 0x361)}), 4);   // CA ATTACK
         } else if (st.solo) {

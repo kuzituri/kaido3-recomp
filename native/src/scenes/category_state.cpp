@@ -276,8 +276,7 @@ CategoryState::Event CategoryState::tick(int64_t L, uint16_t edges,
         if (ok) {
             const game::CategoryEvent* ev = current_event(table);
             if (icon == 0) {  // ENTRY
-                // Kinds 3 / 4 (FL / LF) are not ported yet.
-                if (!ev || ev->kind == 3 || ev->kind == 4) return Event::kBlocked;
+                if (!ev) return Event::kBlocked;
                 push(State::kIcons);
                 prev_state = static_cast<int>(State::kIcons);
                 assist = (save.usable() && save.u32(0x21D40) != 0) ? 0 : 1;

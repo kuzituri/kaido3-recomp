@@ -3131,8 +3131,13 @@ void GarageScene::draw_parking(int64_t L, GsBatch& gs) {
 
 void GarageScene::start_race(int64_t L, int64_t first) {
     const TestRaceRequest r = test_.race();
-    const int active_rival = (dev_battle_id_ >= 0) ? dev_battle_id_ : (parking_battle_ ? battle_rival_id_ : -1);
-    const bool solo = practice_race_ || category_race_;
+    const bool cat_vs_rival = category_race_ && !category_race_gym_ && (category_race_ev_.kind == 3 || category_race_ev_.kind == 4);
+    const int cat_rival_id = cat_vs_rival
+        ? (category_race_ev_.rival_offset != 0xFFFF ? 0x1B5 + static_cast<int>(category_race_ev_.rival_offset)
+                                                    : 0x1B5 + category_race_index_)
+        : -1;
+    const int active_rival = (dev_battle_id_ >= 0) ? dev_battle_id_ : (parking_battle_ ? battle_rival_id_ : cat_rival_id);
+    const bool solo = practice_race_ || (category_race_ && !cat_vs_rival);
     const bool gym_ta = category_race_ && category_race_gym_ && category_race_ev_.kind == 7;
     const bool gym_ca = category_race_ && category_race_gym_ && category_race_ev_.kind == 8;
     const bool cat_ca = category_race_ && category_race_ev_.kind == 1;
@@ -3141,8 +3146,8 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     const bool is_battle = active_rival >= 0 || solo;
     // Kinds 1 (CA) and 2 (TA): against the clock and a mark. A rival never beaten who failed the level for us asks less (FUN_00327940).
     const auto params = is_battle && !solo ? art_.info().rivals().battle_params(active_rival) : RivalTable::BattleParams{};
-    const bool alone = solo || params.battle_kind == 1 || params.battle_kind == 2;
-    const bool easier = is_battle && !solo && save_->usable() && save_->u32(0x49CC + 6 * static_cast<size_t>(active_rival)) >> 16 == 0 &&
+    const bool alone = solo || (!cat_vs_rival && (params.battle_kind == 1 || params.battle_kind == 2));
+    const bool easier = is_battle && !solo && !cat_vs_rival && save_->usable() && save_->u32(0x49CC + 6 * static_cast<size_t>(active_rival)) >> 16 == 0 &&
                         (save_->u32(0xCA0 + static_cast<size_t>(active_rival) / 32 * 4) >> (active_rival % 32) & 1u) != 0;
     game::CourseSelect sel;
     if (category_race_ && category_race_gym_) {
@@ -3294,7 +3299,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                 bs.rival_id = active_rival;
                 bs.player_car_id = car_id;
                 bs.player_tune = tune;
-                if (category_race_) {
+                if (category_race_ && !cat_vs_rival) {
                     const race::RaceCamera& sc = course_.start_camera();
                     bs.solo = true;
                     bs.caps = cat_ca;
@@ -3323,10 +3328,12 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     if (bs.caps) bs.target_points = bp.points[easier];
                     bs.easier = easier;
                     bs.ghost = alone && (!save.usable() || save.u32(0x21D5C) != 0);   // OPTION: GHOST
-                    bs.rival_car_id = static_cast<uint32_t>(art_.info().rivals().rival(active_rival).car);
+                    if (const uint8_t* row = art_.info().rivals().raw_row(active_rival)) {
+                        bs.rival_car_id = static_cast<uint32_t>(static_cast<int16_t>(row[0x170] | (row[0x171] << 8)));
+                    }
                     bs.rival_record = art_.info().rivals().record(active_rival);
                 }
-                bs.battle_kind = bp.battle_kind;
+                bs.battle_kind = cat_vs_rival ? category_race_ev_.kind : bp.battle_kind;
                 bs.ability = bp.ability;
                 bs.speed_factor = (sel.weather == 0 || sel.weather == 3) ? bp.speed_dry : bp.speed_wet;
                 if (easier) bs.speed_factor = (bs.speed_factor == 0.0f ? 1.0f : bs.speed_factor) * 0.8f;
@@ -3395,7 +3402,9 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         rs.car.outside_only = save.usable() && save.u32(0x21D70) != 0;
         rs.course = sel.course;
         rs.night = sel.night;
-        if (is_battle && !solo) rs.mark = art_.info().rivals().rival(active_rival).mark;
+        if (is_battle && !solo) {
+            if (const uint8_t* row = art_.info().rivals().raw_row(active_rival)) rs.mark = row[0x17D];
+        }
         rs.pick = static_cast<unsigned>(clock_ % 3);
         audio::sound().race_begin(rs);
         if (phys_ready_ && !battle_on_) {

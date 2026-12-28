@@ -224,4 +224,6 @@ SEEN: levels 1, 2, .. with TA ATTACK / CA ATTACK, 2 icons, own arena and HUD (LE
 - Popup of the result: 19221 with two icons, 36 pixels to the right.
 - Compared with PCSX2_ref: event page 39-41 dB, icons 36-37, shift assist 45, CATEGORY HELP 44-46, result page 36, popup 36-40. Not compared: the race
   itself (TA HUD, damage of TAC), a result with a rank, the refusal popup in detail, the type list (its film runs at another moment).
-- Not ported: MASTER races (FL / LF), PADDOCK, page of a higher C-Lv, replay.
+- MASTER (kinds 3 / 4): the rival battle code with rival 0x1B5 + record +0x1C; the reward of a rival battle does not run. Run in native with the event opened by
+  force (lost, and won with a forced rank); never compared with PCSX2_ref.
+- Not ported: PADDOCK (never enabled in the game), page of a higher C-Lv, replay.
