@@ -20,7 +20,7 @@ public:
     void shutdown() override;
 
     bool create_texture(int w, int h, const uint8_t* rgba, GpuTexture& out, std::string& err) override;
-    bool create_render_target(int w, int h, GpuTexture& out, std::string& err) override;
+    bool create_render_target(int w, int h, GpuTexture& out, std::string& err, bool screen) override;
     void release_texture(GpuTexture& t) override;
 
     GpuTexture output_target() const override;
@@ -31,7 +31,7 @@ public:
     bool create_static_buffer(const void* data, uint32_t bytes, BufferUsage usage, GpuBufferObj*& out,
                               std::string& err) override;
     void release_buffer(GpuBufferObj*& b) override;
-    bool create_depth_target(int w, int h, GpuTexture& out, std::string& err) override;
+    bool create_depth_target(int w, int h, GpuTexture& out, std::string& err, bool screen) override;
 
     const char* driver_name() const override { return dev_ ? dev_->driver_name() : "none"; }
     const char* api_name() const override;
@@ -50,6 +50,9 @@ private:
         nvrhi::TextureHandle course_mask[4];     // third picture of sets_course
         nvrhi::BindingSetHandle set_gs;          // with gs_depth
         nvrhi::TextureHandle gs_depth;
+        int w = 0, h = 0;      // logical size of a target
+        int scale = 1;         // pixels per logical pixel
+        bool depth = false;
     };
 
     struct BufObj {
@@ -78,6 +81,11 @@ private:
     nvrhi::IBindingSet* get_set_gs(TexObj* t, TexObj* depth);
     nvrhi::IBindingSet* get_set_model(TexObj* t, int sampler_idx, bool course, TexObj* light, TexObj* mask);
 
+    nvrhi::TextureHandle make_target(int w, int h, bool depth);
+    bool add_target(int w, int h, bool depth, bool screen, GpuTexture& out, std::string& err);
+    bool make_staging(std::string& err);
+    bool apply_render_scale(int scale, std::string& err);
+
     void reset_cb_caches();
     void update_cb(CachedCb& cb, const void* data, size_t size);
 
@@ -86,7 +94,7 @@ private:
     bool ensure_vertex_capacity(uint32_t bytes, std::string& err);
 
     void draw_batch(const SpriteBatch& batch, nvrhi::IFramebuffer* fb, nvrhi::IGraphicsPipeline* pipe,
-                    uint32_t base_vertex, int target_w, int target_h);
+                    uint32_t base_vertex, int target_w, int target_h, int scale);
     void draw_gs(const GsBatch& gs, uint32_t vb_offset);
     void draw_models(const ModelPass& mp);
 
@@ -153,6 +161,7 @@ private:
 
     // Persistent render target and capture staging texture.
     TexObj* target_ = nullptr;
+    std::vector<TexObj*> screen_targets_;   // targets that follow the render scale
     nvrhi::StagingTextureHandle staging_;
 
     GpuTexture white_;

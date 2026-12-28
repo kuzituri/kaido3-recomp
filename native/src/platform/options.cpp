@@ -47,6 +47,19 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.stats = true;
         } else if (a == "--show-fps") {
             out.show_fps = true;
+        } else if (a == "--fullscreen") {
+            out.fullscreen = true;
+        } else if (a == "--render-scale") {
+            std::string v;
+            if (!next(v)) return false;
+            if (v == "auto") {
+                out.render_scale = 0;
+            } else if (v.size() == 1 && v[0] >= '1' && v[0] <= '5') {
+                out.render_scale = v[0] - '0';
+            } else {
+                err = "--render-scale must be auto or 1 to 5, not '" + v + "'";
+                return false;
+            }
         } else if (a == "--driver") {
             if (!next(out.driver)) return false;
             if (out.driver != "direct3d12" && out.driver != "vulkan") {
@@ -172,6 +185,7 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
 const char* usage_text() {
     return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
            "                    [--fixed-step] [--load-waits on|off] [--stats] [--driver direct3d12|vulkan] [--prefer-low-power] [--scene boot|test]\n"
+           "                    [--fullscreen] [--render-scale auto|1|2|3|4|5]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"

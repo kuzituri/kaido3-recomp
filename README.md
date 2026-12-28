@@ -77,6 +77,8 @@ build\native\Release\kaido_native.exe --game game --memcard <folder with your me
 | `--memcard-write` | allow saving to the folder given with `--memcard` (without `--memcard`, saving goes to `<game folder>/mc0`; the previous save is copied to `<game folder>/mc0_backup/<time>/` first) |
 | `--driver direct3d12\|vulkan` | GPU API; default `direct3d12` |
 | `--show-fps` | FPS overlay (F3 toggles) |
+| `--fullscreen` | start in fullscreen (F11 or Alt+Enter toggles it) |
+| `--render-scale auto\|1..5` | render resolution as a multiple of 640x448; 5 = 3200x2240, for 4K displays. Default `auto` (follows the window), 1 = the original, and the default of `--fixed-step` / `--input-script` runs. F10 steps through the settings |
 | `--fixed-step --frames N --capture-dir DIR [--capture-from F]` | deterministic run that writes frames for comparison |
 | `--input-script SCRIPT` | scripted pad input, `sec:button:holdMs,...` (same time units as the oracle's `PS2X_INPUT_SCRIPT`) |
 | `--log-scene` | log scene changes and press labels |

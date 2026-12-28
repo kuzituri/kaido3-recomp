@@ -5,6 +5,7 @@
 #include <nvrhi/validation.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -145,7 +146,7 @@ bool NvrhiRenderer::init(SDL_Window* window, bool fixed_step, const char* driver
         cb.valid = false;
         return true;
     };
-    if (!make_cb(cb_2d_, sizeof(float) * 4, "cb_2d") ||
+    if (!make_cb(cb_2d_, sizeof(float) * 8, "cb_2d") ||
         !make_cb(cb_model_vs_, sizeof(ModelVsUniform), "cb_model_vs") ||
         !make_cb(cb_model_ps_, sizeof(ModelPsUniform), "cb_model_ps") ||
         !make_cb(cb_course_vs_, sizeof(CourseVsUniform), "cb_course_vs") ||
@@ -189,21 +190,14 @@ bool NvrhiRenderer::init(SDL_Window* window, bool fixed_step, const char* driver
 
     // Offscreen 640x448 RGBA8 output target.
     GpuTexture out_gt{};
-    if (!create_render_target(kTargetW, kTargetH, out_gt, err)) {
+    if (!create_render_target(kTargetW, kTargetH, out_gt, err, true)) {
         shutdown();
         return false;
     }
     target_ = reinterpret_cast<TexObj*>(out_gt.tex);
 
     // Capture staging texture.
-    nvrhi::TextureDesc std_desc;
-    std_desc.width = kTargetW;
-    std_desc.height = kTargetH;
-    std_desc.format = nvrhi::Format::RGBA8_UNORM;
-    std_desc.debugName = "capture_staging";
-    staging_ = rhi_->createStagingTexture(std_desc, nvrhi::CpuAccessMode::Read);
-    if (!staging_) {
-        err = "createStagingTexture failed";
+    if (!make_staging(err)) {
         shutdown();
         return false;
     }
@@ -690,56 +684,108 @@ bool NvrhiRenderer::create_texture(int w, int h, const uint8_t* rgba, GpuTexture
     return true;
 }
 
-bool NvrhiRenderer::create_render_target(int w, int h, GpuTexture& out, std::string& err) {
+nvrhi::TextureHandle NvrhiRenderer::make_target(int w, int h, bool depth) {
     nvrhi::TextureDesc td;
     td.width = static_cast<uint32_t>(w);
     td.height = static_cast<uint32_t>(h);
-    td.format = nvrhi::Format::RGBA8_UNORM;
     td.isRenderTarget = true;
     td.isShaderResource = true;
-    td.initialState = nvrhi::ResourceStates::ShaderResource;
     td.keepInitialState = true;
-    nvrhi::TextureHandle tex = rhi_->createTexture(td);
+    if (depth) {
+        td.format = nvrhi::Format::D32;
+        td.isTypeless = true;
+        td.initialState = nvrhi::ResourceStates::DepthWrite;
+        td.useClearValue = true;
+        td.clearValue = nvrhi::Color(0.0f);
+    } else {
+        td.format = nvrhi::Format::RGBA8_UNORM;
+        td.initialState = nvrhi::ResourceStates::ShaderResource;
+    }
+    return rhi_->createTexture(td);
+}
+
+bool NvrhiRenderer::add_target(int w, int h, bool depth, bool screen, GpuTexture& out, std::string& err) {
+    screen = screen || (w == kTargetW && h == kTargetH);
+    const int scale = screen ? scale_ : 1;
+    nvrhi::TextureHandle tex = make_target(w * scale, h * scale, depth);
     if (!tex) {
-        err = "createTexture (render target) failed";
+        err = depth ? "createTexture (depth target) failed" : "createTexture (render target) failed";
         return false;
     }
     TexObj* obj = new TexObj();
     obj->tex = std::move(tex);
+    obj->w = w;
+    obj->h = h;
+    obj->scale = scale;
+    obj->depth = depth;
+    if (screen) screen_targets_.push_back(obj);
     out.tex = gpu_tex_ptr(obj);
     out.w = w;
     out.h = h;
     return true;
 }
 
-bool NvrhiRenderer::create_depth_target(int w, int h, GpuTexture& out, std::string& err) {
-    nvrhi::TextureDesc td;
-    td.width = static_cast<uint32_t>(w);
-    td.height = static_cast<uint32_t>(h);
-    td.format = nvrhi::Format::D32;
-    td.isRenderTarget = true;
-    td.isShaderResource = true;
-    td.isTypeless = true;
-    td.initialState = nvrhi::ResourceStates::DepthWrite;
-    td.keepInitialState = true;
-    td.useClearValue = true;
-    td.clearValue = nvrhi::Color(0.0f);
-    nvrhi::TextureHandle tex = rhi_->createTexture(td);
-    if (!tex) {
-        err = "createTexture (depth target) failed";
-        return false;
+bool NvrhiRenderer::create_render_target(int w, int h, GpuTexture& out, std::string& err, bool screen) {
+    return add_target(w, h, false, screen, out, err);
+}
+
+bool NvrhiRenderer::create_depth_target(int w, int h, GpuTexture& out, std::string& err, bool screen) {
+    return add_target(w, h, true, screen, out, err);
+}
+
+bool NvrhiRenderer::make_staging(std::string& err) {
+    nvrhi::TextureDesc d;
+    d.width = static_cast<uint32_t>(kTargetW * scale_);
+    d.height = static_cast<uint32_t>(kTargetH * scale_);
+    d.format = nvrhi::Format::RGBA8_UNORM;
+    d.debugName = "capture_staging";
+    staging_ = rhi_->createStagingTexture(d, nvrhi::CpuAccessMode::Read);
+    if (!staging_) err = "createStagingTexture failed";
+    return staging_ != nullptr;
+}
+
+// Makes the targets of the picture again in the new size. The scenes redraw them every frame; what was in them is lost.
+bool NvrhiRenderer::apply_render_scale(int scale, std::string& err) {
+    if (scale == scale_) return true;
+    flush_uploads();
+    rhi_->waitForIdle();
+    std::vector<nvrhi::TextureHandle> made;
+    for (const TexObj* t : screen_targets_) {
+        made.push_back(make_target(t->w * scale, t->h * scale, t->depth));
+        if (!made.back()) {
+            // Too large for the video memory: keep the size in use.
+            log_error("render scale %d: createTexture failed, staying at %d", scale, scale_);
+            scale_setting_ = scale_;
+            return true;
+        }
     }
-    TexObj* obj = new TexObj();
-    obj->tex = std::move(tex);
-    out.tex = gpu_tex_ptr(obj);
-    out.w = w;
-    out.h = h;
-    return true;
+    cmd_->open();
+    for (size_t i = 0; i < screen_targets_.size(); ++i) {
+        TexObj* t = screen_targets_[i];
+        const int w = t->w, h = t->h;
+        const bool depth = t->depth;
+        *t = TexObj{};   // drops the framebuffers and binding sets of the old texture
+        t->tex = made[i];
+        t->w = w;
+        t->h = h;
+        t->scale = scale;
+        t->depth = depth;
+        if (depth) cmd_->clearDepthStencilTexture(t->tex.Get(), nvrhi::AllSubresources, true, 0.0f, false, 0);
+        else cmd_->clearTextureFloat(t->tex.Get(), nvrhi::AllSubresources, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
+    }
+    cmd_->close();
+    nvrhi::ICommandList* lists[] = {cmd_.Get()};
+    rhi_->executeCommandLists(lists, 1);
+    scale_ = scale;
+    log_info("render scale: %d (%d x %d)", scale_, kTargetW * scale_, kTargetH * scale_);
+    return make_staging(err);
 }
 
 void NvrhiRenderer::release_texture(GpuTexture& t) {
     if (t.tex) {
-        delete reinterpret_cast<TexObj*>(t.tex);
+        TexObj* obj = reinterpret_cast<TexObj*>(t.tex);
+        std::erase(screen_targets_, obj);
+        delete obj;
     }
     t = GpuTexture{};
 }
@@ -784,18 +830,19 @@ void NvrhiRenderer::release_buffer(GpuBufferObj*& b) {
 }
 
 void NvrhiRenderer::draw_batch(const SpriteBatch& batch, nvrhi::IFramebuffer* fb, nvrhi::IGraphicsPipeline* pipe,
-                               uint32_t base_vertex, int target_w, int target_h) {
-    const float xf[4] = {2.0f / static_cast<float>(target_w), -2.0f / static_cast<float>(target_h), -1.0f, 1.0f};
+                               uint32_t base_vertex, int target_w, int target_h, int scale) {
+    const float s = static_cast<float>(scale);
+    const float xf[8] = {2.0f / static_cast<float>(target_w), -2.0f / static_cast<float>(target_h), -1.0f, 1.0f, s, 1.0f, 1.0f, 0.0f};
     update_cb(cb_2d_, xf, sizeof(xf));
 
     nvrhi::ViewportState vp;
-    vp.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(target_w), static_cast<float>(target_h)));
+    vp.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(target_w * scale), static_cast<float>(target_h * scale)));
     nvrhi::VertexBufferBinding vb{vbuf_.Get(), 0, 0};
 
     for (const SpriteDraw& d : batch.draws()) {
         TexObj* t = reinterpret_cast<TexObj*>(d.tex);
         if (!t) continue;
-        nvrhi::IBindingSet* bs = get_set_2d(t, d.linear);
+        nvrhi::IBindingSet* bs = get_set_2d(t, d.linear || scale > 1);
         if (!bs) continue;
 
         nvrhi::GraphicsState gs;
@@ -831,18 +878,18 @@ void NvrhiRenderer::draw_gs(const GsBatch& gs, uint32_t vb_offset) {
             log_error("nvrhi draw_gs: %s", err.c_str());
             continue;
         }
-        const float xf[4] = {2.0f / static_cast<float>(op.target->w), -2.0f / static_cast<float>(op.target->h),
-                             -1.0f, 1.0f};
-        update_cb(cb_2d_, xf, sizeof(xf));
-
         TexObj* tex_obj = op.tex ? reinterpret_cast<TexObj*>(op.tex->tex) : reinterpret_cast<TexObj*>(white_.tex);
         if (!tex_obj) continue;
-        nvrhi::IBindingSet* bs = get_set_gs(tex_obj, reinterpret_cast<TexObj*>(op.depth ? op.depth->tex : white_.tex));
+        TexObj* depth_obj = reinterpret_cast<TexObj*>(op.depth ? op.depth->tex : white_.tex);
+        const float xf[8] = {2.0f / static_cast<float>(op.target->w), -2.0f / static_cast<float>(op.target->h), -1.0f, 1.0f,
+                             static_cast<float>(tgt->scale), static_cast<float>(tex_obj->scale), static_cast<float>(depth_obj->scale), 0.0f};
+        update_cb(cb_2d_, xf, sizeof(xf));
+        nvrhi::IBindingSet* bs = get_set_gs(tex_obj, depth_obj);
         if (!bs) continue;
 
         nvrhi::ViewportState vp;
         vp.addViewportAndScissorRect(
-            nvrhi::Viewport(static_cast<float>(op.target->w), static_cast<float>(op.target->h)));
+            nvrhi::Viewport(static_cast<float>(op.target->w * tgt->scale), static_cast<float>(op.target->h * tgt->scale)));
 
         nvrhi::GraphicsState state;
         state.pipeline = pipe_gs_[static_cast<int>(op.blend)].Get();
@@ -880,7 +927,7 @@ void NvrhiRenderer::draw_models(const ModelPass& mp) {
 
     nvrhi::ViewportState vp;
     vp.addViewportAndScissorRect(
-        nvrhi::Viewport(static_cast<float>(mp.color->w), static_cast<float>(mp.color->h)));
+        nvrhi::Viewport(static_cast<float>(mp.color->w * color->scale), static_cast<float>(mp.color->h * color->scale)));
 
     for (const ModelDraw& d : mp.draws) {
         nvrhi::IGraphicsPipeline* pipe = model_pipeline(d);
@@ -891,10 +938,15 @@ void NvrhiRenderer::draw_models(const ModelPass& mp) {
 
         const bool course = (d.program == 1);
         if (course) {
-            update_cb(cb_course_vs_, &d.cvs, sizeof(d.cvs));
-            update_cb(cb_course_ps_, &d.cps, sizeof(d.cps));
+            CourseVsUniform cvs = d.cvs;
+            CoursePsUniform cps = d.cps;
+            cvs.rs[0] = cps.rs[0] = static_cast<float>(color->scale);
+            update_cb(cb_course_vs_, &cvs, sizeof(cvs));
+            update_cb(cb_course_ps_, &cps, sizeof(cps));
         } else {
-            update_cb(cb_model_vs_, &d.vs, sizeof(d.vs));
+            ModelVsUniform mvs = d.vs;
+            mvs.xyoff[2] = static_cast<float>(color->scale);
+            update_cb(cb_model_vs_, &mvs, sizeof(mvs));
             update_cb(cb_model_ps_, &d.ps, sizeof(d.ps));
         }
 
@@ -933,6 +985,16 @@ bool NvrhiRenderer::render(const SpriteBatch& batch, const GsBatch& gs, const Mo
             if (!swap_tex && !err.empty()) return false;
         }
     }
+
+    int want = scale_setting_;
+    if (want <= 0) {   // automatic: enough pixels for the picture on the window (a quarter less is taken as enough)
+        want = scale_;
+        if (swap_tex) {
+            const RectF r = letterbox_rect(sw, sh);
+            want = static_cast<int>(std::ceil(std::max(r.w / kTargetW, r.h / kTargetH) - 0.25f));
+        }
+    }
+    if (!apply_render_scale(std::clamp(want, 1, static_cast<int>(kMaxScale)), err)) return false;
 
     // Flush any pending asset uploads before opening the frame's command list.
     flush_uploads();
@@ -1021,11 +1083,12 @@ bool NvrhiRenderer::render(const SpriteBatch& batch, const GsBatch& gs, const Mo
             return false;
         }
 
-        const float xf[4] = {2.0f / static_cast<float>(kTargetW), -2.0f / static_cast<float>(kTargetH), -1.0f, 1.0f};
+        const float xf[8] = {2.0f / static_cast<float>(kTargetW), -2.0f / static_cast<float>(kTargetH), -1.0f, 1.0f,
+                             static_cast<float>(scale_), 1.0f, 1.0f, 0.0f};
         update_cb(cb_2d_, xf, sizeof(xf));
 
         nvrhi::ViewportState vp;
-        vp.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(kTargetW), static_cast<float>(kTargetH)));
+        vp.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(kTargetW * scale_), static_cast<float>(kTargetH * scale_)));
 
         nvrhi::GraphicsState state;
         state.pipeline = pipe_movie_.Get();
@@ -1049,15 +1112,15 @@ bool NvrhiRenderer::render(const SpriteBatch& batch, const GsBatch& gs, const Mo
         cmd_->close();
         return false;
     }
-    draw_batch(batch, target_fb, pipe_offscreen_.Get(), 0, kTargetW, kTargetH);
+    draw_batch(batch, target_fb, pipe_offscreen_.Get(), 0, kTargetW, kTargetH, scale_);
 
     // 5. Capture copy into the staging texture.
     if (capture) {
         nvrhi::TextureSlice slice;
         slice.x = 0;
         slice.y = 0;
-        slice.width = kTargetW;
-        slice.height = kTargetH;
+        slice.width = kTargetW * scale_;
+        slice.height = kTargetH * scale_;
         slice.depth = 1;
         cmd_->copyTexture(staging_.Get(), slice, target_->tex.Get(), slice);
     }
@@ -1073,7 +1136,7 @@ bool NvrhiRenderer::render(const SpriteBatch& batch, const GsBatch& gs, const Mo
             cmd_->close();
             return false;
         }
-        draw_batch(blit, sfb.Get(), pipe_swap_.Get(), nscene, sw, sh);
+        draw_batch(blit, sfb.Get(), pipe_swap_.Get(), nscene, sw, sh, 1);
     }
 
     cmd_->close();
@@ -1090,19 +1153,19 @@ bool NvrhiRenderer::render(const SpriteBatch& batch, const GsBatch& gs, const Mo
         nvrhi::TextureSlice slice;
         slice.x = 0;
         slice.y = 0;
-        slice.width = kTargetW;
-        slice.height = kTargetH;
+        slice.width = kTargetW * scale_;
+        slice.height = kTargetH * scale_;
         slice.depth = 1;
         void* mapped = rhi_->mapStagingTexture(staging_.Get(), slice, nvrhi::CpuAccessMode::Read, &row_pitch);
         if (!mapped) {
             err = "mapStagingTexture failed";
             return false;
         }
-        const size_t dst_pitch = static_cast<size_t>(kTargetW) * 4;
-        capture->resize(dst_pitch * kTargetH);
+        const size_t dst_pitch = static_cast<size_t>(kTargetW * scale_) * 4;
+        capture->resize(dst_pitch * kTargetH * scale_);
         const uint8_t* src = static_cast<const uint8_t*>(mapped);
         uint8_t* dst = capture->data();
-        for (int y = 0; y < kTargetH; ++y) {
+        for (int y = 0; y < kTargetH * scale_; ++y) {
             std::memcpy(dst + static_cast<size_t>(y) * dst_pitch, src + static_cast<size_t>(y) * row_pitch, dst_pitch);
         }
         rhi_->unmapStagingTexture(staging_.Get());
@@ -1138,6 +1201,7 @@ void NvrhiRenderer::shutdown() {
     release_texture(white_);
     release_texture(font_);
     if (target_) {
+        std::erase(screen_targets_, target_);
         delete target_;
         target_ = nullptr;
     }

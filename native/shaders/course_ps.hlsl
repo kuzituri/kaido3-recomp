@@ -17,6 +17,7 @@ cbuffer CoursePsParams : register(b1)
     float4 tsize;   // texture w, h, first row of the glow picture, side of the glow picture
     float4 glowu;   // glow map: u = dot(glowu.xyz, (px, py, 1)), w = 1 enables, 2 = with the mirrored car
     float4 glowv;   // v = dot(glowv.xyz, (px, py, 1)), w = its colour without a sun (r + 256 g + 65536 b)
+    float4 rs;      // x = render scale: target pixels per logical pixel
 };
 
 Texture2D<float4> courseTex : register(t0);
@@ -150,8 +151,8 @@ float4 main(PSIn i) : SV_Target0
     if (beam > 0.0) c = saturate(c + c * beam);   // the sum of both cars is a GUESS
     if (glowu.w > 0.5)
     {
-        float3 g = sun_glow(i.pos.xy);
-        if (glowu.w > 1.5) g *= beside_car(i.pos.xy);
+        float3 g = sun_glow(i.pos.xy / rs.x);
+        if (glowu.w > 1.5) g *= beside_car(i.pos.xy / rs.x);
         c = saturate(c + g * (floor(ta * 255.0 + 1e-3) / 128.0));   // road pictures keep the raw GS alpha (128 = 1.0)
     }
     c = floor(c * 255.0 + 1e-3) / 255.0;

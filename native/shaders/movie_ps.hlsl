@@ -16,6 +16,13 @@
 // round(texel * 255) recovers the exact byte). The result is written back as value / 255 into an UNORM target.
 // Bindings (see sprite_vs.hlsl): A at t0 / s0, B at t1 / s1.
 
+cbuffer SpriteParams : register(b0)
+{
+    float4 xf;   // see sprite_vs.hlsl
+    // Render scale (DESIGN.md 22): x = target pixels per logical pixel, y = the same of texture 0, z = of the depth texture.
+    float4 rs;
+};
+
 Texture2D<float4> movA : register(t0);
 SamplerState movSampA : register(s0);
 Texture2D<float4> movB : register(t1);
@@ -40,10 +47,8 @@ int3 tap(bool useB, int sx, int sy)
     return (int3)round(t.rgb * 255.0);
 }
 
-float4 main(PSIn i) : SV_Target0
+float3 field_copy(int x, int y)
 {
-    const int x = (int)floor(i.pos.x);
-    const int y = (int)floor(i.pos.y);
     const bool useB = (y & 1) == 1;
     const int fr = useB ? 1 : 9;
     const int first = useB ? y : y - 1;
@@ -56,5 +61,15 @@ float4 main(PSIn i) : SV_Target0
         const int3 v = (p0 * (16 - fr) + p1 * fr + 8) >> 4;
         acc += v >> 1;
     }
-    return float4(clamp(acc, 0, 255) / 255.0, 1.0);
+    return clamp(acc, 0, 255) / 255.0;
+}
+
+float4 main(PSIn i) : SV_Target0
+{
+    if (rs.x <= 1.0) return float4(field_copy((int)floor(i.pos.x), (int)floor(i.pos.y)), 1.0);
+    // Larger target: the 640 x 448 picture, enlarged bilinearly.
+    const float2 p = i.pos.xy / rs.x - 0.5, fl = floor(p), a = p - fl;
+    const int2 p0 = clamp(int2(fl), int2(0, 0), int2(kW - 1, kH - 1)), p1 = clamp(int2(fl) + 1, int2(0, 0), int2(kW - 1, kH - 1));
+    return float4(lerp(lerp(field_copy(p0.x, p0.y), field_copy(p1.x, p0.y), a.x),
+                       lerp(field_copy(p0.x, p1.y), field_copy(p1.x, p1.y), a.x), a.y), 1.0);
 }

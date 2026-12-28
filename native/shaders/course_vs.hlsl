@@ -16,6 +16,7 @@ cbuffer CourseVsParams : register(b0)
                                // light[1][3] = far plane (view depth, 0 = none, negative = triangles that reach beyond it are left out,
                                // or beyond the near plane or light[2][3], light[3][3] px from the middle when these are not 0)
     row_major float4x4 light2; // the same beam of the other car; [0][3] = 1: on, [1][3] = its strength
+    float4 rs;                 // x = render scale (the 1/16 grid gets finer with it)
 };
 
 struct VSIn
@@ -45,8 +46,8 @@ VSOut main(VSIn i)
     float w = p.w;
     if (abs(w) < 1e-6) w = 1e-6;
     // VU1 FTOI4 truncates X/W, Y/W: the vertices sit on the GS 1/16 sub-pixel grid (floor), race_start.md 16.3
-    const float px = scr.x * 0.5 + floor((p.x / w) * 16.0) / 16.0 - 2048.0 + 0.5;
-    const float py = scr.y * 0.5 + floor((p.y / w) * 16.0) / 16.0 - 2048.0 + 0.5 + scr.z;
+    const float px = scr.x * 0.5 + floor((p.x / w) * 16.0 * rs.x) / (16.0 * rs.x) - 2048.0 + 0.5;
+    const float py = scr.y * 0.5 + floor((p.y / w) * 16.0 * rs.x) / (16.0 * rs.x) - 2048.0 + 0.5 + scr.z;
     const float2 ndc = float2(px * 2.0 / scr.x - 1.0, 1.0 - py * 2.0 / scr.y);
     VSOut o;
     o.pos = float4(ndc * w, scr.w, w);       // z / w = near / w

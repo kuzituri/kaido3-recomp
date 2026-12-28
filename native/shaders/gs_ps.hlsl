@@ -19,6 +19,13 @@
 //
 // Bindings: see sprite_vs.hlsl.
 
+cbuffer GsParams : register(b0)
+{
+    float4 xf;   // see gs_vs.hlsl
+    // Render scale (DESIGN.md 22): x = target pixels per logical pixel, y = the same of texture 0, z = of the depth texture.
+    float4 rs;
+};
+
 Texture2D<float4> gsTex : register(t0);
 SamplerState gsSamp : register(s0);
 Texture2D<float> depthTex : register(t1);
@@ -34,7 +41,7 @@ struct PSIn
 float4 main(PSIn i) : SV_Target0
 {
     const uint f = (uint)(i.flags + 0.5);
-    if ((f & 512u) != 0u && depthTex.Load(int3(floor(i.pos.xy), 0)) > 0.0) discard;
+    if ((f & 512u) != 0u && depthTex.Load(int3(floor(i.pos.xy * (rs.z / rs.x)), 0)) > 0.0) discard;
 
     if ((f & 32u) != 0u)
     {
@@ -49,8 +56,9 @@ float4 main(PSIn i) : SV_Target0
         // the 3D target rows (2r - 1, 2r, 2r + 1) are (7/32, 1/2, 9/32). Derived from the recipe numbers, not fitted.
         // Flag 128 (with 64): odd-field phase, the fbp 140 recipe (v0 = 9/16): output row y = 15/32 A(y) + 1/2 A(y+1)
         // + 1/32 A(y+2), rows clamped to 0..447. Default (128 clear) is the even recipe above.
-        const int2 p = int2(floor(i.pos.xy));
-        const int ymax = 447;
+        // Above render scale 1 the three rows are rows of the larger picture, so the filter blurs less.
+        const int2 p = int2(floor(i.pos.xy * (rs.y / rs.x)));
+        const int ymax = (int)(448.0 * rs.y + 0.5) - 1;
         if ((f & 2048u) != 0u)
         {
             // A picture with clear parts (the course map of the races): the same three rows, each counts by its alpha.
@@ -80,6 +88,16 @@ float4 main(PSIn i) : SV_Target0
     if ((f & 8u) != 0u)
     {
         // Presented frame: the 224-row field keeps the texel of row (y >> 1); the other parity is dropped.
+        if (rs.x > 1.0)
+        {
+            // Larger target: the rows of the two fields blend into each other instead of alternating. The even op is drawn first and
+            // covers everything, the odd op lies over it with the bilinear weight of its rows.
+            const float yl = i.pos.y / rs.x - 0.5, r0 = floor(yl), fr = yl - r0;
+            const bool mine = ((uint)(r0 + 2.0) & 1u) == ((f >> 4) & 1u);
+            const float r = clamp(mine ? r0 : r0 + 1.0, 0.0, 447.0);
+            const float3 t = gsTex.Sample(gsSamp, float2(i.pos.x / rs.x / 640.0, (floor(r * 0.5) + 0.5) / 224.0)).rgb;
+            return float4(t, ((f >> 4) & 1u) != 0u ? (mine ? 1.0 - fr : fr) : 1.0);
+        }
         const uint row = (uint)floor(i.pos.y);
         if ((row & 1u) != ((f >> 4) & 1u)) discard;
         const float2 uv = float2((floor(i.pos.x) + 0.5) / 640.0, ((float)(row >> 1) + 0.5) / 224.0);

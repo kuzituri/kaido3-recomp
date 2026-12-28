@@ -1660,8 +1660,8 @@ void RaceCourse::update_mirror(const RaceCamera& cam, const double up0[3]) {
     mirror_pass_.draws.clear();
     if (!mirror_color_.tex) {
         std::string e;
-        if (!r_->create_render_target(static_cast<int>(kMirrorW), static_cast<int>(kMirrorH), mirror_color_, e) ||
-            !r_->create_depth_target(static_cast<int>(kMirrorW), static_cast<int>(kMirrorH), mirror_depth_, e)) {
+        if (!r_->create_render_target(static_cast<int>(kMirrorW), static_cast<int>(kMirrorH), mirror_color_, e, true) ||
+            !r_->create_depth_target(static_cast<int>(kMirrorW), static_cast<int>(kMirrorH), mirror_depth_, e, true)) {
             log_info("race course: mirror: %s", e.c_str());
             return;
         }

@@ -106,7 +106,7 @@ PadInput LiveInput::sample() const {
         on(k[SDL_SCANCODE_DOWN], pad::kDown);
         on(k[SDL_SCANCODE_LEFT], pad::kLeft);
         on(k[SDL_SCANCODE_RIGHT], pad::kRight);
-        on(k[SDL_SCANCODE_RETURN], pad::kStart);
+        on(k[SDL_SCANCODE_RETURN] && !k[SDL_SCANCODE_LALT] && !k[SDL_SCANCODE_RALT], pad::kStart);   // Alt+Enter: fullscreen
         on(k[SDL_SCANCODE_BACKSPACE], pad::kSelect);
         on(k[SDL_SCANCODE_Z], pad::kCross);
         on(k[SDL_SCANCODE_X], pad::kCircle);

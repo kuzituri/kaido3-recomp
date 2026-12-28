@@ -257,6 +257,16 @@ bool run_dump_save(const Options& opt, const std::string& game_dir) {
 // Runs without a player: their window opens behind all others and does not take the focus.
 static bool automated(const Options& o) { return o.fixed_step || o.input_script_set; }
 
+static void toggle_fullscreen(SDL_Window* window) {
+    const bool on = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0;
+    if (!SDL_SetWindowFullscreen(window, on)) {   // borderless, at the resolution of the desktop
+        log_error("fullscreen: %s", SDL_GetError());
+        return;
+    }
+    if (on) SDL_HideCursor();
+    else SDL_ShowCursor();
+}
+
 // Opens the window and starts the renderer. On failure, both are closed again and err is set.
 static bool start_renderer(App& app, std::string& err) {
     app.renderer = create_renderer();
@@ -284,6 +294,8 @@ static bool start_renderer(App& app, std::string& err) {
         app.window = nullptr;
         return false;
     }
+    app.renderer->set_render_scale(app.opt.render_scale >= 0 ? app.opt.render_scale : automated(app.opt) ? 1 : 0);
+    if (app.opt.fullscreen) toggle_fullscreen(app.window);
     return true;
 }
 
@@ -675,7 +687,11 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         } else {
             std::snprintf(line1, sizeof line1, "-- FPS  -- ms");
         }
-        app->renderer->set_overlay(app->show_fps, line1, app->renderer->api_name());
+        const int scale = app->renderer->render_scale();
+        char line2[64];
+        std::snprintf(line2, sizeof line2, "%s  %dx%d%s", app->renderer->api_name(), Renderer::kTargetW * scale, Renderer::kTargetH * scale,
+                      app->renderer->render_scale_setting() == 0 ? " auto" : "");
+        app->renderer->set_overlay(app->show_fps, line1, line2);
     }
 
     SpriteBatch batch;
@@ -696,7 +712,8 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         char name[64];
         std::snprintf(name, sizeof name, "frame_%06llu.ppm", static_cast<unsigned long long>(app->frames));
         const std::filesystem::path path = std::filesystem::path(app->opt.capture_dir) / name;
-        if (!write_ppm(path.string(), app->capture, Renderer::kTargetW, Renderer::kTargetH)) {
+        if (!write_ppm(path.string(), app->capture, Renderer::kTargetW * app->renderer->render_scale(),
+                       Renderer::kTargetH * app->renderer->render_scale())) {
             log_error("cannot write %s", path.string().c_str());
             return SDL_APP_FAILURE;
         }
@@ -731,6 +748,16 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     auto* app = static_cast<App*>(appstate);
+    if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat && app && app->window) {
+        const bool alt_enter = event->key.key == SDLK_RETURN && (event->key.mod & SDL_KMOD_ALT) != 0;
+        if (event->key.key == SDLK_F11 || alt_enter) {
+            toggle_fullscreen(app->window);
+            return SDL_APP_CONTINUE;
+        }
+        if (event->key.key == SDLK_F10) {   // auto, 1, 2, ... 5
+            app->renderer->set_render_scale((app->renderer->render_scale_setting() + 1) % (Renderer::kMaxScale + 1));
+        }
+    }
     if (app) app->live.handle_event(*event);
     if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
     if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_ESCAPE) return SDL_APP_SUCCESS;

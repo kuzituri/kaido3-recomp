@@ -256,7 +256,7 @@ bool BattleHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, i
     BuildToc toc;
     if (!toc.load(game, err)) return false;
 
-    if (!r.create_render_target(160, 208, map_rt_, err)) return false;
+    if (!r.create_render_target(160, 208, map_rt_, err, true)) return false;
     course_name_toc_ = course_name_toc(course);
     for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocGapPanel, kTocBanner, kTocResBg,
                         kTocPopup, kTocPopupSolo, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {

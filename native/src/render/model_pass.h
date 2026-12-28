@@ -36,7 +36,7 @@ struct ModelVsUniform {
     float mat[4];           // qw54: material rgba scalars (1.0 = unchanged); env draw: w unused
     float family[4];        // x = program family (0 lit normal, 1 lit x vcol, 2 unlit vcol), y = qw218 scale,
                             // z = 1: reflection packet (env draw, uv / rgb / a from the normal, audit 11.3), w = qw53.w
-    float xyoff[4];         // xy = GS offset in pixels (1728, 1824), zw unused
+    float xyoff[4];         // xy = GS offset in pixels (1728, 1824), z = render scale (set by the renderer), w unused
     float target[4];        // xy = target size in pixels (640, 448), z = depth scale (1 / 2^24), w = pixel centre shift
     float lrace[4];         // x = 1: race lighting (colours in light[k][3] / light2[3], ambient lrace.y), 0: GARAGE lighting
     float light2[4];        // race: direction toward light 2 (xyz), colour (w)
@@ -57,6 +57,7 @@ struct CourseVsUniform {
     float fog[4];           // VU1 fog (race_start.md 16.1): x = far (c), y = k = float32(255 / (far - near)), z = 1 enables
     float light[16];        // object -> beam of the headlights, row-major; [3] = 1 enables (race_courses.md 7); [7] = far plane, 0 = none (race_courses.md)
     float light2[16];       // the beam of the other car, [3] = 1 enables, [7] = strength
+    float rs[4];            // x = render scale (set by the renderer)
 };
 struct CoursePsUniform {
     float flags[4];         // x = textured, y = alpha test (filtered GS alpha above this, 0 = none), z = fog, w = road filter
@@ -69,6 +70,7 @@ struct CoursePsUniform {
                             // z = first row of the glow picture, w = its side
     float glowu[4];         // sun glow of the road (race_start.md 27): u = x px + y py + z (texels, px / py = target pixels); w = 1 enables
     float glowv[4];         // v = x px + y py + z
+    float rs[4];            // x = render scale (set by the renderer)
 };
 
 // One draw: a triangle-list range of a vertex / index buffer pair, with its own texture and GS state.

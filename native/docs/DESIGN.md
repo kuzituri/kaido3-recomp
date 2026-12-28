@@ -1228,3 +1228,17 @@ runs with `--fixed-step` or `--input-script` keep them, so that their frames mee
 
 Fades, entry and exit animations are part of the picture and stay. Menu songs are counted from the first label of their screen, race
 sounds from the first label of the race, so both follow a shorter load.
+
+## 22. Implemented: render scale and fullscreen (2026-12-28)
+
+- **Scale:** whole numbers 1..5 of 640 x 448; 5 = 3200 x 2240 covers the 2880 x 2160 picture of a 4K display. `--render-scale auto|1..5`, F10 at run
+  time. Auto takes the smallest scale that has enough pixels for the letterbox (up to a quarter step less counts as enough). The default is auto, but
+  1 in runs with `--fixed-step` or `--input-script`, so comparisons with PCSX2_ref do not change; captures have the size of the scale.
+- **Logical pixels:** scenes keep working in 640 x 448. The renderer makes the output, every 640 x 448 target and the targets created with
+  `screen = true` (course map, mirror of the race) larger, and makes them again when the scale changes. Reflection maps, the glow map and the mist
+  keep the size of the game.
+- **Shaders** that look at pixels get the scale (`rs`): flares, sun, field copy, film, road glow. The 1/16 pixel grid of the vertices gets finer with it.
+  Pictures and films are enlarged bilinearly. At scale 1 every formula is the old one.
+- **Fullscreen:** borderless at the resolution of the desktop, `--fullscreen`, F11 or Alt+Enter; the 4:3 picture stays, the cursor is hidden.
+- **Checked:** scale 1 is byte-identical to the build before in 74 frames of 7 cases (load, film, GARAGE, race). At scale 5 Direct3D 12 and Vulkan
+  differ by more than 1 / 255 in at most 916 of 21.5 million values of a frame (cause not looked into). Not tried on a real 4K display.

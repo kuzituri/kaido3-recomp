@@ -5,6 +5,8 @@ cbuffer GsParams : register(b0)
 {
     // xy = scale (2/W, -2/H), zw = offset (-1, 1): maps pixels (top-left origin) to NDC.
     float4 xf;
+    // Render scale (DESIGN.md 22): x = target pixels per logical pixel, y = the same of texture 0, z = of the depth texture.
+    float4 rs;
 };
 
 // Lens flares (flags bit 10): `a` holds the pixel of the sun, x + 16 + 1024 (y + 16). The share of the 16 x 16 pixels around it on which nothing
@@ -18,7 +20,7 @@ float sky_share(int2 sun)
         for (int x = -8; x < 8; ++x)
         {
             const int2 p = sun + int2(x, y);
-            if (all(p >= 0) && p.x < 640 && p.y < 448 && depthTex.Load(int3(p, 0)) <= 0.0) ++n;
+            if (all(p >= 0) && p.x < 640 && p.y < 448 && depthTex.Load(int3(int2((p + 0.5) * rs.z), 0)) <= 0.0) ++n;
         }
     return n / 256.0;
 }

@@ -20,7 +20,7 @@ cbuffer ModelVsParams : register(b0)
     float4 mat;                    // qw54 rgba
     float4 family;                 // x = program family (0 lit normal, 1 lit x vcol, 2 unlit vcol, 3 mirror), y = qw218 scale,
                                    // z = 1: reflection packet (env draw), w = qw53.w
-    float4 xyoff;                  // xy = GS offset in pixels (1728, 1824)
+    float4 xyoff;                  // xy = GS offset in pixels (1728, 1824), z = render scale (the 1/16 grid gets finer with it)
     float4 target;                 // xy = target size (640, 448), z = depth scale, w = pixel centre shift
     float4 lrace;                  // x = 1: race lighting (light colours in light0.w / light1.w / light2.w, ambient y)
     float4 light2;                 // race: direction toward light 2 (xyz), colour (w)
@@ -116,8 +116,8 @@ VSOut main(VSIn i)
 {
     const float4 p = mul(float4(i.pos, 1.0), screen);
     const float q = 1.0 / p.w;
-    const float gx = trunc(p.x * q * 16.0) / 16.0;   // GS 1/16 grid, GS units
-    const float gy = trunc(p.y * q * 16.0) / 16.0;
+    const float gx = trunc(p.x * q * 16.0 * xyoff.z) / (16.0 * xyoff.z);   // GS 1/16 grid, GS units
+    const float gy = trunc(p.y * q * 16.0 * xyoff.z) / (16.0 * xyoff.z);
     const float zi = trunc(p.z * q * 16.0);
     const float depth = zi * target.z;
 

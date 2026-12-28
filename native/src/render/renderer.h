@@ -15,10 +15,13 @@ struct SDL_Window;
 // What scenes and loaders draw through. Implemented by render/nvrhi/ only; no GPU library type appears here.
 // Each frame: the SpriteBatch is drawn into an offscreen 640x448 RGBA8 target, then that
 // target is drawn onto the window with a 4:3 letterbox.
+// Render scale (DESIGN.md 22): the output, every 640x448 target and the targets made with screen = true have scale x scale
+// pixels per logical pixel. Scenes work in logical pixels throughout; GpuTexture::w / h of such a target stay logical.
 class Renderer {
 public:
     static constexpr int kTargetW = 640;
     static constexpr int kTargetH = 448;
+    static constexpr int kMaxScale = 5;   // 3200 x 2240: covers a 4:3 picture on a 3840 x 2160 display
 
     virtual ~Renderer() = default;
 
@@ -30,14 +33,15 @@ public:
 
     virtual bool create_texture(int w, int h, const uint8_t* rgba, GpuTexture& out, std::string& err) = 0;
     // Empty RGBA8 texture that can be a render target and be sampled (the GS-model passes use these).
-    virtual bool create_render_target(int w, int h, GpuTexture& out, std::string& err) = 0;
+    // screen: a part of the picture, made larger with the render scale (always so for 640x448).
+    virtual bool create_render_target(int w, int h, GpuTexture& out, std::string& err, bool screen = false) = 0;
     virtual void release_texture(GpuTexture& t) = 0;
 
     // The 640x448 output frame as a GS render target (GsOp::target).
     virtual GpuTexture output_target() const = 0;
 
     // Renders one frame: first the GS-model ops (gs), then the sprite batch. If the GS ops ran, the
-    // sprite pass keeps the output they wrote. If capture is non-null, it receives the output (RGBA8, 640x448).
+    // sprite pass keeps the output they wrote. If capture is non-null, it receives the output (RGBA8, 640x448 times render_scale()).
     // If movie is active, the movie pass (two pictures, exact GS field copy) is drawn after the GS ops and
     // before the sprites; the sprites are drawn on top of it.
     // If models is non-null, the 3D model pass (depth-tested, into models->color / models->depth) runs first, before
@@ -50,7 +54,12 @@ public:
                                       std::string& err) = 0;
     virtual void release_buffer(GpuBufferObj*& b) = 0;
     // D32_FLOAT depth target (DEPTH_STENCIL_TARGET). Fails if the driver does not support the format.
-    virtual bool create_depth_target(int w, int h, GpuTexture& out, std::string& err) = 0;
+    virtual bool create_depth_target(int w, int h, GpuTexture& out, std::string& err, bool screen = false) = 0;
+
+    // Render scale: 1..kMaxScale, 0 = automatic (the smallest that fills the window). Takes effect in the next render().
+    void set_render_scale(int scale) { scale_setting_ = scale; }
+    int render_scale_setting() const { return scale_setting_; }
+    int render_scale() const { return scale_; }
 
     virtual const char* driver_name() const = 0;
     // Human name of the API: "Direct3D 12", "Vulkan", ...
@@ -67,6 +76,8 @@ public:
     }
 
 protected:
+    int scale_setting_ = 1;
+    int scale_ = 1;   // in use
     bool overlay_on_ = false;
     std::string overlay_line1_;
     std::string overlay_line2_;
