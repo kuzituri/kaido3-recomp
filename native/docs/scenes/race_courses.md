@@ -44,7 +44,11 @@ Checked against PCSX2_ref unless marked GUESS. Code: `src/game/course_table.h`, 
   with a corner outside this area or before the near plane: seen on a tree of course 13 whose branches come close to the camera. Not in the mirror and the reflection
   map, whose areas are not known.
 - Sections: part 4 of the texture package, one list per class, 0x80 bytes each {number, stretch, -, -, centre, 4 corners, box}. The model files follow in the
-  same order. A section with a stretch (word 1 not 0) owns two files and the game loads the first; drawing both puts one on top of the other.
+  same order. A section with a stretch (word 1 not 0) owns two files; drawing both puts one on top of the other. Word 1 is the
+  CA area (1..7) the section lies in. The first file is the paved road; the second is loose ground without the centre line, used when bit `area` of race+0xC is
+  set. race+0xC = night ? `sys+0xCE4 + 4 * (course number in the list)` : 0 (0 in TEST RUN); the save picks the areas anew every night. The same bits turn the
+  road triangles of types 8..14 / 16..22 / 23..29 / 30..36 (area = type - first + 1) into surface kind 8 (FUN_00191DA0): less grip, dust, less tyre wear than on
+  tarmac with sliding tyres.
 - Walls ("EDIH" groups, FUN_00367EB0): a section is left out when the line from the eye to its centre crosses a wall from the front, unless the eye is within
   6 m of the line of the wall.
 - Reflection map (view tables 0x3B1680, 0x3B1700, 0x3B1760): the course uses group 4, with its own draw distance, window and colour (often black, so only what is

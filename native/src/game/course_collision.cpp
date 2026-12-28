@@ -65,19 +65,20 @@ F polygon_height(const V3 v[], bool two_planes, F x, F z, V3& n) {
 
 }  // namespace
 
-uint8_t CourseCollision::type_to_kind(uint16_t type) {
-    // FUN_00191DA0 (race_driving_stage2.md section 5.2)
+uint8_t CourseCollision::type_to_kind(uint16_t type, uint32_t ca_open) {
+    // FUN_00191DA0 (race_driving_stage2.md section 5.2): four groups of 7 types, one type for each CA area.
     if (type <= 7) return static_cast<uint8_t>(type);
-    if (type <= 14) return 0;
     if (type == 15) return 8;
-    if (type <= 22) return 5;
-    if (type <= 29) return 6;
-    if (type <= 36) return 4;
+    if (type > 36) return 0;
+    static constexpr struct { uint16_t first; uint8_t kind; } kGroups[4] = {{30, 4}, {23, 6}, {16, 5}, {8, 0}};
+    for (const auto& g : kGroups)
+        if (type >= g.first) return (ca_open >> (type - g.first + 1) & 1u) != 0 ? 8 : g.kind;
     return 0;
 }
 
-bool CourseCollision::load(const IFileSource& game, uint32_t road_toc, std::string& err) {
+bool CourseCollision::load(const IFileSource& game, uint32_t road_toc, uint32_t ca_open, std::string& err) {
     loaded_ = false;
+    ca_open_ = ca_open;
     road_verts_.clear();
     road_colours_.clear();
     road_tris_.clear();
@@ -142,7 +143,7 @@ bool CourseCollision::add_section(const std::vector<uint8_t>& d, size_t S, std::
         }
         t.type = le16(p + 8);
         t.flags = le16(p + 10);
-        t.kind = type_to_kind(t.type);
+        t.kind = type_to_kind(t.type, ca_open_);
     }
 
     // Wall edges: section +0x50 .. +0x54, 8 bytes each (u16 v0, u16 v1, u16 type, u16 flags), vertices from the road

@@ -2663,6 +2663,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         sel.goal_entry = practice_.goal;
         sel.weather = save.usable() ? game::course_weather(sel.course, save.weather()) : 0;
         sel.night = save.usable() && save.night() ? 1 : 0;
+        if (sel.night) sel.ca_open = save.u32(0xCE4 + 4 * static_cast<size_t>(practice_.course));
     } else if (is_battle) {
         const auto bp = art_.info().rivals().battle_params(active_rival);
         const saveio::SaveData& save = art_.kit().save();
@@ -2672,6 +2673,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         sel.goal_entry = bp.start_pos[1];
         sel.weather = save.usable() ? game::course_weather(sel.course, save.weather()) : 0;
         sel.night = save.usable() && save.night() ? 1 : 0;
+        if (sel.night) sel.ca_open = save.u32(0xCE4 + 4 * static_cast<size_t>(bp.course));
     } else {
         sel.dir = r.dir;
         if (r.tile == kTileGymkhana) {
@@ -2770,7 +2772,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
             if (!game::load_drive_curves(*game_, ec)) log_info("race: %s", ec.c_str());
             game::CourseInfo ci;
             if (game::load_course_info(*game_, sel, ci, ec)) {
-                if (!course_col_.load(*game_, ci.road, ec) && log_) log_info("race: course_collision not loaded: %s", ec.c_str());
+                if (!course_col_.load(*game_, ci.road, sel.ca_open, ec) && log_) log_info("race: course_collision not loaded: %s", ec.c_str());
                 if (!arrows_.load(*game_, ci, ec)) log_info("race: %s", ec.c_str());
                 const auto& bp = params;
                 game::BattleSetup bs;
@@ -2864,7 +2866,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
             std::string ec;
             if (!game::load_drive_curves(*game_, ec)) log_info("race: %s", ec.c_str());
             game::CourseInfo ci;
-            if (game::load_course_info(*game_, sel, ci, ec) && course_col_.load(*game_, ci.road, ec)) {
+            if (game::load_course_info(*game_, sel, ci, ec) && course_col_.load(*game_, ci.road, sel.ca_open, ec)) {
                 car_phys_.set_collision(&course_col_);
             } else if (log_) {
                 log_info("race: course_collision not loaded: %s", ec.c_str());

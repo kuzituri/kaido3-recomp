@@ -1223,7 +1223,7 @@ void RaceCourse::set_limits(ModelDraw& d, const Box& b, const float m[16]) {
 }
 
 // Table of the sections (part 4 of the texture package): one list per class, {n, ..} and n x 0x80 bytes {number, stretch, -, -, centre,
-// 4 corners, box}. Their files follow in the same order; a section of a stretch has two, and TEST RUN takes the first.
+// 4 corners, box}. Their files follow in the same order; a section in a CA area has two: paved road, and loose ground for nights the area is open.
 // Walls: {n, offsets}, each {"EDIH", -, count, -, box, count x {from, to}}.
 void RaceCourse::load_sections(const std::vector<uint8_t>& table, const std::vector<uint8_t>& hides, const game::CourseInfo& ci, float draw) {
     sections_.clear();
@@ -1238,8 +1238,9 @@ void RaceCourse::load_sections(const std::vector<uint8_t>& table, const std::vec
         for (uint32_t i = 0; good && i < n; ++i) {
             const uint8_t* e = table.data() + q + 0x80 * (static_cast<size_t>(i) + 1);
             Section sec;
-            sec.file = file;
-            file += le32(e + 4) ? 2 : 1;
+            const uint32_t area = le32(e + 4);   // CA area 1..7 the section lies in, 0 = none
+            sec.file = file + (area > 0 && area < 32 && (ci.sel.ca_open >> area & 1u) != 0 ? 1 : 0);
+            file += area ? 2 : 1;
             for (int c = 0; c < 2; ++c) {
                 sec.centre[c] = lef(e + 0x10 + 8 * c);
                 for (int j = 0; j < 4; ++j) sec.corner[j][c] = lef(e + 0x20 + 0x10 * j + 8 * c);

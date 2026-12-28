@@ -26,6 +26,7 @@ struct CourseSelect {
     int weather = 0;   // 0 fine, 1 rain, 2 snow, 3 fog, 4 heavy rain, 5 blizzard
     int night = 0;
     int start_entry = -1, goal_entry = -1;   // race+8 / +0xA: entries of the checkpoint lists; -1 = the whole course
+    uint32_t ca_open = 0;   // race+0xC: CA areas of this night (bits 1..7); loose ground lies on the road there
 };
 
 // FUN_00229FE0: the kind of a course id. 1..0xA long courses, 0xB..0x12 short courses, 0x13 test course, 0x14 gymkhana.
@@ -159,10 +160,10 @@ inline bool load_course_info(const IFileSource& game, const CourseSelect& sel, C
     return true;
 }
 
-// Development: KAIDO_DEV_COURSE="course,dir,weather,night" replaces the course of a race request.
+// Development: KAIDO_DEV_COURSE="course,dir,weather,night[,CA areas]" replaces the course of a race request.
 inline void dev_course(CourseSelect& s) {
     const char* e = std::getenv("KAIDO_DEV_COURSE");
-    if (e) std::sscanf(e, "%d,%d,%d,%d", &s.course, &s.dir, &s.weather, &s.night);
+    if (e) std::sscanf(e, "%d,%d,%d,%d,%i", &s.course, &s.dir, &s.weather, &s.night, reinterpret_cast<int*>(&s.ca_open));
 }
 
 // Course line package: {u32 sections, 0, offset table, ...}; a section starts with its point count, the centre line is at

@@ -39,7 +39,8 @@ struct WallContact {
 class CourseCollision {
 public:
     // road_toc = CourseInfo::road (14189 on the TEST COURSE).
-    bool load(const IFileSource& game, uint32_t road_toc, std::string& err);
+    // ca_open: CA areas of the race (CourseSelect); the road in them is loose ground.
+    bool load(const IFileSource& game, uint32_t road_toc, uint32_t ca_open, std::string& err);
     bool loaded() const { return loaded_; }
 
     // Port of gq.py / FUN_0018FA40 on TOC 14189: highest triangle/quad containing (x, z)
@@ -79,6 +80,7 @@ private:
     void road_shade(const Tri& t, float x, float z, float out[3]) const;
 
     bool loaded_ = false;
+    uint32_t ca_open_ = 0;
     std::vector<Vec3> road_verts_;
     std::vector<uint16_t> road_colours_;   // 5:5:5 per vertex
     std::vector<Tri> road_tris_;
@@ -93,7 +95,7 @@ private:
     std::vector<WallStrip> wall_strips_;
     std::vector<std::vector<uint32_t>> wall_grid_;
 
-    static uint8_t type_to_kind(uint16_t type);
+    static uint8_t type_to_kind(uint16_t type, uint32_t ca_open);
     bool add_section(const std::vector<uint8_t>& d, size_t S, std::string& err);
     void build_grids();
 };
