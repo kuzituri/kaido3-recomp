@@ -79,6 +79,7 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     if (!stickertune::StickerTuneArt::load(art_.kit(), *game_, err)) return false;
     stickertune::StickerTuneArt::fill_lengths(art_.kit(), sticker_tune_lens_);
     if (!ParkingArt::load(art_.kit(), *game_, err)) return false;
+    if (!BattleNoticeArt::load(art_.kit(), *game_, err)) return false;
     if (!PracticeArt::load(art_.kit(), *game_, err)) return false;
     PracticeArt::fill_lengths(art_.kit(), practice_lens_);
     go_pass_.practice_in_len = practice_lens_.gp_in;
@@ -213,6 +214,10 @@ void GarageScene::tick() {
     if (go_pass_on_) {
         tick_go_pass(L, in);
         go_pass_log_.keep(L, go_pass_);
+        return;
+    }
+    if (notice_on_) {
+        tick_notice(L, in);
         return;
     }
     if (parking_on_) {
@@ -457,21 +462,113 @@ void GarageScene::finish_battle(bool win, int64_t L) {
     }
     if (parking_battle_ && battle_rival_id_ >= 0 && dev_battle_id_ < 0) {
         const auto& sp = battle_.sp();
+        std::vector<WonItem> won;
         apply_battle_result(*save_, art_.info().rivals(), dealer_data_,
-                            {battle_rival_id_, win, sp.sp[0], static_cast<uint32_t>(battle_hud_state_.battle_kind), sp.power_diff, sp.distance_km}, parking_rng_);
+                            {battle_rival_id_, win, sp.sp[0], static_cast<uint32_t>(battle_hud_state_.battle_kind), sp.power_diff, sp.distance_km}, parking_rng_, won);
         art_.kit().cars_changed();
-        const int ret_course = parking_.course;
-        const int ret_area = parking_.area;
+        notice_course_ = parking_.course;
+        notice_area_ = parking_.area;
         leave_race(L);
+        if (!won.empty()) {
+            notice_on_ = true;
+            notice_.open(L + load_waits::frames(BattleNotice::kNoticeAfterRace, modesel::kDisplayLag + 2) - modesel::kDisplayLag - 1, std::move(won));
+            notice_log_ = {};
+            begin_notice_page();
+            return;
+        }
         const int64_t first = L + load_waits::frames(107, modesel::kDisplayLag + 2) - modesel::kDisplayLag - 1;
-        parking_on_ = true;
-        parking_log_ = {};
-        parking_.open_after_battle(first, ret_course, ret_area, *save_);
-        if (log_) log_info("parking: battle finished win=%d, returning to parking area %d from label %lld",
-                           win ? 1 : 0, ret_area, static_cast<long long>(first));
+        open_parking_after_battle(first);
         return;
     }
     leave_race(L);
+}
+
+void GarageScene::open_parking_after_battle(int64_t first) {
+    parking_on_ = true;
+    parking_log_ = {};
+    parking_from_ = first;
+    parking_.open_after_battle(first, notice_course_, notice_area_, *save_);
+    if (log_) log_info("parking: after the battle, area %d from label %lld", notice_area_, static_cast<long long>(first));
+}
+
+// The car or the prize of a page is read while the ring turns.
+void GarageScene::begin_notice_page() {
+    const WonItem& it = notice_.item();
+    if (log_) log_info("notice: kind %d value %d from label %lld", static_cast<int>(it.kind), it.value, static_cast<long long>(notice_.from));
+    if (it.kind != WonItem::Kind::kCar) return;
+    dealer_ring_from_ = notice_.from;
+    dealer_ring_first_ = true;
+    dealer_ring_ready_ = -1;
+    dealer_car_wait_until_ = notice_.from + load_waits::frames(BattleNotice::kCarRead, 1);
+    saveio::SaveData sv = save_with_car(it.value);
+    dealer_silent_load_ = std::async(std::launch::async, [this, sv = std::move(sv)] {
+        std::string err;
+        return Garage3D::read_car(toc_, *game_, sv, err);
+    });
+    save_generation_ = save_->generation - 1;   // GARAGE reads its own car again
+}
+
+void GarageScene::tick_notice(int64_t L, const PadFrame& in) {
+    if (notice_.out >= 0 && notice_.last() && L >= notice_.end()) {
+        notice_on_ = false;
+        dealer_ring_from_ = dealer_ring_ready_ = dealer_turn_from_ = dealer_car_wait_until_ = -1;
+        open_parking_after_battle(notice_.next_from());
+        return;
+    }
+    if (notice_.update(L)) begin_notice_page();
+    if (notice_.ready < 0 && L >= notice_.from) {
+        if (notice_.item().kind == WonItem::Kind::kPrize) {
+            if (L >= notice_.from + load_waits::frames(BattleNotice::kPrizeRead)) notice_.ready = L;
+        } else if (dealer_ring_ready_ >= 0 || !g3d_ok_) {
+            notice_.ready = L;
+        }
+    }
+    if (notice_.tick(L, in.triggered) != BattleNotice::Event::kNone) audio::sound().cue(audio::kCueOk);
+    notice_log_.keep(L, notice_);
+}
+
+void GarageScene::draw_notice(int64_t L, GsBatch& gs) {
+    const BattleNotice& v = notice_log_.at(L, notice_);
+    if (L < v.from || (v.out >= 0 && L >= v.end())) {
+        gs.clear_target(fb_);
+        return;
+    }
+    const bool car = v.item().kind == WonItem::Kind::kCar, prize = v.item().kind == WonItem::Kind::kPrize;
+    const int64_t cover_from = v.ready >= 0 ? v.ready + load_waits::frames(BattleNotice::kPrizeHold) : INT64_MAX;
+    const double cover = !prize || L < cover_from ? 1.0 : art_.car_select().cover_alpha(art_.kit(), L - cover_from);
+    const auto under = [&](const GpuTexture& target) {
+        std::vector<GsDraw> d;
+        BattleNoticeArt::backdrop(art_.kit(), L, v, target, d, 1.0 - cover);
+        for (const GsDraw& e : d) emit_draw(e, gs);
+    };
+    gs.clear_target(fb_);
+    std::vector<GsDraw> ui;
+    if (car) {
+        update_dealer_car(L);
+        const bool ready = dealer_ring_ready_ >= 0 && L >= dealer_ring_ready_;
+        if (g3d_ok_ && car_ok_ && ready) {
+            use_reflection(Garage3D::kRoomNotice);
+            g3d_.emit(gs, modelxf::turntable_yaw_deg(static_cast<int>(L - dealer_turn_from_ + BattleNotice::kTurnLead)), kStageAll, [&]() { under(g3d_.target()); });
+            composite_3d(gs);
+        } else {
+            under(fb_);
+        }
+        const double hide = ready ? art_.car_select().cover_alpha(art_.kit(), L - dealer_ring_ready_) : 0.0;
+        if (hide > 0.0) {
+            BattleNoticeArt::backdrop(art_.kit(), L, v, fb_, ui, 0.0);
+            for (GsDraw& d : ui)
+                for (GsVtx& p : d.verts) p.a = static_cast<int32_t>(std::floor(p.a * hide + 0.5));
+        }
+        art_.car_select().loading(art_.kit(), L, dealer_ring_from_, dealer_ring_ready_, fb_, ui, false, true);
+    } else {
+        under(fb_);
+        if (prize) {
+            if (v.ready >= 0) draw_prize_model(L, gs, v.item().value, true, v.ready, cover_from);
+            art_.car_select().loading(art_.kit(), L, v.from, v.ready >= 0 ? cover_from : -1, fb_, ui, false, true);
+        }
+    }
+    BattleNoticeArt::draw(art_.kit(), L, v, art_.car_pages().catalog().parts(), dealer_data_, fb_, ui);
+    for (const GsDraw& d : ui) emit_draw(d, gs);
 }
 
 // Back to GO PASS, on its menu.
@@ -917,6 +1014,16 @@ void GarageScene::tick_info(int64_t L, const PadFrame& in) {
 void GarageScene::draw_prize(int64_t L, GsBatch& gs) {
     if (!g3d_ok_ || !r_) return;
     const PrizeInfo& v = info_.prize_at(L);
+    const bool shown = v.model(L) && PrizeInfo::owned(*save_, v.list.cursor);
+    draw_prize_model(L, gs, v.list.cursor, shown, v.path_from(), v.fade_from());
+    if (!shown || !load_waits::reference) return;
+    std::vector<GsDraw> ring;
+    art_.car_select().loading(art_.kit(), L, v.asked() - (v.turn < 0 ? 0 : 1), v.fade_from(), fb_, ring, false, v.turn < 0);
+    for (const GsDraw& d : ring) emit_draw(d, gs);
+}
+
+void GarageScene::draw_prize_model(int64_t L, GsBatch& gs, int prize, bool shown, int64_t path_from, int64_t cover_from) {
+    if (!g3d_ok_ || !r_) return;
     const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);
     const auto copy = [&](const GpuTexture& to, const GpuTexture& from, float flags, float a = 128.0f) {
         const auto vtx = [&](float x, float y) { return GsVertex{x * W, y * H, x, y, 128, 128, 128, a, flags}; };
@@ -924,21 +1031,16 @@ void GarageScene::draw_prize(int64_t L, GsBatch& gs) {
         gs.add_triangle(to, &from, GsBlend::kNormal, t1);
         gs.add_triangle(to, &from, GsBlend::kNormal, t2);
     };
-    const bool shown = v.model(L) && PrizeInfo::owned(*save_, v.list.cursor);
     copy(g3d_.target(), fb_, 32);
-    const double cover = art_.car_select().cover_alpha(art_.kit(), L - v.fade_from());
-    if (shown && L >= v.path_from() && cover < 1.0) {
+    const double cover = art_.car_select().cover_alpha(art_.kit(), L - cover_from);
+    if (shown && L >= path_from && cover < 1.0) {
         copy(fb_, g3d_.target(), 32);   // the same picture with alpha 1
         std::string err;
-        if (prize_model_.load(*r_, *game_, v.list.cursor, err)) prize_model_.emit(gs, g3d_.target(), g3d_.depth(), L - v.path_from() + 1);
-        else log_info("garage: prize %d: %s", v.list.cursor, err.c_str());
+        if (prize_model_.load(*r_, *game_, prize, err)) prize_model_.emit(gs, g3d_.target(), g3d_.depth(), L - path_from + 1);
+        else log_info("garage: prize %d: %s", prize, err.c_str());
         if (cover > 0.0) copy(g3d_.target(), fb_, 1, static_cast<float>(128.0 * 128.0 / 255.0 * cover));
     }
     copy(fb_, g3d_.target(), field_phase_odd() ? 192.0f : 64.0f);
-    if (!shown || !load_waits::reference) return;
-    std::vector<GsDraw> ring;
-    art_.car_select().loading(art_.kit(), L, v.asked() - (v.turn < 0 ? 0 : 1), v.fade_from(), fb_, ring, false, v.turn < 0);
-    for (const GsDraw& d : ring) emit_draw(d, gs);
 }
 
 // The map of COURSE INFO under the texts of the page. The original covers it while it reads the map, also when the tab changes.
@@ -2614,6 +2716,10 @@ void GarageScene::draw_go_pass(int64_t L, GsBatch& gs) {
 }
 
 void GarageScene::draw_parking(int64_t L, GsBatch& gs) {
+    if (L < parking_from_) {
+        gs.clear_target(fb_);
+        return;
+    }
     const ParkingState& now = parking_log_.at(L, parking_);
     if (r_) preview_.close(*r_);
     std::vector<GsDraw> ui;
@@ -3081,6 +3187,8 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             gs.clear_target(fb_);   // RETRY: black until the race is there again
         } else if (go_pass_on_) {
             draw_go_pass(L, gs);
+        } else if (notice_on_) {
+            draw_notice(L, gs);
         } else if (parking_on_) {
             draw_parking(L, gs);
         } else if (practice_on_) {

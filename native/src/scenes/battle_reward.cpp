@@ -119,17 +119,19 @@ void take_from_parking(Sys& s, int rival) {
         if (s.s32(0x5258 + 4 * i) == rival) s.w32(0x5258 + 4 * i, 0xFFFFFFFFu);
 }
 
-void win_stake(saveio::SaveData& save, const game::DealerData& prices, const RivalStake& st, int32_t cp) {
+void win_stake(saveio::SaveData& save, const game::DealerData& prices, const RivalStake& st, int32_t cp, std::vector<WonItem>& won) {
     Sys s(save.sys);
     if (st.type == 2 || st.type == 3) {
         const uint32_t bought = s.u32(0xC1C), story = s.u32(0x5680);
         const bool ok = game::add_car(save, game::new_car_record(static_cast<int>(st.value), 0, prices.car_db), false, prices.car_db);
         s.w32(0xC1C, bought);   // these two count the cars that were bought
         s.w32(0x5680, story);
+        if (ok) won.push_back({WonItem::Kind::kCar, save.owned_cars() - 1});
         log_info("battle: car %u won%s", st.value, ok ? "" : ", but the garage is full");
     } else if (st.type == 1) {
         add(s, 0xC38, 1);
         game::store_add(save, static_cast<int>(st.value));
+        won.push_back({WonItem::Kind::kPart, static_cast<int>(st.value)});
         log_info("battle: part %u won", st.value);
     } else {
         add(s, 0xC28, cp);
@@ -141,7 +143,7 @@ void win_stake(saveio::SaveData& save, const game::DealerData& prices, const Riv
 }  // namespace
 
 void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, const game::DealerData& prices, const BattleOutcome& r,
-                         uint32_t& rng) {
+                         uint32_t& rng, std::vector<WonItem>& won) {
     if (!save.usable() || r.rival_id < 0 || r.rival_id >= RivalTable::kCount) return;
     const uint8_t* raw = rivals.raw_row(r.rival_id);
     const size_t row = 0x49CC + 6 * static_cast<size_t>(r.rival_id);
@@ -201,11 +203,12 @@ void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, const
     const int fans = (s.u32(level_flags(s)) & 3u) != 0 ? 1 : kFansWon[mark];
     add(s, 0xC30, fans);
     add(s, 0xD6C, fans);
+    bool known = false;
     if (s.u8(row + 4) < 3) {
         game::day_impl::Rand rand(rng);
         if (rand() % static_cast<uint32_t>((r.power_diff > 0.0f ? kOddsStronger : kOddsWeaker)[mark]) == 0) {
             s.w8(row + 4, 3);
-            game::day_impl::event_push(s, 8, 1, static_cast<uint32_t>(r.rival_id), 0, 0, 0, 0);
+            known = true;   // event 8 of the original, taken from its queue by the pages after the race
         }
     }
     record_history(s, r.rival_id, mark, true, wins == 0);
@@ -218,7 +221,7 @@ void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, const
         add(s, 0xC78, cp);
         s.w32(0xD70, static_cast<uint32_t>(std::min(kCpCap, s.s32(0xD70) + cp)));
     } else {
-        win_stake(save, prices, stake, cp);
+        win_stake(save, prices, stake, cp, won);
         const int32_t prize = le32s(raw + 8);
         if (prize >= 0 && prize < 40) {   // FUN_003531E0
             add(s, 0xC3C, 1);
@@ -227,6 +230,7 @@ void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, const
             s.w8(o, 0);
             s.w32(o + 4, static_cast<uint32_t>(r.rival_id));
             s.w32(o + 8, s.u32(0xD10));
+            won.push_back({WonItem::Kind::kPrize, prize});
             log_info("battle: prize %d won", prize);
         }
         if (mark == 9 && game::day_impl::course_level(rival.course) == game::day_impl::current_level(s)) clear_level(s);
@@ -234,6 +238,7 @@ void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, const
         if (mark == 11) s.w32(0xCD4, s.u32(0xCD4) | 1u);
         if (mark == 12) s.w32(0xCD4, s.u32(0xCD4) | 4u);
     }
+    if (known) won.push_back({WonItem::Kind::kRival, r.rival_id});
     if (!stays) take_from_parking(s, r.rival_id);
     log_info("battle: won against %d (mark %d, stake %u/%u): CP %d, fans %d, %.2f km", r.rival_id, mark, stake.type, stake.value, s.s32(0xD70), s.s32(0xD6C), static_cast<double>(r.distance_km));
 }

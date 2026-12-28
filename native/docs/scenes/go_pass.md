@@ -326,8 +326,8 @@ never lost: its **price** is paid (part FUN_0031F6D0, car cardb+0x2DC). Never-be
 - FUN_00239E70 (level failed): `+0xCD0/1` keep `+0x17/18`, `+0xC10` = 1, bit in `+0xC88+4·level`, a fifth of the fans leave, bit `+0xCA0`.
 - FUN_0023A1B0 (mark 9): counters `+0xC48..0xC53` and `+0xCA0..` = 0, `+0x5680` bit 4, bonus 1500/2500/3500 (failed level 3900/6500/9100).
 - Checked in the port: loss, rematch, a part (16), a car (65). Not seen: a prize (raw+8), level bonus.
-- **Not ported**: the events queued for the pages after the race (type 0 item won, 1, 5 conversation), so the pages 0x12..0x1D do not
-  show; `+0xC34` (desc+0xE18), `+0xC08` (230 km/h reached), best values FUN_00352730 / 00352670, wear FUN_0032CA30.
+- **Not ported**: event 5 (conversation); `+0xC34` (desc+0xE18), `+0xC08` (230 km/h reached), best values FUN_00352730 / 00352670,
+  wear FUN_0032CA30. The events 0 (item won) and 8 (rival became a friend) are not queued: they go straight to the pages of 6.5.
 
 Today's list `sys+0x5254`, weekly stats `+0x58..`/`+0xBC0..`, clock and day advance: none seen in these
 functions (OPEN).
@@ -356,6 +356,20 @@ Writes: the result page still shows the **old** CP (963,498,000); the parking pa
 A beaten rival is gone from the area; an area with no rival shows only the backdrop, OK greyed (gp4 6950).
 
 **OPEN** for the page: screen/state ids, sequence ids and lengths, cues, message ids of the three cells.
+
+### 6.5 Pages after a won race (states 0x12..0x15, 0x19, 0x1A; FACT + SEEN, port: `battle_notice.cpp`)
+
+Queue order: car or part, prize, then the friend; each page ends with OK (fade 40 labels), about 100 black labels, the next page or the
+map of the parking area. A rematch and a loss show nothing. The first page comes 167 labels after OK on CONTINUE (loading: 166..189 seen).
+
+| Item | State | Drawn |
+| --- | --- | --- |
+| part | 0x12 | 19502 backdrop (seq 0x18D), box 19306 (seq 8), part name with the value in colour 4 + msg 0xF20 |
+| car | 0x14, OK → 0x15 | 19502, name 19448 (0x2C), 3D car on the turntable with room picture 4, stats block with the **catalogue** power and torque (FUN_00225730), after 20 labels; OK opens the box with msg 0xF1F {maker, 0x16+model, 0x142+model} and lights CANCEL |
+| prize | 0x13 | 19502, 19504 (0x18F): title part 12 under the 3D prize, plates and texts 0 (0xF1B {5, 4, n+1}), 1 (0x9C6+n) over it |
+| friend | 0x19 / 0x1A | 19502, box 19730 (0x39F), text part 0x12 msg 0xE9B {4, 0x6C0+id, 0, 0x43F+id}, lines from the left edge |
+
+Against PCSX2_ref: part 46..50 dB, prize 40..47, car 38..51, friend 44..48 (rivals 94, 13, 65; the win was forced in the reference).
 
 ## 7. Parking area and GO PASS pages as captured
 

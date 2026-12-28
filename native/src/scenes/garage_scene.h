@@ -45,6 +45,7 @@
 #include "scenes/parts_preview.h"
 #include "scenes/parts_state.h"
 #include "scenes/parking_art.h"
+#include "scenes/battle_notice.h"
 #include "scenes/parking_state.h"
 #include "scenes/practice.h"
 #include "scenes/doll_state.h"
@@ -164,6 +165,10 @@ private:
     void start_practice(int course, int start, int goal, int kind, int assist);
     void draw_go_pass(int64_t L, GsBatch& gs);
     void draw_parking(int64_t L, GsBatch& gs);
+    void open_parking_after_battle(int64_t first);
+    void begin_notice_page();
+    void tick_notice(int64_t L, const PadFrame& in);
+    void draw_notice(int64_t L, GsBatch& gs);
     void draw_practice(int64_t L, GsBatch& gs);
     // SETTING (screen 0x26, setting.md): input while it is open.
     void tick_setting(int64_t L, const PadFrame& in);
@@ -258,6 +263,11 @@ private:
     StateLog<GoPassState> go_pass_log_;
     ParkingState parking_;
     StateLog<ParkingState> parking_log_;
+    bool notice_on_ = false;   // the pages after a won rival race, before the parking area
+    BattleNotice notice_;
+    StateLog<BattleNotice> notice_log_;
+    int notice_course_ = 0, notice_area_ = 0;
+    int64_t parking_from_ = 0; // black before this label after a battle
     PracticeArt practice_art_;
     PracticeSeqLens practice_lens_;
     CourseTable practice_table_;
@@ -432,6 +442,7 @@ private:
     int64_t enter_ = 0;
     uint64_t clock_ = 0;
     void draw_prize(int64_t L, GsBatch& gs);
+    void draw_prize_model(int64_t L, GsBatch& gs, int prize, bool shown, int64_t path_from, int64_t cover_from);
     void draw_course(int64_t L, GsBatch& gs);
     void draw_rival(int64_t L, GsBatch& gs, const std::vector<GsDraw>& ui, size_t under);
     void composite_3d(GsBatch& gs);   // the 3D target into the frame target

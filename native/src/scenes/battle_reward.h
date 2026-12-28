@@ -4,6 +4,7 @@
 
 #include "formats/save_data.h"
 #include "game/dealer.h"
+#include "scenes/battle_notice.h"
 #include "scenes/rival_info.h"
 
 namespace garage {
@@ -18,6 +19,6 @@ struct BattleOutcome {
 };
 
 void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, const game::DealerData& prices, const BattleOutcome& r,
-                         uint32_t& rng);
+                         uint32_t& rng, std::vector<WonItem>& won);   // won: what the pages after the race show
 
 }  // namespace garage
