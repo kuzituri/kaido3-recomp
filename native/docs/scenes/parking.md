@@ -98,7 +98,9 @@ States 1 and 2 are the same page; L2/R2 toggles between them (re-runs the entry)
 | #9 | (136,388), 5 × 24x24, x step 32 | A..E, menu cursor = area |
 
 #6..8 shown only in states 1/2. L2 (pad 0x400) / R2 (0x2000): area ∓1, wraps 0..4; slot = first occupied; camera jumps (§4).
-Left/right changes the slot inside the area (OPEN: wrap and empty-slot skipping; handler 217780).
+Left/right moves one slot inside the area, empty ones too, and stops at both ends (SEEN pe4, pe5). At an empty slot there is no card,
+no banner and no R1 line, OK is grey, OK and R1 do nothing. An area without a rival opens at the slot kept from before. The cars are
+read again when the rivals of the area have changed (a beaten rival leaves).
 
 ### 3.2 Card, 19526
 
@@ -342,7 +344,8 @@ PRACTICE: practice.md. TIRE EXCHANGE: go_pass.md 10.
 - Byte 3 of the header word +0x08 of a part: bit 0 = main view, bit 3 = reflection map. The sky dome (0x08......) is only in the map. Shadows on the
   ground: ALPHA 0x42 (Cd - Cs As). Trees: TEST GEQUAL 0x40.
 - Sub-entry 2: street lamps as in the class packages of a course (race_courses.md): glow picture, and shadows of the cars away from the three nearest.
-- Headlights: the beam of a race (TOC 2867, race_courses.md) over all opaque textured parts, only for the car the camera looks at (GUESS).
+- Headlights: the beam of a race (TOC 2867, race_courses.md) over all opaque textured parts, for the car the camera looks at (GUESS: not for
+  its neighbours) or, at an empty slot, for the nearest one (SEEN pe5).
 - Headlight glow (FUN_00182BE0): mesh and picture 0..3 of TOC 18 by the HEAD LIGHT level (record +0x3D), palette by its colour (+0x3E). Its size also
   follows the focal length (FUN_00180420).
 - Reflection map: as in a race (race_start.md 28), mirrored, darkened, then the glare half sphere added. Window colour 0.1 is a FIT.

@@ -673,15 +673,6 @@ int ParkingState::first_occupied_slot(const saveio::SaveData& save, int a) const
     return -1;
 }
 
-int ParkingState::step_slot(const saveio::SaveData& save, int dir) const {
-    int s = slot;
-    for (int i = 0; i < kParkingSlots; ++i) {
-        s = (s + dir + kParkingSlots) % kParkingSlots;
-        if (parked_rival_at(save, area, s) >= 0) return s;
-    }
-    return slot;
-}
-
 int ParkingState::step_submenu(int dir) const {
     int c = submenu;
     for (int i = 0; i < 3; ++i) {
@@ -810,10 +801,10 @@ ParkingState::Event ParkingState::tick(int64_t L, uint16_t edges, saveio::SaveDa
         }
         if (ok) {
             const int s = first_occupied_slot(save, area);
-            if (s < 0) return Event::kBlocked;  // area with no rival
-            slot = slot_prev = s;
+            if (s >= 0) slot = s;   // an area without a rival opens on the last slot
+            slot_prev = slot;
             slot_step = 0;
-            cam_slot = cam_prev_slot = s;
+            cam_slot = cam_prev_slot = slot;
             cam_move_at = -1;
             state = State::kCard;
             first = card_first = L;
@@ -834,7 +825,7 @@ ParkingState::Event ParkingState::tick(int64_t L, uint16_t edges, saveio::SaveDa
             const int dir = r2 ? 1 : -1;
             area = (area + dir + kParkingAreas) % kParkingAreas;
             const int s = first_occupied_slot(save, area);
-            slot = slot_prev = (s >= 0 ? s : 0);
+            slot = slot_prev = (s >= 0 ? s : r2 ? 0 : kParkingSlots - 1);   // FUN_00266790, FUN_002668D0
             slot_step = 0;
             cam_slot = cam_prev_slot = slot;
             cam_move_at = -1;
@@ -845,10 +836,9 @@ ParkingState::Event ParkingState::tick(int64_t L, uint16_t edges, saveio::SaveDa
             return Event::kAreaChanged;
         }
         if (left || right) {
-            const int id = current_rival(save);
-            if (id < 0) return Event::kNone;
+            // One slot at a time, empty ones too, up to the ends of the row (SEEN pe4, pe5).
             const int dir = right ? 1 : -1;
-            const int next = step_slot(save, dir);
+            const int next = std::clamp(slot + dir, 0, kParkingSlots - 1);
             if (next == slot) return Event::kNone;
             slot_prev = slot;
             slot = next;
@@ -861,13 +851,13 @@ ParkingState::Event ParkingState::tick(int64_t L, uint16_t edges, saveio::SaveDa
             return Event::kSlotChanged;
         }
         if (r1) {
-            if (current_rival(save) < 0) return Event::kBlocked;
+            if (current_rival(save) < 0) return Event::kNone;
             state = State::kData;
             first = L;
             return Event::kOk;
         }
         if (ok) {
-            if (current_rival(save) < 0) return Event::kBlocked;
+            if (current_rival(save) < 0) return Event::kNone;
             state = State::kTalk;
             first = talk_first = L;
             blink_origin = L + kLenPkTalkIn;

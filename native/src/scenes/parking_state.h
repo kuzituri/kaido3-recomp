@@ -225,7 +225,6 @@ struct ParkingState {
 
 private:
     void raise_known(saveio::SaveData& save, int id) const;
-    int step_slot(const saveio::SaveData& save, int dir) const;
     int step_submenu(int dir) const;
     void setup_submenu(const saveio::SaveData& save, const RivalTable& rivals, int id);
 };

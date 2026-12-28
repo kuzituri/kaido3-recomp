@@ -73,6 +73,7 @@ constexpr uint32_t kMsgTwo = 0x35F, kMsgTa = 0x3A3, kMsgCa = 0x369, kMsgAttack =
 constexpr int kSeqPkFrameIn = 0x1B3, kSeqPkFrameLoop = 0x1B4;
 constexpr int kSeqPkMapIn = 0x1B5, kSeqPkAreaBlink = 0x1B6;
 constexpr int kSeqPkCourseIn = 0x1B7;
+constexpr double kCardX0 = 320.0, kCardX1 = 624.0;   // the cards slide inside the place of the card
 constexpr int kSeqPkCardIn = 0x1B8, kSeqPkCardRight = 0x1B9, kSeqPkCardLeft = 0x1BA;
 constexpr int kSeqPkTeamIn = 0x1BF;
 constexpr int kSeqPkMarkIn = 0x1C1;
@@ -82,7 +83,7 @@ constexpr int kSeqPkDataIn = 0x1BD, kSeqPkDataOut = 0x1BE, kSeqPkProfileIn = 0x1
 constexpr int kSeqPkTalkIn = 0x12F, kSeqPkTalkOut = 0x130;
 constexpr int kSeqPopupOpen = 0xA, kSeqPopupClose = 0xB;
 
-constexpr int kPropAlpha = 15, kPropBank = 23;
+constexpr int kPropX = 2, kPropAlpha = 15, kPropBank = 23;
 constexpr double kDisabledAlpha = 0.3;
 constexpr int kHelpFont = 1, kLabelFont = 2;
 constexpr float kNear = 0.5f;
@@ -535,11 +536,14 @@ bool Parking3D::load_env(Renderer& r, const BuildToc& toc, const IFileSource& ga
 
 void Parking3D::load_area_cars(Renderer& r, const BuildToc& toc, const IFileSource& game,
                                const saveio::SaveData& save, const RivalTable& rivals, int area) {
-    if (loaded_area_ == area) return;
+    std::array<int, kParkingSlots> ids{};
+    for (int s = 0; s < kParkingSlots; ++s) ids[static_cast<size_t>(s)] = parked_rival_at(save, area, s);
+    if (loaded_area_ == area && loaded_ids_ == ids) return;
     unload_cars(r);
     loaded_area_ = area;
+    loaded_ids_ = ids;
     for (int s = 0; s < kParkingSlots; ++s) {
-        const int rid = parked_rival_at(save, area, s);
+        const int rid = ids[static_cast<size_t>(s)];
         if (rid < 0) continue;
         saveio::SaveData sv = save;
         const auto rec = rivals.record(rid);
@@ -642,13 +646,18 @@ void Parking3D::draw_lamps(GsBatch& gs, const GpuTexture& target, const modelxf:
     }
 }
 
-// Headlights of the car the camera looks at: the ground and all other opaque parts go through the program of the course objects, which
+// Headlights of the car the camera looks at, or of the nearest one when it looks at an empty slot (SEEN pe5): the ground and all other opaque parts go through the program of the course objects, which
 // lays the beam over them (RaceCourse::set_headlights).
 void Parking3D::light_ground(ModelPass& pass, const ParkingState& st) const {
-    const int slot = std::clamp(st.cam_slot, 0, kParkingSlots - 1);
-    if (!beam_tex_.tex || !st.night || !car_ok_[slot]) return;
+    if (!beam_tex_.tex || !st.night) return;
+    const int seen = std::clamp(st.cam_slot, 0, kParkingSlots - 1);
+    int slot = seen;
+    for (int d = 1; d < kParkingSlots && !car_ok_[slot]; ++d) {
+        if (seen + d < kParkingSlots && car_ok_[seen + d]) slot = seen + d;   // the row goes on to the right of the picture
+        else if (seen - d >= 0 && car_ok_[seen - d]) slot = seen - d;
+    }
     const modelxf::Mat4 car = car_matrix(slot);
-    const float reach = beam_reach_[slot];
+    const float reach = car_ok_[slot] ? beam_reach_[slot] : 1.0f;
     const float cs = std::cos(0.05f), sn = std::sin(0.05f), len = 1.0f / reach, wide = 1.0f / (0.6f * reach);
     float light[16] = {};
     for (int i = 0; i < 3; ++i) {
@@ -659,7 +668,7 @@ void Parking3D::light_ground(ModelPass& pass, const ParkingState& st) const {
             light[12 + c] -= axis[c] * at;
         }
     }
-    light[3] = 1.0f;
+    light[3] = car_ok_[slot] ? 1.0f : 0.0f;
     for (ModelDraw& d : pass.draws) {
         if (d.program != 0 || d.blend != ModelBlend::kOpaque || d.depth != ModelDepth::kWrite || !d.tex) continue;
         const GpuTexture* t = nullptr;
@@ -1223,15 +1232,57 @@ void ParkingArt::draw_parking(const home::HomeArt& kit, int64_t L, const Parking
     const int rid = st.current_rival(save);
     const int64_t cc = std::max<int64_t>(L - st.card_first, 0);
     kit.play_seq(cx, kTocPkCard, kSeqPkCardIn, cc, false);
-    if (on_card && st.slot_step != 0 && st.slot_move >= 0 && L - st.slot_move < kLenPkCardSlide) {
-        kit.play_seq(cx, kTocPkCard, st.slot_step > 0 ? kSeqPkCardRight : kSeqPkCardLeft, L - st.slot_move, false);
+    const bool sliding = on_card && st.slot_step != 0 && st.slot_move >= 0 && L - st.slot_move < kLenPkCardSlide;
+    const int slide_seq = st.slot_step > 0 ? kSeqPkCardRight : kSeqPkCardLeft;
+    if (sliding) kit.play_seq(cx, kTocPkCard, slide_seq, L - st.slot_move, false);
+
+    // Card 19526: copy A is the card shown, or the one that leaves while the card of the next slot (copy B) comes in. An empty slot has none.
+    const int card_a = sliding ? parked_rival_at(save, st.area, st.slot_prev) : rid, card_b = sliding ? rid : -1;
+    if (card_a >= 0 || card_b >= 0) {
+        const size_t from = cx.out->size();
+        cx.ov[{kTocPkCard, 24}][kPropAlpha] = (on_card && !sliding) ? 1.0 : 0.0;
+        for (uint32_t copy = 0; copy < 2; ++copy) {
+            const int id = copy == 0 ? card_a : card_b;
+            if (id < 0) {
+                cx.ov[{kTocPkCard, 22 + copy}][kPropAlpha] = 0.0;
+                continue;
+            }
+            cx.ov[{kTocPkCard, 12 + 5 * copy}][kPropAlpha] = 0.0;  // sponsor tag hidden for class 0
+            cx.ov[{kTocPkCard, 13 + 5 * copy}][kPropAlpha] = RivalTable::wins(save, id) >= 1 ? 1.0 : 0.0;
+            cx.frame_ov[{kTocPkCard, 14 + 5 * copy}] = battle_badge_frame(rivals.rival(id).battle);
+        }
+        kit.walk(cx, kTocPkCard, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        TestRunArt::Boxes boxes;
+        TestRunArt::collect_boxes(kit, kTocPkCard, -1, 0.0, 0.0, boxes);
+        for (uint32_t copy = 0; copy < 2; ++copy) {
+            const int id = copy == 0 ? card_a : card_b;
+            if (id < 0) continue;
+            TestRunArt::Boxes at = boxes;
+            if (sliding) {
+                const auto& seq = kit.seqs_.at(slide_seq);
+                const int64_t k = L - st.slot_move;
+                const double base = kit.node_default(kTocPkCard, 25, kPropX);
+                double dx = seq.value(25, kPropX, k, base) - base;
+                if (copy == 1) dx += seq.value(11, kPropX, k, 0.0) - kit.node_default(kTocPkCard, 11, kPropX);
+                for (auto& [part, xy] : at) xy.first += dx;
+            }
+            const uint32_t t = 5 * copy;
+            const RivalStake stake = rival_stake(save, rivals, id);
+            put_text(kit, cx, kTocPkCard, at, 2 + t, 0x43Fu + static_cast<uint32_t>(id));
+            put_text(kit, cx, kTocPkCard, at, 3 + t, 0x6C0u + static_cast<uint32_t>(id));
+            if (stake.type == 4 || stake.type == 5) {
+                draw_text_line(kit, cx, kTocPkCard, at, 4 + t, cp_codes(stake.value), kLabelFont);
+            } else if (stake.type == 1) {
+                put_text(kit, cx, kTocPkCard, at, 4 + t, 0x401u);
+            }
+        }
+        if (sliding) InfoText::cut(*cx.out, from, kCardX0, kCardX1, true);
     }
 
-    if (rid >= 0) {
+    if (rid >= 0 && !sliding) {
         const auto& rv = rivals.rival(rid);
         const int wins = RivalTable::wins(save, rid);
-        const bool conquest = (wins >= 1);
-        const RivalStake stake = rival_stake(save, rivals, rid);
 
         // Team emblem + members when mark 1 or 2 (parking.md 3.2).
         const int leader = (rv.mark == 1 || rv.mark == 2) ? find_team_leader(rivals, rv.team) : -1;
@@ -1256,23 +1307,6 @@ void ParkingArt::draw_parking(const home::HomeArt& kit, int64_t L, const Parking
             for (uint32_t i = 0; i < members.size(); ++i) {
                 if (members[i] >= 0) put_text(kit, cx, kTocPkTeam, mboxes, i, 0x43Fu + static_cast<uint32_t>(members[i]));
             }
-        }
-
-        // Card 19526 copy A.
-        cx.ov[{kTocPkCard, 12}][kPropAlpha] = 0.0;  // sponsor tag hidden for class 0
-        cx.ov[{kTocPkCard, 13}][kPropAlpha] = conquest ? 1.0 : 0.0;
-        cx.frame_ov[{kTocPkCard, 14}] = battle_badge_frame(rv.battle);
-        cx.ov[{kTocPkCard, 24}][kPropAlpha] = (on_card && rid >= 0) ? 1.0 : 0.0;
-        kit.walk(cx, kTocPkCard, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-
-        TestRunArt::Boxes boxes;
-        TestRunArt::collect_boxes(kit, kTocPkCard, -1, 0.0, 0.0, boxes);
-        put_text(kit, cx, kTocPkCard, boxes, 2, 0x43Fu + static_cast<uint32_t>(rid));
-        put_text(kit, cx, kTocPkCard, boxes, 3, 0x6C0u + static_cast<uint32_t>(rid));
-        if (stake.type == 4 || stake.type == 5) {
-            draw_text_line(kit, cx, kTocPkCard, boxes, 4, cp_codes(stake.value), kLabelFont);
-        } else if (stake.type == 1) {
-            put_text(kit, cx, kTocPkCard, boxes, 4, 0x401u);
         }
 
         // Talk silhouette + balloon (19445) in states 3, 6, 0xF (parking.md 3.3).
@@ -1311,6 +1345,7 @@ void ParkingArt::draw_parking(const home::HomeArt& kit, int64_t L, const Parking
     }
     kit.walk(cx, kTocPkAreaBar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
+    if (on_card && rid < 0) cx.ov[{kTocHelp, 1}][kPropBank] = 2.0;   // OK is off at an empty slot
     // Without a message the help bar is the narrow one; SELECT / SHORT CUT MENU is off in the talk and under the question.
     if (st.state != ParkingState::State::kSubmenu) draw_help(kit, cx, 0, st.state == ParkingState::State::kShiftAssist || st.state == ParkingState::State::kTalk);
 

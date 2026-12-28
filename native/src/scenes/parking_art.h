@@ -72,6 +72,7 @@ private:
     bool env_has_model_ = false;
     std::array<Camera, kParkingSlots> cams_{};
     std::array<CarPlace, kParkingSlots> places_{};
+    std::array<int, kParkingSlots> loaded_ids_{};   // the rivals whose cars are loaded: a beaten one leaves
     int loaded_area_ = -1;
     std::array<Garage3D, kParkingSlots> cars_{};
     std::array<bool, kParkingSlots> car_ok_{};
