@@ -366,6 +366,7 @@ void RivalAi::quantise(Work& w, CarInput& ci, uint16_t& buttons) {
     ci.steer = -clampf(static_cast<float>(sr) * 2.0f / 255.0f, -1.0f, 1.0f);   // CarInput counts the other way (drive_input.cpp)
     ci.reverse = (btn & 0x200u) != 0;
     ci.automatic = true;
+    ci.from_driver = true;
     ci.no_ramp = true;      // AI writes quantised values directly, bypassing human FIR
     ci.steer_type = w.type; // 2 = analog path FUN_00166840
 }

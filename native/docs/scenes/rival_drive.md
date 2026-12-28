@@ -15,8 +15,8 @@ FUN_0013E090: slipstream car+0x96C for every car (7.3), then for i in 0..n-1: FU
               = input struct *(0x4CA170+i*4) -> FUN_001709A0, FUN_0016CF00 (10 substeps), FUN_00171430
 driver update FUN_001BB820 (per driver, not inside 13E090) -> FUN_001BB250 writes the input struct
 ```
-The AI sees the state after the last physics step. Driver update before the physics of the same frame: GUESS
-(stage2 2.1: a pad press reaches physics in the same V). Its order against the world step: OPEN.
+The AI sees the state after the last physics step. Driver update before the physics of the same frame: SEEN (pr8: the input of frame s follows
+from the state s - 1; with it the rival starts at the same time as in PCSX2_ref and is 0.45 m instead of 1.14 m off after the first corner). Its order against the world step: OPEN.
 FUN_001BB250 (FACT): zero the input {f32 throttle, brake, steer, aux; u16 buttons; u8 type}. Only for driver state
 (byte drv+0x1510) 8, 6 or 5; a human (flags&2) reads the pad, an AI (flags&4) calls:
 | state | function | meaning |

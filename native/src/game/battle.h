@@ -113,6 +113,7 @@ private:
     AiLine ai_line_;
     AiInfo info_;
     RivalAi ai_;
+    int end_frames_ = 0;
     RivalAi stop_ai_;   // drives our car after the end
     AiOutput last_ai_;
     BattleSpState sp_;
@@ -121,7 +122,8 @@ private:
     int line_idx_ = 0;   // the start line: entry race+8
     float race_length_ = 0.0f;
     float goal_dist_ = 0.0f;   // where the goal counts (see init)
-    float solo_dist_ = 0.0f;   // progress in the tick before
+    int solo_idx_ = 0;           // road point and fraction in the tick before (+0x18C4, +0x18CC)
+    float solo_frac_ = 0.0f;
     float last_pos_[2][3] = {};
     bool has_last_pos_[2] = {};
 };

@@ -121,7 +121,8 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     start_idx_ = road_.global_index(ci.start_section, ci.start_point);
     line_idx_ = start_idx_ + 3 * dir;
     goal_idx_ = road_.global_index(ci.goal_section, ci.goal_point);
-    solo_dist_ = 0.0f;
+    solo_idx_ = start_idx_;
+    solo_frac_ = 0.0f;
     race_length_ = std::fabs(road_.length_to(goal_idx_) - road_.length_to(line_idx_));
     info_.race_length = race_length_;
     // The game compares the number of the road piece under the car (FUN_001B8350): against the point order that is
@@ -159,6 +160,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
 
     last_ai_ = AiOutput{};
     sp_ = BattleSpState{};
+    end_frames_ = 0;
     caps_ = setup.caps;
     if (caps_) {
         std::vector<std::pair<int, int>> caps;
@@ -183,6 +185,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
 
     // SP rules (go_pass.md section 5).
     sp_ = BattleSpState{};
+    end_frames_ = 0;
     sp_.sp[0] = kStartSp;
     sp_.sp[1] = kStartSp;
     const float p0 = car_power_proxy(cars_[0].spec());
@@ -357,6 +360,7 @@ void Battle::update_car_view(int i) {
 
     float frac = 0.0f;
     v.course_idx = road_.track(v.course_idx, v.pos[0], v.pos[2], frac);
+    v.course_frac = frac;
     const int dir = info_.rev ? -1 : 1;
     float c0[3], c1[3], e1[3], e2[3];
     road_.line(3, v.course_idx, c0);
@@ -468,12 +472,16 @@ void Battle::update_sp_rules(bool go) {
         }
         const float d = views_[0].dist;
         if (d >= goal_dist_) {
-            const float part = d > solo_dist_ ? (goal_dist_ - solo_dist_) / (d - solo_dist_) : 1.0f;
+            // Counted in road points and always with the fraction as it is, also against the point order.
+            const float steps = std::fabs(static_cast<float>(views_[0].course_idx - solo_idx_)), to_goal = std::fabs(static_cast<float>(goal_idx_ - solo_idx_));
+            const float whole = views_[0].course_frac + steps - solo_frac_;
+            const float part = whole != 0.0f ? (to_goal - solo_frac_) / whole : 1.0f;
             sp_.goal_ms = static_cast<int64_t>(static_cast<float>(sp_.clock_ticks * 1000 / 60) - (1.0f - part) * 0.016666668f * 1000.0f);
             sp_.ended = true;
             (target_points_ < 0 || ca_.total() >= target_points_ ? sp_.player_won : sp_.rival_won) = true;   // FUN_001B8350
         }
-        solo_dist_ = d;
+        solo_idx_ = views_[0].course_idx;
+        solo_frac_ = views_[0].course_frac;
         return;
     }
 
@@ -554,11 +562,8 @@ void Battle::step(const CarInput& player_in, bool go) {
 
     // 3. Physics car 0 (player). After end, car brakes itself (go_pass.md 5.2).
     CarInput p0 = player_in;
-    if (sp_.ended) {
-        AiCarView own = views_[0];
-        float frac = 0.0f;   // the point changes one frame earlier than with the last position (SEEN pr8)
-        own.course_idx = road_.track(own.course_idx, own.pos[0] + cars_[0].state().vel[0] / 60.0f, own.pos[2] + cars_[0].state().vel[2] / 60.0f, frac);
-        p0 = stop_ai_.update(8, own, views_[1], road_, ai_line_, info_).input;   // both brakes, steers along the road (FUN_001C30F0)
+    if (sp_.ended && end_frames_++ > 0) {   // the change of the driver is an event of the next frame (SEEN pr8: goal 6693, brakes 6695)
+        p0 = stop_ai_.update(8, views_[0], views_[1], road_, ai_line_, info_).input;   // both brakes, steers along the road (FUN_001C30F0)
         p0.automatic = player_in.automatic;   // the gears go down as the wheels stop (SEEN pr5)
         p0.no_ramp = true;
     }

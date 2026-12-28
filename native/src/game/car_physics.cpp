@@ -428,6 +428,13 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     if (control_active) st_.started = true;
     else in.cross_up = in.square_down = false;
 
+    // A computer driver writes its input just before the car step of the same frame (FUN_001BB250, SEEN pr8: the input of a frame follows
+    // from the state one frame before); the pad works one frame later.
+    if (in.from_driver) {
+        pad_filter(in, !control_active);
+        st_.steer_pad = in.steer;
+    }
+
     // World step (FUN_00158960: shape update, FUN_00157340 sweep query, FUN_001574B0 response). The game runs it on the pose the previous
     // car step left, so a frame that reaches a wall is drawn (and shown by the speedometer) before the impulse changes it.
     const float inv_mass = 1.0f / spec_.total_mass;
@@ -1015,8 +1022,10 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     }
 
     // 9. Pad filtering + auto-brake hold at the end of the step.
-    pad_filter(in, !control_active);
-    st_.steer_pad = in.steer;
+    if (!in.from_driver) {
+        pad_filter(in, !control_active);
+        st_.steer_pad = in.steer;
+    }
 }
 
 // Temperature of the brake discs and the heat of the brakes, which weakens them (FUN_00169670).

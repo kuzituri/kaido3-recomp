@@ -114,6 +114,7 @@ struct AiCarView {
     float speed_kmh = 0.0f;             // +0x18B0
     float prev_speed_kmh = 0.0f;        // +0x18B4
     int course_idx = 0;                 // +0x18C0
+    float course_frac = 0.0f;           // +0x18C8, place between course_idx and the next point
     uint32_t light_flags = 0;           // +0x18F0 (1/2/4 = passing light)
     uint8_t contact_bits = 0;           // +0x18F1 (1 = car, 2 = wall, 4 = other)
 

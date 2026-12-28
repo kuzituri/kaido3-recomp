@@ -156,6 +156,7 @@ struct CarInput {
     bool automatic = false;    // AT gearbox (shift assist)
     bool shift_hold = false;   // shift up/down held (locks AT gear and opens low-rev braking clutch)
     bool no_ramp = false;      // D/A SET UP OFF: skip throttle/brake FIR filters
+    bool from_driver = false;  // written by a computer driver: takes effect in this step, not in the next one
     uint8_t steer_type = 0;    // 0 = digital ramp (FUN_00166B40), 2 = analog sine map (FUN_00166840)
 };
 
