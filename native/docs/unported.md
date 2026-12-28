@@ -8,7 +8,7 @@
 
 ## B. 大きいもの（A のあと。順番はユーザーが決める）
 
-- 本物のレース（HOME → GO PASS、0x0B）: パーキング → SP BATTLE → 結果 → パーキングは一周できる（`scenes/parking.md`、`scenes/battle_hud.md`、`scenes/rival_drive.md`）。SP / CA / TA / FL / LF の対戦、PRACTICE、TIRE EXCHANGE、勝敗でパーツや車が動くところも実装済み（`scenes/go_pass.md`、`scenes/practice.md`）。CA / TA の相手のゴーストも実装済み（ディスクの記録）。勝ったあとの獲得の画面（パーツ、車、賞品、仲間）も実装済み（`scenes/go_pass.md` 6.5）。コースの初訪問、ボス戦の前、ボスに勝ったあとのムービーも実装済み（6.6）。残りは CATEGORY RACE、リプレイ
+- 本物のレース（HOME → GO PASS、0x0B）: パーキング → SP BATTLE → 結果 → パーキングは一周できる（`scenes/parking.md`、`scenes/battle_hud.md`、`scenes/rival_drive.md`）。SP / CA / TA / FL / LF の対戦、PRACTICE、TIRE EXCHANGE、勝敗でパーツや車が動くところも実装済み（`scenes/go_pass.md`、`scenes/practice.md`）。CA / TA の相手のゴーストも実装済み（ディスクの記録）。勝ったあとの獲得の画面（パーツ、車、賞品、仲間）も実装済み（`scenes/go_pass.md` 6.5）。コースの初訪問、ボス戦の前、ボスに勝ったあとのムービーも実装済み（6.6）。残りは CATEGORY RACE の一部（下の行）、リプレイ
 - KAIDO THEATER の RIVAL BATTLE（0x24、レース）
 - モード選択の RECORD CHALLENGE、RECORD TOUR、REPLAY THEATER、VS BATTLE
 - 社外のホイールとマフラー、ハンドル型コントローラー
@@ -38,3 +38,5 @@ libmc の書き込みの関数を呼ぶのは FUN_0014D3C0 だけで、そこへ
   画面 0x1B と 0x1E（モード選択の別のモード）の終了でセーブの質問に YES。
 - レースのあとのリプレイの保存（FUN_001D8770）。セーブとは別のファイル（RCQ、RTA、RCA、REC、T、C）に書く。
 画面 0x01 は実装済み（2026-12-26。`<ゲームのフォルダー>/mc0` に書き、直前のセーブを `mc0_backup/<日時>/` に残す）。リプレイの保存は未実装。NEW GAME にはセーブを書く道がない。
+
+- CATEGORY RACE（`scenes/category_race.md` 10 章）: NORMAL と ADVANCE（CA / TA / TAC）は移植済み。残り: GYMKHANA、MASTER の FL / LF の対戦（ENTRY は拒否音）、PADDOCK、SPONSOR BONUS（0 のまま）、C-Lv が上がったときの画面、リプレイ。

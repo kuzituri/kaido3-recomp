@@ -99,6 +99,7 @@ add_executable(kaido_native
     src/game/box_contact.cpp
     src/game/ghost_run.cpp
     src/game/car_tuning.cpp
+    src/game/category.cpp
     src/game/part_list.cpp
     src/game/part_change.cpp
     src/game/parts_shop.cpp
@@ -192,6 +193,8 @@ add_executable(kaido_native
     src/scenes/battle_reward.cpp
     src/scenes/parking_art.cpp
     src/scenes/practice.cpp
+    src/scenes/category_state.cpp
+    src/scenes/category_art.cpp
     src/scenes/garage3d.cpp
     src/scenes/race_cones.cpp
     src/scenes/race_course.cpp

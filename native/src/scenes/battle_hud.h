@@ -60,8 +60,21 @@ public:
         kDone,
     };
 
-    void reset(bool solo = false);
+    void reset(bool solo = false, bool category = false);
     void update(const PadFrame& in, bool ended, bool player_won);
+
+    struct CategoryInfo {
+        int table = 0;
+        int event_index = 0;
+        uint32_t name_msg = 0;
+        int rank = 5;            // 0..4 = 1ST..5TH, 5 = OUT OF RANK, 6 = RETIRE
+        int32_t prize_k = 0;     // units of 1,000 CP
+        int32_t bonus_k = 0;
+        int32_t c_exp = 0;       // shown C-EXP (non-zero only for 1ST)
+        int kind = 1;            // 1 CA, 2 TA, 3 FL, 4 LF, 5 TAC
+    };
+    void set_category_info(const CategoryInfo& info) { cat_ = info; }
+    const CategoryInfo& category_info() const { return cat_; }
 
     State state() const { return state_; }
     bool banner_active() const { return state_ == State::kBanner; }
@@ -81,7 +94,8 @@ public:
     int64_t popup_blink_c() const { return popup_blink_c_; }   // starts anew with every step of the cursor
     int popup_cursor() const { return popup_cursor_; }
     bool solo() const { return solo_; }
-    int item() const { return solo_ ? popup_cursor_ + 1 : popup_cursor_ == 0 ? 0 : popup_cursor_ + 1; }   // 0 CONTINUE, 1 RETRY, 2 REPLAY, 3 REPLAY SAVE, 4 EXIT
+    bool category() const { return category_; }
+    int item() const { return category_ ? (popup_cursor_ == 0 ? 0 : 2) : solo_ ? popup_cursor_ + 1 : popup_cursor_ == 0 ? 0 : popup_cursor_ + 1; }   // 0 CONTINUE, 1 RETRY, 2 REPLAY, 3 REPLAY SAVE, 4 EXIT
     int fade_a128() const;
 
 private:
@@ -93,6 +107,8 @@ private:
     bool closing_ = false;
     int popup_cursor_ = 0;
     bool solo_ = false;                // popup type 1 (RETRY, REPLAY, REPLAY SAVE, EXIT) in place of 2 (CONTINUE, REPLAY, REPLAY SAVE)
+    bool category_ = false;            // category race: CONTINUE and REPLAY only (no RETRY)
+    CategoryInfo cat_{};
 };
 
 class BattleHud {

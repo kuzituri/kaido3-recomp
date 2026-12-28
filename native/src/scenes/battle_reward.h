@@ -21,4 +21,9 @@ struct BattleOutcome {
 void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, const game::DealerData& prices, const BattleOutcome& r,
                          uint32_t& rng, std::vector<WonItem>& won);   // won: what the pages after the race show
 
+// Shared item grant helpers (used by rival battles and category races).
+bool grant_prize(saveio::SaveData& save, int prize_id, int32_t source_id, std::vector<WonItem>& won);
+void grant_part(saveio::SaveData& save, int part_id, std::vector<WonItem>& won);
+bool grant_car(saveio::SaveData& save, const game::DealerData& prices, int car_id, std::vector<WonItem>& won);
+
 }  // namespace garage

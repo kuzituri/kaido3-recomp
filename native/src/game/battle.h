@@ -31,6 +31,7 @@ struct BattleSetup {
     CourseSelect sel;
     bool caps = false;           // CA ATTACK: points for sliding
     bool solo = false;           // our car alone, against the clock: PRACTICE and the battles of kinds 1 and 2
+    bool solo_damage = false;    // TAC (category kind 5): SP 12000, wall damage x1.5, 0 = lost
     std::array<const float*, 5> solo_grid{};   // PRACTICE: slot, ahead, behind, right, left (CarPhysics::reset); empty = the start of a battle, centre line
     int64_t limit_ticks = -1;    // kinds 1 and 2: the race is lost when the clock passes it (rival+0x18, easier +0x1C)
     int target_points = -1;      // kind 1: points needed at the goal (rival+0x20, easier +0x24)
@@ -85,6 +86,7 @@ private:
 
     bool ready_ = false;
     bool solo_ = false;
+    bool solo_damage_ = false;
     int64_t limit_ticks_ = -1;
     int target_points_ = -1;
     bool caps_ = false;

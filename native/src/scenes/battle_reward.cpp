@@ -122,17 +122,9 @@ void take_from_parking(Sys& s, int rival) {
 void win_stake(saveio::SaveData& save, const game::DealerData& prices, const RivalStake& st, int32_t cp, std::vector<WonItem>& won) {
     Sys s(save.sys);
     if (st.type == 2 || st.type == 3) {
-        const uint32_t bought = s.u32(0xC1C), story = s.u32(0x5680);
-        const bool ok = game::add_car(save, game::new_car_record(static_cast<int>(st.value), 0, prices.car_db), false, prices.car_db);
-        s.w32(0xC1C, bought);   // these two count the cars that were bought
-        s.w32(0x5680, story);
-        if (ok) won.push_back({WonItem::Kind::kCar, save.owned_cars() - 1});
-        log_info("battle: car %u won%s", st.value, ok ? "" : ", but the garage is full");
+        grant_car(save, prices, static_cast<int>(st.value), won);
     } else if (st.type == 1) {
-        add(s, 0xC38, 1);
-        game::store_add(save, static_cast<int>(st.value));
-        won.push_back({WonItem::Kind::kPart, static_cast<int>(st.value)});
-        log_info("battle: part %u won", st.value);
+        grant_part(save, static_cast<int>(st.value), won);
     } else {
         add(s, 0xC28, cp);
         add(s, 0xC78, cp);
@@ -141,6 +133,42 @@ void win_stake(saveio::SaveData& save, const game::DealerData& prices, const Riv
 }
 
 }  // namespace
+
+bool grant_prize(saveio::SaveData& save, int prize_id, int32_t source_id, std::vector<WonItem>& won) {
+    if (!save.usable() || prize_id < 0 || prize_id >= 40) return false;
+    Sys s(save.sys);
+    // FUN_003531E0
+    add(s, 0xC3C, 1);
+    const size_t o = kPrizes + 12u * static_cast<size_t>(prize_id);
+    s.set_bit(kPrizes + 0x1E0, prize_id);
+    s.w8(o, 0);
+    s.w32(o + 4, static_cast<uint32_t>(source_id));
+    s.w32(o + 8, s.u32(0xD10));
+    won.push_back({WonItem::Kind::kPrize, prize_id});
+    log_info("battle: prize %d won", prize_id);
+    return true;
+}
+
+void grant_part(saveio::SaveData& save, int part_id, std::vector<WonItem>& won) {
+    if (!save.usable()) return;
+    Sys s(save.sys);
+    add(s, 0xC38, 1);
+    game::store_add(save, part_id);
+    won.push_back({WonItem::Kind::kPart, part_id});
+    log_info("battle: part %d won", part_id);
+}
+
+bool grant_car(saveio::SaveData& save, const game::DealerData& prices, int car_id, std::vector<WonItem>& won) {
+    if (!save.usable()) return false;
+    Sys s(save.sys);
+    const uint32_t bought = s.u32(0xC1C), story = s.u32(0x5680);
+    const bool ok = game::add_car(save, game::new_car_record(car_id, 0, prices.car_db), false, prices.car_db);
+    s.w32(0xC1C, bought);   // these two count the cars that were bought
+    s.w32(0x5680, story);
+    if (ok) won.push_back({WonItem::Kind::kCar, save.owned_cars() - 1});
+    log_info("battle: car %d won%s", car_id, ok ? "" : ", but the garage is full");
+    return ok;
+}
 
 void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, const game::DealerData& prices, const BattleOutcome& r,
                          uint32_t& rng, std::vector<WonItem>& won) {
@@ -223,16 +251,7 @@ void apply_battle_result(saveio::SaveData& save, const RivalTable& rivals, const
     } else {
         win_stake(save, prices, stake, cp, won);
         const int32_t prize = le32s(raw + 8);
-        if (prize >= 0 && prize < 40) {   // FUN_003531E0
-            add(s, 0xC3C, 1);
-            const size_t o = kPrizes + 12u * static_cast<size_t>(prize);
-            s.set_bit(kPrizes + 0x1E0, prize);
-            s.w8(o, 0);
-            s.w32(o + 4, static_cast<uint32_t>(r.rival_id));
-            s.w32(o + 8, s.u32(0xD10));
-            won.push_back({WonItem::Kind::kPrize, prize});
-            log_info("battle: prize %d won", prize);
-        }
+        grant_prize(save, prize, r.rival_id, won);
         if (mark == 9 && game::day_impl::course_level(rival.course) == game::day_impl::current_level(s)) clear_level(s);
         if (mark == 10) s.w32(0xCD4, s.u32(0xCD4) | 2u);
         if (mark == 11) s.w32(0xCD4, s.u32(0xCD4) | 1u);

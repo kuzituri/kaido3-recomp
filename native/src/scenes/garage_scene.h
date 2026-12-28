@@ -14,6 +14,7 @@
 #include "formats/toc.h"
 #include "game/battle.h"
 #include "game/car_physics.h"
+#include "game/category.h"
 #include "game/dealer.h"
 #include "game/dress_up.h"
 #include "game/drive_input.h"
@@ -47,6 +48,8 @@
 #include "scenes/parts_state.h"
 #include "scenes/parking_art.h"
 #include "scenes/battle_notice.h"
+#include "scenes/category_art.h"
+#include "scenes/category_state.h"
 #include "scenes/parking_state.h"
 #include "scenes/practice.h"
 #include "scenes/doll_state.h"
@@ -86,10 +89,10 @@ public:
     void start_dev_battle(int rival_id, int64_t first_label);
     // Night HOME -> GO PASS (screen 0x0B) and parking area (screen 0x09).
     void start_go_pass(int64_t first_label);
-    bool go_pass_on() const { return go_pass_on_ || parking_on_ || practice_on_; }
+    bool go_pass_on() const { return go_pass_on_ || parking_on_ || practice_on_ || category_on_; }
     int64_t go_pass_exit_label() const {
         if (film_home_at_ >= 0) return film_home_at_;
-        return (go_pass_on_ && !go_pass_.fade_to_parking && !go_pass_.fade_to_practice && !go_pass_.fade_to_film) ? go_pass_.fade_exit_label() : -1;
+        return (go_pass_on_ && !go_pass_.fade_to_category && !go_pass_.fade_to_parking && !go_pass_.fade_to_practice && !go_pass_.fade_to_film) ? go_pass_.fade_exit_label() : -1;
     }
     bool consume_film_home() {
         const bool yes = film_home_at_ >= 0;
@@ -169,10 +172,13 @@ private:
     void tick_go_pass(int64_t L, const PadFrame& in);
     void tick_parking(int64_t L, const PadFrame& in);
     void tick_practice(int64_t L, const PadFrame& in);
+    void tick_category(int64_t L, const PadFrame& in);
     void open_course_data(int64_t L);
     void open_course_data_practice(int64_t L);
+    void open_course_data_category(int64_t L);
     void tick_course_data(int64_t L, const PadFrame& in);
     void start_practice(int course, int start, int goal, int kind, int assist);
+    void start_category_race(const game::CategoryEvent& ev, int assist);
     void draw_go_pass(int64_t L, GsBatch& gs);
     void draw_parking(int64_t L, GsBatch& gs);
     void open_parking_after_battle(int64_t first);
@@ -180,6 +186,7 @@ private:
     void tick_notice(int64_t L, const PadFrame& in);
     void draw_notice(int64_t L, GsBatch& gs);
     void draw_practice(int64_t L, GsBatch& gs);
+    void draw_category_page(int64_t L, GsBatch& gs);
     // SETTING (screen 0x26, setting.md): input while it is open.
     void tick_setting(int64_t L, const PadFrame& in);
     // ROM SETTING (screen 0x25, rom_setting.md): input while it is open.
@@ -224,6 +231,7 @@ private:
     void leave_race(int64_t L);
     void close_race();
     void leave_practice(int64_t L);
+    void leave_category_race(int64_t L, bool retired);
     void finish_battle(bool win, int64_t L);   // hook for post-race writes (CP, records); leaves the race without writing save data
     void film_done(int64_t L);
     void use_options(const game::RacePause::Values& v);   // heard and felt at once
@@ -275,6 +283,7 @@ private:
     ParkingState parking_;
     StateLog<ParkingState> parking_log_;
     bool notice_on_ = false;   // the pages after a won rival race, before the parking area
+    bool notice_to_category_ = false;  // after category race items, return to event page instead of parking
     BattleNotice notice_;
     StateLog<BattleNotice> notice_log_;
     int notice_course_ = 0, notice_area_ = 0;
@@ -284,16 +293,29 @@ private:
     CourseTable practice_table_;
     PracticeState practice_;
     StateLog<PracticeState> practice_log_;
+    game::CategoryTable category_table_;
+    CategorySeqLens category_lens_;
+    CategoryState category_;
+    StateLog<CategoryState> category_log_;
     bool go_pass_on_ = false;
     bool parking_on_ = false;
     bool practice_on_ = false;
+    bool category_on_ = false;
     bool parking_battle_ = false;
     int battle_rival_id_ = -1;
     bool battle_shift_assist_ = false;
     uint32_t parking_rng_ = 0;
     int64_t parking_race_load_at_ = -1;
     int64_t practice_load_at_ = -1;
+    int64_t category_load_at_ = -1;
     bool practice_race_ = false;   // the race is that of PRACTICE (practice_ holds its request)
+    bool category_race_ = false;
+    bool category_result_set_ = false;
+    game::CategoryEvent category_race_ev_{};
+    int category_race_table_ = 0;
+    int category_race_index_ = 0;
+    int category_race_screen_type_ = 0;
+    int category_race_assist_ = 1;
     enum class FilmNext { kNone, kGoPassMenu, kStartBattle, kDayHome };
     FilmPlayer film_;
     FilmNext film_next_ = FilmNext::kNone;

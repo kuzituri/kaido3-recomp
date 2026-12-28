@@ -32,7 +32,7 @@ class GarageArt;  // reuses the HOME kit (walker, emitters, text helpers) for th
 class TuneUpArt;  // and for the TUNE UP 2D art (tune_up_art.h)
 class TestRunArt; // and for the TEST RUN 2D art (test_run_art.h)
 class ParkingArt;
-class BattleNoticeArt; // and for the pages after a won race
+class BattleNoticeArt; class CategoryArt; // and for the pages after a won race
 class PracticeArt;// and for PRACTICE (0x1A) 2D art
 class CarSelectArt; // and for PLAYER'S CAR (car_select_art.h)
 class InfoArt;      // and for the information screens (info_screens.h)
@@ -126,6 +126,7 @@ class HomeArt {
     friend class garage::TestRunArt; // TEST RUN art (test_run_art.h) too
     friend class garage::ParkingArt;
     friend class garage::BattleNoticeArt; // the pages after a won race (battle_notice.h) too
+    friend class garage::CategoryArt;
     friend class garage::PracticeArt;// PRACTICE art (practice.h) too
     friend class garage::CarSelectArt;
     friend class garage::InfoArt;

@@ -25,6 +25,7 @@ constexpr uint32_t kTocGpNames = 19386;     // a8
 constexpr uint32_t kTocGpFrame = 19387;     // a9
 constexpr uint32_t kTocGpMap = 19388;       // aa
 constexpr uint32_t kTocGpMenu = 19389;      // ab
+constexpr uint32_t kTocGpCatType = 19436;   // ac: CATEGORY RACE type list
 constexpr uint32_t kTocGpPractice = 19537;  // 13b: TA ATTACK / CA ATTACK sub-menu
 constexpr uint32_t kTocGpTyreSide = 19670;  // TIRE EXCHANGE side menu
 constexpr uint32_t kTocGpTyreBg = 19671;    // TIRE EXCHANGE list background
@@ -43,7 +44,7 @@ constexpr uint32_t kTocPkMark = 19536;      // 139
 constexpr uint32_t kTocPkTalk = 19445;      // ad
 
 constexpr uint32_t kLoadList[] = {
-    19386, 19387, 19388, 19389, 19537, 19670, 19671, 19672, 19580,
+    19386, 19387, 19388, 19389, 19436, 19537, 19670, 19671, 19672, 19580,
     19543, 19524, 19525, 19526, 19527, 19528, 19529, 19533, 19530, 19531, 19532, 19536, 19445,
     19306, 19307,
 };
@@ -55,6 +56,7 @@ constexpr int kSeqGpNamesIn = 0x90, kSeqGpNamesRight = 0x92, kSeqGpNamesLeft = 0
 constexpr int kSeqGpFrameIn = 0x94, kSeqGpFrameLoop = 0x95;
 constexpr int kSeqGpMapIn = 0x96, kSeqGpMapMark = 0x98;
 constexpr int kSeqGpMenuIn = 0x99, kSeqGpMenuOut = 0x9B;
+constexpr int kSeqGpCatTypeIn = 0x103, kSeqGpCatTypeOut = 0x104;
 constexpr int kSeqGpPracticeIn = 0x1D1, kSeqGpPracticeOut = 0x1D2;
 constexpr int kSeqGpTyreSideIn = 0x2FE, kSeqGpTyreSideOut = 0x2FF;
 constexpr int kPropY = 3;
@@ -905,6 +907,41 @@ void ParkingArt::draw_go_pass(const home::HomeArt& kit, int64_t L, const GoPassS
         kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         kit.cp_text(cx);
         draw_help(kit, cx, 0xE7Eu, true);
+    } else if (st.page == GoPassState::Page::kCategoryType) {
+        // State 2: 19386 held (in on fresh entry from screen 2) + 19436 type list (layout section 1).
+        kit.play_seq(cx, kTocGpNames, kSeqGpNamesIn, st.fresh_entry ? c : kLenGpNamesIn, false);
+        const uint32_t base[3] = {19, 0, 40};
+        for (uint32_t i = 0; i < 3; ++i) {
+            cx.frame_ov[{kTocGpNames, 2 + 2 * i}] = base[i] + cur;
+            cx.frame_ov[{kTocGpNames, 3 + 2 * i}] = base[i] + cur;
+        }
+        cx.ov[{kTocGpNames, 8}][kPropAlpha] = 0.0;
+        kit.walk(cx, kTocGpNames, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        const bool leaving = st.exit_at >= 0;
+        kit.play_seq(cx, kTocGpCatType, leaving ? kSeqGpCatTypeOut : kSeqGpCatTypeIn, leaving ? (L - st.exit_at) : c, false);
+        // GYMKHANA (bit 1) is always enabled in the original; PADDOCK (4) is not drawn.
+        const uint32_t draw_mask = st.category_type_mask | (1u << 1);
+        for (uint32_t i = 0; i < 4; ++i) {
+            if (((draw_mask >> i) & 1u) == 0) cx.ov[{kTocGpCatType, 2u + i}][kPropAlpha] = kDisabledAlpha;
+            cx.ov[{kTocGpCatType, 6u + i}][kPropAlpha] = 0.0;
+        }
+        const bool open = !leaving && L >= st.input_from();
+        const int type_cur = std::clamp(st.category_type, 0, 3);
+        if (open) {
+            const int64_t bk = std::max<int64_t>(L - st.blink_origin, 0) % kBlinkPeriod;
+            cx.ov[{kTocGpCatType, 6u + static_cast<uint32_t>(type_cur)}][kPropAlpha] =
+                kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
+        }
+        kit.walk(cx, kTocGpCatType, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (open || st.fade_out_at >= 0) {
+            TestRunArt::Boxes tboxes;
+            TestRunArt::collect_boxes(kit, kTocGpCatType, -1, 0.0, 0.0, tboxes);
+            TestRunArt::text_at(kit, cx, kTocGpCatType, tboxes, 14, 0xED2u + static_cast<uint32_t>(type_cur), kLabelFont);
+        }
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+        draw_help(kit, cx, 0xED7u + static_cast<uint32_t>(type_cur), false);
     } else if (st.page == GoPassState::Page::kPractice) {
         // State 3: 19386 held + 19389 label bar + 19537 TA ATTACK / CA ATTACK.
         kit.play_seq(cx, kTocGpNames, kSeqGpNamesIn, kLenGpNamesIn, false);

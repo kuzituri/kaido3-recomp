@@ -38,8 +38,8 @@ constexpr int64_t kGpTyreTextsFrom = 30;   // the rows of the list are written, 
 constexpr int kGpTyreLines = 10;
 
 struct GoPassState {
-    enum class Page { kCourse = 0, kMenu = 1, kPractice = 3, kTyreSide = 6, kTyreList = 7, kTyreDone = 8 };
-    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kEnterParking, kEnterPractice, kEnterFilm, kExitHome };
+    enum class Page { kCourse = 0, kMenu = 1, kCategoryType = 2, kPractice = 3, kTyreSide = 6, kTyreList = 7, kTyreDone = 8 };
+    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kEnterCategory, kEnterParking, kEnterPractice, kEnterFilm, kExitHome };
 
     Page page = Page::kCourse;
     int course = 0;             // scr+0x1F0
@@ -47,6 +47,8 @@ struct GoPassState {
     int course_step = 0;        // -1 left, +1 right, 0 none
     int64_t course_move = -1;
     int menu_cursor = 1;        // scr+0x1F1 (0..3)
+    int category_type = 0;      // scr+0x1F2 (0 NORMAL, 1 GYMKHANA, 2 ADVANCE, 3 MASTER, 4 PADDOCK)
+    uint32_t category_type_mask = 0;  // scr+0x1FC (bits 0..4; GYMKHANA/PADDOCK masked out for now)
     bool label_held = false;     // the menu comes back from PRACTICE / TIRE EXCHANGE: its label is there from the first frame
     bool from_tyres = false;    // the menu comes back from the rows of TIRE EXCHANGE: the title slides down
     int practice_kind = 0;      // scr+0x1F3 (0 TA ATTACK, 1 CA ATTACK)
@@ -73,17 +75,21 @@ struct GoPassState {
     int64_t inner_fade_in_from = -1;// first label of the 20-label inner fade-in
     Page inner_fade_to = Page::kTyreSide;
     bool inner_fade_commit = false; // write the chosen tyre change when inner fade finishes
+    bool fade_to_category = false;
     bool fade_to_parking = false;
     bool fade_to_practice = false;
     bool fade_to_film = false;
     int64_t practice_in_len = 0;    // 19537 seq 0x1D1 length (filled from sequence bank)
     int64_t practice_out_len = 0;   // 19537 seq 0x1D2 length (filled from sequence bank)
+    int64_t category_type_in_len = 0;   // sequences 0x103 length (filled from sequence bank)
+    int64_t category_type_out_len = 0;  // sequences 0x104 length (filled from sequence bank)
 
     void open_from_home(int64_t first_L, const saveio::SaveData& save);
     void open_from_parking(int64_t first_L, const saveio::SaveData& save, int prev_course);
     void open_from_practice(int64_t first_L, const saveio::SaveData& save, int prev_course, int prev_kind);
+    void open_from_category(int64_t first_L, const saveio::SaveData& save, int prev_course, int prev_type, uint32_t raw_type_mask);
     void update(int64_t L, saveio::SaveData& save, const game::PartList* parts = nullptr);
-    Event tick(int64_t L, uint16_t edges, saveio::SaveData& save, const game::PartList* parts = nullptr);
+    Event tick(int64_t L, uint16_t edges, saveio::SaveData& save, const game::PartList* parts = nullptr, uint32_t raw_category_mask = 0);
 
     int64_t input_from() const;
     int64_t fade_exit_label() const { return fade_out_at >= 0 ? fade_out_at + kGoPassFadeLen + go_pass_black() + (fade_to_practice ? load_waits::frames(21, 0) : 0) : -1; }
@@ -94,6 +100,7 @@ struct GoPassState {
 private:
     int step_course(int dir) const;
     int step_menu(int dir) const;
+    int step_category_type(int dir) const;
     void build_tyre_list(const saveio::SaveData& save, const game::PartList* parts, int64_t first_L);
 };
 

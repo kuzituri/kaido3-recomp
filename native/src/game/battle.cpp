@@ -54,6 +54,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
                   const CourseCollision* col, std::string& err) {
     ready_ = false;
     solo_ = setup.solo;
+    solo_damage_ = setup.solo && setup.solo_damage;
     limit_ticks_ = setup.limit_ticks;
     target_points_ = setup.target_points;
     ghost_ = GhostRun{};
@@ -412,6 +413,22 @@ void Battle::update_sp_rules(bool go) {
             const int rest = ca_.rest(), had = ca_.section();
             ca_.tick(cars_[0], views_[0].course_idx, views_[0].slip_rad, cars_[0].state().wall_hit_count > 0);
             if (ca_.rest() != rest) log_info("practice: cap %s at %lld, %d points, total %d, %d in a row", ca_.lost() ? "lost" : "done", static_cast<long long>(sp_.clock_ticks), ca_.lost() ? had : ca_.section(), ca_.total(), ca_.combo());
+        }
+        if (solo_damage_) {
+            const CarPhysicsState& cs = cars_[0].state();
+            if (cs.wall_hit_count > 0) {
+                int32_t dmg = 40;
+                const float impulse = cs.wall_hits[cs.wall_hit_count - 1].impulse;
+                if (impulse > 1000.0f) dmg = static_cast<int32_t>(static_cast<float>(dmg) * impulse / 1000.0f);
+                dmg = static_cast<int32_t>(static_cast<float>(dmg) * 1.5f);
+                sp_.sp[0] = std::max<int32_t>(0, sp_.sp[0] - dmg);
+                sp_.contact_dmg[0] = true;
+                if (sp_.sp[0] == 0) {
+                    sp_.ended = true;
+                    sp_.rival_won = true;
+                    return;
+                }
+            }
         }
         if (limit_ticks_ >= 0 && sp_.clock_ticks > limit_ticks_) {   // FUN_001B1900, flag 2: time up, before the goal is looked at
             sp_.clock_ticks = limit_ticks_;

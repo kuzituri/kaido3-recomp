@@ -69,9 +69,13 @@ int find_team_leader(const RivalTable& rivals, int team_id) {
 void GoPassState::open_from_home(int64_t first_L, const saveio::SaveData& save) {
     const int64_t p_in = practice_in_len;
     const int64_t p_out = practice_out_len;
+    const int64_t c_in = category_type_in_len;
+    const int64_t c_out = category_type_out_len;
     *this = GoPassState{};
     practice_in_len = p_in;
     practice_out_len = p_out;
+    category_type_in_len = c_in;
+    category_type_out_len = c_out;
     night = save.usable() && save.night() ? 1 : 0;
     uint32_t mask = save.usable() ? save.u32(0x49C4) : 0x7FFu;
     if (night || (save.usable() && save.weather() != 0)) mask &= 0x7FFu;  // FUN_00327240(0)
@@ -122,6 +126,30 @@ void GoPassState::open_from_practice(int64_t first_L, const saveio::SaveData& sa
     update_menu_mask(save);
 }
 
+void GoPassState::open_from_category(int64_t first_L, const saveio::SaveData& save, int prev_course, int prev_type, uint32_t raw_type_mask) {
+    open_from_home(first_L, save);
+    course = std::clamp(prev_course, 0, kGoPassCourseCount - 1);
+    if (((course_mask >> course) & 1u) == 0) course = 0;
+    course_prev = course;
+    page = Page::kCategoryType;
+    menu_cursor = 0;  // CATEGORY RACE
+    // GYMKHANA (bit 1) and PADDOCK (bit 4) are not ported yet.
+    category_type_mask = raw_type_mask & ~((1u << 1) | (1u << 4));
+    category_type = std::clamp(prev_type, 0, 4);
+    if (((category_type_mask >> category_type) & 1u) == 0) {
+        for (int i = 0; i < 5; ++i) {
+            if ((category_type_mask >> i) & 1u) {
+                category_type = i;
+                break;
+            }
+        }
+    }
+    fresh_entry = true;  // frame 0x94+0x95 and names 0x90 run again when returning from screen 2
+    first = frame_first = first_L;
+    blink_origin = input_from();
+    update_menu_mask(save);
+}
+
 void GoPassState::update_menu_mask(const saveio::SaveData& save) {
     uint32_t m = 0;
     if (course < kGoPassLongCount && night == 0) m |= 1u << 0;  // CATEGORY RACE
@@ -139,6 +167,7 @@ int64_t GoPassState::input_from() const {
         if (course_step != 0 && course_move >= 0) at = std::max(at, course_move + kLenGpMove);
         return at;
     }
+    if (page == Page::kCategoryType) return first + (fresh_entry ? std::max(kLenGpNamesIn, category_type_in_len) : category_type_in_len);
     if (page == Page::kPractice) return first + practice_in_len;
     if (page == Page::kTyreSide) return first + kLenGpTyreSideIn;
     if (page == Page::kTyreList) return first + kLenGpTyreListIn;
@@ -185,6 +214,16 @@ int GoPassState::step_menu(int dir) const {
         if ((menu_mask >> n) & 1u) return n;
     }
     return menu_cursor;
+}
+
+int GoPassState::step_category_type(int dir) const {
+    // Steps over dim items and wraps (FUN_001E8E60).
+    int n = category_type;
+    for (int i = 0; i < 4; ++i) {
+        n = (n + dir + 4) % 4;
+        if ((category_type_mask >> n) & 1u) return n;
+    }
+    return category_type;
 }
 
 void GoPassState::build_tyre_list(const saveio::SaveData& save, const game::PartList* parts, int64_t first_L) {
@@ -245,6 +284,7 @@ void GoPassState::update(int64_t L, saveio::SaveData& save, const game::PartList
     }
     if (exit_at >= 0) {
         const int64_t len = (page == Page::kPractice) ? practice_out_len
+                          : (page == Page::kCategoryType) ? category_type_out_len
                           : (page == Page::kTyreSide) ? kLenGpTyreSideOut
                           : kLenGpMenuOut;
         if (L >= exit_at + len) {
@@ -252,10 +292,11 @@ void GoPassState::update(int64_t L, saveio::SaveData& save, const game::PartList
             exit_at = -1;
             page = exit_to;
             first = L;
+            if (page == Page::kMenu && from == Page::kCategoryType) menu_cursor = 0;
             if (page == Page::kMenu && from == Page::kPractice) menu_cursor = 2;
             if (page == Page::kMenu && from == Page::kTyreSide) menu_cursor = 3;
             from_tyres = page == Page::kMenu && from == Page::kTyreSide;
-            label_held = page == Page::kMenu && (from == Page::kPractice || from == Page::kTyreSide);
+            label_held = page == Page::kMenu && (from == Page::kCategoryType || from == Page::kPractice || from == Page::kTyreSide);
             blink_origin = input_from();
             fresh_entry = false;
             update_menu_mask(save);
@@ -263,7 +304,7 @@ void GoPassState::update(int64_t L, saveio::SaveData& save, const game::PartList
     }
 }
 
-GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData& save, const game::PartList* parts) {
+GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData& save, const game::PartList* parts, uint32_t raw_category_mask) {
     update(L, save, parts);
     if (fade_out_at >= 0 || inner_fade_at >= 0 || exit_at >= 0 || L < input_from()) return Event::kNone;
     const bool left = (edges & pad::kLeft) != 0;
@@ -298,7 +339,7 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
                 return Event::kEnterFilm;
             }
             page = Page::kMenu;
-            menu_cursor = 1;  // ENTER PARKING
+            menu_cursor = night == 0 && course < kGoPassLongCount ? 0 : 1;  // by day CATEGORY RACE (SEEN), else ENTER PARKING
             first = L;
             blink_origin = L + kLenGpMenuIn;
             update_menu_mask(save);
@@ -308,6 +349,31 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
             fade_out_at = L;
             fade_to_parking = false;
             return Event::kExitHome;
+        }
+        return Event::kNone;
+    }
+
+    if (page == Page::kCategoryType) {
+        if (left || right) {
+            const int next = step_category_type(right ? 1 : -1);
+            if (next == category_type) return Event::kNone;
+            category_type = next;
+            blink_origin = L;
+            return Event::kMove;
+        }
+        if (ok) {
+            if (((category_type_mask >> category_type) & 1u) == 0) return Event::kBlocked;
+            fade_out_at = L;
+            fade_to_category = true;
+            fade_to_parking = false;
+            fade_to_practice = false;
+            fade_to_film = false;
+            return Event::kEnterCategory;
+        }
+        if (cancel) {
+            exit_at = L;
+            exit_to = Page::kMenu;
+            return Event::kCancel;
         }
         return Event::kNone;
     }
@@ -400,8 +466,25 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
         return Event::kMove;
     }
     if (ok) {
+        if (menu_cursor == 0) {  // CATEGORY RACE (day only, guarded by menu_mask)
+            category_type_mask = raw_category_mask & ~((1u << 1) | (1u << 4));
+            if (category_type_mask == 0) return Event::kBlocked;
+            category_type = 0;
+            if (((category_type_mask >> category_type) & 1u) == 0) {
+                for (int i = 0; i < 5; ++i) {
+                    if ((category_type_mask >> i) & 1u) {
+                        category_type = i;
+                        break;
+                    }
+                }
+            }
+            exit_at = L;
+            exit_to = Page::kCategoryType;
+            return Event::kOk;
+        }
         if (menu_cursor == 1) {  // ENTER PARKING
             fade_out_at = L;
+            fade_to_category = false;
             fade_to_parking = true;
             fade_to_practice = false;
             return Event::kEnterParking;
@@ -417,7 +500,6 @@ GoPassState::Event GoPassState::tick(int64_t L, uint16_t edges, saveio::SaveData
             exit_to = Page::kTyreSide;   // the row of the last visit is kept
             return Event::kOk;
         }
-        // Item 0 (CATEGORY RACE) is not ported -> blocked cue 8.
         return Event::kBlocked;
     }
     if (cancel) {

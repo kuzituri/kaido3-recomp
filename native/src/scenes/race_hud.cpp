@@ -20,6 +20,7 @@ constexpr uint32_t kTocPoints = 19291;      // CA ATTACK: TOTAL POINT, REST THE 
 constexpr uint32_t kTocCap = 19269;         // the counter of a cap, the words beside the car
 constexpr uint32_t kTocBattlePoints = 19195;   // CA battle: TOTAL POINT, CLEAR POINT, REST THE CAP, CLEAR TIME, PLAYER'S TIME
 constexpr uint32_t kTocBattleTimes = 19199;    // TA battle: car, CLEAR TIME, PLAYER'S TIME
+constexpr uint32_t kTocSpTimes = 19200;        // race of kind 5: SP bar, CLEAR TIME, PLAYER'S TIME
 constexpr uint32_t kTocLabelTime = 19292;   // the same with PLAYER'S TIME
 constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
@@ -89,7 +90,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -227,6 +228,18 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
     if (st.caps) {
         draw_points_panel(kit, st, fb, battle, out);
         draw_points(kit, st, fb, out);
+    } else if (st.sp >= 0.0) {
+        const auto clock = [&](uint32_t part, int64_t value) {
+            const int64_t t = std::clamp<int64_t>(value, 0, 99LL * 60000 + 59999);
+            const int64_t m = t / 60000, s = t / 1000 % 60, ms = t % 1000;
+            const int64_t d[7] = {m / 10, m % 10, s / 10, s % 10, ms / 100, ms / 10 % 10, ms % 10};
+            for (uint32_t i = 0; i < 7; ++i) cx.frame_ov[{kTocSpTimes, part + i}] = 1u + static_cast<uint32_t>(d[i]);
+        };
+        clock(4, st.limit_ms);
+        clock(17, st.time_ms);
+        cx.ov[{kTocSpTimes, 0}][kPropSx] = 68.0 * st.sp;
+        cx.ov[{kTocSpTimes, 1}][kPropSx] = 68.0 * (st.sp + st.sp_trail);
+        kit.walk(cx, kTocSpTimes, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     } else if (!battle || st.limit_ms >= 0) {
         const bool timed = st.time_ms >= 0, target = st.limit_ms >= 0;   // 19199: FUN_001F3510
         const uint32_t label = target ? kTocBattleTimes : timed ? kTocLabelTime : kTocLabel, first = target ? 20u : timed ? 10u : 0u;
@@ -524,9 +537,10 @@ void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, Words words, c
     cx.fb = &fb;
     cx.out = &out;
 
-    // Words on parts 9 / 10 / 11: RUN / FOR / TRIAL in a test run, PREPARE / FOR / STRUGGLE in a battle (the third is a GUESS: the next picture).
-    cx.frame_ov[{kTocCountdown, 9}] = words == Words::kBattle ? 17u : words == Words::kPractice ? 20u : 30u;
-    cx.frame_ov[{kTocCountdown, 10}] = words == Words::kPractice ? 21u : 18u;
+    // Words on parts 9 / 10 / 11: RUN / FOR / TRIAL in a test run, PREPARE / FOR / STRUGGLE in a battle,
+    // SECTION / PRACTICE / READY in practice, CATEGORY / RACE in category race (frames 23, 24).
+    cx.frame_ov[{kTocCountdown, 9}] = words == Words::kCategory ? 23u : words == Words::kBattle ? 17u : words == Words::kPractice ? 20u : 30u;
+    cx.frame_ov[{kTocCountdown, 10}] = words == Words::kCategory ? 24u : words == Words::kPractice ? 21u : 18u;
     cx.frame_ov[{kTocCountdown, 11}] = words == Words::kBattle ? 19u : 31u;
     if (words == Words::kPractice) cx.frame_ov[{kTocCountdown, 11}] = 22u;   // GUESS: READY, not seen yet
 
@@ -556,6 +570,7 @@ void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, Words words, c
         else if (tr.prop == 15) val = std::clamp(val, 0.0, 1.0);
         node[static_cast<int>(tr.prop)] = val;
     }
+    if (words == Words::kCategory) cx.ov[{kTocCountdown, 11}][kPropAlpha] = 0.0;
 
     kit.walk(cx, kTocCountdown, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 }

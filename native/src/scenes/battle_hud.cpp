@@ -23,6 +23,7 @@ constexpr uint32_t kTocBanner = 19212;
 constexpr uint32_t kTocResBg = 19214;
 constexpr uint32_t kTocPopup = 19221, kTocPopupSolo = 19220;
 constexpr uint32_t kTocTotal = 19228;   // PRACTICE and the bar of the total
+constexpr uint32_t kTocCategoryRes = 19227; // category race result panel
 constexpr uint32_t kTocResult = 19225;
 constexpr uint32_t kTocBattleTime = 19229;
 constexpr uint32_t kTocHeader = 19301;
@@ -51,6 +52,7 @@ constexpr int kPopupOutLen = 17;
 constexpr int kLeaveFadeLen = 20;     // GUESS: fade length after CONTINUE is OPEN (battle_hud.md 6.4)
 
 constexpr int kPropX = 2;
+constexpr double kTwoIconsX = 36.0;   // two icons in the place of three: half a step to the right
 constexpr int kPropY = 3;
 constexpr int kPropSx = 12;
 constexpr int kPropSy = 13;
@@ -127,9 +129,10 @@ bool load_pkg_if_needed(const BuildToc& toc, const IFileSource& game, std::map<u
 }  // namespace
 
 // ------------------------------------------------------------------ BattleResult
-void BattleResult::reset(bool solo) {
+void BattleResult::reset(bool solo, bool category) {
     *this = BattleResult{};
     solo_ = solo;
+    category_ = category;
 }
 
 int BattleResult::fade_a128() const {
@@ -196,7 +199,7 @@ void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
             --popup_cursor_;
             popup_blink_c_ = 0;
             audio::sound().cue(audio::kCueMove);
-        } else if (right && popup_cursor_ < (solo_ ? 3 : 2)) {
+        } else if (right && popup_cursor_ < (category_ ? 1 : solo_ ? 3 : 2)) {
             ++popup_cursor_;
             popup_blink_c_ = 0;
             audio::sound().cue(audio::kCueMove);
@@ -246,7 +249,7 @@ bool BattleHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, i
     if (!r.create_render_target(160, 208, map_rt_, err)) return false;
     course_name_toc_ = course_name_toc(course);
     for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocGapPanel, kTocBanner, kTocResBg,
-                        kTocPopup, kTocPopupSolo, kTocTotal, kTocResult, kTocBattleTime}) {
+                        kTocPopup, kTocPopupSolo, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
         if (!load_pkg_if_needed(toc, game, kit.pk_, id, err)) return false;
     }
     if (course_name_toc_ != 0 && !load_pkg_if_needed(toc, game, kit.pk_, course_name_toc_, err)) {
@@ -869,10 +872,15 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
         kit.walk(cx, course_name_toc_, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     }
 
-    // Result panel (19225): WIN (4) / LOSE (3) + win blink seq 0x2C.
-    cx.frame_ov[{kTocResult, 14}] = res.player_won() ? 4u : 3u;
-    if (st.solo) cx.ov[{kTocResult, 14}][kPropAlpha] = 0.0;
-    else if (res.player_won()) play_seq(kit, cx, kTocResult, kSeqWinBlink, res.win_blink_c(), true);
+    // Result panel (19225): WIN (4) / LOSE (3) + win blink seq 0x2C; category uses 0 RANKING / 1 OUT OF RANK / 2 RETIRE.
+    if (res.category()) {
+        const int rnk = res.category_info().rank;
+        cx.frame_ov[{kTocResult, 14}] = rnk <= 4 ? 0u : (rnk == 5 ? 1u : 2u);
+    } else {
+        cx.frame_ov[{kTocResult, 14}] = res.player_won() ? 4u : 3u;
+        if (st.solo) cx.ov[{kTocResult, 14}][kPropAlpha] = 0.0;
+        else if (res.player_won()) play_seq(kit, cx, kTocResult, kSeqWinBlink, res.win_blink_c(), true);
+    }
     kit.walk(cx, kTocResult, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     {
         garage::TestRunArt::Boxes boxes;
@@ -885,44 +893,86 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
             draw_text_box(kit, cx, kTocResult, part, gx, gy, codes, bank);
         };
         // "SP BATTLE" in dark blue (bank 4, same as page titles); course conditions stay black (bank 0).
-        if (st.solo && st.points >= 0) put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x369), plain_msg(kit, 0x361)}), 4);   // CA ATTACK
-        else if (st.solo) put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A5), plain_msg(kit, 0x361)}), 4);   // TIME ATTACK
-        else put(10, format_msg(kit, 0x35F, {plain_msg(kit, battle_kind_msg(st.battle_kind)), plain_msg(kit, 0x363)}), 4);
+        if (res.category()) {
+            const uint32_t mode_w = battle_kind_msg(res.category_info().kind);
+            put(10, format_msg(kit, 0x35F, {plain_msg(kit, mode_w), plain_msg(kit, 0x361)}), 4);
+        } else if (st.solo && st.points >= 0) {
+            put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x369), plain_msg(kit, 0x361)}), 4);   // CA ATTACK
+        } else if (st.solo) {
+            put(10, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A5), plain_msg(kit, 0x361)}), 4);   // TIME ATTACK
+        } else {
+            put(10, format_msg(kit, 0x35F, {plain_msg(kit, battle_kind_msg(st.battle_kind)), plain_msg(kit, 0x363)}), 4);
+        }
         const uint32_t dir_msg = (st.course == 8) ? 0x371u : (st.dir != 0 ? 0x334u : 0x333u);
         put(11, plain_msg(kit, dir_msg));
         put(12, plain_msg(kit, weather_msg(st.weather)));
         put(13, plain_msg(kit, st.night != 0 ? 0x340u : 0x33Fu));
     }
 
-    // Battle time bar (19229); PRACTICE has the bar of the total time and its name beside the course.
-    const uint32_t bar = st.solo ? kTocTotal : kTocBattleTime;
-    kit.walk(cx, bar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    {
-        int64_t total_ms = st.goal_ms >= 0 ? st.goal_ms : st.clock_ticks * 1000 / 60;
-        constexpr int64_t kMaxMs = 99LL * 60000 + 59LL * 1000 + 999;
-        total_ms = std::clamp<int64_t>(total_ms, 0, kMaxMs);
-        const int mins = static_cast<int>(total_ms / 60000);
-        const int secs = static_cast<int>((total_ms / 1000) % 60);
-        const int ms = static_cast<int>(total_ms % 1000);
+    if (res.category()) {
+        // Category race result panel (19227, category_race_layout.md 6).
+        const auto& ci = res.category_info();
+        if (ci.rank >= 0 && ci.rank <= 4) cx.frame_ov[{kTocCategoryRes, 26u}] = static_cast<uint32_t>(ci.rank);
+        else cx.ov[{kTocCategoryRes, 26u}][kPropAlpha] = 0.0;
+        kit.walk(cx, kTocCategoryRes, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         garage::TestRunArt::Boxes boxes;
-        garage::TestRunArt::collect_boxes(kit, bar, -1, 0.0, 0.0, boxes);
-        const auto put = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank = 0) {
+        garage::TestRunArt::collect_boxes(kit, kTocCategoryRes, -1, 0.0, 0.0, boxes);
+        const auto put = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank = 0, size_t tail = 0, int tail_bank = 0) {
             const auto it = boxes.find(part);
-            const home::HomeArt::Box b = kit.box(bar, part);
+            const home::HomeArt::Box b = kit.box(kTocCategoryRes, part);
             const double gx = (it != boxes.end()) ? (it->second.first - b.x) : 0.0;
             const double gy = (it != boxes.end()) ? (it->second.second - b.y) : 0.0;
-            draw_text_box(kit, cx, bar, part, gx, gy, codes, bank);
+            draw_text_box(kit, cx, kTocCategoryRes, part, gx, gy, codes, bank, -1, tail, tail_bank);
         };
-        // "BATTLE TIME" in light grey on the blue bar (bank 1); time stays black (bank 0).
-        if (st.solo && st.points >= 0) {
-            put(4, format_msg(kit, 0x360, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x369), plain_msg(kit, 0x395)}), 1);   // TOTAL CA POINT
-            const home::HomeArt::Box b = kit.box(bar, 5);
-            const auto at = boxes.find(5);
-            draw_text_box(kit, cx, bar, 5, at != boxes.end() ? at->second.first - b.x : 0.0, at != boxes.end() ? at->second.second - b.y : 0.0,
-                          format_msg(kit, 0x3BA, {}, {0, st.points}), 0, -1, 3, 4);   // "pts" in blue
-        } else {
-            put(4, format_msg(kit, 0x35F, {plain_msg(kit, st.solo ? 0x3A6 : 0x363), plain_msg(kit, 0x3A5)}), 1);
-            put(5, format_msg(kit, 0x3B5, {}, {mins, secs, ms}));
+        const auto cp_text = [&](int32_t k) {
+            const garage::InfoText::Glyphs g = garage::InfoText::money(kit, k);
+            std::vector<uint32_t> out;
+            out.reserve(g.size());
+            for (uint32_t c : g) out.push_back(c & 0xFFFFu);
+            return out;
+        };
+        const uint32_t table_word = ci.table == 0 ? 0x391u : (ci.table == 1 ? 0x362u : 0x38Eu);
+        put(16u, format_msg(kit, 0x35F, {plain_msg(kit, table_word), plain_msg(kit, 0x398u)}), 3);
+        if (ci.name_msg != 0) put(17u, plain_msg(kit, ci.name_msg), 0);
+        put(18u, plain_msg(kit, 0x396u), 1);
+        put(19u, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A0u), plain_msg(kit, 0x367u)}), 1);
+        put(20u, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A6u), plain_msg(kit, 0x396u)}), 1);
+        put(21u, plain_msg(kit, 0x368u), 1);
+        put(22u, cp_text(ci.prize_k), 0, 1, 4);
+        put(23u, cp_text(ci.bonus_k), 0, 1, 4);
+        put(24u, cp_text(ci.prize_k + ci.bonus_k), 0, 1, 4);
+        put(25u, format_msg(kit, 0x3BAu, {}, {0, ci.rank == 0 ? ci.c_exp : 0}), 0, 3, 4);
+    } else {
+        // Battle time bar (19229); PRACTICE has the bar of the total time and its name beside the course.
+        const uint32_t bar = st.solo ? kTocTotal : kTocBattleTime;
+        kit.walk(cx, bar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        {
+            int64_t total_ms = st.goal_ms >= 0 ? st.goal_ms : st.clock_ticks * 1000 / 60;
+            constexpr int64_t kMaxMs = 99LL * 60000 + 59LL * 1000 + 999;
+            total_ms = std::clamp<int64_t>(total_ms, 0, kMaxMs);
+            const int mins = static_cast<int>(total_ms / 60000);
+            const int secs = static_cast<int>((total_ms / 1000) % 60);
+            const int ms = static_cast<int>(total_ms % 1000);
+            garage::TestRunArt::Boxes boxes;
+            garage::TestRunArt::collect_boxes(kit, bar, -1, 0.0, 0.0, boxes);
+            const auto put = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank = 0) {
+                const auto it = boxes.find(part);
+                const home::HomeArt::Box b = kit.box(bar, part);
+                const double gx = (it != boxes.end()) ? (it->second.first - b.x) : 0.0;
+                const double gy = (it != boxes.end()) ? (it->second.second - b.y) : 0.0;
+                draw_text_box(kit, cx, bar, part, gx, gy, codes, bank);
+            };
+            // "BATTLE TIME" in light grey on the blue bar (bank 1); time stays black (bank 0).
+            if (st.solo && st.points >= 0) {
+                put(4, format_msg(kit, 0x360, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x369), plain_msg(kit, 0x395)}), 1);   // TOTAL CA POINT
+                const home::HomeArt::Box b = kit.box(bar, 5);
+                const auto at = boxes.find(5);
+                draw_text_box(kit, cx, bar, 5, at != boxes.end() ? at->second.first - b.x : 0.0, at != boxes.end() ? at->second.second - b.y : 0.0,
+                              format_msg(kit, 0x3BA, {}, {0, st.points}), 0, -1, 3, 4);   // "pts" in blue
+            } else {
+                put(4, format_msg(kit, 0x35F, {plain_msg(kit, st.solo ? 0x3A6 : 0x363), plain_msg(kit, 0x3A5)}), 1);
+                put(5, format_msg(kit, 0x3B5, {}, {mins, secs, ms}));
+            }
         }
     }
 
@@ -939,9 +989,10 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
     home::HomeArt::Ctx cx;
     cx.fb = &fb;
     cx.out = &out;
-    const uint32_t pkid = res.solo() ? kTocPopupSolo : kTocPopup;
-    const uint32_t items = res.solo() ? 4 : 3, label_part = res.solo() ? 14 : 11;
-    const int seq_in = res.solo() ? kSeqPopupSoloIn : kSeqPopupIn, seq_out = res.solo() ? kSeqPopupSoloOut : kSeqPopupOut;
+    const bool four = res.solo() && !res.category();
+    const uint32_t pkid = four ? kTocPopupSolo : kTocPopup;
+    const uint32_t items = four ? 4 : 3, label_part = four ? 14 : 11;
+    const int seq_in = four ? kSeqPopupSoloIn : kSeqPopupIn, seq_out = four ? kSeqPopupSoloOut : kSeqPopupOut;
 
     if (res.state() == BattleResult::State::kPopupIntro) {
         play_seq(kit, cx, pkid, seq_in, std::min<int64_t>(res.counter(), kPopupInLen), false);
@@ -959,6 +1010,13 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
                              ? bit->second.value(0, kPropAlpha, res.popup_blink_c() % kBlinkPeriod, 1.0)
                              : 0.0;
     for (uint32_t i = 0; i < items; ++i) cx.ov[{pkid, 2 + items + i}][kPropAlpha] = static_cast<int>(i) == cur ? blink : 0.0;
+    if (res.category()) {
+        // Category race popup shows only CONTINUE (2) and REPLAY (3), hiding SAVE (4, 7, 10).
+        cx.ov[{pkid, 4u}][kPropAlpha] = 0.0;
+        cx.ov[{pkid, 7u}][kPropAlpha] = 0.0;
+        cx.ov[{pkid, 10u}][kPropAlpha] = 0.0;
+        for (const uint32_t p : {2u, 3u, 5u, 6u, 8u, 9u}) cx.ov[{pkid, p}][kPropX] = kit.node_default(pkid, p, kPropX) + kTwoIconsX;
+    }
     kit.walk(cx, pkid, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
     const int type = res.item();

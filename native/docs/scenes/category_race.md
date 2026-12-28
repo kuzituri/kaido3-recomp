@@ -212,3 +212,16 @@ SEEN: levels 1, 2, .. with TA ATTACK / CA ATTACK, 2 icons, own arena and HUD (LE
 | writer of the win flag `desc+0xEC9`; sponsor table source | FUN_001B8E40 message 0xB; FUN_0031F910 |
 | who sets the open bits `sys+0xD044` / `+0xD048` | writers of those words |
 | TAC HUD, countdown word frames, FL / LF race of MASTER compared with a capture | captures |
+
+## 10. Native port
+- `game/category.*` (table, conditions, rank, award), `scenes/category_state.*` and `category_art.*` (screen 2), `GoPassState::Page::kCategoryType`
+  (type list), `BattleResult::CategoryInfo` (result page), `HudState::sp` (SP panel 19200 of TAC). Layout: `category_race_layout.md`.
+- By day the cursor of the GO PASS menu starts on CATEGORY RACE (SEEN).
+- Countdown words: CATEGORY / RACE for CA; **TAC shows PREPARE / FOR / STRUGGLE** as a battle does (SEEN). TA uses CATEGORY / RACE (GUESS).
+- Menu ids of the texts (reader of 19075): points 0x3B1 {colour, n, colour}, time 0x3B7. The ids 0x3BA and 0x3B5 of these documents are those of the race bank.
+- CATEGORY HELP: three rows; a fourth one only while the list slides down; the car of a rival (index -1) stands first when it is the car in use;
+  "PARTS" is frame 3 of 19443, "CAR" frame 1 (GUESS). The help bar stays open without a text.
+- Popup of the result: 19221 with two icons, 36 pixels to the right.
+- Compared with PCSX2_ref: event page 39-41 dB, icons 36-37, shift assist 45, CATEGORY HELP 44-46, result page 36, popup 36-40. Not compared: the race
+  itself (TA HUD, damage of TAC), a result with a rank, the refusal popup in detail, the type list (its film runs at another moment).
+- Not ported: GYMKHANA, MASTER races (FL / LF), PADDOCK, sponsor bonus (0), page of a higher C-Lv, replay.
