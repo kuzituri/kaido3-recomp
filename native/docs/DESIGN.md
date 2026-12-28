@@ -1257,6 +1257,9 @@ sounds from the first label of the race, so both follow a shorter load.
   that the same draw (target, buffers, index range, turn) had in the frame before; `taa_ps.hlsl` reads the older picture there, holds it within the
   colours around the pixel and adds a tenth of the new one. Draws without a match and see-through things use what is behind them or start anew.
 - **SSAA:** the render scale times two in each direction (up to 6400 x 4480). The window pass averages when the picture has more pixels than its place.
+- **Two 3D pictures in one frame:** a target drawn into again after its result was read gets a new FXAA pass; with TAA the second picture is not shifted
+  and stays without anti-aliasing (`post_stale`).
 - **Checked:** none is byte-identical to the build before in the 74 frames of section 22, on Direct3D 12. Each method on both APIs at scale 2 in GARAGE,
-  a battle and a drive, with the NVRHI validation layer on and no messages. Direct3D 12 and Vulkan agree to 1 / 255 except for a few pixels of FXAA
-  (up to 39 / 255) and TAA (up to 17). 60 fps with each at 1920 x 1080 fullscreen on the development PC.
+  the map of COURSE INFO, a battle, a drive, the view from the seat with the mirror, and a rival drawn as a ghost (test build), with the NVRHI validation
+  layer on and no messages. Direct3D 12 and Vulkan agree to 1 / 255 but for up to about 2200 values of a frame with FXAA (up to 39 / 255) and 450 with TAA (up
+  to 24). 60 fps with each at 1920 x 1080 fullscreen on the development PC.

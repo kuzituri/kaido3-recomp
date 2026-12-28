@@ -1060,7 +1060,10 @@ void NvrhiRenderer::resolve_ms(TexObj* t) {
 NvrhiRenderer::TexObj* NvrhiRenderer::anti_aliased(TexObj* t) {
     const bool taa = aa_ == AntiAliasing::kTaa;
     if (!t->screen || t->model_frame != frame_ || (!taa && aa_ != AntiAliasing::kFxaa)) return t;
-    if (t->post_frame == frame_) return t->post[t->post_at].get();
+    if (t->post_frame == frame_) {
+        if (!t->post_stale) return t->post[t->post_at].get();
+        if (taa) return t;   // a second picture in the same target (course map over the GARAGE): its passes are not shifted, see before_matrix
+    }
     const int to = taa ? 1 - t->post_at : 0;
     for (int i = 0; i < (taa ? 2 : 1); ++i) {
         if (t->post[i]) continue;
@@ -1088,6 +1091,7 @@ NvrhiRenderer::TexObj* NvrhiRenderer::anti_aliased(TexObj* t) {
     }
     t->post_at = to;
     t->post_frame = frame_;
+    t->post_stale = false;
     return out;
 }
 
@@ -1102,8 +1106,9 @@ void NvrhiRenderer::before_matrix(const TexObj* color, const ModelDraw& d, const
     key = mix(key, mat_count_[key]++);
     std::array<float, 16>& m = mat_now_[key];
     std::memcpy(m.data(), now, sizeof(m));
-    taa[0] = jitter_[0] / static_cast<float>(color->scale);
-    taa[1] = jitter_[1] / static_cast<float>(color->scale);
+    const float shift = color->post_frame == frame_ ? 0.0f : 1.0f / static_cast<float>(color->scale);
+    taa[0] = jitter_[0] * shift;
+    taa[1] = jitter_[1] * shift;
     const auto it = mat_before_.find(key);
     taa[2] = it != mat_before_.end() ? 1.0f : 0.0f;
     if (it != mat_before_.end()) std::memcpy(before, it->second.data(), sizeof(m));
@@ -1152,6 +1157,7 @@ void NvrhiRenderer::draw_gs(const GsBatch& gs, uint32_t vb_offset) {
         if (op.clear) {
             cmd_->clearTextureFloat(tgt->tex.Get(), nvrhi::AllSubresources, make_color(op.clear_rgba));
             tgt->ms_newer = tgt->ms_valid = false;
+            tgt->post_stale = true;
             continue;
         }
         nvrhi::IFramebuffer* fb = get_color_fb(tgt, err);
@@ -1164,6 +1170,7 @@ void NvrhiRenderer::draw_gs(const GsBatch& gs, uint32_t vb_offset) {
         TexObj* depth_obj = reinterpret_cast<TexObj*>(op.depth ? op.depth->tex : white_.tex);
         for (TexObj* t : {tgt, tex_obj, depth_obj}) resolve_ms(t);
         tgt->ms_valid = false;
+        tgt->post_stale = true;
         if (tgt->w == kTargetW && tgt->h == kTargetH && tex_obj->screen) {
             // The 3D picture goes into the frame here. A copy that comes back into it later (the ghost car) is not the finished picture.
             const auto back = [&](const GsOp& o) { return !o.model && !o.clear && o.target && o.target->tex == op.tex->tex && o.tex && o.tex->tex == op.target->tex; };
@@ -1201,6 +1208,7 @@ void NvrhiRenderer::draw_models(const ModelPass& mp) {
 
     const PassKind kind = pass_kind(color);
     color->model_frame = frame_;
+    color->post_stale = true;
     if (mp.clear_color && kind != kMsPass) {
         cmd_->clearTextureFloat(color->tex.Get(), nvrhi::AllSubresources, make_color(mp.clear_rgba));
     }

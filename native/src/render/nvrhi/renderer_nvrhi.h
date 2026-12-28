@@ -70,6 +70,7 @@ private:
         std::unique_ptr<TexObj> post[2];        // FXAA: result in [0]; TAA: results of this and the last frame in turn
         int post_at = 0;
         uint64_t post_frame = 0;                // frame of the newest result
+        bool post_stale = false;                // tex was drawn into after that
     };
 
     struct BufObj {
