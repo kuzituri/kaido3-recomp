@@ -1,9 +1,93 @@
 #include "ui/gs_draw.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
 
+// Larger pictures (DESIGN.md 24). The game cuts bars and frames into pieces whose edges lie between pixels; at its own resolution the
+// pixel centres decide, so they fit. Here every upright or level edge moves to where the pixels of the game begin and end.
+constexpr float kLevel = 2.0f / 16.0f;  // the ends of an edge are converted one by one and can differ by the last bit
+constexpr uint32_t kSnapX = 1, kSnapY = 2;
+
+double pixel_edge(double e) { return std::ceil(e - 0.5); }
+
+// Sets the movement of a triangle whose vertices are marked, with the uv that belongs to the new places. The halves of upright rectangles
+// also keep uv within what the pixels of the game read, so nothing beside the picture in its texture comes in.
+void move_to_pixel_edges(GsVertex* t) {
+    const double ax = double(t[1].x) - t[0].x, ay = double(t[1].y) - t[0].y, bx = double(t[2].x) - t[0].x, by = double(t[2].y) - t[0].y;
+    const double det = ax * by - ay * bx;
+    if (det == 0.0) return;
+    const double au = double(t[1].u) - t[0].u, av = double(t[1].v) - t[0].v, bu = double(t[2].u) - t[0].u, bv = double(t[2].v) - t[0].v;
+    const double ux = (au * by - bu * ay) / det, uy = (bu * ax - au * bx) / det;  // uv per pixel to the right and down
+    const double vx = (av * by - bv * ay) / det, vy = (bv * ax - av * bx) / det;
+    double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    int legs = 0;
+    for (int k = 0; k < 3; ++k) {
+        GsVertex& p = t[k];
+        const GsVertex& q = t[(k + 1) % 3];
+        const double x = (p.snap & kSnapX) ? pixel_edge(p.x) : p.x, y = (p.snap & kSnapY) ? pixel_edge(p.y) : p.y;
+        const double dx = x - p.x, dy = y - p.y;
+        p.dx = static_cast<float>(dx);
+        p.dy = static_cast<float>(dy);
+        p.du = static_cast<float>(dx * ux + dy * uy);
+        p.dv = static_cast<float>(dx * vx + dy * vy);
+        x0 = std::min(x0, x);
+        x1 = std::max(x1, x);
+        y0 = std::min(y0, y);
+        y1 = std::max(y1, y);
+        legs |= (std::fabs(p.x - q.x) <= kLevel ? 1 : 0) | (std::fabs(p.y - q.y) <= kLevel ? 2 : 0);
+    }
+    if (legs != 3) return;
+    double lo[2] = {1e9, 1e9}, hi[2] = {-1e9, -1e9};
+    for (int k = 0; k < 4; ++k) {  // the outermost pixel centres of the game
+        const double x = ((k & 1) ? x1 - 0.5 : x0 + 0.5) - t[0].x, y = ((k & 2) ? y1 - 0.5 : y0 + 0.5) - t[0].y;
+        const double uv[2] = {t[0].u + x * ux + y * uy, t[0].v + x * vx + y * vy};
+        for (int c = 0; c < 2; ++c) {
+            lo[c] = std::min(lo[c], uv[c]);
+            hi[c] = std::max(hi[c], uv[c]);
+        }
+    }
+    for (int k = 0; k < 3; ++k) {
+        t[k].u_min = static_cast<float>(lo[0]);
+        t[k].v_min = static_cast<float>(lo[1]);
+        t[k].u_max = static_cast<float>(hi[0]);
+        t[k].v_max = static_cast<float>(hi[1]);
+    }
+}
+
+// Marks the last triangle of the batch. Its corners share their marks with the same corners of the triangles before it, so strips and fans
+// with slanted parts stay joined.
+void snap_last_triangle(GsBatch& out) {
+    size_t n = 0;
+    GsVertex* all = out.last_op_vertices(n);  // of the op of the last triangle
+    GsVertex* t = all + n - 3;
+    for (int k = 0; k < 3; ++k) {
+        GsVertex &p = t[k], &q = t[(k + 1) % 3];
+        uint32_t m = 0;
+        if (std::fabs(p.x - q.x) <= kLevel) m |= kSnapX;
+        if (std::fabs(p.y - q.y) <= kLevel) m |= kSnapY;
+        if (m == (kSnapX | kSnapY)) continue;  // no length
+        p.snap |= m;
+        q.snap |= m;
+    }
+    constexpr size_t kBack = 16 * 3;  // triangles of one shape follow each other
+    const size_t from = n > kBack + 3 ? n - 3 - kBack : 0;
+    bool grew = true;
+    size_t first = n - 3;
+    while (grew) {
+        grew = false;
+        for (size_t a = first; a < n; ++a) {
+            for (size_t s = from; s < n; ++s) {
+                if (all[s].x != all[a].x || all[s].y != all[a].y || all[s].snap == all[a].snap) continue;
+                all[s].snap = all[a].snap = all[s].snap | all[a].snap;
+                first = std::min(first, s - s % 3);
+                grew = true;
+            }
+        }
+    }
+    for (size_t s = first; s < n; s += 3) move_to_pixel_edges(all + s);
+}
 
 }  // namespace
 
@@ -45,6 +129,7 @@ void emit_draw(const GsDraw& d, GsBatch& out) {
                             static_cast<float>(c.b), static_cast<float>(c.a), flags};
         }
         out.add_triangle(*d.target, tex, blend, t);
+        if (d.target->w == 640) snap_last_triangle(out);  // not the course map of the race: its road is no upright shape
         return;
     }
 
@@ -66,6 +151,9 @@ void emit_draw(const GsDraw& d, GsBatch& out) {
     const GsVertex tr = corner(bx, ay, u1, w0), br = corner(bx, by, u1, w1);
     const GsVertex t1[3] = {tl, bl, tr};
     const GsVertex t2[3] = {tr, bl, br};
+    const bool snap = !d.field_copy && d.target->w == 640;
     out.add_triangle(*d.target, tex, blend, t1);
+    if (snap) snap_last_triangle(out);
     out.add_triangle(*d.target, tex, blend, t2);
+    if (snap) snap_last_triangle(out);
 }

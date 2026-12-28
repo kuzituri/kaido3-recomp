@@ -36,6 +36,7 @@ struct PSIn
     float2 uv  : TEXCOORD0;
     float4 col : COLOR0;
     nointerpolation float flags : TEXCOORD1;
+    nointerpolation float4 range : TEXCOORD2;   // least and greatest uv (DESIGN.md 24)
 };
 
 float4 main(PSIn i) : SV_Target0
@@ -109,7 +110,7 @@ float4 main(PSIn i) : SV_Target0
     if ((f & 1u) != 0u)
     {
         // Texel channels as 8-bit integers, then the GS MODULATE (tcc = 1, tfx = 0).
-        const float4 t = round(gsTex.Sample(gsSamp, i.uv) * 255.0);
+        const float4 t = round(gsTex.Sample(gsSamp, clamp(i.uv, i.range.xy, i.range.zw)) * 255.0);
         c = min(255.0, floor(t.rgb * c / 128.0));
         a = min(255.0, floor(t.a * a / 128.0));
     }

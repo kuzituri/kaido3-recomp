@@ -309,12 +309,14 @@ bool NvrhiRenderer::create_layouts(std::string& err) {
     sprite_attrs[3].setName("IND").setFormat(nvrhi::Format::RG32_FLOAT).setOffset(32).setElementStride(sizeof(SpriteVertex));
     layout_in_sprite_ = rhi_->createInputLayout(sprite_attrs, 4);
 
-    nvrhi::VertexAttributeDesc gs_attrs[4]{};
+    nvrhi::VertexAttributeDesc gs_attrs[6]{};
     gs_attrs[0].setName("INA").setFormat(nvrhi::Format::RG32_FLOAT).setOffset(0).setElementStride(sizeof(GsVertex));
     gs_attrs[1].setName("INB").setFormat(nvrhi::Format::RG32_FLOAT).setOffset(8).setElementStride(sizeof(GsVertex));
     gs_attrs[2].setName("INC").setFormat(nvrhi::Format::RGBA32_FLOAT).setOffset(16).setElementStride(sizeof(GsVertex));
     gs_attrs[3].setName("IND").setFormat(nvrhi::Format::R32_FLOAT).setOffset(32).setElementStride(sizeof(GsVertex));
-    layout_in_gs_ = rhi_->createInputLayout(gs_attrs, 4);
+    gs_attrs[4].setName("INE").setFormat(nvrhi::Format::RGBA32_FLOAT).setOffset(36).setElementStride(sizeof(GsVertex));
+    gs_attrs[5].setName("INF").setFormat(nvrhi::Format::RGBA32_FLOAT).setOffset(52).setElementStride(sizeof(GsVertex));
+    layout_in_gs_ = rhi_->createInputLayout(gs_attrs, 6);
 
     nvrhi::VertexAttributeDesc model_attrs[4]{};
     model_attrs[0].setName("INA").setFormat(nvrhi::Format::RGB32_FLOAT).setOffset(0).setElementStride(40);

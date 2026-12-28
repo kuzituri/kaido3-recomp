@@ -22,6 +22,10 @@ struct GsVertex {
     float u, v;
     float r, g, b, a;
     float flags;
+    // Used above render scale 1 only (DESIGN.md 24): movement of position and uv onto the pixel grid of the game, and the range of uv.
+    float dx = 0, dy = 0, du = 0, dv = 0;
+    float u_min = -1e9f, v_min = -1e9f, u_max = 1e9f, v_max = 1e9f;
+    uint32_t snap = 0;   // which coordinates move (gs_draw.cpp)
 };
 
 struct GsOp {
@@ -85,6 +89,12 @@ public:
         }
         verts_.insert(verts_.end(), t, t + 3);
         ops_.back().count += 3;
+    }
+
+    // The vertices of the last op, n of them (3 or more after add_triangle).
+    GsVertex* last_op_vertices(size_t& n) {
+        n = ops_.back().count;
+        return verts_.data() + ops_.back().first;
     }
 
     const std::vector<GsVertex>& vertices() const { return verts_; }

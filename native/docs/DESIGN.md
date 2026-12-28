@@ -1264,3 +1264,19 @@ sounds from the first label of the race, so both follow a shorter load.
   layer on and no messages. Direct3D 12 and Vulkan agree to 1 / 255 but for up to about 2200 values of a frame with FXAA (up to 39 / 255) and 450 with TAA (up
   to 24). 60 fps with each at 1920 x 1080 fullscreen on the development PC, and at
   3840 x 2160 (virtual super resolution, not a real 4K display) with each on Direct3D 12 and with all but SSAA on Vulkan (steady speed not measured).
+
+## 24. Implemented: pieces of the 2D pictures fit at every render scale (2026-12-29)
+
+The game cuts bars and frames into pieces (rounded end, middle, other end) whose edges lie between pixels. At 640 x 448 the pixel centres decide,
+so they fit; in a larger picture (also in PCSX2) the rest of a pixel shows as a dark gap or a light overlap, and the last half texel of a piece
+mixes with its neighbour in the texture. Above render scale 1 (SSAA included):
+
+- `emit_draw` marks each upright or level edge (ends within 2/16 pixel) of triangles in 640 x 448 targets. Marked coordinates move to `ceil(e - 0.5)`,
+  the border of the pixels the game fills, and uv moves with them. Corners at one place share their marks within the op (up to 16 triangles back), so
+  strips and fans with slanted parts stay joined. The course map of the race (`map_rt_`) is left out: its road is no upright shape.
+- Halves of upright rectangles carry the range of uv that the pixel centres of the game read; `gs_ps.hlsl` clamps to it.
+- Both travel in the vertex (`GsVertex`), and `gs_vs.hlsl` uses them only for `rs.x > 1`.
+- **Checked:** scale 1 is byte-identical to the build before in 20 places (6 frames each), and Direct3D 12 and Vulkan agree to 1 / 255. At scale 5, every
+  60th frame of 9 input scripts (menus, GARAGE, shops, SETTING, PRACTICE) against the same frame at scale 1 and at scale 5 without the change: the lines
+  are gone, and the middle of each pixel keeps its colour but for slanted lines that move by less than half a pixel (graphs of ROM SETTING, slope of
+  PRACTICE). 2D screens are equal on both APIs at scale 5. The parking area has random rivals and was only looked at.

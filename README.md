@@ -41,7 +41,6 @@ As of 2026-12-28, CONQUEST can be played through from the start to HOME, shoppin
 
 Known problems:
 
-- At higher resolutions, textures can be out of place on some screens, such as the race results.
 - In the parking area, the view cannot be moved to a space without a car, and the car of a beaten rival can stay.
 
 On the development PC, races run at 60 fps in 3840x2160 fullscreen (on Direct3D 12 with every kind of anti-aliasing; on Vulkan checked with all but SSAA).

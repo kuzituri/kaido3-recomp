@@ -32,6 +32,8 @@ struct VSIn
     float2 uv    : INB;
     float4 col   : INC;
     float  flags : IND;
+    float4 snap  : INE;   // above render scale 1: added to pos and uv
+    float4 range : INF;   // above render scale 1: least and greatest uv
 };
 
 struct VSOut
@@ -40,6 +42,7 @@ struct VSOut
     float2 uv    : TEXCOORD0;
     float4 col   : COLOR0;
     nointerpolation float flags : TEXCOORD1;
+    nointerpolation float4 range : TEXCOORD2;
 };
 
 VSOut main(VSIn i)
@@ -47,6 +50,13 @@ VSOut main(VSIn i)
     VSOut o;
     float2 pos = i.pos;
     o.uv = i.uv;
+    o.range = float4(-1e9, -1e9, 1e9, 1e9);
+    if (rs.x > 1.0)
+    {
+        pos += i.snap.xy;
+        o.uv += i.snap.zw;
+        o.range = i.range;
+    }
     o.col = i.col;
     const uint f = (uint)(i.flags + 0.5);
     if ((f & 1024u) != 0u)
