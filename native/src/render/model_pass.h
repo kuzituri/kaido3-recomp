@@ -41,6 +41,8 @@ struct ModelVsUniform {
     float lrace[4];         // x = 1: race lighting (colours in light[k][3] / light2[3], ambient lrace.y), 0: GARAGE lighting
     float light2[4];        // race: direction toward light 2 (xyz), colour (w)
     float fog[4];           // x = far, y = 255 / (far - near), z = 1 enables (as in CourseVsUniform)
+    float taa[4];           // set by the renderer (TAA): xy = camera shift, z = 1: before is known
+    float before[16];       // screen of the frame before
 };
 
 // Fragment uniforms (b0 space3) of model_ps.hlsl.
@@ -58,6 +60,8 @@ struct CourseVsUniform {
     float light[16];        // object -> beam of the headlights, row-major; [3] = 1 enables (race_courses.md 7); [7] = far plane, 0 = none (race_courses.md)
     float light2[16];       // the beam of the other car, [3] = 1 enables, [7] = strength
     float rs[4];            // x = render scale (set by the renderer)
+    float taa[4];           // as in ModelVsUniform
+    float before[16];       // mvp of the frame before
 };
 struct CoursePsUniform {
     float flags[4];         // x = textured, y = alpha test (filtered GS alpha above this, 0 = none), z = fog, w = road filter

@@ -295,6 +295,8 @@ static bool start_renderer(App& app, std::string& err) {
         return false;
     }
     app.renderer->set_render_scale(app.opt.render_scale >= 0 ? app.opt.render_scale : automated(app.opt) ? 1 : 0);
+    for (int i = 0; i < static_cast<int>(AntiAliasing::kCount); ++i)
+        if (app.opt.aa == aa_name(static_cast<AntiAliasing>(i))) app.renderer->set_anti_aliasing(static_cast<AntiAliasing>(i));
     if (app.opt.fullscreen) toggle_fullscreen(app.window);
     return true;
 }
@@ -689,8 +691,8 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         }
         const int scale = app->renderer->render_scale();
         char line2[64];
-        std::snprintf(line2, sizeof line2, "%s  %dx%d%s", app->renderer->api_name(), Renderer::kTargetW * scale, Renderer::kTargetH * scale,
-                      app->renderer->render_scale_setting() == 0 ? " auto" : "");
+        std::snprintf(line2, sizeof line2, "%s  %dx%d%s  AA %s", app->renderer->api_name(), Renderer::kTargetW * scale, Renderer::kTargetH * scale,
+                      app->renderer->render_scale_setting() == 0 ? " auto" : "", aa_name(app->renderer->anti_aliasing()));
         app->renderer->set_overlay(app->show_fps, line1, line2);
     }
 
@@ -753,6 +755,10 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
         if (event->key.key == SDLK_F11 || alt_enter) {
             toggle_fullscreen(app->window);
             return SDL_APP_CONTINUE;
+        }
+        if (event->key.key == SDLK_F9) {   // none, FXAA, MSAA, TAA, SSAA
+            const int next = (static_cast<int>(app->renderer->anti_aliasing()) + 1) % static_cast<int>(AntiAliasing::kCount);
+            app->renderer->set_anti_aliasing(static_cast<AntiAliasing>(next));
         }
         if (event->key.key == SDLK_F10) {   // auto, 1, 2, ... 5
             app->renderer->set_render_scale((app->renderer->render_scale_setting() + 1) % (Renderer::kMaxScale + 1));

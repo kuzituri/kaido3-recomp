@@ -21,6 +21,7 @@ struct Options {
     // --render-scale auto|1..5: pixels per pixel of the original in each direction (5 = 3200 x 2240, for 4K). 0 = auto (the window decides),
     // -1 = not given: auto, but 1 in runs with --fixed-step or --input-script (comparisons). F10 changes it at run time.
     int render_scale = -1;
+    std::string aa = "none";  // --aa none|fxaa|msaa|taa|ssaa: anti-aliasing (F9 changes it at run time)
     bool fullscreen = false;  // --fullscreen: start in fullscreen (F11 or Alt+Enter toggles it at run time)
     std::string driver;       // GPU API: direct3d12 or vulkan; empty = direct3d12
     bool prefer_low_power = false;  // --prefer-low-power: ask for the low-power GPU (iGPU) if there is one

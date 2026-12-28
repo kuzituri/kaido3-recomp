@@ -486,6 +486,7 @@ private:
 
         vk::PhysicalDeviceFeatures2 f2{};
         f2.pNext = &f12;
+        f2.features.independentBlend = VK_TRUE;   // TAA: the second target has its own write mask
 
         vk::DeviceCreateInfo dci{};
         dci.pNext = &f2;

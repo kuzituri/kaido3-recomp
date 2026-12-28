@@ -23,7 +23,19 @@ struct PSIn
     float2 uv  : TEXCOORD0;
     noperspective float4 col : COLOR0;
     noperspective float fogf : TEXCOORD1;
+#ifdef TAA
+    float3 now : TEXCOORD5;
+    float3 was : TEXCOORD6;
+#endif
 };
+
+#ifdef TAA
+float2 movement(float3 now, float3 was)
+{
+    return was.z > 0.0 ? was.xy / was.z - now.xy / now.z : float2(10000.0, 0.0);
+}
+#endif
+
 
 // GS fog: Cv = (F Cs + (255 - F) FOGCOL) / 256
 float3 fogged(float3 c, float f)
@@ -84,6 +96,9 @@ float4 shade(PSIn i)
 struct PSOut
 {
     float4 col : SV_Target0;
+#ifdef TAA
+    float2 move : SV_Target1;
+#endif
     float depth : SV_Depth;
 };
 
@@ -95,5 +110,8 @@ PSOut main(PSIn i)
     PSOut o;
     o.depth = floor(i.pos.z * (16777216.0 / ZGRID) + 0.004) * Z_UNIT;
     o.col = shade(i);
+#ifdef TAA
+    o.move = movement(i.now, i.was);
+#endif
     return o;
 }

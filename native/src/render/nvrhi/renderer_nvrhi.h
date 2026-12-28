@@ -1,5 +1,7 @@
 #pragma once
 #include <array>
+#include <unordered_map>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -53,6 +55,21 @@ private:
         int w = 0, h = 0;      // logical size of a target
         int scale = 1;         // pixels per logical pixel
         bool depth = false;
+        bool screen = false;   // follows the render scale; its 3D passes get the anti-aliasing
+        // Anti-aliasing, made on first use (DESIGN.md 23).
+        nvrhi::TextureHandle ms;                // MSAA: 4 samples per pixel
+        nvrhi::FramebufferHandle ms_fb;         // ms + the ms of the depth target ms_depth
+        nvrhi::ITexture* ms_depth = nullptr;
+        bool ms_newer = false;                  // ms holds draws that tex does not have yet
+        bool ms_valid = false;                  // ms holds everything that tex has
+        nvrhi::TextureHandle move;              // TAA: movement of each pixel
+        nvrhi::FramebufferHandle move_fb;       // tex + move + move_depth
+        nvrhi::ITexture* move_depth = nullptr;
+        uint64_t move_frame = 0;
+        uint64_t model_frame = 0;               // last frame with a 3D pass into this target
+        std::unique_ptr<TexObj> post[2];        // FXAA: result in [0]; TAA: results of this and the last frame in turn
+        int post_at = 0;
+        uint64_t post_frame = 0;                // frame of the newest result
     };
 
     struct BufObj {
@@ -71,8 +88,20 @@ private:
     bool make_sprite_pipeline(nvrhi::Format format, nvrhi::IShader* ps, nvrhi::IBindingLayout* layout,
                               nvrhi::GraphicsPipelineHandle& out, std::string& err);
     bool make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandle& out, std::string& err);
-    nvrhi::IGraphicsPipeline* model_pipeline(const ModelDraw& d);
-    bool make_model_pipeline(ModelBlend blend, ModelDepth depth, ModelCull cull, int program, bool keep_alpha,
+    nvrhi::IGraphicsPipeline* model_pipeline(const ModelDraw& d, int kind);
+    enum PassKind { kPlainPass, kMsPass, kTaaPass, kPassKinds };
+    PassKind pass_kind(const TexObj* color) const;
+    void start_aa_frame();
+    bool make_post_pipeline(nvrhi::IShader* ps, nvrhi::Format color, bool depth, int samples, nvrhi::GraphicsPipelineHandle& out);
+    void post_draw(nvrhi::IGraphicsPipeline* pipe, nvrhi::IFramebuffer* fb, const TexObj* size, nvrhi::ITexture* t0, nvrhi::ITexture* t1,
+                   nvrhi::ITexture* t2, bool history);
+    nvrhi::IFramebuffer* begin_ms(TexObj* color, TexObj* depth, const ModelPass& mp);
+    nvrhi::IFramebuffer* begin_taa(TexObj* color, TexObj* depth, const ModelPass& mp);
+    void resolve_ms(TexObj* t);
+    TexObj* anti_aliased(TexObj* t);
+    void before_matrix(const TexObj* color, const ModelDraw& d, const float* now, float* taa, float* before);
+
+    bool make_model_pipeline(PassKind kind, ModelBlend blend, ModelDepth depth, ModelCull cull, int program, bool keep_alpha,
                              nvrhi::GraphicsPipelineHandle& out, std::string& err);
 
     nvrhi::IFramebuffer* get_color_fb(TexObj* t, std::string& err);
@@ -81,7 +110,7 @@ private:
     nvrhi::IBindingSet* get_set_gs(TexObj* t, TexObj* depth);
     nvrhi::IBindingSet* get_set_model(TexObj* t, int sampler_idx, bool course, TexObj* light, TexObj* mask);
 
-    nvrhi::TextureHandle make_target(int w, int h, bool depth);
+    nvrhi::TextureHandle make_target(int w, int h, bool depth, int samples = 1);
     bool add_target(int w, int h, bool depth, bool screen, GpuTexture& out, std::string& err);
     bool make_staging(std::string& err);
     bool apply_render_scale(int scale, std::string& err);
@@ -140,8 +169,19 @@ private:
     nvrhi::GraphicsPipelineHandle pipe_swap_;
     nvrhi::GraphicsPipelineHandle pipe_movie_;
     nvrhi::GraphicsPipelineHandle pipe_gs_[kGsBlendCount];
-    nvrhi::GraphicsPipelineHandle pipe_model_[static_cast<int>(ModelBlend::kCount)][3][3][2];
-    nvrhi::GraphicsPipelineHandle pipe_course_[static_cast<int>(ModelBlend::kCount)][3][3];   // [ModelBlend][ModelDepth][ModelCull]
+    nvrhi::GraphicsPipelineHandle pipe_model_[3][static_cast<int>(ModelBlend::kCount)][3][3][2];
+    nvrhi::GraphicsPipelineHandle pipe_course_[3][static_cast<int>(ModelBlend::kCount)][3][3];   // [ModelBlend][ModelDepth][ModelCull]
+
+    // Anti-aliasing.
+    AntiAliasing aa_ = AntiAliasing::kNone;   // in use
+    uint64_t frame_ = 1;
+    float jitter_[2] = {};                     // camera shift of this frame, target pixels
+    std::unordered_map<uint64_t, std::array<float, 16>> mat_now_, mat_before_;   // matrices of the draws, this and the last frame
+    std::unordered_map<uint64_t, uint32_t> mat_count_;                           // how often a draw came up in this frame
+    nvrhi::ShaderHandle model_taa_vs_, model_taa_ps_, course_taa_vs_, course_taa_ps_, post_vs_, copy_ps_, depth_ps_, fxaa_ps_, taa_ps_;
+    nvrhi::BindingLayoutHandle bl_post_;
+    nvrhi::GraphicsPipelineHandle pipe_copy_, pipe_depth_, pipe_fxaa_, pipe_taa_;
+    CachedCb cb_post_;
 
     // Samplers.
     nvrhi::SamplerHandle sampler_nearest_;

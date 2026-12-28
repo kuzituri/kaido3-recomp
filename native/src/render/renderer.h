@@ -12,6 +12,13 @@
 
 struct SDL_Window;
 
+// Anti-aliasing (DESIGN.md 23). kMsaa = 4 samples; kSsaa = twice the render scale in each direction.
+enum class AntiAliasing : uint8_t { kNone = 0, kFxaa, kMsaa, kTaa, kSsaa, kCount };
+inline const char* aa_name(AntiAliasing a) {
+    static const char* const names[] = {"none", "fxaa", "msaa", "taa", "ssaa"};
+    return names[static_cast<int>(a)];
+}
+
 // What scenes and loaders draw through. Implemented by render/nvrhi/ only; no GPU library type appears here.
 // Each frame: the SpriteBatch is drawn into an offscreen 640x448 RGBA8 target, then that
 // target is drawn onto the window with a 4:3 letterbox.
@@ -59,7 +66,10 @@ public:
     // Render scale: 1..kMaxScale, 0 = automatic (the smallest that fills the window). Takes effect in the next render().
     void set_render_scale(int scale) { scale_setting_ = scale; }
     int render_scale_setting() const { return scale_setting_; }
-    int render_scale() const { return scale_; }
+    int render_scale() const { return scale_; }   // in use, SSAA included
+
+    void set_anti_aliasing(AntiAliasing a) { aa_setting_ = a; }   // takes effect in the next render()
+    AntiAliasing anti_aliasing() const { return aa_setting_; }
 
     virtual const char* driver_name() const = 0;
     // Human name of the API: "Direct3D 12", "Vulkan", ...
@@ -78,6 +88,7 @@ public:
 protected:
     int scale_setting_ = 1;
     int scale_ = 1;   // in use
+    AntiAliasing aa_setting_ = AntiAliasing::kNone;
     bool overlay_on_ = false;
     std::string overlay_line1_;
     std::string overlay_line2_;

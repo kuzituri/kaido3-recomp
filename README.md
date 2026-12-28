@@ -79,6 +79,7 @@ build\native\Release\kaido_native.exe --game game --memcard <folder with your me
 | `--show-fps` | FPS overlay (F3 toggles) |
 | `--fullscreen` | start in fullscreen (F11 or Alt+Enter toggles it) |
 | `--render-scale auto\|1..5` | render resolution as a multiple of 640x448; 5 = 3200x2240, for 4K displays. Default `auto` (follows the window), 1 = the original, and the default of `--fixed-step` / `--input-script` runs. F10 steps through the settings |
+| `--aa none\|fxaa\|msaa\|taa\|ssaa` | anti-aliasing of the 3D picture; default `none`. `msaa` = 4 samples, `ssaa` = twice the render scale. F9 steps through them |
 | `--fixed-step --frames N --capture-dir DIR [--capture-from F]` | deterministic run that writes frames for comparison |
 | `--input-script SCRIPT` | scripted pad input, `sec:button:holdMs,...` (same time units as the oracle's `PS2X_INPUT_SCRIPT`) |
 | `--log-scene` | log scene changes and press labels |

@@ -49,7 +49,16 @@ $jobs = @(
     @{ src = 'model_vs'; profile = 'vs_6_0'; id = 'model_vs' },
     @{ src = 'model_ps'; profile = 'ps_6_0'; id = 'model_ps' },
     @{ src = 'course_vs'; profile = 'vs_6_0'; id = 'course_vs' },
-    @{ src = 'course_ps'; profile = 'ps_6_0'; id = 'course_ps' }
+    @{ src = 'course_ps'; profile = 'ps_6_0'; id = 'course_ps' },
+    @{ src = 'model_taa_vs'; profile = 'vs_6_0'; id = 'model_taa_vs' },
+    @{ src = 'model_taa_ps'; profile = 'ps_6_0'; id = 'model_taa_ps' },
+    @{ src = 'course_taa_vs'; profile = 'vs_6_0'; id = 'course_taa_vs' },
+    @{ src = 'course_taa_ps'; profile = 'ps_6_0'; id = 'course_taa_ps' },
+    @{ src = 'post_vs'; profile = 'vs_6_0'; id = 'post_vs' },
+    @{ src = 'copy_ps'; profile = 'ps_6_0'; id = 'copy_ps' },
+    @{ src = 'depth_ps'; profile = 'ps_6_0'; id = 'depth_ps' },
+    @{ src = 'fxaa_ps'; profile = 'ps_6_0'; id = 'fxaa_ps' },
+    @{ src = 'taa_ps'; profile = 'ps_6_0'; id = 'taa_ps' }
 )
 # SPIR-V binding numbers: NVRHI's default VulkanBindingOffsets (see shaders/sprite_vs.hlsl).
 $shift = @('-fvk-t-shift', '0', '0', '-fvk-s-shift', '128', '0', '-fvk-b-shift', '256', '0')

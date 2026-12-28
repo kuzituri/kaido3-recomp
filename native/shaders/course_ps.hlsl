@@ -36,7 +36,19 @@ struct PSIn
     float ahead : TEXCOORD4;
     float2 luv2 : TEXCOORD5;
     noperspective float lamp2 : TEXCOORD6;
+#ifdef TAA
+    float3 now : TEXCOORD7;
+    float3 was : TEXCOORD8;
+#endif
 };
+
+#ifdef TAA
+float2 movement(float3 now, float3 was)
+{
+    return was.z > 0.0 ? was.xy / was.z - now.xy / now.z : float2(10000.0, 0.0);
+}
+#endif
+
 
 int wrap_coord(int x, int mode, int size, int mn, int mx)
 {
@@ -106,7 +118,11 @@ float4 bilerp_uv(float2 uv_px)
            tap(x0, y0 + 1) * ((1.0 - ax) * ay) + tap(x0 + 1, y0 + 1) * (ax * ay);
 }
 
+#ifdef TAA
+float4 shade(PSIn i)
+#else
 float4 main(PSIn i) : SV_Target0
+#endif
 {
     if (i.ahead < 0.0) discard;   // beyond the draw distance
     float3 c;
@@ -163,3 +179,19 @@ float4 main(PSIn i) : SV_Target0
     }
     return float4(c, 1.0);
 }
+
+#ifdef TAA
+struct PSOut
+{
+    float4 col : SV_Target0;
+    float2 move : SV_Target1;
+};
+
+PSOut main(PSIn i)
+{
+    PSOut o;
+    o.col = shade(i);
+    o.move = movement(i.now, i.was);
+    return o;
+}
+#endif

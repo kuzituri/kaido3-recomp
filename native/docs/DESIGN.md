@@ -1242,3 +1242,21 @@ sounds from the first label of the race, so both follow a shorter load.
 - **Fullscreen:** borderless at the resolution of the desktop, `--fullscreen`, F11 or Alt+Enter; the 4:3 picture stays, the cursor is hidden.
 - **Checked:** scale 1 is byte-identical to the build before in 74 frames of 7 cases (load, film, GARAGE, race). At scale 5 Direct3D 12 and Vulkan
   differ by more than 1 / 255 in at most 916 of 21.5 million values of a frame (cause not looked into). Not tried on a real 4K display.
+
+## 23. Implemented: anti-aliasing (2026-12-28)
+
+`--aa none|fxaa|msaa|taa|ssaa`, F9 at run time, default none. One at a time. It works on targets that follow the render scale and get 3D passes
+(GARAGE and course picture, mirror of the race); menus, texts and dials are drawn after it and stay sharp, but for SSAA, which makes everything larger.
+
+- **FXAA:** one pass over the finished 3D picture (`fxaa_ps.hlsl`). "Finished" = the GS op that reads it into a 640 x 448 target, unless that
+  target is copied back later in the frame (the ghost car).
+- **MSAA:** 4 samples. The 3D passes draw into multisampled twins of the colour and depth target, resolved when a GS op touches the picture (sun, drops on
+  the lens). A later 3D pass gets the resolved picture back in every sample; the multisampled depth stays. Edges inside pictures with holes (fences,
+  leaves) are not smoothed: they come from the alpha test.
+- **TAA:** the camera moves by a part of a pixel each frame (8 places). The `*_taa_*` shaders write the movement of each pixel, from the matrix
+  that the same draw (target, buffers, index range, turn) had in the frame before; `taa_ps.hlsl` reads the older picture there, holds it within the
+  colours around the pixel and adds a tenth of the new one. Draws without a match and see-through things use what is behind them or start anew.
+- **SSAA:** the render scale times two in each direction (up to 6400 x 4480). The window pass averages when the picture has more pixels than its place.
+- **Checked:** none is byte-identical to the build before in the 74 frames of section 22, on Direct3D 12. Each method on both APIs at scale 2 in GARAGE,
+  a battle and a drive, with the NVRHI validation layer on and no messages. Direct3D 12 and Vulkan agree to 1 / 255 except for a few pixels of FXAA
+  (up to 39 / 255) and TAA (up to 17). 60 fps with each at 1920 x 1080 fullscreen on the development PC.

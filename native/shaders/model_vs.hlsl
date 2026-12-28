@@ -25,6 +25,10 @@ cbuffer ModelVsParams : register(b0)
     float4 lrace;                  // x = 1: race lighting (light colours in light0.w / light1.w / light2.w, ambient y)
     float4 light2;                 // race: direction toward light 2 (xyz), colour (w)
     float4 fog;                    // x = far, y = 255 / (far - near), z = 1: fog on (course_vs.hlsl)
+#ifdef TAA
+    float4 taa;                    // xy = camera shift in logical pixels, z = 1: `before` is known
+    row_major float4x4 before;     // `screen` of the frame before
+#endif
 };
 
 // Vertex layout (40 bytes): pos float3, uv float2, normal float3, colour ubyte4 normalised, spare float.
@@ -43,6 +47,10 @@ struct VSOut
     float2 uv  : TEXCOORD0;
     noperspective float4 col : COLOR0;     // GS colour bytes (integer valued), see the pixel shader
     noperspective float fogf : TEXCOORD1;   // GS fog byte F
+#ifdef TAA
+    float3 now : TEXCOORD5;                // position without the shift, times w (logical pixels)
+    float3 was : TEXCOORD6;                // the same in the frame before
+#endif
 };
 
 // Lighting and colour of audit 11.3. The lights have colour 0.5 each, the ambient is 0.53 * qw56.
@@ -121,11 +129,21 @@ VSOut main(VSIn i)
     const float zi = trunc(p.z * q * 16.0);
     const float depth = zi * target.z;
 
-    const float2 px = float2(gx - xyoff.x, gy - xyoff.y) + target.w;   // pixels of the target (GS centres at integers)
+    float2 px = float2(gx - xyoff.x, gy - xyoff.y) + target.w;   // pixels of the target (GS centres at integers)
+#ifdef TAA
+    const float2 px0 = px;
+    px += taa.xy;
+#endif
     const float2 ndc = float2(px.x * 2.0 / target.x - 1.0, 1.0 - px.y * 2.0 / target.y);
 
     VSOut o;
     o.pos = float4(ndc * p.w, depth * p.w, p.w);
+#ifdef TAA
+    const float4 pb = mul(float4(i.pos, 1.0), before);
+    const float2 gb = trunc(pb.xy / pb.w * 16.0 * xyoff.z) / (16.0 * xyoff.z);
+    o.now = float3(px0 * p.w, p.w);
+    o.was = taa.z > 0.5 && pb.w > 0.0 ? float3((gb - xyoff.xy + target.w) * pb.w, pb.w) : float3(0.0, 0.0, -1.0);
+#endif
     o.fogf = fog.z > 0.5 ? floor(clamp(fog.y * (fog.x - p.w), 0.0, 255.0)) : 255.0;
     if (family.z > 0.5)
     {

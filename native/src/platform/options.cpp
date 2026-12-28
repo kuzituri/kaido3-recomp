@@ -49,6 +49,12 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             out.show_fps = true;
         } else if (a == "--fullscreen") {
             out.fullscreen = true;
+        } else if (a == "--aa") {
+            if (!next(out.aa)) return false;
+            if (out.aa != "none" && out.aa != "fxaa" && out.aa != "msaa" && out.aa != "taa" && out.aa != "ssaa") {
+                err = "--aa must be none, fxaa, msaa, taa or ssaa, not '" + out.aa + "'";
+                return false;
+            }
         } else if (a == "--render-scale") {
             std::string v;
             if (!next(v)) return false;
@@ -185,7 +191,7 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
 const char* usage_text() {
     return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
            "                    [--fixed-step] [--load-waits on|off] [--stats] [--driver direct3d12|vulkan] [--prefer-low-power] [--scene boot|test]\n"
-           "                    [--fullscreen] [--render-scale auto|1|2|3|4|5]\n"
+           "                    [--fullscreen] [--render-scale auto|1|2|3|4|5] [--aa none|fxaa|msaa|taa|ssaa]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"

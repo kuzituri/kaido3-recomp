@@ -17,6 +17,10 @@ cbuffer CourseVsParams : register(b0)
                                // or beyond the near plane or light[2][3], light[3][3] px from the middle when these are not 0)
     row_major float4x4 light2; // the same beam of the other car; [0][3] = 1: on, [1][3] = its strength
     float4 rs;                 // x = render scale (the 1/16 grid gets finer with it)
+#ifdef TAA
+    float4 taa;                // xy = camera shift in logical pixels, z = 1: `before` is known
+    row_major float4x4 before; // `mvp` of the frame before
+#endif
 };
 
 struct VSIn
@@ -38,6 +42,10 @@ struct VSOut
     float ahead : TEXCOORD4;                // distance to the far plane, negative = beyond
     float2 luv2 : TEXCOORD5;                // beam of the other car
     noperspective float lamp2 : TEXCOORD6;
+#ifdef TAA
+    float3 now : TEXCOORD7;                 // see model_vs.hlsl
+    float3 was : TEXCOORD8;
+#endif
 };
 
 VSOut main(VSIn i)
@@ -46,12 +54,23 @@ VSOut main(VSIn i)
     float w = p.w;
     if (abs(w) < 1e-6) w = 1e-6;
     // VU1 FTOI4 truncates X/W, Y/W: the vertices sit on the GS 1/16 sub-pixel grid (floor), race_start.md 16.3
-    const float px = scr.x * 0.5 + floor((p.x / w) * 16.0 * rs.x) / (16.0 * rs.x) - 2048.0 + 0.5;
-    const float py = scr.y * 0.5 + floor((p.y / w) * 16.0 * rs.x) / (16.0 * rs.x) - 2048.0 + 0.5 + scr.z;
+    float px = scr.x * 0.5 + floor((p.x / w) * 16.0 * rs.x) / (16.0 * rs.x) - 2048.0 + 0.5;
+    float py = scr.y * 0.5 + floor((p.y / w) * 16.0 * rs.x) / (16.0 * rs.x) - 2048.0 + 0.5 + scr.z;
+#ifdef TAA
+    const float2 px0 = float2(px, py);
+    px += taa.x;
+    py += taa.y;
+#endif
     const float2 ndc = float2(px * 2.0 / scr.x - 1.0, 1.0 - py * 2.0 / scr.y);
     VSOut o;
     o.pos = float4(ndc * w, scr.w, w);       // z / w = near / w
     o.uv = i.uv;
+#ifdef TAA
+    const float4 pb = mul(float4(i.pos, 1.0), before);
+    const float2 gb = floor(pb.xy / pb.w * 16.0 * rs.x) / (16.0 * rs.x);
+    o.now = float3(px0 * w, w);
+    o.was = taa.z > 0.5 && pb.w > 0.0 ? float3((scr.xy * 0.5 + gb - 2048.0 + 0.5 + float2(0.0, scr.z)) * pb.w, pb.w) : float3(0.0, 0.0, -1.0);
+#endif
     o.col = float4(round(i.col.rgb * 255.0) * (fog.w > 0.5 ? 1.0 : 0.5), i.col.a * 255.0 / 256.0);
     // F = min(k (c - w), 255), FTOI4, GS F = bits 4..11 (race_start.md 16.1). The game leaves out objects past the end of the fog; F < 0
     // on the rest of a larger object is held at 0 here.
