@@ -79,6 +79,7 @@ build\native\Release\kaido_native.exe --game game --memcard <メモリーカー�
 | `--show-fps` | FPS の表示（F3 で切り替え） |
 | `--fullscreen` | フルスクリーンで始める（F11 か Alt+Enter で切り替え） |
 | `--render-scale auto\|1..5` | 描画の解像度（640x448 の倍数。5 = 3200x2240 で 4K の画面用）。既定は `auto`（ウィンドウの大きさに合わせる）、1 = 元の解像度で、`--fixed-step` と `--input-script` の実行の既定。F10 で順に切り替え |
+| `--aa none\|fxaa\|msaa\|taa\|ssaa` | 3D のアンチエイリアス。既定は `none`。`msaa` は 4 サンプル、`ssaa` は縦横 2 倍の解像度で描く。F9 で順に切り替え |
 | `--fixed-step --frames N --capture-dir DIR [--capture-from F]` | 比較用にフレームを書き出す、決まった進み方の実行 |
 | `--input-script SCRIPT` | 入力の台本 `秒:ボタン:押す時間ms,...`（オラクルの `PS2X_INPUT_SCRIPT` と同じ時刻の単位） |
 | `--log-scene` | 場面の切り替えと入力の時刻をログに出す |
