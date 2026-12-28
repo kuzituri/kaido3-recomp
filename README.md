@@ -7,38 +7,48 @@ A project to run KAIDO -Touge no Densetsu- (KAIDO-峠の伝説-, `SLPM_660.22`) 
 The repository has two parts:
 
 - **Native port** (`native/`): a C++ re-implementation of the game on SDL3 and NVRHI (Direct3D 12 or Vulkan). It runs no PS2 code at run time: there is no EE, IOP, VU or GS emulation. Each screen is rewritten from the game's own disc assets and logic. This is the goal of the project.
-- **Oracle** (`PS2Recomp/`): a fork of the [PS2Recomp](https://github.com/ran-j/PS2Recomp) static recompiler with a GS reimplementation (CPU and OpenGL renderers). It runs the original game code and is used to produce the reference frames and traces that every native screen is compared with.
+- **Oracle** (`PS2Recomp/`): a fork of the [PS2Recomp](https://github.com/ran-j/PS2Recomp) static recompiler with a GS reimplementation (CPU and OpenGL renderers). It runs the original game code and produces the traces used to study how the game works. The reference pictures now come from PCSX2.
 
 > No game data is included. You need your own legally obtained copy of the game. Data extracted from the disc, the generated game code (`PS2Recomp/ps2xRuntime/src/runner/sub_*.cpp`) and reference frames are never committed; the native port reads everything from the disc and the memory card at run time.
 
-![Driving on the TEST COURSE in the native port](docs/screenshot-native-test-course.png)
+![A race in the native port: a mountain road at night, passing cherry trees and spectators](docs/screenshot-native-race.jpg)
 
-*Driving on the TEST COURSE (TUNE UP -> TEST RUN), drawn by the native port.*
+*An SP BATTLE against a rival, drawn by the native port for a 4K display (2880x2160 in 4:3) with SSAA.*
 
-| Title screen | GARAGE |
+| View from the seat, with the mirror | Chasing a rival |
 |---|---|
-| ![Title screen drawn by the native port](docs/screenshot-native-title.png) | ![GARAGE drawn by the native port](docs/screenshot-native-garage.png) |
+| ![Race seen from the driver's seat with the mirror at the top](docs/screenshot-native-race-seat.jpg) | ![Following the rival's car on an autumn mountain road](docs/screenshot-native-race-autumn.jpg) |
 
-*All frames are drawn by the native port (no PS2 code at run time).*
+*All pictures are drawn by the native port at 4K with SSAA (no PS2 code at run time).*
 
 ## Status (native port)
 
-| Screen | State |
+As of 2026-12-28, CONQUEST can be played through from the start to HOME, shopping by day, races against rivals at night, the results and saving.
+
+| Part | State |
 |---|---|
-| LOAD SYSTEM DATA, copyright, opening movie, title, attract loop | done, compared with the oracle |
-| Game-mode select, CONQUEST sub menu | done |
-| HOME (screen 0x0D): built from the save, cursor, OK on GARAGE | done |
-| GARAGE (screen 0x0A): 3D car (body, wheels from the save, rear licence plate), floor reflection, shadow, 2D menu; front and rear views | done, within 35 dB (car region about 37 dB) |
-| TUNE UP (0x2C) -> TEST RUN (0x2A): course select, direction / weather, shift-assist popup, fade | done, within 35 dB |
-| TEST COURSE (race 0x34): course and car, START YOUR ENGINE / countdown / GO, HUD (speed, gear, tachometer, TIRE and BRAKE gauges) | start view within 35 dB; driving works |
-| Driving on the TEST COURSE: engine, gearbox (MT), throttle / brake / ABS, steering, tyre forces, suspension, road surface, wall collision, tyre smoke, skid marks, dirt, brake glow | in progress: translated from the game's code and checked against oracle traces; a few constants are still fitted |
-| Everything else (other courses, races against rivals, shops, ...) | not started |
+| Start, opening movie, title, attract loop, game-mode select, NEW GAME | done |
+| HOME (day and night), GO DAY TIME and the passing of days, KAIDO THEATER, MYSTERIOUS SHOP, END GAME | done. Missing: some news on the daytime HOME, RIVAL BATTLE of KAIDO THEATER |
+| GARAGE: 3D car, choice of owned cars, TUNE UP (SETTING, ROM SETTING, PARTS LIBRARY, TEST RUN), NUMBER PLATE, DOLL, rival / sponsor / course information | done. Missing: CONNECTION NET, aftermarket wheels and mufflers |
+| Daytime SHOP: the three CAR DEALERs, PARTS SHOP, DRESS UP SHOP | done. Missing: DEMONSTRATION MODEL, STATE CAR and the R1 list in the CAR DEALERs, the daytime TIE-UP SPONSOR |
+| Races at night (GO PASS): parking area, SP / CA / TA / FL / LF battles, PRACTICE, ghosts, results, winning parts and cars, movies | done. Missing: replays |
+| CATEGORY RACE: NORMAL, ADVANCE, GYMKHANA, MASTER | done; MASTER not yet compared with the original. Missing: COURSE DATA of GYMKHANA, the screen for a higher C-Lv |
+| Driving: engine, gearbox, tyres, suspension, collisions, weather | done; the values of 6 cars (FF / FR / MR / 4WD) match PCSX2 over 500 frames |
+| Sound: BGM, effects, engine | done. Missing: the sound of other cars |
+| Saving and loading | done, in a form that PCSX2 reads as it is. Missing: saving replays |
+| Rendering: up to 4K, fullscreen, anti-aliasing (FXAA / MSAA / TAA / SSAA) | done |
+| RECORD CHALLENGE, RECORD TOUR, REPLAY THEATER, VS BATTLE, steering-wheel controllers | not started |
 
-- Up to HOME it runs at 60 fps on the development PC with a few percent of one CPU core (3D scenes not measured yet); Direct3D 12 and Vulkan output match.
-- Saving goes to `<game folder>/mc0` (the previous save is copied to `<game folder>/mc0_backup/<time>/` first); a folder given with `--memcard` is only written with `--memcard-write`.
-- No BGM or sound effects yet (only the opening movie has sound; the sound driver is not ported).
+Known problems:
 
-Acceptance per screen: PSNR of at least 35 dB against the oracle's frames (interlace handled on the comparison side; text areas are checked by eye). Details: [native/docs/DESIGN.md](native/docs/DESIGN.md), formats in [native/docs/FORMATS.md](native/docs/FORMATS.md), per-screen specs in [native/docs/scenes/](native/docs/scenes/).
+- At higher resolutions, textures can be out of place on some screens, such as the race results.
+- In the parking area, the view cannot be moved to a space without a car, and the car of a beaten rival can stay.
+
+On the development PC, races run at 60 fps in 3840x2160 fullscreen (on Direct3D 12 with every kind of anti-aliasing; on Vulkan checked with all but SSAA).
+
+Saving goes to `<game folder>/mc0` (the previous save is copied to `<game folder>/mc0_backup/<time>/` first); a folder given with `--memcard` is only written with `--memcard-write`.
+
+Acceptance per screen: PSNR of at least 35 dB against PCSX2 at the original resolution (the whole picture, text included; interlace handled on the comparison side). The remaining work is listed in [native/docs/unported.md](native/docs/unported.md), the design in [native/docs/DESIGN.md](native/docs/DESIGN.md), formats in [native/docs/FORMATS.md](native/docs/FORMATS.md) and per-screen specs in [native/docs/scenes/](native/docs/scenes/).
 
 ## Layout
 
@@ -86,7 +96,7 @@ build\native\Release\kaido_native.exe --game game --memcard <folder with your me
 | `--dev-garage3d` | development: start in a pinned GARAGE state |
 | `--dev-race` | development: start on the TEST COURSE |
 
-Comparison with the oracle: `python -I native/tools/compare_native.py --help`.
+Comparison with PCSX2: [native/docs/pcsx2_compare.md](native/docs/pcsx2_compare.md).
 
 ## Oracle
 

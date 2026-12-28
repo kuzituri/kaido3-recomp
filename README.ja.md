@@ -7,38 +7,48 @@ KAIDO-峠の伝説-（`SLPM_660.22`）を、エミュレーターより軽く Wi
 リポジトリは 2 つの部分からできています。
 
 - **ネイティブ版**（`native/`）: SDL3 と NVRHI（Direct3D 12 または Vulkan）の上で、ゲームを C++ で作り直したものです。実行中に PS2 のコードは使いません（EE、IOP、VU、GS のエミュレーションはありません）。画面ごとに、ゲーム自身のディスクのデータと処理を読み解いて書き直します。これがこのプロジェクトの目標です。
-- **オラクル**（`PS2Recomp/`）: 静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) のフォークに、GS の再現（CPU と OpenGL の描画）を加えたものです。元のゲームのコードを動かし、ネイティブ版の画面と見比べるための正解のフレームと追跡ログを作ります。
+- **オラクル**（`PS2Recomp/`）: 静的リコンパイラ [PS2Recomp](https://github.com/ran-j/PS2Recomp) のフォークに、GS の再現（CPU と OpenGL の描画）を加えたものです。元のゲームのコードを動かし、中の処理を調べるための追跡ログを作ります。画面の正解には、今は PCSX2 の画面を使います。
 
 > ゲームのデータは含まれていません。正規に入手したゲームが必要です。ディスクから抜き出したデータ、生成したゲームのコード（`PS2Recomp/ps2xRuntime/src/runner/sub_*.cpp`）、正解のフレームはコミットしません。ネイティブ版は、すべてを実行時にディスクとメモリーカードから読みます。
 
-![ネイティブ版で TEST COURSE を走っているところ](docs/screenshot-native-test-course.png)
+![ネイティブ版のレース中の画面。夜の峠で、桜と観客の横を走っているところ](docs/screenshot-native-race.jpg)
 
-*TEST COURSE（TUNE UP → TEST RUN）を走っているところ。ネイティブ版が描いた画面です。*
+*ライバルとの SP BATTLE。ネイティブ版で、4K の画面（4:3 の 2880x2160）用に SSAA を付けて描いたものです。*
 
-| タイトル画面 | GARAGE |
+| 車内視点とミラー | 前を走るライバル |
 |---|---|
-| ![ネイティブ版が描いたタイトル画面](docs/screenshot-native-title.png) | ![ネイティブ版が描いた GARAGE](docs/screenshot-native-garage.png) |
+| ![車内視点のレース画面。上にミラーが出ている](docs/screenshot-native-race-seat.jpg) | ![紅葉の峠でライバルの車を追っているところ](docs/screenshot-native-race-autumn.jpg) |
 
-*どれもネイティブ版が描いた画面です（実行中に PS2 のコードは使いません）。*
+*どれもネイティブ版が 4K + SSAA で描いた画面です（実行中に PS2 のコードは使いません）。*
 
 ## 現状（ネイティブ版）
 
-| 画面 | 状態 |
+2026-12-28 の時点で、CONQUEST は、起動から HOME、昼の買い物、夜の峠でのライバルとのレース、結果、保存までを通して遊べます。
+
+| 部分 | 状態 |
 |---|---|
-| LOAD SYSTEM DATA、著作権表示、オープニングムービー、タイトル、デモのループ | 完成、オラクルと照合済み |
-| ゲームモード選択画面、CONQUEST の小メニュー | 完成 |
-| HOME（画面 0x0D）: セーブから組み立て、カーソル、GARAGE で決定 | 完成 |
-| GARAGE（画面 0x0A）: 3D の車（車体、セーブにもとづくホイール、後ろのナンバープレート）、床への映り込み、影、2D メニュー。前向きと後ろ向き | 完成、35dB 以上（車の範囲は約 37dB） |
-| TUNE UP（0x2C）→ TEST RUN（0x2A）: コースの選択、向き・天候、シフトアシストの確認、フェード | 完成、35dB 以上 |
-| TEST COURSE（レース 0x34）: コースと車、START YOUR ENGINE・カウントダウン・GO、HUD（速度、ギア、回転計、TIRE と BRAKE のゲージ） | スタートの画面は 35dB 以上。走行できる |
-| TEST COURSE の走行: エンジン、ギア（MT）、アクセル・ブレーキ・ABS、ステアリング、タイヤの力、サスペンション、路面、壁との衝突、タイヤスモーク、スキッドマーク、土ぼこり、ブレーキの赤熱 | 作業中: ゲームのコードから書き起こし、オラクルの追跡ログと照合。一部の定数はまだ合わせ込み |
-| それ以外（ほかのコース、ライバルとのレース、ショップなど） | 未着手 |
+| 起動、オープニングムービー、タイトル、デモのループ、ゲームモード選択、NEW GAME | 実装済み |
+| HOME（昼と夜）、GO DAY TIME と日付の進行、KAIDO THEATER、MYSTERIOUS SHOP、END GAME | 実装済み。残り: 昼の HOME のニュースの一部、KAIDO THEATER の RIVAL BATTLE |
+| GARAGE: 3D の車、所持車の選択、TUNE UP（SETTING、ROM SETTING、PARTS LIBRARY、TEST RUN）、NUMBER PLATE、DOLL、ライバル・スポンサー・コースの情報 | 実装済み。残り: CONNECTION NET、社外のホイールとマフラー |
+| 昼の SHOP: CAR DEALER（3 種類）、PARTS SHOP、DRESS UP SHOP | 実装済み。残り: CAR DEALER の DEMONSTRATION MODEL、STATE CAR、R1 の一覧、昼の TIE-UP SPONSOR |
+| 夜のレース（GO PASS）: パーキング、SP / CA / TA / FL / LF の対戦、PRACTICE、ゴースト、結果、パーツや車の獲得、ムービー | 実装済み。残り: リプレイ |
+| CATEGORY RACE: NORMAL、ADVANCE、GYMKHANA、MASTER | 実装済み。MASTER は元のゲームとの見比べがまだ。残り: GYMKHANA の COURSE DATA、C-Lv が上がったときの画面 |
+| 車の走り: エンジン、ギア、タイヤ、サスペンション、衝突、天候 | 実装済み。FF / FR / MR / 4WD の 6 台で、500 フレームの数値が PCSX2 と一致 |
+| 音: BGM、効果音、エンジン音 | 実装済み。残り: ほかの車の音 |
+| 保存と読み込み | 実装済み。PCSX2 でそのまま読める形で書く。残り: リプレイの保存 |
+| 描画: 4K までの解像度、フルスクリーン、アンチエイリアス（FXAA / MSAA / TAA / SSAA） | 実装済み |
+| RECORD CHALLENGE、RECORD TOUR、REPLAY THEATER、VS BATTLE、ハンドル型コントローラー | 未着手 |
 
-- HOME までは、開発機で 60fps、CPU は 1 コアの数 % で動きます（3D の場面は未計測）。Direct3D 12 と Vulkan の出力は一致します。
-- セーブは `<game フォルダー>/mc0` に書かれます（以前のセーブは先に `<game フォルダー>/mc0_backup/<時刻>/` へ複製されます）。`--memcard` で指定したフォルダーは、`--memcard-write` を付けたときだけ書き込まれます。
-- BGM と効果音はまだありません（音が出るのはオープニングムービーだけで、サウンドドライバーは移植していません）。
+わかっている問題:
 
-画面ごとの合格基準は、オラクルのフレームに対して PSNR 35dB 以上です（インターレースは比べる側で扱い、文字の部分は目視で確かめます）。詳しくは [native/docs/DESIGN.md](native/docs/DESIGN.md)、形式は [native/docs/FORMATS.md](native/docs/FORMATS.md)、画面ごとの仕様は [native/docs/scenes/](native/docs/scenes/) にあります。
+- 解像度を上げると、レースの結果などの画面でテクスチャの位置がずれることがあります。
+- パーキングで、車のいない場所に画面を合わせられません。倒した相手の車が残ることがあります。
+
+開発機では、レース中も 3840x2160 の全画面で 60fps で動きます（Direct3D 12 ではどのアンチエイリアスでも。Vulkan では SSAA 以外で確認済み）。
+
+セーブは `<game フォルダー>/mc0` に書かれます（以前のセーブは先に `<game フォルダー>/mc0_backup/<時刻>/` へ複製されます）。`--memcard` で指定したフォルダーは、`--memcard-write` を付けたときだけ書き込まれます。
+
+画面の合格基準は、元の解像度で PCSX2 の画面に対して PSNR 35dB 以上です（文字も含めた画面全体。インターレースは比べる側で扱います）。残っている作業の一覧は [native/docs/unported.md](native/docs/unported.md)、設計は [native/docs/DESIGN.md](native/docs/DESIGN.md)、形式は [native/docs/FORMATS.md](native/docs/FORMATS.md)、画面ごとの仕様は [native/docs/scenes/](native/docs/scenes/) にあります。
 
 ## 構成
 
@@ -86,7 +96,7 @@ build\native\Release\kaido_native.exe --game game --memcard <メモリーカー�
 | `--dev-garage3d` | 開発用: GARAGE の決まった状態から始める |
 | `--dev-race` | 開発用: TEST COURSE から始める |
 
-オラクルとの比較: `python -I native/tools/compare_native.py --help`
+PCSX2 の画面との比べ方: [native/docs/pcsx2_compare.md](native/docs/pcsx2_compare.md)
 
 ## オラクル
 

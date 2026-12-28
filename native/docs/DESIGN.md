@@ -1241,7 +1241,7 @@ sounds from the first label of the race, so both follow a shorter load.
   Pictures and films are enlarged bilinearly. At scale 1 every formula is the old one.
 - **Fullscreen:** borderless at the resolution of the desktop, `--fullscreen`, F11 or Alt+Enter; the 4:3 picture stays, the cursor is hidden.
 - **Checked:** scale 1 is byte-identical to the build before in 74 frames of 7 cases (load, film, GARAGE, race). At scale 5 Direct3D 12 and Vulkan
-  differ by more than 1 / 255 in at most 916 of 21.5 million values of a frame (cause not looked into). Not tried on a real 4K display.
+  differ by more than 1 / 255 in at most 916 of 21.5 million values of a frame (cause not looked into).
 
 ## 23. Implemented: anti-aliasing (2026-12-28)
 
@@ -1262,4 +1262,5 @@ sounds from the first label of the race, so both follow a shorter load.
 - **Checked:** none is byte-identical to the build before in the 74 frames of section 22, on Direct3D 12. Each method on both APIs at scale 2 in GARAGE,
   the map of COURSE INFO, a battle, a drive, the view from the seat with the mirror, and a rival drawn as a ghost (test build), with the NVRHI validation
   layer on and no messages. Direct3D 12 and Vulkan agree to 1 / 255 but for up to about 2200 values of a frame with FXAA (up to 39 / 255) and 450 with TAA (up
-  to 24). 60 fps with each at 1920 x 1080 fullscreen on the development PC.
+  to 24). 60 fps with each at 1920 x 1080 fullscreen on the development PC, and at
+  3840 x 2160 (virtual super resolution, not a real 4K display) with each on Direct3D 12 and with all but SSAA on Vulkan (steady speed not measured).
