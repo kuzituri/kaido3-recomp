@@ -199,6 +199,13 @@ Local axes: x = forward F (rows C+0x10), y = up U (C+0x20), z = right (C+0x30). 
 The steering ramp (`FUN_00166B40`) runs before the world step and reads C+0x6C as the end of the previous car step left it (`FUN_0016CF00` runs
 `FUN_0016CB70` and `FUN_0016C750` a second time at its end). The steering geometry (`FUN_0016C200`) reads the value after the contact.
 
+### 6.3c Road strip of a wheel  FACT
+Each wheel has a record at C+0x1450 + 0x60 * wheel whose first two halfwords are {section, strip}. After every car step `FUN_001713A0` calls
+`FUN_00191EC0` -> `FUN_0018F4D0`: the strip whose own quad (strip record +0x0C: four corners in the {x, z} table at section +0x02; +0x14 height,
++-1000) contains the hub; tested are the last strip, +1, -1, +2, -2, +3, -3, the joints of the section, then everything. The polygons of
+neighbouring strips overlap by half a strip, so the strip decides which polygon carries the wheel (`FUN_0018FDD0`: this strip, +1, -1, +2, -2, joints)
+and in which order the walls are tested (`FUN_001956D0`: for each wheel its strip, +1, -1, joints). Two contacts in one frame act one after the other.
+
 ### 6.4 Native implementation
 `native/src/game/course_collision.{h,cpp}` (`query_walls`, `merge_wall_contacts`) and `native/src/game/car_physics.cpp` (`box_pose`, `wall_step`).
 

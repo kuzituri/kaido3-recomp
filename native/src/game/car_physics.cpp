@@ -418,6 +418,7 @@ void CarPhysics::reset(const float slot[3], const float ahead[3], const float be
     for (int i = 0; i < 3; ++i) ee::store3(st_.rot + 3 * i, rot.r[i]);
     GroundHit road;
     if (!col_ || !col_->query_ground(p0.x.v, p0.y.v, p0.z.v, road)) road.surface_y = slot[1];
+    std::fill(std::begin(st_.wheel_strip), std::end(st_.wheel_strip), col_ ? col_->find_strip(p0.x.v, p0.y.v, p0.z.v, -1) : -1);
     const V3 org = {p0.x, F(0.300000012f) + F(road.surface_y), p0.z};
     const V3 pos = ee::add(org, ee::mul(rot, {spec_.com_x, spec_.com_y, 0.0f}));   // FUN_0016F2C0
     ee::store3(st_.origin, org);
@@ -487,7 +488,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         const V3 loc = ee::load3(kHubLocal[w]);
         hub1f[w] = ee::mul_point(rot, org, loc);
         hub200[w] = ee::mul_point(rot, org, {loc.x, loc.y + F(st_.susp_z[w]), loc.z});
-        if (col_ && col_->loaded()) col_->query_ground(hub200[w].x.v, hub200[w].y.v, hub200[w].z.v, ghit[w]);
+        if (col_ && col_->loaded()) col_->query_ground(hub200[w].x.v, hub200[w].y.v, hub200[w].z.v, st_.wheel_strip[w], ghit[w]);
         st_.wheel_kind[w] = ghit[w].kind;
         N = ee::add(N, ee::load3(ghit[w].normal));
         const uint8_t kind = ghit[w].kind;
@@ -1003,7 +1004,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         for (int w = 0; w < 4; ++w) {
             const V3 h = ee::mul_point(r1, o1, {kHubLocal[w][0], F(kHubLocal[w][1]) + F(st_.susp_z[w]), kHubLocal[w][2]});
             GroundHit hit;
-            if (col_ && col_->loaded()) col_->query_ground(h.x.v, h.y.v, h.z.v, hit);
+            if (col_ && col_->loaded()) col_->query_ground(h.x.v, h.y.v, h.z.v, st_.wheel_strip[w], hit);
             st_.wheel_kind[w] = hit.kind;
             ee::store3(st_.ground_point[w], {h.x, hit.hit ? F(hit.draw_y) : h.y, h.z});
             for (int i = 0; i < 3; ++i) st_.ground_shade[i] += 0.25f * hit.shade[i];
@@ -1089,7 +1090,7 @@ void CarPhysics::wall_step(F inv_mass) {
     if (!st_.box_valid) st_.box_prev = cur;
     st_.box_valid = true;
     std::vector<WallContact> raw, contacts;
-    col_->query_walls(cur, st_.box_prev, raw);
+    col_->query_walls(cur, st_.box_prev, st_.wheel_strip, raw);
     const WallContact* deepest = merge_wall_contacts(raw, contacts);
 
     V3 pos = ee::load3f(st_.pos);
@@ -1281,8 +1282,9 @@ void CarPhysics::end_slip() {
         const float* hub = w < 2 ? spec_.hub_f : spec_.hub_r;
         const V3 p = ee::mul_point(rot, org, {hub[0], F(hub[1]) + F(st_.susp_z[w]), (w & 1) ? hub[2] : -hub[2]});
         GroundHit hit;
-        if (col_ && col_->loaded()) col_->query_ground(p.x.v, p.y.v, p.z.v, hit);
+        if (col_ && col_->loaded()) col_->query_ground(p.x.v, p.y.v, p.z.v, st_.wheel_strip[w], hit);
         N = ee::add(N, ee::load3(hit.normal));
+        if (col_) st_.wheel_strip[w] = col_->find_strip(p.x.v, p.y.v, p.z.v, st_.wheel_strip[w]);
     }
     N = ee::normalize(N);
     const V3 A = ee::normalize(ee::cross(N, rot.r[2])), Bg = ee::normalize(ee::cross(A, N));

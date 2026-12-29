@@ -46,11 +46,17 @@ public:
     // Port of gq.py / FUN_0018FA40 on TOC 14189: highest triangle/quad containing (x, z)
     // with surface_y <= y + 0.5f.
     bool query_ground(float x, float y, float z, GroundHit& out) const;
+    // The search of the game from the road strip of a wheel: this strip first, then its neighbours. The polygons of neighbours overlap.
+    // Without a result there (or with strip -1) the search above.
+    bool query_ground(float x, float y, float z, int32_t strip, GroundHit& out) const;
+    // Road strip whose own quad contains the point, searched from the strip of the last frame (-1 = everywhere). FUN_0018F4D0.
+    int32_t find_strip(float x, float y, float z, int32_t strip) const;
 
     // Wall edges of the road mesh (section +0x50 table, type 0): vertical quads (edge v0 -> v1, y from lowest-1 to +100).
     // Types 17 to 26 are the GYMKHANA cones: upright cylinders whose diameter is the edge.
     // box / prev = car box of this frame and of the previous one: the test is swept along the motion between them.
-    void query_walls(const Obb& box, const Obb& prev, std::vector<WallContact>& out) const;
+    // strips = road strips of the four wheels (find_strip): only their walls and those of the neighbours are tested, in this order.
+    void query_walls(const Obb& box, const Obb& prev, const int32_t strips[4], std::vector<WallContact>& out) const;
 
 private:
     struct Vec3 {
@@ -69,13 +75,33 @@ private:
         uint32_t v0 = 0;
         uint32_t v1 = 0;
         uint16_t type = 0xFFFF;
-        int32_t strip = -1;
     };
     struct WallStrip {
         uint32_t wall_start = 0;
         uint32_t wall_count = 0;
+        uint32_t tri_start = 0;
+        uint32_t tri_count = 0;
+        uint32_t section = 0;
+        float quad[4][2] = {};   // its area on the plan: x, z
+        int corners = 0;
+        float y = 0.0f;
+    };
+    struct Section {
+        int32_t first_strip = 0, strips = 0;
+        struct Link {
+            int16_t strip, to_section, to_strip;   // strip -1 = none
+        } links[6];   // joints to other sections
     };
 
+    struct Hit {
+        const Tri* t = nullptr;
+        ee::F h;
+        ee::V3 n;
+    };
+    bool test_tri(const Tri& t, float x, float z, Hit& hit) const;
+    bool in_strip(int32_t strip, float x, float y, float z) const;
+    bool strip_hit(int32_t strip, float x, float z, bool skip_kerb, Hit& hit) const;
+    void fill_hit(const Hit& hit, const Hit* road, float x, float z, GroundHit& out) const;
     static bool is_cone(uint16_t type) { return type >= 17 && type <= 26; }
     void road_shade(const Tri& t, float x, float z, float out[3]) const;
 
@@ -93,7 +119,7 @@ private:
 
     std::vector<WallEdge> wall_edges_;
     std::vector<WallStrip> wall_strips_;
-    std::vector<std::vector<uint32_t>> wall_grid_;
+    std::vector<Section> sections_;
 
     static uint8_t type_to_kind(uint16_t type, uint32_t ca_open);
     bool add_section(const std::vector<uint8_t>& d, size_t S, std::string& err);

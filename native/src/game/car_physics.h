@@ -214,6 +214,7 @@ struct CarPhysicsState {
     float wheel_contact_pos[4][3] = {}; // wheel+0x250: contact point used by AI speed scale (3.6)
     float ground_shade[3] = {1.0f, 1.0f, 1.0f};   // mean road colour under the wheels
     uint8_t wheel_kind[4] = {};
+    int32_t wheel_strip[4] = {-1, -1, -1, -1};   // road strip under each wheel at the end of the last step
     float boost_bar = 0.0f;     // phys+0xB90
     float boost_fac = 1.0f;     // phys+0xB98
     bool started = false;       // first controlled (post-GO) frame has run

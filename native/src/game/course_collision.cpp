@@ -84,6 +84,7 @@ bool CourseCollision::load(const IFileSource& game, uint32_t road_toc, uint32_t 
     road_tris_.clear();
     wall_edges_.clear();
     wall_strips_.clear();
+    sections_.clear();
 
     BuildToc toc;
     if (!toc.load(game, err)) return false;
@@ -172,23 +173,35 @@ bool CourseCollision::add_section(const std::vector<uint8_t>& d, size_t S, std::
         }
     }
 
-    // Road strips: section +0x48 .. +0x4C, 28 bytes each (FUN_00195120: +0x04 u16 wall count, +0x06 u16 wall start).
+    // Road strips: section +0x48 .. +0x4C, 28 bytes each (FUN_00195120: +0x00 u16 polygon count, +0x02 first polygon, +0x04 wall count,
+    // +0x06 first wall). The section starts with the number of strips and, at +0x04, six joints {strip, other section, its strip}.
+    Section sec;
+    sec.first_strip = static_cast<int32_t>(s_base);
+    for (int i = 0; i < 6; ++i) {
+        const uint8_t* p = d.data() + S + 4 + 6 * i;
+        sec.links[i] = {static_cast<int16_t>(le16(p)), static_cast<int16_t>(le16(p + 2)), static_cast<int16_t>(le16(p + 4))};
+    }
     if (trioff > o48 && S + trioff <= d.size()) {
         const size_t ns = (trioff - o48) / 28;
+        sec.strips = static_cast<int32_t>(std::min<size_t>(ns, le16(d.data() + S)));
         wall_strips_.resize(s_base + ns);
         for (size_t s = 0; s < ns; ++s) {
             const uint8_t* p = d.data() + S + o48 + s * 28;
-            const uint16_t wcnt = le16(p + 4);
-            const uint16_t wstart = le16(p + 6);
-            wall_strips_[s_base + s] = {static_cast<uint32_t>(e_base + wstart), wcnt};
-            for (uint32_t k = 0; k < wcnt; ++k) {
-                const size_t ei = e_base + wstart + k;
-                if (ei < wall_edges_.size() && wall_edges_[ei].strip < 0) {
-                    wall_edges_[ei].strip = static_cast<int32_t>(s_base + s);
-                }
+            const size_t tris = le16(p), first = t_base + le16(p + 2);
+            wall_strips_[s_base + s] = {static_cast<uint32_t>(e_base + le16(p + 6)), le16(p + 4), static_cast<uint32_t>(first), static_cast<uint32_t>(tris),
+                                          static_cast<uint32_t>(sections_.size())};
+            WallStrip& st = wall_strips_[s_base + s];   // +0x0C four corners (0xFFFF = none) in the {x, z} table at section +0x02, +0x14 height
+            st.corners = le16(p + 18) == 0xFFFF ? 3 : 4;
+            st.y = lef(p + 20);
+            for (int c = 0; c < st.corners; ++c) {
+                const size_t at = S + le16(d.data() + S + 2) + 8ull * le16(p + 12 + 2 * c);
+                if (at + 8 > d.size()) continue;
+                st.quad[c][0] = lef(d.data() + at);
+                st.quad[c][1] = lef(d.data() + at + 4);
             }
         }
     }
+    sections_.push_back(sec);
 
     return true;
 }
@@ -231,20 +244,6 @@ void CourseCollision::build_grids() {
         for (int iz = iz0; iz <= iz1; ++iz)
             for (int ix = ix0; ix <= ix1; ++ix) road_grid_[iz * kGridN + ix].push_back(ti);
     }
-
-    wall_grid_.assign(kGridN * kGridN, {});
-    for (uint32_t wi = 0; wi < wall_edges_.size(); ++wi) {
-        const WallEdge& e = wall_edges_[wi];
-        if (e.type != 0 && !is_cone(e.type)) continue;
-        const float wmin_x = std::min(e.a[0], e.b[0]) - 3.0f, wmax_x = std::max(e.a[0], e.b[0]) + 3.0f;
-        const float wmin_z = std::min(e.a[2], e.b[2]) - 3.0f, wmax_z = std::max(e.a[2], e.b[2]) + 3.0f;
-        const int ix0 = std::clamp(static_cast<int>(std::floor((wmin_x - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
-        const int ix1 = std::clamp(static_cast<int>(std::floor((wmax_x - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
-        const int iz0 = std::clamp(static_cast<int>(std::floor((wmin_z - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
-        const int iz1 = std::clamp(static_cast<int>(std::floor((wmax_z - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
-        for (int iz = iz0; iz <= iz1; ++iz)
-            for (int ix = ix0; ix <= ix1; ++ix) wall_grid_[iz * kGridN + ix].push_back(wi);
-    }
 }
 
 bool CourseCollision::query_ground(float x, float y, float z, GroundHit& out) const {
@@ -254,28 +253,13 @@ bool CourseCollision::query_ground(float x, float y, float z, GroundHit& out) co
     const int iz = std::clamp(static_cast<int>(std::floor((z - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
     const auto& cell = road_grid_[iz * kGridN + ix];
 
-    // The game searches the road strip of the car and its neighbours and takes the first polygon that contains the point. Here: the
-    // first one of the highest road level at or below y + 0.5.
-    struct Hit {
-        const Tri* t;
-        F h;
-        V3 n;
-    };
+    // Without a known strip: the first polygon of the highest road level at or below y + 0.5.
     std::array<Hit, 8> hits;
     size_t count = 0;
     float top = -1e9f;
     for (uint32_t ti : cell) {
-        const Tri& t = road_tris_[ti];
-        const int nv = (t.v[3] == kNoVertex) ? 3 : 4;
-        V3 v[4];
-        bool valid = true;
-        for (int k = 0; k < nv && valid; ++k) {
-            valid = t.v[k] < road_verts_.size();
-            if (valid) v[k] = {road_verts_[t.v[k]].x, road_verts_[t.v[k]].y, road_verts_[t.v[k]].z};
-        }
-        if (!valid || !point_in_poly_xz(v, nv, x, z)) continue;
-        Hit c{&t, 0.0f, {}};
-        c.h = polygon_height(v, nv == 4 && (t.flags & 1), x, z, c.n);
+        Hit c;
+        if (!test_tri(road_tris_[ti], x, z, c)) continue;
         if (!(std::fabs(c.n.y.v) >= 1e-4f) || c.h.v + kSurfaceOffset > y + 0.5f || count == hits.size()) continue;
         top = std::max(top, c.h.v);
         hits[count++] = c;
@@ -287,19 +271,114 @@ bool CourseCollision::query_ground(float x, float y, float z, GroundHit& out) co
     };
     const Hit* hit = first(false);
     if (!hit) return false;
-    out.kind = hit->t->kind;
+    fill_hit(*hit, hit->t->kind == 4 ? first(true) : hit, x, z, out);
+    return true;
+}
+
+bool CourseCollision::test_tri(const Tri& t, float x, float z, Hit& hit) const {
+    const int nv = (t.v[3] == kNoVertex) ? 3 : 4;
+    V3 v[4];
+    for (int k = 0; k < nv; ++k) {
+        if (t.v[k] >= road_verts_.size()) return false;
+        v[k] = {road_verts_[t.v[k]].x, road_verts_[t.v[k]].y, road_verts_[t.v[k]].z};
+    }
+    if (!point_in_poly_xz(v, nv, x, z)) return false;
+    hit.t = &t;
+    hit.h = polygon_height(v, nv == 4 && (t.flags & 1), x, z, hit.n);
+    return true;
+}
+
+bool CourseCollision::in_strip(int32_t strip, float x, float y, float z) const {   // FUN_001919E0
+    const WallStrip& s = wall_strips_[strip];
+    if (y > s.y + 1000.0f || y < s.y - 1000.0f) return false;
+    V3 v[4];
+    F cx = 0.0f, cz = 0.0f;
+    for (int c = 0; c < s.corners; ++c) {
+        v[c] = {s.quad[c][0], 0.0f, s.quad[c][1]};
+        cx = cx + v[c].x;
+        cz = cz + v[c].z;
+    }
+    const F dx = cx / F(static_cast<float>(s.corners)) - x, dz = cz / F(static_cast<float>(s.corners)) - z;
+    return dx * dx + dz * dz <= F(62500.0f) && point_in_poly_xz(v, s.corners, x, z);
+}
+
+int32_t CourseCollision::find_strip(float x, float y, float z, int32_t strip) const {
+    if (!loaded_) return -1;
+    if (strip >= 0 && static_cast<size_t>(strip) < wall_strips_.size()) {
+        const Section& sec = sections_[wall_strips_[strip].section];
+        const int32_t local = strip - sec.first_strip, n = sec.strips;
+        for (const int d : {0, 1, -1, 2, -2, 3, -3}) {
+            int32_t s = local + d;
+            if (n > 3 && (d > 1 || d < -1)) s = (s + n) % n;   // a course can be a ring
+            if (s >= 0 && s < n && in_strip(sec.first_strip + s, x, y, z)) return sec.first_strip + s;
+        }
+        for (const Section::Link& l : sec.links) {
+            if (l.strip == -1 || l.to_section < 0 || static_cast<size_t>(l.to_section) >= sections_.size()) continue;
+            const Section& to = sections_[l.to_section];
+            if (l.to_strip >= 0 && l.to_strip < to.strips && in_strip(to.first_strip + l.to_strip, x, y, z)) return to.first_strip + l.to_strip;
+        }
+    }
+    for (const Section& sec : sections_)
+        for (int32_t s = sec.first_strip; s < sec.first_strip + sec.strips; ++s)
+            if (in_strip(s, x, y, z)) return s;
+    return strip;
+}
+
+bool CourseCollision::strip_hit(int32_t strip, float x, float z, bool skip_kerb, Hit& hit) const {   // FUN_00190800
+    const WallStrip& s = wall_strips_[strip];
+    for (uint32_t t = s.tri_start; t < s.tri_start + s.tri_count && t < road_tris_.size(); ++t)
+        if (!(skip_kerb && road_tris_[t].kind == 4) && test_tri(road_tris_[t], x, z, hit)) return true;
+    return false;
+}
+
+bool CourseCollision::query_ground(float x, float y, float z, int32_t strip, GroundHit& out) const {
+    static constexpr int kNear[4] = {1, -1, 2, -2};
+    Hit hit, below;
+    int32_t found = -1;
+    if (loaded_ && strip >= 0 && static_cast<size_t>(strip) < wall_strips_.size()) {   // FUN_0018FDD0
+        const Section& sec = sections_[wall_strips_[strip].section];
+        const int32_t local = strip - sec.first_strip;
+        const auto test = [&](const Section& to, int32_t s) {
+            if (found < 0 && s >= 0 && s < to.strips && strip_hit(to.first_strip + s, x, z, false, hit)) found = to.first_strip + s;
+        };
+        test(sec, local);
+        for (const int d : kNear)
+            if (sec.strips > 0) test(sec, (sec.strips + local + d) % sec.strips);
+        for (const bool wide : {false, true})
+            for (const Section::Link& l : sec.links) {
+                if (l.strip == -1 || l.strip != local || l.to_section < 0 || static_cast<size_t>(l.to_section) >= sections_.size()) continue;
+                for (const int d : kNear) test(sections_[l.to_section], l.to_strip + (wide ? d : 0));
+            }
+    }
+    if (found < 0 || std::fabs((F(y) - hit.h).v) >= 100.0f) {
+        return query_ground(x, y, z, out);
+    }
+    out = GroundHit{};
+    const Hit* road = &hit;
+    if (hit.t->kind == 4) {   // the road below a kerb: in the same strip or one near it
+        const Section& sec = sections_[wall_strips_[found].section];
+        const int32_t local = found - sec.first_strip;
+        bool ok = strip_hit(found, x, z, true, below);
+        for (const int d : kNear)
+            if (!ok && local + d >= 0 && local + d < sec.strips) ok = strip_hit(found + d, x, z, true, below);
+        road = ok ? &below : nullptr;
+    }
+    fill_hit(hit, road, x, z, out);
+    return true;
+}
+
+void CourseCollision::fill_hit(const Hit& hit, const Hit* road, float x, float z, GroundHit& out) const {
+    out.kind = hit.t->kind;
     // On a kerb (kind 4) the car rides on the road polygon below it, or 0.02 m lower than the kerb when there is none
     // (FUN_0018FA40), and FUN_0032AD60 adds 0.005 m.
-    const Hit* road = (out.kind == 4) ? first(true) : hit;
-    F sy = (road ? road : hit)->h + F(kSurfaceOffset);
+    F sy = (road ? *road : hit).h + F(kSurfaceOffset);
     if (!road) sy = sy + F(-0.0199999996f);
     out.draw_y = sy.v;
     if (out.kind == 4) sy = sy + F(0.00499999989f);
     out.surface_y = sy.v;
-    ee::store3(out.normal, ee::normalize((road ? road : hit)->n));
-    road_shade(*(road ? road : hit)->t, x, z, out.shade);
+    ee::store3(out.normal, ee::normalize((road ? *road : hit).n));
+    road_shade(*(road ? *road : hit).t, x, z, out.shade);
     out.hit = true;
-    return out.hit;
 }
 
 // Colour of the triangle (of a quad: the half on the point's side of the diagonal v0-v2) interpolated at (x, z).
@@ -498,9 +577,9 @@ bool box_hits_cone(const Obb& box, const V3& disp_avg, const V3& a, const V3& b,
 
 }  // namespace
 
-void CourseCollision::query_walls(const Obb& box, const Obb& prev, std::vector<WallContact>& out) const {
+void CourseCollision::query_walls(const Obb& box, const Obb& prev, const int32_t wheel_strips[4], std::vector<WallContact>& out) const {
     out.clear();
-    if (!loaded_ || wall_grid_.empty()) return;
+    if (!loaded_) return;
 
     // The sweep uses the motion of the centre, the push-out estimate its mean with the motion of the first corner.
     const V3 disp = ee::sub(box.c, prev.c);
@@ -551,58 +630,29 @@ void CourseCollision::query_walls(const Obb& box, const Obb& prev, std::vector<W
         out.push_back(c);
     };
 
-    // FUN_00195630 / FUN_001956D0: collect unique {s, s+1, s-1} strips from the 4 box XZ corners.
-    if (!wall_strips_.empty()) {
-        std::array<int32_t, 16> strips{};
-        int strip_count = 0;
-        auto add_strip = [&](int32_t s) {
-            if (s < 0 || static_cast<size_t>(s) >= wall_strips_.size()) return;
-            for (int i = 0; i < strip_count; ++i) {
-                if (strips[i] == s) return;
-            }
-            if (strip_count < static_cast<int>(strips.size())) strips[strip_count++] = s;
-        };
-        auto closest_strip_at = [&](float px, float pz) -> int32_t {
-            const int ix = std::clamp(static_cast<int>(std::floor((px - grid_min_x_) * grid_inv_dx_)), 0, kGridN - 1);
-            const int iz = std::clamp(static_cast<int>(std::floor((pz - grid_min_z_) * grid_inv_dz_)), 0, kGridN - 1);
-            const auto& cell = wall_grid_[iz * kGridN + ix];
-            int32_t best_s = -1;
-            float best_d2 = 1e30f;
-            for (uint32_t wi : cell) {
-                const WallEdge& e = wall_edges_[wi];
-                if (e.strip < 0) continue;
-                const float abx = e.b[0] - e.a[0], abz = e.b[2] - e.a[2];
-                const float apx = px - e.a[0], apz = pz - e.a[2];
-                const float ab2 = abx * abx + abz * abz;
-                const float t = (ab2 > 1e-8f) ? std::clamp((apx * abx + apz * abz) / ab2, 0.0f, 1.0f) : 0.0f;
-                const float dx = apx - t * abx, dz = apz - t * abz;
-                const float d2 = dx * dx + dz * dz;
-                if (d2 < best_d2) {
-                    best_d2 = d2;
-                    best_s = e.strip;
-                }
-            }
-            return best_s;
-        };
-        const float sx[4] = {1.0f, 1.0f, -1.0f, -1.0f};
-        const float sz[4] = {1.0f, -1.0f, 1.0f, -1.0f};
-        for (int ci = 0; ci < 4; ++ci) {
-            const float px = box.c.x.v + sx[ci] * box.h[0].v * box.ax[0].x.v + sz[ci] * box.h[2].v * box.ax[2].x.v;
-            const float pz = box.c.z.v + sx[ci] * box.h[0].v * box.ax[0].z.v + sz[ci] * box.h[2].v * box.ax[2].z.v;
-            const int32_t cs = closest_strip_at(px, pz);
-            if (cs >= 0) {
-                add_strip(cs);
-                add_strip(cs + 1);
-                add_strip(cs - 1);
-            }
-        }
-        for (int si = 0; si < strip_count; ++si) {
-            const WallStrip& st = wall_strips_[strips[si]];
-            for (uint32_t k = 0; k < st.wall_count && out.size() < 50; ++k) {
-                test_edge(static_cast<uint32_t>(st.wall_start) + k);
-            }
+    // FUN_00195630 / FUN_001956D0: the strip under each wheel, the next one, the one before and the strips joined to these three. The order
+    // matters: the contacts change the car one after the other.
+    std::vector<int32_t> strips;
+    const auto add = [&](int32_t s) {
+        const bool known = std::find(strips.begin(), strips.end(), s) != strips.end();
+        if (!known) strips.push_back(s);
+        return !known;
+    };
+    for (int w = 0; w < 4; ++w) {
+        const int32_t s = wheel_strips[w];
+        if (s < 0 || static_cast<size_t>(s) >= wall_strips_.size() || !add(s)) continue;
+        const Section& sec = sections_[wall_strips_[s].section];
+        const int32_t local = s - sec.first_strip;
+        if (local + 1 < sec.strips) add(s + 1);
+        if (local > 0) add(s - 1);
+        for (const Section::Link& l : sec.links) {
+            if (l.strip == -1 || std::abs(l.strip - local) > 1 || l.to_section < 0 || static_cast<size_t>(l.to_section) >= sections_.size()) continue;
+            const Section& to = sections_[l.to_section];
+            if (l.to_strip >= 0 && l.to_strip < to.strips) add(to.first_strip + l.to_strip);
         }
     }
+    for (const int32_t s : strips)
+        for (uint32_t k = 0; k < wall_strips_[s].wall_count; ++k) test_edge(wall_strips_[s].wall_start + k);
 }
 
 const WallContact* merge_wall_contacts(const std::vector<WallContact>& raw, std::vector<WallContact>& out) {
