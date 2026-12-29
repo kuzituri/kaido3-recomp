@@ -9,6 +9,7 @@
 #include "formats/save_data.h"
 #include "formats/save_writer.h"
 #include "formats/toc.h"
+#include "game/car_physics.h"
 
 namespace replayio {
 
@@ -95,6 +96,7 @@ bool put_car(const IFileSource& game, const Bytes& db, const Bytes& wheels, cons
     }
     out[0x6A0] = car.rival ? 2 : 1;
     out[0x6A4] = car.automatic ? 1 : 0;
+    out[0x6A8] = static_cast<uint8_t>(game::engine_wear_percent(rec.data()));
     return true;
 }
 
@@ -209,6 +211,9 @@ bool read(const std::vector<uint8_t>& file, Race& out) {
         std::memcpy(car.record.data(), c, 0xC4);
         car.rival = c[0x6A0] == 2;
         car.automatic = c[0x6A4] != 0;
+        // The file has the loss of torque in percent instead of the wear: the wear that gives the same loss.
+        const float wear = (static_cast<float>(std::min<int>(c[0x6A8], 30)) + 0.5f) / 30.0f * 100.0f;
+        if (c[0x6A8] != 0) std::memcpy(car.record.data() + 0xC8, &wear, 4);
         car.sp = static_cast<int32_t>(get32(file, 16 + kResult + i * kResultCar + 0x38));
         r.cars.push_back(std::move(car));
     }

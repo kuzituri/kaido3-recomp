@@ -259,6 +259,12 @@ bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, boo
 
 }  // namespace
 
+int engine_wear_percent(const uint8_t* record) {
+    const F wear = std::min(100.0f, lef(record + 0xC8));
+    const F part = ((F(lef(record + 0xCC)) / F(10.0f)) * F(0.001f) + wear) / F(100.0f);
+    return static_cast<int>((F(std::clamp(part.v, 0.0f, 1.0f)) * F(30.0f)).v);
+}
+
 bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTune& tune, int course, int weather, std::string& err) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
@@ -304,11 +310,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
 
     spec_.peak_torque = lef(rec + 0x328);
     if (tune.record) {
-        // Worn engine (FUN_0032C7B0, applied by FUN_00172D40): up to 30 % less torque, in whole percent, from the wear (record+0xC8,
-        // 0..100) and the distance (record+0xCC).
-        const F wear = std::min(100.0f, lef(tune.record + 0xC8));
-        const F part = ((F(lef(tune.record + 0xCC)) / F(10.0f)) * F(0.001f) + wear) / F(100.0f);
-        const int percent = static_cast<int>((F(std::clamp(part.v, 0.0f, 1.0f)) * F(30.0f)).v);
+        const int percent = engine_wear_percent(tune.record);   // applied by FUN_00172D40
         spec_.peak_torque = (F(spec_.peak_torque) * (F(100.0f - static_cast<float>(percent)) / F(100.0f))).v;
     }
     float curve_sum = 0.0f;

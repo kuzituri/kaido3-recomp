@@ -267,6 +267,9 @@ struct CarPhysicsState {
 // Quaternion (x, y, z, w) of a car matrix given as rows forward, up, right.
 void quat_from_rot(const float r[9], float q[4]);
 
+// Torque lost by a worn engine in whole percent, 0..30 (FUN_0032C7B0), from the wear (record+0xC8, 0..100) and the distance (record+0xCC).
+int engine_wear_percent(const uint8_t* record);
+
 class CarPhysics {
 public:
     // course: race+4, weather: race+6 (tyres and grip of the road).

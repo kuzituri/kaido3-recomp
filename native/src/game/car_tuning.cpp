@@ -175,13 +175,13 @@ void apply_parts(const Tables& t, const uint8_t* r, int lv, Record& d) {
     if (const int n = level(0x27)) {           // roll bars
         d.add(0x25C, t.at(0x396E00, n));
         d.add(0x3B0, t.at(0x396E20, n));
-        front += (F(1.0f) - share) * mass * t.at(0x396DE0, n);
-        rear += share * mass * t.at(0x396DE0, n);
+        front += (F(1.0f) - share) * (mass * t.at(0x396DE0, n));
+        rear += share * (mass * t.at(0x396DE0, n));
     }
     if (const int n = level(0x28)) {           // weight reduction
         d.add(0x25C, -t.at(0x396E60, n));
-        front -= share * mass * t.at(0x396E40, n);
-        rear -= (F(1.0f) - share) * mass * t.at(0x396E40, n);
+        front -= share * (mass * t.at(0x396E40, n));
+        rear -= (F(1.0f) - share) * (mass * t.at(0x396E40, n));
     }
     constexpr size_t kDrag = 0x23C, kDownF = 0x230, kDownR = 0x234;
     if (const int kind = r[0x39]) {            // rear wing

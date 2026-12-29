@@ -45,7 +45,8 @@ Folder and file `BISLPM-66022-RCQ.00` to `.19`, with `icon.00` and `icon.sys` li
   six records belong to the channels 0 to 5; a full one is followed by a new record at the end of the list; unused: channel -1.
 - One value per frame from the first frame of the line-up to 90 frames after the end. The frame in which the race ends is still ours.
 - Preview: 0x04 course, direction, weather, night; 0x08 start and goal entry; 0x0C open CA areas; cars from 0x20, 0x6B0 bytes each (car record,
-  then the parts of its entry in TOC 2870 that the race uses, wheels from TOC 2869; +0x6A0 1 own / 2 rival, +0x6A4 automatic gearbox); 0xD80 number of
+  then the parts of its entry in TOC 2870 that the race uses, wheels from TOC 2869; +0x6A0 1 own / 2 rival, +0x6A4 automatic gearbox, +0x6A8 s16 torque lost by the worn
+  engine in percent (FUN_00172D40; the wear itself, record+0xC8, is not in the file), +0x6AA s16 the same for spec+0x608, always 0); 0xD80 number of
   cars; 0xD90 time; 0xDC8 and 0xE5C SP at the end; 0xE08 mean speed; 0xE10 top speed; 0xE1C km; 0xEC0 frames up to the end; 0xEC8 finished, won;
   0xECC difference in power; 0xED0 kind; 0xED4 time limit; 0xED8 points to reach; 0xEDC date; 0xEE2 nickname; 0xEE4 2 battle / 4 practice; 0xEE8 day;
   0xEEC CP; 0xEF0 rival, 0xEF4 ability, 0xEF8 mark, 0xEFC speed factor; 0xF3C SP at the start (an SP battle ends at GO without it).
@@ -74,8 +75,8 @@ Folder and file `BISLPM-66022-RCQ.00` to `.19`, with `icon.00` and `icon.sys` li
 - Against PCSX2_ref (th7 - th10): menu, list, question, loading, result 35 - 50 dB; replay of PRACTICE 39 - 45 dB. Single frames below 35 dB: the
   last text of the check panel (29, one field), press of CANCEL in the menu.
 - Replays saved by the original: RTA.00 (tuned AE86, TIME ATTACK) equals PCSX2_ref in the bits of the speed in every sampled frame (every 20th) up to
-  frame 8790 of the reference, 86 s after GO, many wall contacts included. RCQ.00 (battle, rival 1): the speed differs by 1 % from the first moving
-  frame on, so the cars part later. OPEN.
+  frame 8790 of the reference, 86 s after GO, many wall contacts included. RCQ.00 (battle, rival 1) equals it up to the collision at frame
+  4958, 20 s after GO; from there on the speed differs by 0.004 m/s and the cars part later. OPEN.
 - OPEN: glow of our headlights in a replay (RTA.00, HEAD LIGHT grade 2 colour 2): PCSX2_ref shows a white cross with a wide halo.
 - Not compared: more than ten replays, damaged files, a failed loading, RECORD CHALLENGE CA.
 
