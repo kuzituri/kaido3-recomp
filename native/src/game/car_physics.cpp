@@ -229,12 +229,20 @@ bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, boo
     modelpkg::Package body, shared;
     if (!toc.read_entry(game, ids.lod[1], raw, err) || !modelpkg::parse_package(raw, body, err)) return false;
     if (!toc.read_entry(game, ids.shared, raw, err) || !modelpkg::parse_package(raw, shared, err)) return false;
-    if (body.model.meshes.empty() || !body.model.meshes[0].has_geometry || shared.model.meshes.size() < 6) {
+    if (body.model.meshes.empty() || !body.model.meshes[0].has_geometry) {
         err = "car_physics: unexpected car model";
         return false;
     }
+    // The hubs are the nodes 2 to 5 by number: some cars have no node 1, so the place in the list is not the number.
     F sum = 0.0f;
-    for (int i = 2; i <= 5; ++i) sum += F(lef(raw.data() + shared.model.meshes[i].offset + 0x24));
+    for (uint32_t i = 2; i <= 5; ++i) {
+        const auto hub = std::find_if(shared.model.meshes.begin(), shared.model.meshes.end(), [i](const modelpkg::Mesh& m) { return m.index == i; });
+        if (hub == shared.model.meshes.end()) {
+            err = "car_physics: car model without hubs";
+            return false;
+        }
+        sum += F(lef(raw.data() + hub->offset + 0x24));
+    }
     const F shift = -(sum / F(4.0f));
     bool first = true;
     for (const modelpkg::SubPart& sub : body.model.meshes[0].subs)
