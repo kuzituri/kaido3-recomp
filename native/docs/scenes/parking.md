@@ -352,7 +352,9 @@ PRACTICE: practice.md. TIRE EXCHANGE: go_pass.md 10.
   Only the headlights are on, not the tail lamps and small front lamps (SEEN).
 - The submenu is gone under the shift-assist question (SEEN); its leave animation starts with the question (GUESS).
 - Against PCSX2_ref: submenu 35.3 dB, shift-assist question 37.7 dB, rival card 35.7 dB (whole screen). D3D12 = Vulkan.
-- OPEN: seats are not seen through the glass, painted lines on the ground are fainter.
+- Texture coordinates count in the size of TEX0 (TW, TH), which can be larger than the picture: CLAMP repeats the region ((v & mask) | place). The port
+  fills the whole sheet with the picture (`tile_picture`). FACT (benches and painted lines were stretched before).
+- OPEN: seats are not seen through the glass.
 
 ## Rival data (state 4, R1) and rival profile (state 0xB)
 

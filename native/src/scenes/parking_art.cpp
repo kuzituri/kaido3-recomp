@@ -334,6 +334,19 @@ modelxf::Mat4 Parking3D::proj_from_lens(float f6, float f7) {
     return p;
 }
 
+// Pictures smaller than the size in their TEX0 are parts of a sheet: CLAMP repeats the region of the picture ((v & mask) | place), and the
+// texture coordinates count in sheets. Filling the whole sheet with the picture gives the same texels with a plain repeat.
+static void tile_picture(modelpkg::TexBlock& t) {
+    const uint32_t w = 1u << ((t.tex0 >> 26) & 15), h = 1u << ((t.tex0 >> 30) & 15), pw = t.width, ph = t.height;
+    if (!t.has_pixels || pw == 0 || ph == 0 || w > 1024 || h > 1024 || w < pw || h < ph || (w == pw && h == ph) || t.rgba.size() < size_t{4} * pw * ph) return;
+    std::vector<uint8_t> sheet(size_t{4} * w * h);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x) std::memcpy(&sheet[4 * (size_t{y} * w + x)], &t.rgba[4 * (size_t{y % ph} * pw + x % pw)], 4);
+    t.rgba = std::move(sheet);
+    t.width = static_cast<decltype(t.width)>(w);
+    t.height = static_cast<decltype(t.height)>(h);
+}
+
 bool Parking3D::load_env(Renderer& r, const BuildToc& toc, const IFileSource& game,
                          int group, int night, int weather, int area, std::string& err) {
     const uint32_t id = parking_env_toc(group, night, weather, area);
@@ -520,6 +533,7 @@ bool Parking3D::load_env(Renderer& r, const BuildToc& toc, const IFileSource& ga
         modelpkg::Package pkg;
         std::string merr;
         if (modelpkg::parse_package(synth, pkg, merr)) {
+            for (modelpkg::TexBlock& t : pkg.textures.blocks) tile_picture(t);
             carmat::PaintTable paint;
             carmat::Runtime rt;
             env_has_model_ = env_model_.build(r, pkg, 0.0f, paint, rt, merr);
@@ -685,6 +699,7 @@ void Parking3D::light_ground(ModelPass& pass, const ParkingState& st) const {
         for (int r = 0; r < 4; ++r) d.cvs.mvp[4 * r + 2] = 0.0f;
         d.cvs.scr[0] = modelxf::kTargetW;
         d.cvs.scr[1] = modelxf::kTargetH;
+        d.cvs.scr[2] = field_phase_odd() ? -0.5f : 0.0f;
         d.cvs.scr[3] = kNear;
         d.cvs.fog[3] = full ? 1.0f : 0.0f;
         std::copy(light, light + 16, d.cvs.light);
