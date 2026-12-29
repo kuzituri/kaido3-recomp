@@ -428,27 +428,15 @@ void OptionArt::dialog(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const O
     }
 }
 
-void OptionArt::load_card(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v) {
-    const int64_t L = cx.L;
-    const bool leaving = v.page_out >= 0;
-    if (leaving) {
-        kit.play_seq(cx, kTocCard, kSeqCardOut, L - v.page_out, false, true);
-    } else {
-        kit.play_seq(cx, kTocCard, kSeqCardIn, L - v.page_from, false, true);
-    }
-    const bool open = v.steady(L);
-    const bool show_yn = open && v.load_state == Option::LoadState::kQuestion;
-    const bool show_ok = open && (v.load_state == Option::LoadState::kDone || v.load_state == Option::LoadState::kError);
-    const bool show_dots = open && v.load_state == Option::LoadState::kLoading;
-
-    const bool save = v.card_mode == Option::CardMode::kSave;
-    cx.frame_ov[{kTocCard, 61}] = save ? 21u : 20u;   // title picture: 20 = LOAD, 21 = SAVE
-
-    cx.ov[{kTocCard, 60}][kPropAlpha] = show_dots ? 1.0 : 0.0;
-    if (show_dots) {
-        const int64_t dt = std::max<int64_t>(L - v.load_state_from, 0);
+// The panel of the memory card with its buttons; the message is drawn by the caller.
+void OptionArt::card(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CardPanel& p) {
+    kit.play_seq(cx, kTocCard, p.out ? kSeqCardOut : kSeqCardIn, p.t, false, true);
+    cx.frame_ov[{kTocCard, 61}] = p.title;
+    cx.ov[{kTocCard, 60}][kPropAlpha] = p.dots >= 0 ? 1.0 : 0.0;
+    if (p.dots >= 0) {
+        const int64_t dt = p.dots;
         kit.play_seq(cx, kTocCard, kSeqCardDotsIn, dt, false, true);
-        kit.play_seq(cx, kTocCard, save ? kSeqSaveDots : kSeqCardDots, dt, true, true);
+        kit.play_seq(cx, kTocCard, p.dots_save ? kSeqSaveDots : kSeqCardDots, dt, true, true);
         // Properties 76, 92, 108 of the dot shapes (28, 30, 32, 34, 36, 38) set R, G, B (0..255).
         const UiPackage& pk = kit.pkg(kTocCard);
         for (uint32_t dp : {28u, 30u, 32u, 34u, 36u, 38u}) {
@@ -475,26 +463,47 @@ void OptionArt::load_card(const home::HomeArt& kit, home::HomeArt::Ctx& cx, cons
         }
     }
 
-    const double bl = blink(kit, kSeqBlink, 0, L - v.blink_from);
-    cx.ov[{kTocCard, 24}][kPropAlpha] = show_yn ? 1.0 : 0.0;
-    cx.ov[{kTocCard, 25}][kPropAlpha] = show_yn ? 1.0 : 0.0;
-    cx.ov[{kTocCard, 26}][kPropAlpha] = show_ok ? 1.0 : 0.0;
-    cx.ov[{kTocCard, 12}][kPropAlpha] = show_yn && v.load_cursor == 0 ? bl : 0.0;
-    cx.ov[{kTocCard, 13}][kPropAlpha] = show_yn && v.load_cursor == 1 ? bl : 0.0;
-    cx.ov[{kTocCard, 14}][kPropAlpha] = show_ok ? bl : 0.0;
+    const double bl = blink(kit, kSeqBlink, 0, p.blink);
+    cx.ov[{kTocCard, 24}][kPropAlpha] = p.yes_no ? 1.0 : 0.0;
+    cx.ov[{kTocCard, 25}][kPropAlpha] = p.yes_no ? 1.0 : 0.0;
+    cx.ov[{kTocCard, 26}][kPropAlpha] = p.ok ? 1.0 : 0.0;
+    cx.ov[{kTocCard, 12}][kPropAlpha] = p.yes_no && p.cursor == 0 ? bl : 0.0;
+    cx.ov[{kTocCard, 13}][kPropAlpha] = p.yes_no && p.cursor == 1 ? bl : 0.0;
+    cx.ov[{kTocCard, 14}][kPropAlpha] = p.ok ? bl : 0.0;
 
     kit.walk(cx, kTocCard, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    if (!open) return;
 
     // Button texts (Latin font, centred in boxes 0 YES, 1 NO, 2 OK).
     TestRunArt::Boxes boxes;
     TestRunArt::collect_boxes(kit, kTocCard, -1, 0.0, 0.0, boxes);
-    if (show_yn) {
+    if (p.yes_no) {
         TestRunArt::text_at(kit, cx, kTocCard, boxes, 0, kMsgYes, kLatin);
         TestRunArt::text_at(kit, cx, kTocCard, boxes, 1, kMsgNo, kLatin);
-    } else if (show_ok) {
+    } else if (p.ok) {
         TestRunArt::text_at(kit, cx, kTocCard, boxes, 2, kMsgOk, kLatin);
     }
+}
+
+void OptionArt::load_card(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v) {
+    const int64_t L = cx.L;
+    const bool open = v.steady(L);
+    const bool show_yn = open && v.load_state == Option::LoadState::kQuestion;
+    const bool show_ok = open && (v.load_state == Option::LoadState::kDone || v.load_state == Option::LoadState::kError);
+    const bool show_dots = open && v.load_state == Option::LoadState::kLoading;
+
+    const bool save = v.card_mode == Option::CardMode::kSave;
+    CardPanel p;
+    p.out = v.page_out >= 0;
+    p.t = p.out ? L - v.page_out : L - v.page_from;
+    p.title = save ? 21u : 20u;   // title picture: 20 = LOAD, 21 = SAVE
+    p.dots = show_dots ? std::max<int64_t>(L - v.load_state_from, 0) : -1;
+    p.dots_save = save;
+    p.yes_no = show_yn;
+    p.ok = show_ok;
+    p.cursor = v.load_cursor;
+    p.blink = L - v.blink_from;
+    card(kit, cx, p);
+    if (!open) return;
 
     // Message box: x 56, y 142, 528 x 132; font 19068 (22 px lines), centred per line and vertically.
     uint32_t mid = kMsgCardCheck;

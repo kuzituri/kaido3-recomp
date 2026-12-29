@@ -57,6 +57,7 @@
 #include "scenes/plate_state.h"
 #include "scenes/rom_state.h"
 #include "scenes/scene.h"
+#include "scenes/replay_save.h"
 #include "scenes/setting_state.h"
 #include "scenes/test_run_state.h"
 #include "scenes/tune_up_state.h"
@@ -72,6 +73,11 @@ public:
           save_(std::move(save)),
           input_vsync_offset_(input_vsync_offset),
           log_phys_path_(std::move(log_phys_path)) {}
+    void set_card(std::string memcard, bool write, std::string game_dir) {   // where REPLAY SAVE writes (saveio::save_root)
+        memcard_ = std::move(memcard);
+        memcard_write_ = write;
+        game_dir_ = std::move(game_dir);
+    }
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
     void tick() override;  // input: LEFT / RIGHT / CANCEL (UP, DOWN, OK are no-ops for now)
@@ -487,6 +493,19 @@ private:
     int64_t replay_goal_ = -1;        // steps since the goal line, -1 = not there
     std::vector<game::CarInput> record_;
     std::unique_ptr<KeptRace> kept_;
+    // REPLAY SAVE: the race as its file keeps it, filled while driving.
+    static constexpr uint32_t kStepsAfterEnd = 90;
+    replayio::Race file_;
+    double speed_sum_ = 0.0;
+    race::ReplaySave replay_save_;
+    std::vector<uint8_t> replay_bytes_;
+    std::string memcard_, game_dir_;
+    bool memcard_write_ = false;
+    void start_file(const game::CourseSelect& sel, const game::BattleSetup& bs, bool practice);
+    void record_step(int64_t n, const PadFrame& in, bool ended);
+    void open_replay_save(int64_t L);
+    void tick_replay_save(int64_t L, const PadFrame& in);
+    void load_replay_cameras();
     game::ReplayCamera replay_cam_;
     game::ReplayPick replay_pick_;
     game::CourseInfo replay_course_;

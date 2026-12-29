@@ -19,6 +19,8 @@
 
 namespace race {
 
+class ReplaySave;
+
 struct BattleHudState {
     int32_t sp[2] = {12000, 12000};
     int32_t trail[2] = {0, 0};
@@ -65,7 +67,7 @@ public:
     void update(const PadFrame& in, bool ended, bool player_won);
     void set_replay() { replay_ = true; }   // of a replay: no banner
     bool replay() const { return replay_; }
-    void reopen();                          // the popup after the replay, on the item REPLAY
+    void reopen();                          // the popup after the replay or REPLAY SAVE, on the same item
 
     struct CategoryInfo {
         int table = 0;
@@ -137,6 +139,9 @@ public:
     void draw_overlay(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
                       const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
+    // The pages of REPLAY SAVE (replay_save.cpp).
+    void draw_replay_save(const home::HomeArt& kit, int64_t L, const ReplaySave& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+
 private:
     struct MapTri {
         float x[3], z[3];
@@ -150,6 +155,9 @@ private:
     void draw_result(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
                      const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_popup(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+
+    void draw_replay_panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const ReplaySave& v) const;
+    void draw_replay_list(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const ReplaySave& v) const;
 
     std::vector<uint16_t> raw_msg(const home::HomeArt& kit, uint32_t mid) const;
     std::vector<uint32_t> plain_msg(const home::HomeArt& kit, uint32_t mid) const;

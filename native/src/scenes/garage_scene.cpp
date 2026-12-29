@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <utility>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include "game/day_advance.h"
 #include "game/day_internal.h"
 #include "game/new_game.h"
+#include "formats/save_writer.h"
 #include "game/part_change.h"
 #include "game/drive_input.h"
 #include "input/pad_state.h"
@@ -455,6 +457,10 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
         return;
     }
     step_race(n, in);   // also in the tick of the START button
+    if (replay_save_.on()) {
+        tick_replay_save(L, in);
+        return;
+    }
     if (replay_ && battle_.sp().ended) {
         battle_result_.update(PadFrame{}, true, false);
         if (battle_result_.result_active()) {
@@ -490,6 +496,7 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
         battle_result_.update(in, true, battle_.sp().player_won);
         if (battle_result_.done()) {
             if (battle_result_.item() == 2) start_replay(L);
+            else if (battle_result_.item() == 3) open_replay_save(L);
             else finish_battle(battle_result_.player_won(), L);
         }
         return;
@@ -764,13 +771,131 @@ void GarageScene::start_replay(int64_t L) {
     battle_result_.set_replay();
     driver_view_.reset(false);
     race_hud_state_.seat = race_hud_state_.mirror = false;
-    std::string err;
-    if (!replay_cam_.loaded()) {   // the same cameras until the race is left
-        if (replay_cam_.load(*game_, replay_course_, battle_.road(), err)) replay_pick_ = replay_cam_.pick(static_cast<uint32_t>(clock_));
-        else log_info("replay: %s", err.c_str());
-    }
+    load_replay_cameras();
     replay_cam_.reset(replay_pick_);
     if (log_) log_info("replay: from tick=%llu, %zu steps", static_cast<unsigned long long>(clock_), record_.size());
+}
+
+void GarageScene::load_replay_cameras() {
+    if (replay_cam_.loaded()) return;   // the same cameras until the race is left
+    std::string err;
+    if (replay_cam_.load(*game_, replay_course_, battle_.road(), err)) replay_pick_ = replay_cam_.pick(static_cast<uint32_t>(clock_));
+    else log_info("replay: %s", err.c_str());
+}
+
+void GarageScene::start_file(const game::CourseSelect& sel, const game::BattleSetup& bs, bool practice) {
+    file_ = replayio::Race{};
+    speed_sum_ = 0.0;
+    const saveio::SaveData& save = art_.kit().save();
+    if (!save.usable()) return;
+    file_.course = sel.course;
+    file_.dir = sel.dir;
+    file_.weather = sel.weather;
+    file_.night = sel.night;
+    file_.start_entry = sel.start_entry;
+    file_.goal_entry = sel.goal_entry;
+    file_.ca_open = sel.ca_open;
+    file_.practice = practice;
+    file_.kind = practice ? (practice_.kind == 1 ? 1u : 2u) : bs.battle_kind;
+    const uint8_t* own = save.car_record();
+    file_.cars.push_back({std::vector<uint8_t>(own, own + game::kSaveCarBytes), false, !race_hud_state_.mt, 12000});
+    if (!practice) {
+        if (!bs.solo) file_.cars.push_back({std::vector<uint8_t>(bs.rival_record.begin(), bs.rival_record.end()), true, true, 12000});
+        file_.rival_id = bs.rival_id;
+        file_.ability = bs.ability;
+        file_.speed_factor = bs.speed_factor;
+        if (bs.limit_ticks >= 0) file_.limit_ms = bs.limit_ticks * 1000 / 60;
+        file_.target_points = std::max(bs.target_points, 0);
+        if (const uint8_t* row = art_.info().rivals().raw_row(bs.rival_id)) file_.mark = row[0x17D] & 15u;
+    }
+}
+
+// One step of the file; n counts from the start of the line-up, GO = 210. ended: the race was over before this step.
+void GarageScene::record_step(int64_t n, const PadFrame& in, bool ended) {
+    if (file_.cars.empty()) return;
+    if (!ended) file_.end_step = static_cast<uint32_t>(file_.steps.size()) + 1;
+    else if (file_.steps.size() >= file_.end_step + kStepsAfterEnd) return;
+    const game::CarPhysicsState& st = player_car().state();
+    replayio::Step s;
+    if (ended) {
+        s.brake = s.handbrake = 255;
+        s.type = 2;   // the steering is that of the computer
+    } else {
+        const auto level = [](float x) { return static_cast<uint8_t>(std::clamp(static_cast<int>(x * 255.0f), 0, 255)); };
+        s.throttle = level(st.throttle);
+        s.brake = n < 210 ? 255 : level(st.brake);
+        s.handbrake = level(st.handbrake);
+    }
+    s.steer = static_cast<uint8_t>(std::clamp(static_cast<int>(-st.steer_pad / 2.0f * 255.0f + 128.0f), 0, 255));
+    const auto edge = [&](int f, uint16_t bit) { if (game::edge(in, drive_setup_, f)) s.buttons |= bit; };
+    const auto held = [&](int f, uint16_t bit) { if (game::held(in, drive_setup_, f)) s.buttons |= bit; };
+    edge(11, replayio::kShiftUp);
+    edge(10, replayio::kShiftDown);
+    held(11, replayio::kShiftHeld);
+    held(10, replayio::kShiftHeld);
+    edge(6, replayio::kView);
+    held(15, replayio::kLookBack);
+    held(12, replayio::kPassing);
+    held(7, replayio::kReverse);
+    edge(14, replayio::kLight);
+    file_.steps.push_back(s);
+    if (ended || n < 210) return;
+    const float kmh = st.speed_ms * 3.6f;
+    file_.max_kmh = std::max(file_.max_kmh, kmh);
+    if ((n - 210) % 60 == 59) {
+        speed_sum_ += kmh;
+        ++file_.samples;
+    }
+}
+
+void GarageScene::open_replay_save(int64_t L) {
+    load_replay_cameras();
+    replay_bytes_.clear();
+    replayio::Preview own;
+    const saveio::SaveData& save = art_.kit().save();
+    if (save.usable() && !file_.cars.empty()) {
+        const game::BattleSpState& sp = battle_.sp();
+        file_.won = sp.player_won;
+        for (size_t i = 0; i < file_.cars.size(); ++i) file_.cars[i].sp = sp.sp[i];
+        file_.time_ms = sp.goal_ms >= 0 ? sp.goal_ms : sp.clock_ticks * 1000 / 60;
+        file_.mean_kmh = file_.samples > 0 ? static_cast<float>(speed_sum_ / file_.samples) : 0.0f;
+        file_.distance_km = sp.distance_km;
+        file_.power_diff = file_.cars.size() > 1 ? sp.power_diff : 0.0f;
+        file_.gap_m = file_.cars.size() > 1 ? battle_hud_state_.gap_m : 0.0f;
+        file_.days = save.days();
+        file_.cp_k = save.cp_k();
+        for (int i = 0; i < 2; ++i) file_.nick[i] = static_cast<uint8_t>(save.nick_word(i));
+        const std::time_t now = std::time(nullptr);
+        if (const std::tm* t = std::localtime(&now)) {
+            const int v[6] = {std::min(t->tm_sec, 59), t->tm_min, t->tm_hour, t->tm_mday, t->tm_mon + 1, t->tm_year - 100};
+            for (int i = 0; i < 6; ++i) file_.date[i] = static_cast<uint8_t>(v[i]);
+        }
+        const uint32_t pick[5] = {replay_pick_.parts[0], replay_pick_.parts[1], static_cast<uint32_t>(replay_pick_.line_up),
+                                  static_cast<uint32_t>(replay_pick_.start), static_cast<uint32_t>(replay_pick_.end)};
+        std::copy(pick, pick + 5, file_.cameras);
+        std::string err;
+        if (!replayio::build(*game_, file_, replay_bytes_, err)) log_info("replay: no file: %s", err.c_str());
+        else replayio::parse(replay_bytes_, own);
+    }
+    replay_save_.open(L, own);
+}
+
+void GarageScene::tick_replay_save(int64_t L, const PadFrame& in) {
+    replay_save_.update(L, in);
+    if (replay_save_.wants_list()) {
+        replay_save_.set_list(replayio::list(saveio::save_root(memcard_, memcard_write_, game_dir_)));
+    } else if (replay_save_.wants_write()) {
+        const std::string root = saveio::save_root(memcard_, memcard_write_, game_dir_);
+        std::string backup, err = "no recorded race";
+        const bool ok = !replay_bytes_.empty() && replayio::write(root, *game_, replay_save_.slot(), replay_bytes_, backup, err);
+        if (ok) log_info("replay: number %d written to %s, backup %s", replay_save_.slot() + 1, root.c_str(), backup.empty() ? "(none)" : backup.c_str());
+        else log_info("replay: saving FAILED (%s)", err.c_str());
+        replay_save_.written(ok);
+    }
+    if (replay_save_.finished(L)) {
+        replay_save_.close();
+        battle_result_.reopen();
+    }
 }
 
 void GarageScene::end_replay() {
@@ -795,6 +920,7 @@ void GarageScene::drop_replay() {
     replay_ = again_ = false;
     record_.clear();
     kept_.reset();
+    replay_save_.close();
     replay_cam_ = game::ReplayCamera{};
 }
 
@@ -937,8 +1063,10 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
             ++replay_at_;
         }
         const bool hold = player_car().state().idle_frames >= 60;   // brake hold of the previous step
+        const bool ended = battle_on_ && battle_.sp().ended;
         if (battle_on_) battle_.step(cin, go);
         else car_phys_.step(cin, go);
+        if (battle_on_ && !replay_) record_step(n, in, ended);
         if (replay_) {
             const bool was_seat = replay_view_ == 0;
             if (game::edge(in, drive_setup_, 6)) replay_view_ = (replay_view_ + 1) % 3;
@@ -3353,7 +3481,10 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     hist_.clear();
     pause_.reset();
     again_ = false;
-    if (!replay_) record_.clear();
+    if (!replay_) {
+        record_.clear();
+        file_ = replayio::Race{};
+    }
     lens_.reset(sel.weather);
     wrong_way_.reset();
     has_wrong_way_ = sel.course != 7 && sel.course != 8;
@@ -3424,6 +3555,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                 bs.sel = sel;
                 battle_on_ = battle_.init(*game_, bs, ci, course_col_.loaded() ? &course_col_ : nullptr, ep);
                 phys_ready_ = battle_on_;
+                if (battle_on_ && !replay_ && !category_race_) start_file(sel, bs, solo);
                 if (battle_on_) {
                     course_.set_hub_drop(battle_.car(0).spec().hub_drop());
                     race_hud_state_.tire_frac = 0.0;
@@ -3545,7 +3677,16 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
     bool race_shown = false;
     if (started_ && race_ready_) {
         const int64_t Lr = static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
-        if (Lr >= race_first_) {
+        if (replay_save_.on()) {
+            race_shown = true;
+            std::vector<GsDraw> page;
+            GsDraw clear;
+            clear.clear = true;
+            clear.target = &fb_;
+            page.push_back(clear);
+            battle_hud_.draw_replay_save(art_.kit(), static_cast<int64_t>(clock_) - 1 + modesel::kLabelOfTick, replay_save_, fb_, page);
+            for (const GsDraw& d : page) emit_draw(d, gs);
+        } else if (Lr >= race_first_) {
             // The course (sky, 41 sections, hills) from the start camera, composited like the GARAGE 3D layer, then the black fade-in.
             race_shown = true;
             if (g3d_ok_) {

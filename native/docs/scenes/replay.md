@@ -36,5 +36,31 @@ Marks: **SEEN** = seen in PCSX2_ref, **CODE** = read from the game, **GUESS** = 
   be compared: the two drives part when the car hits the wall.
 - Open: the light of the other car on the road is too weak and has another shape; the channels 0x130 and 0x138 are not read.
 
+## File (`formats/replay_file`)
+Folder and file `BISLPM-66022-RCQ.00` to `.19`, with `icon.00` and `icon.sys` like the system save (FORMATS.md 8b). Offsets below count from the payload.
+- Preview 0xFB0 bytes, u32 number of records, 512 records of 0x84 bytes, at 0x117C0 the choice of the roadside cameras (two words of bits, line-up,
+  start, goal), zeros up to 0x117E0.
+- Record {channel, values, run lengths}: channels 0 throttle, 1 brake, 2 handbrake, 3 steering (0x80 = straight), 4 who drives (0 pad, 1 steering
+  controller, 2 the computer after the end): 64 values at +4, 64 lengths at +0x44. Channel 5 buttons: 42 u16 at +4, 42 lengths at +0x58. The first
+  six records belong to the channels 0 to 5; a full one is followed by a new record at the end of the list; unused: channel -1.
+- One value per frame from the first frame of the line-up to 90 frames after the end. The frame in which the race ends is still ours.
+- Preview: 0x04 course, direction, weather, night; 0x08 start and goal entry; 0x0C open CA areas; cars from 0x20, 0x6B0 bytes each (car record,
+  then the parts of its entry in TOC 2870 that the race uses, wheels from TOC 2869; +0x6A0 1 own / 2 rival, +0x6A4 automatic gearbox); 0xD80 number of
+  cars; 0xD90 time; 0xDC8 and 0xE5C SP at the end; 0xE08 mean speed; 0xE10 top speed; 0xE1C km; 0xEC0 frames up to the end; 0xEC8 finished, won;
+  0xECC difference in power; 0xED0 kind; 0xED4 time limit; 0xED8 points to reach; 0xEDC date; 0xEE2 nickname; 0xEE4 2 battle / 4 practice; 0xEE8 day;
+  0xEEC CP; 0xEF0 rival, 0xEF4 ability, 0xEF8 mark, 0xEFC speed factor; 0xF3C SP at the start (an SP battle ends at GO without it).
+- The record of a rival's car has the tyres for the weather of the race.
+- Checked with the same PRACTICE race saved by the original: controls of all 1391 frames, both icon files equal. Different: mean speed (68.7 for
+  68.3 km/h), distance (0.27 m), the word 0x3F8 (1.0, meaning OPEN), the date and the random cameras.
+- Played to the end in REPLAY THEATER of PCSX2_ref: PRACTICE, SP battle, TA battle. Not tried: CA, FL and LF battles.
+- 0xDC4 and 0xE18 (a count, OPEN) are left 0.
+
+## Saving (`scenes/replay_save`)
+- Check (30 frames), list (package 19274, details 19275), question with the cursor on NO, writing, result; the panel is package 19669. NO goes back
+  to the list, CANCEL in the list and OK after the result to the popup. Messages: replay_save.cpp.
+- A used place: its folder is copied to `mc0_backup` first; without the copy nothing is written.
+- Against PCSX2_ref (sv1, sv3, sv4): 35 - 51 dB; two frames in the middle of a motion 31 and 33 dB. Not compared: overwriting, more than ten
+  replays, damaged files, the failure messages.
+
 ## Not ported
-- REPLAY SAVE (error cue).
+- REPLAY THEATER, REPLAY SAVE after a category race.

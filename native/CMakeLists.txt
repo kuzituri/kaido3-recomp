@@ -67,6 +67,7 @@ add_executable(kaido_native
     src/formats/toc.cpp
     src/formats/save_data.cpp
     src/formats/save_writer.cpp
+    src/formats/replay_file.cpp
     src/formats/key_map.cpp
     src/formats/nrv2e.cpp
     src/formats/tim2.cpp
@@ -202,6 +203,7 @@ add_executable(kaido_native
     src/scenes/race_course.cpp
     src/scenes/race_hud.cpp
     src/scenes/battle_hud.cpp
+    src/scenes/replay_save.cpp
     src/scenes/race_scene.cpp
     src/scenes/env_layer_b.cpp
     src/scenes/load_scene.cpp

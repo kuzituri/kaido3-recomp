@@ -45,6 +45,7 @@ bool MainScene::load(Renderer& r, std::string& err) {
     if (save_->usable()) audio::sound().set_levels(save_->u8(0x21D6C), save_->u8(0x21D6D));
     garage_ = std::make_unique<garage::GarageScene>(flow_.log_events, *game_, save_, flow_.input_vsync_offset,
                                                     flow_.log_phys);
+    garage_->set_card(flow_.memcard, flow_.memcard_write, flow_.game_dir);
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, save_, flow_.fixed_step);
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());

@@ -50,27 +50,29 @@ bool load_icon(const IFileSource& game, Bytes& out, std::string& err) {   // TOC
     return toc.load(game, err) && toc.read_entry(game, 0, out, err);
 }
 
-// FUN_0033E840: icon.sys from constants of the executable.
-bool build_icon_sys(const IFileSource& game, Bytes& out, std::string& err) {
+// FUN_0033E840: icon.sys from constants of the executable. type: 0 system save, 1 replay of a race; tail = the rest of its title.
+bool build_icon_sys(const IFileSource& game, uint32_t type, const std::string& tail, Bytes& out, std::string& err) {
     out.assign(kIconSys, 0);
     uint8_t w[4];
     std::memcpy(out.data(), "PS2D", 4);
-    if (!cardb::elf_read(game, 0x3C78A4, w, 2, err)) return false;
+    if (!cardb::elf_read(game, 0x3C78A4 + 8 * type, w, 2, err)) return false;
     out[6] = w[0];
     out[7] = w[1];
     put32(out, 0x0C, 0x60);
     if (!cardb::elf_read(game, 0x3C7800, &out[0x10], 0x40, err) || !cardb::elf_read(game, 0x3C7840, &out[0x50], 0x30, err) ||
         !cardb::elf_read(game, 0x3C7870, &out[0x80], 0x30, err) || !cardb::elf_read(game, 0x3C77F0, &out[0xB0], 0x10, err) ||
-        !cardb::elf_read(game, 0x3C78A0, w, 4, err)) {
+        !cardb::elf_read(game, 0x3C78A0 + 8 * type, w, 4, err)) {
         return false;
     }
     const uint32_t title = uint32_t(w[0]) | (uint32_t(w[1]) << 8) | (uint32_t(w[2]) << 16) | (uint32_t(w[3]) << 24);
-    for (size_t i = 0; i < 0x43; ++i) {
+    size_t n = 0;
+    for (; n < 0x40; ++n) {
         uint8_t c = 0;
-        if (!cardb::elf_read(game, title + static_cast<uint32_t>(i), &c, 1, err)) return false;
+        if (!cardb::elf_read(game, title + static_cast<uint32_t>(n), &c, 1, err)) return false;
         if (c == 0) break;
-        out[0xC0 + i] = c;
+        out[0xC0 + n] = c;
     }
+    for (size_t i = 0; i < tail.size() && n < 0x40; ++i, ++n) out[0xC0 + n] = static_cast<uint8_t>(tail[i]);
     for (size_t o : {0x104, 0x144, 0x184}) std::memcpy(&out[o], "icon.00", 7);
     return true;
 }
@@ -89,8 +91,8 @@ std::string time_name() {
 }
 
 // Copies every file of the save folder and compares the copies. False: do not touch the save.
-bool back_up(const fs::path& root, std::string& where, std::string& err) {
-    const fs::path from = root / kSysName;
+bool back_up(const fs::path& root, const std::string& name, std::string& where, std::string& err) {
+    const fs::path from = root / name;
     std::error_code ec;
     const fs::path base = root.parent_path() / "mc0_backup";
     fs::path to;
@@ -100,7 +102,7 @@ bool back_up(const fs::path& root, std::string& where, std::string& err) {
         if (!fs::exists(to, ec)) break;
         to.clear();
     }
-    if (to.empty() || !fs::create_directories(to / kSysName, ec)) {
+    if (to.empty() || !fs::create_directories(to / name, ec)) {
         err = "cannot make the backup folder";
         return false;
     }
@@ -112,7 +114,7 @@ bool back_up(const fs::path& root, std::string& where, std::string& err) {
     }
     for (const fs::directory_entry& e : it) {
         if (!e.is_regular_file(ec)) continue;
-        const fs::path dst = to / kSysName / e.path().filename();
+        const fs::path dst = to / name / e.path().filename();
         Bytes a, b;
         if (!read_all(e.path(), a) || !write_all(dst, a) || !read_all(dst, b) || a != b) {
             err = "the backup of " + e.path().filename().string() + " failed";
@@ -174,23 +176,39 @@ bool write_save(const std::string& root, const IFileSource& game, SaveData& save
         err = "the game in memory did not come from a save file";
         return false;
     }
-    Bytes data(kHeader + kPayload), icon, icon_sys;
-    if (!load_icon(game, icon, err) || !build_icon_sys(game, icon_sys, err)) return false;
+    Bytes data(kHeader + kPayload);
     std::memcpy(&data[kHeader], save.sys.data(), kPayload);
     const uint32_t head[4] = {0, 0xFFFFu, static_cast<uint32_t>(kPayload), crc16_ccitt(save.sys.data(), kPayload)};
     for (size_t i = 0; i < 4; ++i) put32(data, 4 * i, head[i]);
+    if (!write_folder(root, kSysName, game, 0, "", data, backup, err)) return false;
+    for (int i = 0; i < 4; ++i) save.header[i] = head[i];
+    save.path = (fs::path(root) / kSysName / kSysName).string();
+    return true;
+}
+
+bool read_file(const std::string& path, std::vector<uint8_t>& out) { return read_all(path, out); }
+
+bool write_folder(const std::string& root, const std::string& name, const IFileSource& game, uint32_t icon_type, const std::string& title_tail,
+                  const std::vector<uint8_t>& data, std::string& backup, std::string& err) {
+    backup.clear();
+    if (root.empty()) {
+        err = "no folder to save to";
+        return false;
+    }
+    Bytes icon, icon_sys;
+    if (!load_icon(game, icon, err) || !build_icon_sys(game, icon_type, title_tail, icon_sys, err)) return false;
 
     std::error_code ec;
-    const fs::path base(root), dir = base / kSysName;
+    const fs::path base(root), dir = base / name;
     if (fs::exists(dir, ec)) {
-        if (!back_up(base, backup, err)) return false;
+        if (!back_up(base, name, backup, err)) return false;
     } else if (ec || (!fs::create_directories(dir, ec) || ec)) {
         err = "cannot make the save folder";
         return false;
     }
 
-    const struct { const char* name; const Bytes* bytes; } files[3] = {{kSysName, &data}, {"icon.00", &icon}, {"icon.sys", &icon_sys}};
-    const auto tmp = [&dir](const char* name) { return dir / (std::string(name) + ".new"); };
+    const struct { const char* name; const Bytes* bytes; } files[3] = {{name.c_str(), &data}, {"icon.00", &icon}, {"icon.sys", &icon_sys}};
+    const auto tmp = [&dir](const char* file) { return dir / (std::string(file) + ".new"); };
     bool ok = true;
     for (const auto& f : files) {
         Bytes back;
@@ -214,8 +232,6 @@ bool write_save(const std::string& root, const IFileSource& game, SaveData& save
         for (const auto& f : files) fs::remove(tmp(f.name), ec);
         return false;
     }
-    for (int i = 0; i < 4; ++i) save.header[i] = head[i];
-    save.path = (dir / kSysName).string();
     return true;
 }
 

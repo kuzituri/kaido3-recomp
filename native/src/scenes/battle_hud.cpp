@@ -22,6 +22,7 @@ constexpr int kSeqWarnGap = 0x1A;
 constexpr uint32_t kTocBanner = 19212;
 constexpr uint32_t kTocResBg = 19214;
 constexpr uint32_t kTocPopup = 19221, kTocPopupSolo = 19220;
+constexpr uint32_t kTocReplayList = 19274, kTocReplayInfo = 19275, kTocCard = 19669;   // REPLAY SAVE
 constexpr uint32_t kTocTotal = 19228;   // PRACTICE and the bar of the total
 constexpr uint32_t kTocCategoryRes = 19227; // category race result panel
 constexpr uint32_t kTocResult = 19225;
@@ -228,14 +229,9 @@ void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
             closing_ = true;
             c_ = 0;
         } else if (ok) {
-            if (item() != 3) {
-                audio::sound().cue(audio::kCueOk);
-                state_ = item() == 0 ? State::kPopupOutro : State::kFadeOut;   // RETRY, EXIT: the popup stays while it gets dark (SEEN pr11)
-                c_ = 0;
-            } else {
-                // REPLAY SAVE is not ported: error cue 8.
-                audio::sound().cue(audio::kCueBlocked);
-            }
+            audio::sound().cue(audio::kCueOk);
+            state_ = item() == 0 ? State::kPopupOutro : State::kFadeOut;   // all others: the popup stays while it gets dark (SEEN pr11, sv4)
+            c_ = 0;
         }
         break;
     case State::kPopupOutro:
@@ -268,7 +264,7 @@ bool BattleHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, i
     if (!r.create_render_target(160, 208, map_rt_, err, true)) return false;
     course_name_toc_ = course_name_toc(course);
     for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocGapPanel, kTocBanner, kTocResBg,
-                        kTocPopup, kTocPopupSolo, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
+                        kTocPopup, kTocPopupSolo, kTocReplayList, kTocReplayInfo, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
         if (!load_pkg_if_needed(toc, game, kit.pk_, id, err)) return false;
     }
     if (course_name_toc_ != 0 && !load_pkg_if_needed(toc, game, kit.pk_, course_name_toc_, err)) {

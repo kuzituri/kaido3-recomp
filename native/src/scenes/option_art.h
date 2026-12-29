@@ -18,6 +18,19 @@ public:
     // The whole screen of label L with its fades; black outside of its time.
     static void draw(const home::HomeArt& kit, int64_t L, const Option& v, const GpuTexture& fb, std::vector<GsDraw>& out);
 
+    // The panel of the memory card (package 19669), for OPTION and for the replays.
+    struct CardPanel {
+        bool out = false;      // it closes
+        int64_t t = 0;         // frames since it began to open or to close
+        uint32_t title = 20;   // picture of the title
+        int64_t dots = -1;     // frames since the dots began to move, -1 = none
+        bool dots_save = false;
+        bool yes_no = false, ok = false;
+        int cursor = 0;        // 0 YES, 1 NO
+        int64_t blink = 0;
+    };
+    static void card(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CardPanel& p);
+
 private:
     static void menu(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);
     static void game_cfg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Option& v);

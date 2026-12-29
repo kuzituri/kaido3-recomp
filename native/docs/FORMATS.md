@@ -857,7 +857,7 @@ see `scenes/home.md` 8.1). No game or save bytes are stored in the repo; values 
 | folder / file | size | role |
 |---|---|---|
 | `BISLPM-66022-SYS.00/BISLPM-66022-SYS.00` | 138,808 | system / conquest save: the only file loaded in the oracle path (`*(0x4FFA58)` struct `sys`) |
-| `BISLPM-66022-RCQ.00/BISLPM-66022-RCQ.00`, `...-RTA.00/...-RTA.00` | 71,664 each | not read in the whole boot -> HOME run (names suggest RECORD CHALLENGE / RECORD TOUR data **[guess]**) |
+| `BISLPM-66022-RCQ.00/BISLPM-66022-RCQ.00`, `...-RTA.00/...-RTA.00` | 71,664 each | RCQ = replays of CONQUEST MODE, see `scenes/replay.md`; RTA = replays of a time attack **[guess]**; not read in the whole boot -> HOME run |
 | each folder: `icon.sys` (964), `icon.00` (27,806) | | standard PS2 save icon pair, not read by the game in this path |
 
 **File layout** (SYS.00): 16-byte header, then the payload; file size = 16 + payload size.
