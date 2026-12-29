@@ -225,11 +225,11 @@ void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
         break;
     case State::kPopupInput:
         if (left && popup_cursor_ > 0) {
-            --popup_cursor_;
+            popup_cursor_ -= retired_ ? popup_cursor_ : 1;   // the dark icons are left out
             popup_blink_c_ = 0;
             audio::sound().cue(audio::kCueMove);
-        } else if (right && popup_cursor_ < (retired_ ? 0 : category_ ? 1 : solo_ ? 3 : 2)) {
-            ++popup_cursor_;
+        } else if (right && popup_cursor_ < (category_ ? (retired_ ? 0 : 1) : solo_ ? 3 : retired_ ? 0 : 2)) {
+            popup_cursor_ += retired_ ? 3 : 1;
             popup_blink_c_ = 0;
             audio::sound().cue(audio::kCueMove);
         } else if (cancel) {
@@ -1000,7 +1000,7 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
                 const home::HomeArt::Box b = kit.box(bar, 5);
                 const auto at = boxes.find(5);
                 draw_text_box(kit, cx, bar, 5, at != boxes.end() ? at->second.first - b.x : 0.0, at != boxes.end() ? at->second.second - b.y : 0.0,
-                              format_msg(kit, 0x3BA, {}, {0, st.points}), 0, -1, 3, 4);   // "pts" in blue
+                              res.retired() ? plain_msg(kit, 0x69B) : format_msg(kit, 0x3BA, {}, {0, st.points}), 0, -1, 3, 4);   // "pts" in blue
             } else {
                 put(4, format_msg(kit, 0x35F, {plain_msg(kit, st.solo ? 0x3A6 : 0x363), plain_msg(kit, 0x3A5)}), 1);
                 put(5, res.retired() ? plain_msg(kit, 0x69B) : format_msg(kit, 0x3B5, {}, {mins, secs, ms}));

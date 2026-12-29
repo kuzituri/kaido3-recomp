@@ -566,7 +566,7 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
             }
             else if (replay_) end_replay();
             else if (again_) retry_practice(L);
-            else if (category_race_ || parking_battle_) {
+            else if (category_race_ || parking_battle_ || practice_race_) {
                 if (category_race_) set_category_result(6);
                 battle_result_.open_retired();
                 retired_result_ = true;
@@ -3935,7 +3935,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 battle_hud_.draw_overlay(art_.kit(), bhs, battle_result_, fb_, ov_draws);
                 for (const GsDraw& d : ov_draws) emit_draw(d, gs);
             }
-            if (retire_at_ >= 0 && (category_race_ || parking_battle_) && !replay_ && Lr >= retire_at_) {
+            if (retire_at_ >= 0 && (category_race_ || parking_battle_ || practice_race_) && !replay_ && Lr >= retire_at_) {
                 std::vector<GsDraw> word;
                 battle_hud_.draw_banner(art_.kit(), Lr - retire_at_, race::BattleHud::Banner::kRetire, fb_, word);
                 for (const GsDraw& d : word) emit_draw(d, gs);

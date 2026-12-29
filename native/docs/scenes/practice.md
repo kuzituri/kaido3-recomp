@@ -98,7 +98,7 @@ steers to the road point 5 ahead; its input follows from the state one frame bef
   closes (17 frames). REPLAY and REPLAY SAVE are not ported (error cue).
 - RETRY loads the same race again. EXIT opens GO PASS on its menu (ENTER PARKING) as a fresh entry: frame, names and icons come in, input after 70
   frames. The way back from the parking does the same (SEEN px1); CANCEL on screen 0x1A leads to the PRACTICE page without it (SEEN px2).
-- RETIRE of the pause menu: to GO PASS as with EXIT. GUESS, not compared.
+- RETIRE of the pause menu: result page and popup, see race_pause.md (RETIRE).
 - The course map of the races (line, arrows) is drawn in the full-height stage: the field copy filters it up and down (7/32, 1/2, 9/32 and
   15/32, 1/2, 1/32 of three rows). Port: `field_copy_alpha`.
 

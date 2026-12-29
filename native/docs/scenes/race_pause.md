@@ -27,7 +27,7 @@ fade after 67 frames, then the result page. Rival: YOU LOSE, BATTLE TIME = messa
 parking area. CATEGORY RACE: banner RETIRE, all prizes 0. Popup: CONTINUE; REPLAY and REPLAY SAVE at alpha 0.3, the cursor does not go there.
 Native: `BattleResult::open_retired`, `BattleHud::draw_banner`. Compared with PCSX2_ref: CATEGORY RACE (CA) 36 to 52 dB with the word (37 dB), the race
 page after it 36 to 40; rival race: page and popup 36 to 52 dB, the word not compared (another rival, so another picture).
-PRACTICE and GYMKHANA: not looked at in the original.
+PRACTICE (TIME ATTACK, SEEN): the same, TOTAL TIME = RETIRE; popup RETRY, dark REPLAY and REPLAY SAVE, EXIT, 36 to 42 dB (that the cursor skips the dark icons there is a GUESS). GYMKHANA: not looked at in the original.
 
 TEST RUN:
 Menu and dark layer vanish at once, the picture stays 67 ticks, fades out in 20, then TEST RUN opens with its cursor on TEST COURSE. PCSX2_ref is black
