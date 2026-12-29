@@ -207,7 +207,7 @@ std::shared_ptr<CarFiles> Garage3D::read_car(const BuildToc& toc, const IFileSou
         const uint8_t* rec = save.usable() ? save.car_record() : nullptr;
         c.head_kind = rec ? std::min<int>(rec[0x3D], 3) : 0;
         c.side_lamps = rec && rec[0x3F] == 1;
-        const size_t kind = static_cast<size_t>(c.head_kind), bank = rec && rec[0x3D] ? rec[0x3E] & 3u : 0u;
+        const size_t kind = static_cast<size_t>(c.head_kind), bank = rec && rec[0x3D] ? (rec[0x3E] + 1u) & 3u : 0u;   // bank 0 = the lamps of the maker (FUN_003617C0)
         modelpkg::Package fx;
         std::vector<uint8_t> raw;
         std::string e2;
@@ -465,6 +465,7 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         if (!read_package(toc, game, kTocLampFx, fx, &raw, e) || !lamp_fx_.build(r, fx, 0.0f, carmat::PaintTable{}, carmat::Runtime{}, e))
             log_info("garage3d: no lamp effects: %s", e.c_str());
         raw_picture(r, fx, 0, lamp_pics_[kPicGlow]);
+        raw_picture(r, fx, 4, lamp_pics_[kPicPool]);
     }
 
     if (!use_room(r, toc, game, save.night() ? kRoomNight : kRoomDay, err)) return false;
@@ -991,13 +992,13 @@ void Garage3D::append_lamp_glows(ModelPass& pass, const RaceView& v, const model
         len = std::sqrt(len);
         if (len < 1.0f || depth < v.near) continue;
         const float size = face * std::max(1.0f, 0.96049f * v.width / v.fx * (1.0f + 10.0f * depth / v.draw));
-        // FUN_001412A0 with the x axis of the view: the rays lean by the angle at which the lamp lies below the eye.
+        // FUN_001412A0 with the x axis of the view: the rays lean by the angle at which the lamp lies below the eye (the sign is SEEN, pe7).
         const float ray = std::sqrt(down * down + depth * depth), s = down / ray, c = depth / ray;
         modelxf::Mat4 obj = modelxf::identity();
         for (int i = 0; i < 3; ++i) {
             obj.m[0][i] = -v.view.m[i][2] * face;
-            obj.m[1][i] = (v.view.m[i][0] * s - v.view.m[i][1] * c) * size;
-            obj.m[2][i] = (v.view.m[i][0] * c + v.view.m[i][1] * s) * size;
+            obj.m[1][i] = (v.view.m[i][0] * -c + v.view.m[i][1] * s) * size;
+            obj.m[2][i] = (v.view.m[i][0] * s + v.view.m[i][1] * c) * size;
             obj.m[3][i] = at[i] + 0.5f * to[i] / len;
         }
         // Mesh 6 = tail and brake lamps; meshes 0..3 = levels of the headlights.
@@ -1103,6 +1104,20 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         shadow(0, down, v.shadow_alpha);
         if (!v.lamps.night) shadow(1, sun, v.shadow_alpha);
         for (const RaceView::LampShadow& l : v.lamp_shadows) shadow(1, l.dir, l.alpha);
+        // FUN_001833C4: the light of the headlights, 20 m x 12 m x the reach of the lamps, 2 m ahead of the body origin and flat on the ground.
+        if (v.lamps.pool && v.lamps.head > 0.0f && lamp_pics_[kPicPool].tex) {
+            float eye[3];
+            view_eye(view, eye);
+            const float far = std::clamp(std::hypot(eye[0] - v.car.m[3][0], eye[1] - v.car.m[3][1], eye[2] - v.car.m[3][2]), 8.0f, 100.0f), t = (far - 8.0f) / 92.0f;
+            modelxf::Mat4 pool_proj = proj;
+            pool_proj.m[3][2] *= t * 1.0054348f + (1.0f - t) * 1.5f;
+            modelxf::Mat4 local = modelxf::identity();
+            local.m[0][0] = 200.0f * v.lamps.reach;
+            local.m[2][2] = 120.0f * v.lamps.reach;
+            local.m[3][0] = 2.0f * 0.9987492f;
+            const float grey[4] = {0.3f, 0.3f, 0.3f, 0.4f * v.lamps.head};
+            append_lamp_fx(pass, lamp_fx_, banks_, 5u, lamp_pics_[kPicPool], modelxf::mul(local, shadow_matrix(v.car, g, down)), view, pool_proj, grey);
+        }
 
         ModelDrawSpec u;
         u.screen = modelxf::mul(modelxf::mul(v.car, view), proj);
@@ -1123,7 +1138,7 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
         const std::function<void(uint32_t)> lamps = [&](uint32_t mesh) {
             if (mesh == 7) {
                 // Slot 0x0C: the licence-plate lamp. Slots 0x0D and 0x0E: the side lamps, lit with the headlights by a part of the car.
-                const struct { uint32_t mesh; float level; } small[] = {{1, v.lamps.tail}, {2, side_lamps_ ? v.lamps.head : 0.0f}, {3, side_lamps_ ? v.lamps.head : 0.0f}};
+                const struct { uint32_t mesh; float level; } small[] = {{1, v.lamps.tail}, {2, side_lamps_ && !v.lamps.no_side ? v.lamps.head : 0.0f}, {3, side_lamps_ && !v.lamps.no_side ? v.lamps.head : 0.0f}};
                 for (const auto& lamp : small) {
                     if (lamp.level <= 0.0f) continue;
                     for (const ModelGpu::SubDraw* s : mesh_subs(lod0_, lamp.mesh)) {

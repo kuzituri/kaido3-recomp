@@ -83,6 +83,8 @@ public:
         float head = 0.0f;    // headlights: at night
         float reach = 0.7f;   // size of their beam: 0.7 .. 1.0 by the grade of the lamps
         bool night = false;
+        bool no_side = false;   // the small lamps beside the headlights stay dark (parked cars)
+        bool pool = false;      // the headlights draw their light on the ground as a picture (FUN_001833C4)
     };
     struct RaceView {
         modelxf::Mat4 car;
@@ -169,7 +171,7 @@ private:
     bool car_ready_ = false;
     ModelGpu lod0_, lod1_, lod1r_, shared_;
     ModelGpu race_textures_;   // LOD2 pictures only: the race draws the LOD1 body with them
-    enum { kPicLens, kPicGlow, kPicHead, kLampPics };
+    enum { kPicLens, kPicGlow, kPicHead, kPicPool, kLampPics };
     GpuTexture lamp_pics_[kLampPics];   // with the alpha of the disc (128 = 1.0)
     Hinge hinge_[2];
     bool night_plate_ = false;
