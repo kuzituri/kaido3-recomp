@@ -36,11 +36,20 @@ void putf(Bytes& d, size_t o, float v) {
 }
 uint32_t get16(const Bytes& d, size_t o) { return uint32_t(d[o]) | uint32_t(d[o + 1]) << 8; }
 uint32_t get32(const Bytes& d, size_t o) { return get16(d, o) | get16(d, o + 2) << 16; }
+float getf(const Bytes& d, size_t o) {
+    const uint32_t w = get32(d, o);
+    float v;
+    std::memcpy(&v, &w, 4);
+    return v;
+}
 
 // Minutes from bit 1, seconds from bit 16, milliseconds from bit 22.
 uint32_t pack_time(int64_t ms) {
     ms = std::clamp<int64_t>(ms, 0, 99 * 60000 + 59999);
     return static_cast<uint32_t>(ms / 60000) << 1 | static_cast<uint32_t>(ms / 1000 % 60) << 16 | static_cast<uint32_t>(ms % 1000) << 22;
+}
+int64_t unpack_time(uint32_t v) {
+    return static_cast<int64_t>((v >> 1) & 0x7FFFu) * 60000 + static_cast<int64_t>((v >> 16) & 0x3Fu) * 1000 + static_cast<int64_t>(v >> 22);
 }
 
 // The block of one car: its record, then the parts of its entry in the car data that the race uses.
@@ -129,8 +138,8 @@ void put_steps(Bytes& p, const std::vector<Step>& steps) {
     put32(p, kRunCount, static_cast<uint32_t>(n));
 }
 
-std::string slot_name(int slot) {
-    return std::string("BISLPM-66022-RCQ.") + static_cast<char>('0' + slot / 10) + static_cast<char>('0' + slot % 10);
+std::string slot_name(int slot, Set set = Set::kConquest) {
+    return std::string(set == Set::kConquest ? "BISLPM-66022-RCQ." : set == Set::kTimeAttack ? "BISLPM-66022-RTA." : "BISLPM-66022-RCA.") + static_cast<char>('0' + slot / 10) + static_cast<char>('0' + slot % 10);
 }
 
 // Text of the title: the course, the weather and the direction (FUN_00229BE0) or the level (FUN_00229AE0), then the number.
@@ -160,6 +169,115 @@ bool title_tail(const IFileSource& game, const Preview& v, int slot, std::string
 }
 
 }  // namespace
+
+uint8_t steer_byte(float steer) {
+    const float value = -std::clamp(steer, -1.0f, 1.0f);
+    if (value <= -1.0f) return 0;
+    if (value >= 1.0f) return 255;
+    const bool right = value > 0.0f;
+    const float raw = value * 255.0f * 0.5f + (right ? 127.0f : 128.0f);
+    return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(raw)), right ? 128 : 0, right ? 255 : 128));
+}
+
+float steer_value(uint8_t byte) {
+    const float value = 2.0f * static_cast<float>(static_cast<int>(byte) - (byte > 0x80 ? 0x7F : 0x80)) / 255.0f;
+    return -std::clamp(value, -1.0f, 1.0f);
+}
+
+bool read(const std::vector<uint8_t>& file, Race& out) {
+    Preview preview;
+    if (!parse(file, preview)) return false;
+    const uint8_t* p = &file[16];
+    const uint32_t ncars = get32(file, 16 + 0xD80);
+    if (ncars != 1 && ncars != 2) return false;
+    const uint32_t nruns = get32(file, 16 + kRunCount);
+    if (nruns > kMaxRuns) return false;
+
+    Race r;
+    r.course = p[4];
+    r.dir = p[5];
+    r.weather = p[6];
+    r.night = p[7];
+    r.start_entry = static_cast<int>(get16(file, 16 + 8));
+    r.goal_entry = static_cast<int>(get16(file, 16 + 0xA));
+    r.ca_open = get32(file, 16 + 0xC);
+    r.cars.reserve(ncars);
+    for (uint32_t i = 0; i < ncars; ++i) {
+        const uint8_t* c = p + kCars + i * kCarBytes;
+        Car car;
+        car.record.assign(0xD8, 0);
+        std::memcpy(car.record.data(), c, 0xC4);
+        car.rival = c[0x6A0] == 2;
+        car.automatic = c[0x6A4] != 0;
+        car.sp = static_cast<int32_t>(get32(file, 16 + kResult + i * kResultCar + 0x38));
+        r.cars.push_back(std::move(car));
+    }
+    r.kind = p[kCondition];
+    r.race_type = p[0xEE4];
+    r.practice = r.race_type == 4;
+    r.rival_id = static_cast<int>(get32(file, 16 + 0xEF0));
+    r.ability = get32(file, 16 + 0xEF4);
+    r.mark = get32(file, 16 + 0xEF8);
+    r.speed_factor = getf(file, 16 + 0xEFC);
+    r.limit_ms = unpack_time(get32(file, 16 + 0xED4));
+    r.target_points = static_cast<int32_t>(get32(file, 16 + 0xED8));
+    r.finished = p[0xEC8] != 0;
+    r.won = p[0xEC9] != 0;
+    r.end_step = get32(file, 16 + 0xEC0);
+    r.gym_level = p[0xF40];
+    for (size_t i = 0; i < 5; ++i) r.cameras[i] = get32(file, 16 + kCameras + 4 * i);
+
+    std::vector<uint16_t> ch[kChannels];
+    for (uint32_t i = 0; i < nruns; ++i) {
+        const size_t at = 16 + kRuns + kRunBytes * i;
+        const int32_t c = static_cast<int32_t>(get32(file, at));
+        if (c < -1 || c >= kChannels) return false;
+        if (c == -1) continue;
+        const int room = c == 5 ? 42 : 64;
+        const size_t lengths = c == 5 ? 0x58 : 0x44;
+        for (int k = 0; k < room; ++k) {
+            const uint8_t len = file[at + lengths + static_cast<size_t>(k)];
+            if (len == 0) break;
+            const uint16_t val = c == 5 ? static_cast<uint16_t>(get16(file, at + 4 + 2 * static_cast<size_t>(k)))
+                                        : static_cast<uint16_t>(file[at + 4 + static_cast<size_t>(k)]);
+            ch[c].insert(ch[c].end(), len, val);
+        }
+    }
+    const size_t nsteps = ch[0].size();
+    if (nsteps == 0) return false;
+    for (int c = 1; c < kChannels; ++c)
+        if (ch[c].size() != nsteps) return false;
+    r.steps.resize(nsteps);
+    for (size_t i = 0; i < nsteps; ++i) {
+        Step& s = r.steps[i];
+        s.throttle = static_cast<uint8_t>(ch[0][i]);
+        s.brake = static_cast<uint8_t>(ch[1][i]);
+        s.handbrake = static_cast<uint8_t>(ch[2][i]);
+        s.steer = static_cast<uint8_t>(ch[3][i]);
+        s.type = static_cast<uint8_t>(ch[4][i]);
+        s.buttons = ch[5][i];
+    }
+    out = std::move(r);
+    return true;
+}
+
+bool load(const std::string& root, Set set, int slot, Race& out, std::string& err) {
+    if (root.empty() || slot < 0 || slot >= kSlots) {
+        err = "bad replay slot";
+        return false;
+    }
+    const std::string name = slot_name(slot, set);
+    Bytes d;
+    if (!saveio::read_file((std::filesystem::path(root) / name / name).string(), d)) {
+        err = "cannot read replay";
+        return false;
+    }
+    if (!read(d, out)) {
+        err = "bad replay";
+        return false;
+    }
+    return true;
+}
 
 bool build(const IFileSource& game, const Race& race, std::vector<uint8_t>& out, std::string& err) {
     if (race.cars.empty() || race.cars.size() > 2 || race.steps.empty()) {
@@ -249,16 +367,17 @@ bool parse(const std::vector<uint8_t>& f, Preview& v) {
     v.day = p[0xEDF];
     v.month = p[0xEE0];
     v.year = 2000 + p[0xEE1];
+    v.time_ms = unpack_time(get32(f, 16 + kResult)) + unpack_time(get32(f, 16 + kResult + 0x30));   // and the penalties
     return true;
 }
 
-std::array<Slot, kSlots> list(const std::string& root) {
+std::array<Slot, kSlots> list(const std::string& root, Set set) {
     std::array<Slot, kSlots> out;
     if (root.empty()) return out;
     namespace fs = std::filesystem;
     for (int i = 0; i < kSlots; ++i) {
         std::error_code ec;
-        const std::string name = slot_name(i);
+        const std::string name = slot_name(i, set);
         const fs::path dir = fs::path(root) / name;
         if (!fs::exists(dir, ec) && !ec) continue;
         Bytes d;

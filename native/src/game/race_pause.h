@@ -62,7 +62,8 @@ public:
         ++v_.bar_c;
         if (close_in_ >= 0 && close_in_-- == 0) {
             if (retire_ || again_) {
-                v_.state = PauseView::kClosed;
+                if (v_.menu == kReplay) begin(PauseView::kClosing);   // SEEN in REPLAY THEATER: this menu closes, that of a race is gone at once
+                else v_.state = PauseView::kClosed;
                 return again_ ? Event::kAgainChosen : Event::kRetired;
             }
             begin(PauseView::kClosing);

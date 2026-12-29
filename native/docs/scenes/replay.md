@@ -62,5 +62,21 @@ Folder and file `BISLPM-66022-RCQ.00` to `.19`, with `icon.00` and `icon.sys` li
 - Against PCSX2_ref (sv1, sv3, sv4): 35 - 51 dB; two frames in the middle of a motion 31 and 33 dB. Not compared: overwriting, more than ten
   replays, damaged files, the failure messages.
 
+## REPLAY THEATER (screen 0x23, `scenes/replay_theater_*`)
+- Packages: 19664 backdrop and title, 19665 menu, 19666 list, 19667 details CONQUEST, 19668 details RECORD CHALLENGE, 19669 panel (title picture 22).
+  Sequences (bank 19297): 0x39E backdrop loop, 0x2ED backdrop in, 0x2EE / 0x2EF title out / in, 0x2F0 / 0x2F1 menu, 0x2F2 / 0x2F3 list, 0x2F4 / 0x2F5
+  scrolling, 0x2F6 / 0x2F7 and 0x2F8 / 0x2F9 details. Messages: replay_theater_art.cpp.
+- Files: CONQUEST RCQ, RECORD CHALLENGE TA RTA, CA RCA (byte 0xEE4 = 0, one car). RECORD TOUR: file name not known, always "no data".
+- TOTAL TIME of RECORD CHALLENGE = word 0xD90 + the penalties at 0xDC0.
+- The steering byte is the byte of the pad itself (FUN_001BB250); playback goes through FUN_001BD620.
+- END REPLAY: the menu closes (sequence 0x20), the picture stays 70 frames, fades in 20; then the menu of the theater again. At the end the replay
+  starts anew.
+- Against PCSX2_ref (th7 - th10): menu, list, question, loading, result 35 - 50 dB; replay of PRACTICE 39 - 45 dB. Single frames below 35 dB: the
+  last text of the check panel (29, one field), press of CANCEL in the menu.
+- Replays saved by the original (RCQ.00 FL battle, RTA.00): our car equals PCSX2_ref in speed and steering to 4 decimals for 250 frames after GO; then
+  a difference of 0.0002 m/s appears and grows, so after some 700 frames the pictures part. OPEN.
+- OPEN: glow of our headlights in a replay (RTA.00, HEAD LIGHT grade 2 colour 2): PCSX2_ref shows a white cross with a wide halo.
+- Not compared: more than ten replays, damaged files, a failed loading, RECORD CHALLENGE CA.
+
 ## Not ported
-- REPLAY THEATER, REPLAY SAVE after a category race.
+- REPLAY SAVE after a category race; replays of GYMKHANA, of category races and of RECORD TOUR ("loading failed").

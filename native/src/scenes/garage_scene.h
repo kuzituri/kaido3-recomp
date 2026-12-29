@@ -94,6 +94,9 @@ public:
     void start(int64_t enter_label);
     // Development shortcut (--dev-battle RIVAL_ID): start a battle directly without menus.
     void start_dev_battle(int rival_id, int64_t first_label);
+    bool start_tape(const replayio::Race& tape, int64_t first_label);   // REPLAY THEATER: plays a file; false = it cannot be played
+    bool tape_left() const { return tape_left_; }                       // END REPLAY was chosen and the last fade is over
+    void close_tape();                                                  // puts the save back; called by the owner after tape_left()
     // Night HOME -> GO PASS (screen 0x0B) and parking area (screen 0x09).
     void start_go_pass(int64_t first_label);
     bool go_pass_on() const { return go_pass_on_ || parking_on_ || practice_on_ || category_on_; }
@@ -476,6 +479,7 @@ private:
     int64_t retire_at_ = -1;     // label of RETIRE, -1 = driving
     // After RETIRE the race stands still for this long, then fades out (PCSX2_ref: picture 5823 to 5890, black at 5910).
     static constexpr int64_t kRetireHold = 67, kRetireFade = 20;
+    int64_t retire_hold() const { return kRetireHold + (tape_on_ ? 3 : 0); }   // SEEN: REPLAY THEATER 3 frames later
     game::CarPhysics car_phys_;
     game::Battle battle_;
     bool battle_on_ = false;
@@ -488,6 +492,12 @@ private:
     };
     bool replay_ = false;
     bool again_ = false;              // the way out of the menu is RETRY or AGAIN
+    bool tape_on_ = false;
+    bool tape_left_ = false;
+    replayio::Race tape_;
+    std::array<uint8_t, 4> tape_saved_index_{};
+    std::array<uint8_t, 0xD8> tape_saved_car_{};
+    bool tape_saved_ok_ = false;
     int replay_view_ = 2;             // 0 driver's seat, 1 behind the car, 2 roadside
     size_t replay_at_ = 0;
     int64_t replay_goal_ = -1;        // steps since the goal line, -1 = not there

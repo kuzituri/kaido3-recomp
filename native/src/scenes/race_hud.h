@@ -80,8 +80,8 @@ public:
     void draw_mirror_frame(const home::HomeArt& kit, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out, bool battle = false) const;
     // Race-start countdown overlay (package 19191, motion bank 19077 seq 27 at c_seq = n - 2).
-    enum class Words { kTestRun, kBattle, kPractice, kCategory };   // the words beside the digits
-    void draw_countdown(const home::HomeArt& kit, int64_t n, Words words, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    enum class Words { kTestRun, kBattle, kPractice, kCategory, kAttack };   // the words beside the digits
+    void draw_countdown(const home::HomeArt& kit, int64_t n, Words words, const GpuTexture& fb, std::vector<GsDraw>& out, bool caps = false) const;
 
     // The menu of the START button over everything else.
     void draw_pause(const home::HomeArt& kit, const game::PauseView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;

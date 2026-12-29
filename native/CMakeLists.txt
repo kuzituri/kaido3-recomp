@@ -128,6 +128,9 @@ add_executable(kaido_native
     src/scenes/theater_state.cpp
     src/scenes/theater_art.cpp
     src/scenes/theater_scene.cpp
+    src/scenes/replay_theater_state.cpp
+    src/scenes/replay_theater_art.cpp
+    src/scenes/replay_theater_scene.cpp
     src/scenes/option_state.cpp
     src/scenes/option_art.cpp
     src/scenes/option_scene.cpp

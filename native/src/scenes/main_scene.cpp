@@ -49,9 +49,10 @@ bool MainScene::load(Renderer& r, std::string& err) {
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, save_, flow_.fixed_step);
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
+    replays_ = std::make_unique<theater::ReplayTheaterScene>(flow_.log_events, *game_, home_->kit(), saveio::save_root(flow_.memcard, flow_.memcard_write, flow_.game_dir));
     option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_, flow_.memcard, flow_.memcard_write, flow_.game_dir);
     name_entry_ = std::make_unique<nameentry::NameEntryScene>(flow_.log_events, *game_, home_->kit());
-    if (!theater_->load(r, err) || !option_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;
+    if (!theater_->load(r, err) || !option_->load(r, err) || !replays_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;
     renderer_ = &r;
     if (flow_.dev_battle >= 0) {
         phase_ = Phase::kGarage;
@@ -72,6 +73,7 @@ void MainScene::unload(Renderer& r) {
     movie_.unload(r);
     if (select_) select_->unload(r);
     if (theater_) theater_->unload(r);
+    if (replays_) replays_->unload(r);
     if (option_) option_->unload(r);
     if (name_entry_) name_entry_->unload(r);
     ng_film_.close(r);
@@ -135,6 +137,15 @@ void MainScene::leave(Phase to, uint64_t t) {
     phase_ = to;
 }
 
+// REPLAY THEATER after a replay, on the menu.
+void MainScene::reopen_replays(uint64_t t) {
+    const int64_t first = static_cast<int64_t>(t) + modesel::kLabelOfTick + theater::ReplayTheaterScene::back_delay();
+    leave(Phase::kReplays, t);
+    replays_->start(first, replays_->item());
+    audio::sound().music(audio::kSongTitle, 0, static_cast<int>(theater::ReplayTheaterScene::back_delay()) + kMenuMusicDelay);
+    if (flow_.log_events) log_info("flow: REPLAY THEATER again tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(first));
+}
+
 void MainScene::flow_tick(uint64_t t) {
     const PadFrame& p = pad();
     switch (phase_) {
@@ -162,6 +173,8 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kDayShop:
     case Phase::kGoPass:
     case Phase::kTheater:
+    case Phase::kReplays:
+    case Phase::kReplay:
     case Phase::kOption:
     case Phase::kNameEntry:
     case Phase::kNewGameFilm:
@@ -192,8 +205,12 @@ void MainScene::flow_tick(uint64_t t) {
                     if (flow_.log_events) log_info("flow: NAME ENTRY tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(nl));
                 }
             }
-            const int64_t ol = select_->option_label();
-            if (ol >= 0 && L >= ol) {
+            const int64_t ol = select_->next_label();
+            if (ol >= 0 && L >= ol && select_->to_replays()) {
+                leave(Phase::kReplays, t);
+                replays_->start(ol, 0);
+                if (flow_.log_events) log_info("flow: REPLAY THEATER tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ol));
+            } else if (ol >= 0 && L >= ol) {
                 option_from_select_ = true;
                 leave(Phase::kOption, t);
                 option_->start(ol, option::kWaitSelect);
@@ -304,6 +321,30 @@ void MainScene::flow_tick(uint64_t t) {
                 home_->start(ex, kTheaterItem);
                 audio::sound().music(home_song(), 0, kMenuMusicDelay);
                 if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
+            }
+        } else if (phase_ == Phase::kReplays) {
+            replays_->set_pad(p);
+            replays_->set_clock(t);
+            const bool still = replays_->play_label() < 0;
+            replays_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t ex = replays_->exit_label(), play = replays_->play_label();
+            if (still && play >= 0) audio::sound().music(audio::kSongNone, kHomeMusicStop);
+            if (ex >= 0 && L >= ex) {
+                leave(Phase::kSelect, t);
+                select_->reopen(ex, modesel::kReplayEntry);
+                if (flow_.log_events) log_info("flow: mode-select rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
+            } else if (play >= 0 && L >= play) {
+                if (garage_->start_tape(replays_->replay(), L)) leave(Phase::kReplay, t);
+                else reopen_replays(t);
+            }
+        } else if (phase_ == Phase::kReplay) {
+            garage_->set_pad(p);
+            garage_->set_clock(t);
+            garage_->tick();
+            if (garage_->tape_left()) {
+                garage_->close_tape();
+                reopen_replays(t);
             }
         } else if (phase_ == Phase::kOption) {
             option_->set_pad(p);
@@ -424,7 +465,8 @@ void MainScene::draw_gs(GsBatch& gs) {
     const Phase shown = frame < left_tick_ + modesel::kDisplayLag ? left_ : phase_;
     if (shown == Phase::kSelect) select_->draw_gs(gs, frame);
     if (shown == Phase::kHome) home_->draw_gs(gs, frame);
-    if (shown == Phase::kGarage || shown == Phase::kDayShop || shown == Phase::kGoPass) garage_->draw_gs(gs, frame);
+    if (shown == Phase::kGarage || shown == Phase::kDayShop || shown == Phase::kGoPass || shown == Phase::kReplay) garage_->draw_gs(gs, frame);
+    if (shown == Phase::kReplays) replays_->draw_gs(gs, frame);
     if (shown == Phase::kTheater) theater_->draw_gs(gs, frame);
     if (shown == Phase::kOption) option_->draw_gs(gs, frame);
     if (shown == Phase::kNameEntry) name_entry_->draw_gs(gs, frame);
@@ -461,8 +503,10 @@ void MainScene::draw(SpriteBatch& batch) {
     case Phase::kTheater:   // the film is drawn over the GS picture, its fades over the film
         modesel::draw_black_overlay(batch, white_, theater_->film_black(), Renderer::kTargetW, Renderer::kTargetH);
         break;
+    case Phase::kReplays:
+    case Phase::kReplay:
     case Phase::kOption:
-        break;  // OPTION is drawn by draw_gs()
+        break;  // drawn by draw_gs()
     case Phase::kNameEntry:
         break;  // name entry is drawn by draw_gs()
     case Phase::kNewGameFilm:

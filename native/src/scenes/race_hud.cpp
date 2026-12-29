@@ -643,7 +643,7 @@ void RaceHud::draw_pause(const home::HomeArt& kit, const game::PauseView& v, con
 }
 
 void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, Words words, const GpuTexture& fb,
-                             std::vector<GsDraw>& out) const {
+                             std::vector<GsDraw>& out, bool caps) const {
     if (!loaded_ || n < 2) return;
     const auto sit = hud_seqs_.find(kSeqCountdown);
     if (sit == hud_seqs_.end()) return;
@@ -657,9 +657,10 @@ void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, Words words, c
 
     // Words on parts 9 / 10 / 11: RUN / FOR / TRIAL in a test run, PREPARE / FOR / STRUGGLE in a battle,
     // SECTION / PRACTICE / READY in practice, CATEGORY / RACE in category race (frames 23, 24).
-    cx.frame_ov[{kTocCountdown, 9}] = words == Words::kCategory ? 23u : words == Words::kBattle ? 17u : words == Words::kPractice ? 20u : 30u;
+    cx.frame_ov[{kTocCountdown, 9}] = words == Words::kCategory ? 23u : words == Words::kBattle ? 17u : words == Words::kPractice ? 20u : words == Words::kAttack ? 27u : 30u;
     cx.frame_ov[{kTocCountdown, 10}] = words == Words::kCategory ? 24u : words == Words::kPractice ? 21u : 18u;
     cx.frame_ov[{kTocCountdown, 11}] = words == Words::kBattle ? 19u : 31u;
+    if (words == Words::kAttack) cx.frame_ov[{kTocCountdown, 11}] = caps ? 28u : 29u;   // ATTACK / FOR / CA STYLE or TA STYLE (SEEN: TA)
     if (words == Words::kPractice) cx.frame_ov[{kTocCountdown, 11}] = 22u;   // GUESS: READY, not seen yet
 
     // ms counter (part 13 children 1..3): ".000" for n < 32, countdown for 32 <= n <= 210, hold ".016" from n = 211.

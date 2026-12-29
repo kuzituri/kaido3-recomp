@@ -47,6 +47,7 @@ class BattleHud;
 
 namespace theater {
 class TheaterArt;
+class ReplayTheaterArt;
 }
 
 namespace option {
@@ -135,6 +136,7 @@ class HomeArt {
     friend class race::RaceHud;      // race HUD (race_hud.h) too
     friend class race::BattleHud;    // battle HUD (battle_hud.h) too
     friend class theater::TheaterArt;
+    friend class theater::ReplayTheaterArt;
     friend class option::OptionArt;
     friend class setting::SettingArt;
     friend class romset::RomArt;

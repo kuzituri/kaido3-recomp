@@ -180,6 +180,10 @@ struct CarFiles {
     bool exhaust[4] = {};
     float exhaust_local[4][3] = {};
     std::vector<Garage3D::LampPoint> lamp_points;
+    int head_kind = 0;              // the headlight glow (record +0x3D .. +0x3F)
+    bool side_lamps = false;
+    int head_w = 0, head_h = 0;
+    std::vector<uint8_t> head_px;
     Garage3D::Hinge hinge[2];
     struct Wheel {
         modelpkg::Package tyre, rim, parts, parts_r;
@@ -197,6 +201,31 @@ std::shared_ptr<CarFiles> Garage3D::read_car(const BuildToc& toc, const IFileSou
     c.ids = cardb::toc_ids_of_model(model_id);
     log_info("garage3d: car %u, model %u, LOD0 TOC %u, LOD1 TOC %u, shared TOC %u", car_id, c.ids.model_id, c.ids.lod[0], c.ids.lod[1], c.ids.shared);
     if (!carsetup::load_car_setup(game, car_id, save, c.setup, err)) return nullptr;
+
+    // Headlights: mesh and picture 0..3 by the level of the HEAD LIGHT part, one of 4 palettes by its colour (record +0x3D, +0x3E).
+    {
+        const uint8_t* rec = save.usable() ? save.car_record() : nullptr;
+        c.head_kind = rec ? std::min<int>(rec[0x3D], 3) : 0;
+        c.side_lamps = rec && rec[0x3F] == 1;
+        const size_t kind = static_cast<size_t>(c.head_kind), bank = rec && rec[0x3D] ? rec[0x3E] & 3u : 0u;
+        modelpkg::Package fx;
+        std::vector<uint8_t> raw;
+        std::string e2;
+        if (!read_package(toc, game, kTocLampFx, fx, &raw, e2)) log_info("garage3d: headlight picture: %s", e2.c_str());
+        else if (kind < fx.textures.blocks.size() && fx.chunks.size() > 1) {
+            const modelpkg::TexBlock& b = fx.textures.blocks[kind];
+            const size_t at = fx.chunks[1].offset + b.offset, n = static_cast<size_t>(b.width) * b.height, pal = at + b.total - b.clut_size + 1024 * bank;
+            if (n != 0 && b.clut_size >= 1024 * (bank + 1) && b.img_size == n && at + b.total <= raw.size()) {
+                c.head_w = b.width;
+                c.head_h = b.height;
+                c.head_px.resize(4 * n);
+                for (size_t i = 0; i < n; ++i) {
+                    const uint32_t v = raw[at + b.hdr_size + i];
+                    std::memcpy(&c.head_px[4 * i], &raw[pal + 4 * ((v & 0xE7u) | (v & 8u) << 1 | (v & 16u) >> 1)], 4);
+                }
+            }
+        }
+    }
 
     std::vector<uint8_t> lod_raw[2], shared_raw;
     for (int i = 0; i < 2; ++i) {
@@ -328,6 +357,10 @@ bool Garage3D::use_car(Renderer& r, const CarFiles& c, std::string& err) {
     wing_x_ = c.wing_x;
     wing_y_ = c.wing_y;
     lamp_points_ = c.lamp_points;
+    head_kind_ = c.head_kind;
+    side_lamps_ = c.side_lamps;
+    if (std::string e; !c.head_px.empty() && !r.create_texture(c.head_w, c.head_h, c.head_px.data(), lamp_pics_[kPicHead], e))
+        log_info("garage3d: headlight picture: %s", e.c_str());
     for (int i = 0; i < 2; ++i) hinge_[i] = c.hinge[i];
     const carmat::PaintTable paint = carmat::PaintTable::from_setup(setup_);
     carmat::Runtime rt;
@@ -432,23 +465,6 @@ bool Garage3D::load(Renderer& r, const IFileSource& game, const saveio::SaveData
         if (!read_package(toc, game, kTocLampFx, fx, &raw, e) || !lamp_fx_.build(r, fx, 0.0f, carmat::PaintTable{}, carmat::Runtime{}, e))
             log_info("garage3d: no lamp effects: %s", e.c_str());
         raw_picture(r, fx, 0, lamp_pics_[kPicGlow]);
-        // Headlights: mesh and picture 0..3 by the level of the HEAD LIGHT part, one of 4 palettes by its colour (record +0x3D, +0x3E).
-        const uint8_t* rec = save.usable() ? save.car_record() : nullptr;
-        head_kind_ = rec ? std::min<int>(rec[0x3D], 3) : 0;
-        side_lamps_ = rec && rec[0x3F] == 1;
-        const size_t kind = static_cast<size_t>(head_kind_), bank = rec && rec[0x3D] ? rec[0x3E] & 3u : 0u;
-        if (kind < fx.textures.blocks.size() && fx.chunks.size() > 1) {
-            const modelpkg::TexBlock& b = fx.textures.blocks[kind];
-            const size_t at = fx.chunks[1].offset + b.offset, n = static_cast<size_t>(b.width) * b.height, pal = at + b.total - b.clut_size + 1024 * bank;
-            if (n != 0 && b.clut_size >= 1024 * (bank + 1) && b.img_size == n && at + b.total <= raw.size()) {
-                std::vector<uint8_t> px(4 * n);
-                for (size_t i = 0; i < n; ++i) {
-                    const uint32_t c = raw[at + b.hdr_size + i];
-                    std::memcpy(&px[4 * i], &raw[pal + 4 * ((c & 0xE7u) | (c & 8u) << 1 | (c & 16u) >> 1)], 4);
-                }
-                if (!r.create_texture(b.width, b.height, px.data(), lamp_pics_[kPicHead], e)) log_info("garage3d: headlight picture: %s", e.c_str());
-            }
-        }
     }
 
     if (!use_room(r, toc, game, save.night() ? kRoomNight : kRoomDay, err)) return false;

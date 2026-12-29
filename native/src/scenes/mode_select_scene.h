@@ -52,6 +52,7 @@ constexpr int kEntryCount = 6;  // 0 CONQUEST MODE, 1 RECORD CHALLENGE, 2 RECORD
                                 // 4 REPLAY THEATER, 5 GAME OPTION
 constexpr int kVsEntry = 3;
 constexpr int kOptionEntry = 5;
+constexpr int kReplayEntry = 4;
 constexpr uint32_t kEnableMaskOnePad = 0x37;  // bits 0,1,2,4,5 (VS = bit 3 clear: one pad connected)
 constexpr uint32_t kVsEnableBit = 0x08;       // set when a second pad is connected
 constexpr int kLabelMessageBase = 0xA1D;      // label message id = base + cursor (2589 = "CONQUEST MODE")
@@ -131,7 +132,8 @@ public:
 
     const ModeSelectState& state() const { return state_; }
     const SubmenuState& submenu() const { return sub_; }
-    int64_t option_label() const;   // first label of OPTION (-1 = none)
+    int64_t next_label() const;     // first label of OPTION or REPLAY THEATER (-1 = none)
+    bool to_replays() const { return to_replays_; }
     void reopen(int64_t first_label, int cursor);
 
 private:
@@ -143,7 +145,8 @@ private:
     Timeline timeline_;
     uint64_t clock_ = 0;
     bool ctor_seen_ = false;
-    int64_t option_press_ = -1;
+    int64_t option_press_ = -1;   // of OPTION or REPLAY THEATER
+    bool to_replays_ = false;
     GpuTexture fb_;   // 640x448 frame target of the label draws
     GpuTexture out_;  // the output frame
 };

@@ -18,6 +18,7 @@
 #include "scenes/name_entry.h"
 #include "scenes/option_scene.h"
 #include "scenes/scene.h"
+#include "scenes/replay_theater_scene.h"
 #include "scenes/theater_scene.h"
 
 using modesel::ModeSelectScene;
@@ -59,11 +60,12 @@ private:
     // kNewGameFilm: 02_CNQOP.PSS after YES on name entry; kNewGameBlack: black wait before day HOME.
     // kDayShop: day HOME SHOP menu (0x27) and NEW CAR DEALER (0x14), hosted by GarageScene.
     // kGoPass: night HOME GO PASS (0x0B) and parking area (0x09), hosted by GarageScene.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kTheater, kOption, kNameEntry, kNewGameFilm, kNewGameBlack };
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kTheater, kReplays, kReplay, kOption, kNameEntry, kNewGameFilm, kNewGameBlack };
 
     int home_song() const;    // music of HOME and GARAGE
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame
     void leave(Phase to, uint64_t t);   // another screen takes the input at tick t
+    void reopen_replays(uint64_t t);
     void flow_tick(uint64_t t);  // t = global tick index
     void open_new_game_film(int64_t L);
     void new_game_film_tick(int64_t L);
@@ -88,6 +90,7 @@ private:
     std::unique_ptr<home::HomeScene> home_;
     std::unique_ptr<garage::GarageScene> garage_;
     std::unique_ptr<theater::TheaterScene> theater_;
+    std::unique_ptr<theater::ReplayTheaterScene> replays_;
     std::unique_ptr<option::OptionScene> option_;
     std::unique_ptr<nameentry::NameEntryScene> name_entry_;
     garage::FilmPlayer ng_film_;
