@@ -189,6 +189,7 @@ struct CarPhysicsState {
     float steer_angle = 0.0f;   // phys+0x140 (rad, positive = right turn)
     float steer_vis = 0.0f;     // phys+0x14C (rad, smoothed visual front-wheel steer angle, FUN_0016C200)
     float slip_est = 0.0f;      // phys+0x6C
+    float slip_end = 0.0f;      // the same value at the end of the last step, read by the steering ramp
     float body_roll = 0.0f;     // phys+0x68 (rad)
 
     // Drivetrain & engine
@@ -301,6 +302,8 @@ private:
     void brake_discs();
     void gearbox(const CarInput& in, ee::F v_fwd);
     void steer_ramp(float target);
+    static ee::F slip_angle(const ee::V3& vel, const ee::V3& A, const ee::V3& Bg);
+    void end_slip();
     void steer_analog(float target);
     void steer_geometry(bool lock_max);
     static void clamp_spin(ee::V3& L, ee::V3& om);

@@ -235,7 +235,7 @@ void apply_parts(const Tables& t, const uint8_t* r, int lv, Record& d) {
 void apply_settings(const uint8_t* r, TunedCar& out, Record& d) {
     const auto s8 = [r](size_t o) { return static_cast<float>(static_cast<int8_t>(r[o])); };
     const auto s16 = [r](size_t o) { return static_cast<float>(static_cast<int16_t>(r[o] | (r[o + 1] << 8))); };
-    const auto step = [&](size_t o) { const F v = s8(o); return v == F(0.0f) ? F(1.0f) : F(std::pow(1.1486983f, v.v)); };   // 0x3F93088C
+    const auto step = [&](size_t o) { const F v = s8(o); return v == F(0.0f) ? F(1.0f) : ee::pow(F(1.1486983f), v); };   // 0x3F93088C
     if (r[0x39] != 0) d.add(0x234, s8(0x6A) * F(0.04f) * F(103.0f) * F(103.0f) / F(9.8f));
     const auto spring = [&](size_t k, size_t bar, size_t set_k, size_t set_bar) {
         const F sum = d.f(k) + d.f(bar);

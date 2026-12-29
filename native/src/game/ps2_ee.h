@@ -284,6 +284,14 @@ inline F atan(F x) {   // FUN_00122780
     const F r = F(from_bits(kHi[id])) - (x * (s1 + s2) - F(from_bits(kLo[id])) - x);
     return negx ? -r : r;
 }
+inline F asin(F x) {   // FUN_001202A0, the branch for |x| < 0.5
+    const auto K = [](uint32_t v) { return F(from_bits(v)); };
+    if ((bits(x.v) & 0x7FFFFFFF) <= 0x31FFFFFF) return x;
+    const F one = 1.0f, t = x * x;
+    const F p = t * (t * (t * (t * (t * (t * K(0x3811EF08) + K(0x3A4F7F04)) + K(0xBD241146)) + K(0x3E4E0AA8)) + K(0xBEA6B08F)) + K(0x3E2AAAAA));
+    const F q = t * (t * (t * (t * K(0x3D9DC62D) + K(0xBF303360)) + K(0x4001572C)) + K(0xC019D138)) + one;
+    return x + x * (p / q);
+}
 inline F atan2(F y, F x) {   // FUN_00120638
     const uint32_t hx = bits(x.v), hy = bits(y.v), ix = hx & 0x7FFFFFFF, iy = hy & 0x7FFFFFFF;
     if (hx == 0x3F800000) return atan(y);

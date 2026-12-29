@@ -73,8 +73,8 @@ Folder and file `BISLPM-66022-RCQ.00` to `.19`, with `icon.00` and `icon.sys` li
   starts anew.
 - Against PCSX2_ref (th7 - th10): menu, list, question, loading, result 35 - 50 dB; replay of PRACTICE 39 - 45 dB. Single frames below 35 dB: the
   last text of the check panel (29, one field), press of CANCEL in the menu.
-- Replays saved by the original (RCQ.00 FL battle, RTA.00): our car equals PCSX2_ref in speed and steering to 4 decimals for 250 frames after GO; then
-  a difference of 0.0002 m/s appears and grows, so after some 700 frames the pictures part. OPEN.
+- Replays saved by the original: RTA.00 (tuned AE86) equals PCSX2_ref in the bits of speed and steering for some 1900 frames (31 s after GO, five
+  wall contacts included); after a harder contact at frame 5500 of the reference the cars part. OPEN.
 - OPEN: glow of our headlights in a replay (RTA.00, HEAD LIGHT grade 2 colour 2): PCSX2_ref shows a white cross with a wide halo.
 - Not compared: more than ten replays, damaged files, a failed loading, RECORD CHALLENGE CA.
 

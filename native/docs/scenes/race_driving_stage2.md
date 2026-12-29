@@ -180,7 +180,7 @@ Local axes: x = forward F (rows C+0x10), y = up U (C+0x20), z = right (C+0x30). 
 * Each colliding edge is extruded into a vertical quad from `lo = min(v0.y, v1.y) - 1.0` to `lo + 100.0`, with inward unit normal `n = (-dz, 0, dx) / len`.
 
 ### 6.2 Box, sweep and clip (FACT)
-* **Car box** (`FUN_00159720`, `FUN_0015B4E0`): the bounding box of mesh 0 of the car's LOD0 package, lowered by the mean height of the four hub nodes of the shared package
+* **Car box** (`FUN_00159720`, `FUN_0015B4E0`): the bounds of all vertices of mesh 0 of the car's LOD1 package (a race loads the levels 1 to 4, mask 0x1E; bit 0 of a height is the strip flag and takes no part in the sum), lowered by the mean height of the four hub nodes of the shared package
   (`FUN_0017AD80`). Its bottom follows the lowest wheel (body+0x80). It is placed with the body origin, not with the centre of mass. `load_box`, `CarPhysics::box_pose`.
 * **Order of the edges** (`FUN_00195630` / `FUN_001956D0`): the road strips `s`, `s + 1`, `s - 1` of the four box corners. An edge is tested once per query; at most 50 contacts.
 * **Sweep** (`FUN_00195BB0`, `FUN_00195E80`): separating axes = quad normal, 3 box axes, 4 x 3 edge cross products. The box moves by `cur.c - prev.c`; the result is the first contact time `t` in 0..1.
@@ -194,6 +194,10 @@ Local axes: x = forward F (rows C+0x10), y = up U (C+0x20), z = right (C+0x30). 
 2. For every merged contact, one after the other: the point gets the height of the centre of mass (0x0015791C); normal impulse with restitution 0.05 (`FUN_0016E540`); its moment is
    scaled by `0.85 ^ speed` (the speed before the first contact); friction up to 1.25 x the normal impulse, without a moment (`FUN_0016E0F0`); then momentum, spin (at most 4 rad/s) and velocity are updated (`FUN_0016EC70`).
 3. When there was a push-out and the point leaves the wall slower than the limit of `FUN_0016E000`, a small extra push along the normal follows. It uses the effective mass that was computed last (the friction's when there was one).
+
+### 6.3b Order around a wall contact  FACT
+The steering ramp (`FUN_00166B40`) runs before the world step and reads C+0x6C as the end of the previous car step left it (`FUN_0016CF00` runs
+`FUN_0016CB70` and `FUN_0016C750` a second time at its end). The steering geometry (`FUN_0016C200`) reads the value after the contact.
 
 ### 6.4 Native implementation
 `native/src/game/course_collision.{h,cpp}` (`query_walls`, `merge_wall_contacts`) and `native/src/game/car_physics.cpp` (`box_pose`, `wall_step`).

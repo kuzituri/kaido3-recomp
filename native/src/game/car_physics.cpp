@@ -117,8 +117,8 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, const float ride[2]
         ax[a].z = -ee_mul(0.5f, db(a ? 0x220 : 0x21C));
         const float width = db(tyre + 0x30);
         const int toe_set = a ? tune.toe_r : tune.toe_f, camber_set = a ? tune.camber_r : tune.camber_f;
-        const float toe_deg = db(a ? 0xA4 : 0x64) + std::atan((toe_set / 2.0f) / (1000.0f * (2.0f * ax[a].radius))) * 180.0f / kPi;
-        const float toe = ee_mul(toe_deg, kDeg);
+        const F toe_deg = F(db(a ? 0xA4 : 0x64)) + ee::asin(F(static_cast<float>(toe_set)) / F(2.0f) / (F(ax[a].radius) * F(2.0f) * F(1000.0f))) * F(180.0f) / F(3.14159274f);
+        const float toe = ee_mul(toe_deg.v, kDeg);
         const float camber = ee_mul(ee_add(db(a ? 0xA0 : 0x60), ee_mul(0.25f, static_cast<float>(camber_set))), kDeg);
         const float inertia = ee_mul(2.0f, ee_mul(0.5f, ee_mul(ax[a].radius, ee_mul(ax[a].wheel_mass, ax[a].radius))));
         const float sn = ee::sin(camber).v;
@@ -219,14 +219,15 @@ bool load_surface_mu(const IFileSource& game, int course, int weather, const uin
     return true;
 }
 
-// Collision box (FUN_0017AD80): the bounding box of the car's body model (second detail level for a rival), lowered by the mean height of its four hub nodes.
-bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, bool wide, bool rival, CarSpec& s, std::string& err) {
+// Collision box (FUN_0017AD80, FUN_0017CC60): the bounds of all vertices of the car's body model after they were lowered by the
+// mean height of its four hub nodes. Every car of a race is loaded with the detail levels 1 to 4 (load mask 0x1E), so level 1 counts.
+bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, bool wide, CarSpec& s, std::string& err) {
     uint16_t model = 0;
     if (!cardb::model_id_of_car(game, car_id, wide ? 1 : 0, model, err)) return false;
     const cardb::CarTocIds ids = cardb::toc_ids_of_model(model);
     std::vector<uint8_t> raw;
     modelpkg::Package body, shared;
-    if (!toc.read_entry(game, ids.lod[rival ? 1 : 0], raw, err) || !modelpkg::parse_package(raw, body, err)) return false;
+    if (!toc.read_entry(game, ids.lod[1], raw, err) || !modelpkg::parse_package(raw, body, err)) return false;
     if (!toc.read_entry(game, ids.shared, raw, err) || !modelpkg::parse_package(raw, shared, err)) return false;
     if (body.model.meshes.empty() || !body.model.meshes[0].has_geometry || shared.model.meshes.size() < 6) {
         err = "car_physics: unexpected car model";
@@ -234,11 +235,24 @@ bool load_box(const IFileSource& game, const BuildToc& toc, uint32_t car_id, boo
     }
     F sum = 0.0f;
     for (int i = 2; i <= 5; ++i) sum += F(lef(raw.data() + shared.model.meshes[i].offset + 0x24));
-    const F drop = sum / F(4.0f);
-    const modelpkg::Mesh& m = body.model.meshes[0];
-    for (int i = 0; i < 3; ++i) {
-        s.box_min[i] = i == 1 ? ee::vu_add(m.bmin[i], -drop.v) : m.bmin[i];
-        s.box_max[i] = i == 1 ? ee::vu_add(m.bmax[i], -drop.v) : m.bmax[i];
+    const F shift = -(sum / F(4.0f));
+    bool first = true;
+    for (const modelpkg::SubPart& sub : body.model.meshes[0].subs)
+        for (const modelpkg::Batch& batch : sub.batches)
+            for (const modelpkg::Vertex& vert : batch.verts) {
+                // Bit 0 of the height is the strip flag: it takes no part in the sum and stays as it was.
+                const uint32_t flag = vert.pos_y_bits & 1;
+                const F low = F(ee::from_bits(vert.pos_y_bits & ~1u)) + shift;
+                const float p[3] = {vert.pos[0], ee::from_bits((ee::bits(low.v) & ~1u) | flag), vert.pos[2]};
+                for (int i = 0; i < 3; ++i) {
+                    s.box_min[i] = first ? p[i] : std::min(s.box_min[i], p[i]);
+                    s.box_max[i] = first ? p[i] : std::max(s.box_max[i], p[i]);
+                }
+                first = false;
+            }
+    if (first) {
+        err = "car_physics: car model without vertices";
+        return false;
     }
     return true;
 }
@@ -261,7 +275,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
 
     spec_ = CarSpec{};
     spec_.car_id = car_id;
-    if (!load_box(game, toc, car_id, tune.record && tune.record[0x38] != 0, tune.rival, spec_, err)) return false;
+    if (!load_box(game, toc, car_id, tune.record && tune.record[0x38] != 0, spec_, err)) return false;
     spec_.mass = lef(rec + 0x214);
     spec_.wheelbase = lef(rec + 0x218);
     spec_.drive_layout = le32(rec + 0x164);
@@ -493,10 +507,7 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     const V3 v_road = ee::mul_t(road, vel);   // C+0x190
     const F roll_g = ee::dot(ee::cross(N, rot.r[1]), A);   // C+0x68
     {
-        const F v2 = ee::fmin(ee::dot(vel, vel), 10.0f);
-        const F va = ee::fabs(ee::dot(vel, A)), vb = ee::dot(vel, Bg);
-        const F beta = (ee::fabs(vb) < F(0.3f) * va) ? vb / va : ee::atan2(vb, va);
-        slip_g = (-v2 / F(10.0f)) * beta;
+        slip_g = slip_angle(vel, A, Bg);
         st_.slip_est = -slip_g.v;
         st_.yaw_rate = ee::dot(rot.r[1], omega).v;
         st_.body_roll = -roll_g.v;
@@ -1021,6 +1032,8 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
         st_.wheel_spin[w] = a;
     }
 
+    end_slip();
+
     // 9. Pad filtering + auto-brake hold at the end of the step.
     if (!in.from_driver) {
         pad_filter(in, !control_active);
@@ -1034,12 +1047,12 @@ void CarPhysics::brake_discs() {
     const bool braking = st_.brake > 0.0f;
     F heat = st_.brake_heat, warm = 0.0f;
     for (int w = 0; w < 4; ++w) {
-        if (braking) warm = F(0.01f) * dt * F(st_.wheel_omega[w]) * F(st_.brake_x[w]) * F(spec_.wheel_radius_f);
+        if (braking) warm = F(0.01f) * (dt * (F(st_.wheel_omega[w]) * (F(st_.brake_x[w]) * F(spec_.wheel_radius_f))));
         F t = F(st_.disc_temp[w]) + warm;
         t = ee::fmin(ee::fmax(t - (cool * (t - low)) / (top - low), low), top);
         st_.disc_temp[w] = t.v;
         if (braking && cool < warm && F(spec_.disc_fade) < t)
-            heat = ee::fmin(ee::fmax(heat + ((t - F(spec_.disc_fade)) * F(0.2f)) / top, zero), 100.0f);
+            heat = ee::fmin(ee::fmax(heat + (F(0.2f) * (t - F(spec_.disc_fade))) / top, zero), 100.0f);
     }
     st_.brake_heat = ee::fmin(ee::fmax(heat - dt * F(0.5f), zero), 100.0f).v;
 }
@@ -1251,11 +1264,36 @@ void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
     }
 }
 
+// Slip angle of the body, C+0x6C (FUN_0016C750), in the signs of the game. A, Bg: road axes.
+ee::F CarPhysics::slip_angle(const ee::V3& vel, const ee::V3& A, const ee::V3& Bg) {
+    const F v2 = ee::fmin(ee::dot(vel, vel), 10.0f);
+    const F va = ee::fabs(ee::dot(vel, A)), vb = ee::dot(vel, Bg);
+    const F beta = (ee::fabs(vb) < F(0.3f) * va) ? vb / va : ee::atan2(vb, va);
+    return (-v2 / F(10.0f)) * beta;
+}
+
+// The same at the end of a step, on the new pose: FUN_0016CF00 runs FUN_0016CB70 and FUN_0016C750 a second time there.
+void CarPhysics::end_slip() {
+    const M3 rot = ee::load9(st_.rot);
+    const V3 org = body_origin();
+    V3 N{};
+    for (int w = 0; w < 4; ++w) {
+        const float* hub = w < 2 ? spec_.hub_f : spec_.hub_r;
+        const V3 p = ee::mul_point(rot, org, {hub[0], F(hub[1]) + F(st_.susp_z[w]), (w & 1) ? hub[2] : -hub[2]});
+        GroundHit hit;
+        if (col_ && col_->loaded()) col_->query_ground(p.x.v, p.y.v, p.z.v, hit);
+        N = ee::add(N, ee::load3(hit.normal));
+    }
+    N = ee::normalize(N);
+    const V3 A = ee::normalize(ee::cross(N, rot.r[2])), Bg = ee::normalize(ee::cross(A, N));
+    st_.slip_end = -slip_angle(ee::load3(st_.vel), A, Bg).v;
+}
+
 // Steering input ramp (FUN_00166B40, used for the d-pad and the stick alike: the stick only sets a partial target).
 void CarPhysics::steer_ramp(float target) {
     const F dt = kDt, zero = 0.0f;
     const F a = F(spec_.steer_rate_out) * dt, b = F(spec_.steer_rate_in) * dt;
-    const F delta = F(st_.steer_angle) - F(st_.slip_est);
+    const F delta = F(st_.steer_angle) - F(st_.slip_end);   // the game moves the steering before a wall changes the velocity
     const F err = F(target) - F(st_.steer_s);
     const F d = (err > zero) ? ee::fmin(err, delta <= zero ? a : b) : ee::fmax(err, -(delta >= zero ? a : b));
     st_.steer_s = clampf((F(st_.steer_s) + d).v, -1.0f, 1.0f);
