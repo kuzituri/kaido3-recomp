@@ -298,6 +298,7 @@ private:
     StateLog<ParkingState> parking_log_;
     bool notice_on_ = false;   // the pages after a won rival race, before the parking area
     bool notice_to_category_ = false;  // after category race items, return to event page instead of parking
+    bool notice_to_gym_ = false;   // to the page of its levels
     BattleNotice notice_;
     StateLog<BattleNotice> notice_log_;
     int notice_course_ = 0, notice_area_ = 0;

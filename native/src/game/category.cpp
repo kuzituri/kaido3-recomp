@@ -340,7 +340,6 @@ CategoryAward category_apply_award(saveio::SaveData& save, const CategoryTable& 
     res.new_level = lv_after;
     if (lv_after > lv_before) {
         res.level_up = true;
-        day_impl::event_push(s, 1, static_cast<uint32_t>(lv_after), 0, 0, 0, 0, 0);
     }
 
     // Fans (category_race.md 7.2).
@@ -392,6 +391,9 @@ CategoryAward category_apply_award(saveio::SaveData& save, const CategoryTable& 
         add_s32(s, 0xC78, res.total_cp);
         add_s32(s, 0xC78, res.total_cp);
     }
+
+    // The page of the new C-Lv comes after that of the item. The original queues an event of type 1 for it, which FUN_00252190 takes out again.
+    if (res.level_up) won.push_back({garage::WonItem::Kind::kLevel, res.new_level});
 
     return res;
 }

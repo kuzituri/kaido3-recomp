@@ -65,6 +65,7 @@ struct CategoryState {
 
     State state = State::kEvents;
     int prev_state = -1;             // -1 on fresh entry, else previous State value
+    bool settled = false;            // after the pages of the item and the C-Lv: the page is there at once, without its sequences
     bool from_info = false;          // returned from course data (screen 4): bars gone immediately
     int course = 0;                  // 0..10
     int screen_type = 0;             // GO PASS type cursor: 0 NORMAL, 1 GYMKHANA, 2 ADVANCE, 3 MASTER

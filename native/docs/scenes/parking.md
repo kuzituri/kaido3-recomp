@@ -369,7 +369,8 @@ Implemented in `ParkingArt::rival_sheet`; compared with PCSX2_ref: profile 38.37
     Parts 23, 24 of 19625 are hidden and only the plate of the page (21 or 22) is there.
   - OK and CANCEL both leave, with the 40-frame fade, back to the submenu with the cursor on item 2. CANCEL there goes straight to the card
     (submenu and talk leave together, 20 frames), not to the talk.
-  - Rival kinds 2 / 3 (ids 0x1BF.. / 0x20F..) and the circuit page (record +0x48 = 0x14) are not done: OPEN.
+  - Rival kinds 2 / 3 (ids 0x1BF.. / 0x20F..): SECTION map, start 9, goal 0. Record +0x48 = 0x14: plan of GYMKHANA level +0x20 (from 1),
+    gymkhana.md 7. From the code, never compared.
   - Native against PCSX2_ref (gp6, whole screen, even rows): map page 49 to 50 dB, opening 43 to 52, closing 47 to 51, back to the card 35 to 38.
     Coming back the original reads the cars again: 6 frames of black more, then for 41 frames the ring over a shade from black (top) to
     grey 64 (bottom, 448), which fades with 0x358. Only with load waits (comparison); a normal run shows the cars at once. 35.8 to 49 dB.

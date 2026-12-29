@@ -15,6 +15,7 @@ void CategoryState::open(int64_t first_L, int course_idx, int scr_type,
     assist = (save.usable() && save.u32(0x21D40) != 0) ? 0 : 1;
     prev_state = -1;
     from_info = false;
+    settled = false;
     if (scr_type == 1) {
         table_idx = 3;
         gym_level = 0;
@@ -45,6 +46,7 @@ void CategoryState::open_gymkhana_after_race(int64_t first_L, int course_idx, in
     state = State::kGymkhana;
     prev_state = -1;
     from_info = false;
+    settled = false;
     icon = 0;
     frame_first = first = first_L;
     blink_origin = input_from(lens);
@@ -86,7 +88,7 @@ int64_t CategoryState::input_from(const CategorySeqLens& lens) const {
     switch (state) {
     case State::kEvents: {
         int64_t at = first;
-        if (prev_state < 0) at += std::max({lens.events_in, lens.photo_in, lens.logo_in, lens.data_in});
+        if (prev_state < 0 && !settled) at += std::max({lens.events_in, lens.photo_in, lens.logo_in, lens.data_in});
         else if (prev_state == static_cast<int>(State::kIcons)) at += lens.rows_in;
         if (event_move_at >= 0) {
             at = std::max(at, event_move_at + std::max({lens.name_next, lens.logo_next, lens.photo_swap}));

@@ -13,14 +13,14 @@
 namespace garage {
 namespace {
 
-constexpr uint32_t kTocBack = 19502, kTocPrize = 19504, kTocRival = 19730, kTocBox = 19306, kTocCarName = 19448, kTocHelp = 19241, kTocHeader = 19301;
-constexpr int kSeqBack = 0x18D, kSeqPrize = 0x18F, kSeqRivalIn = 0x39F, kSeqBoxIn = 8, kSeqName = 0x2C;
+constexpr uint32_t kTocBack = 19502, kTocPrize = 19504, kTocRival = 19730, kTocLevel = 19503, kTocBox = 19306, kTocCarName = 19448, kTocHelp = 19241, kTocHeader = 19301;
+constexpr int kSeqBack = 0x18D, kSeqPrize = 0x18F, kSeqRivalIn = 0x39F, kSeqLevelIn = 0x18E, kSeqBoxIn = 8, kSeqName = 0x2C;
 constexpr int64_t kBoxIn = 15, kPlatesIn = 20;
 constexpr int kPropBank = 23, kPropAlpha = 15;
-constexpr uint32_t kBoxText = 17, kPrizeTitle = 12, kRivalText = 0x12;
-constexpr uint32_t kMsgPrizeNumber = 0xF1B, kMsgPrize = 0x9C6, kMsgCar = 0xF1F, kMsgPart = 0xF20, kMsgRival = 0xE9B;
+constexpr uint32_t kBoxText = 17, kPrizeTitle = 12, kRivalText = 0x12, kLevelTitle = 0x14, kLevelText = 0x15;
+constexpr uint32_t kMsgPrizeNumber = 0xF1B, kMsgPrize = 0x9C6, kMsgCar = 0xF1F, kMsgPart = 0xF20, kMsgRival = 0xE9B, kMsgLevelTitle = 0xF1D, kMsgLevel = 0xF1E;
 constexpr uint32_t kMsgModel = 0x16, kMsgGrade = 0x142, kMsgRivalName = 0x43F, kMsgTeam = 0x6C0;
-constexpr int kBlue = 4, kGrey = 5;
+constexpr int kRed = 3, kBlue = 4, kGrey = 5;
 
 }  // namespace
 
@@ -28,15 +28,17 @@ void BattleNotice::open(int64_t first, std::vector<WonItem> list) {
     *this = {};
     items = std::move(list);
     from = first;
-    if (item().kind == WonItem::Kind::kPart || item().kind == WonItem::Kind::kRival) ready = from;
+    gap = item().kind == WonItem::Kind::kLevel ? kGapLevel : kGap;
+    if (!reads()) ready = from;
 }
 
 bool BattleNotice::update(int64_t L) {
     if (out < 0 || last() || L < next_from()) return false;
     from = next_from();
     ++index;
+    gap = item().kind == WonItem::Kind::kLevel ? kGapLevel : kGap;
     box = out = -1;
-    ready = item().kind == WonItem::Kind::kPart || item().kind == WonItem::Kind::kRival ? from : -1;
+    ready = reads() ? -1 : from;
     return true;
 }
 
@@ -62,7 +64,7 @@ int BattleNotice::black(int64_t L) const {
 bool BattleNoticeArt::load(home::HomeArt& kit, const IFileSource& game, std::string& err) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocBack, kTocPrize, kTocRival, kTocBox, kTocCarName}) {
+    for (uint32_t id : {kTocBack, kTocPrize, kTocRival, kTocLevel, kTocBox, kTocCarName}) {
         if (kit.pk_.count(id) != 0) continue;
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
@@ -138,7 +140,24 @@ void BattleNoticeArt::draw(const home::HomeArt& kit, int64_t L, const BattleNoti
         }
     }
 
-    if (!boxed) cx.ov[{kTocHelp, 2u}][kPropBank] = 2.0;   // CANCEL greyed; the box over the car leaves it lit
+    if (v.item().kind == WonItem::Kind::kLevel) {
+        kit.play_seq(cx, kTocLevel, kSeqLevelIn, t, false);
+        kit.walk(cx, kTocLevel, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (t >= kPlatesIn) {
+            TestRunArt::Boxes boxes;
+            TestRunArt::collect_boxes(kit, kTocLevel, -1, 0.0, 0.0, boxes);
+            const auto put = [&](uint32_t part, const InfoText::Glyphs& g) {
+                const auto it = boxes.find(part);
+                if (it == boxes.end()) return;
+                const home::HomeArt::Box b = kit.box(kTocLevel, part);
+                InfoText::put(kit, cx, kTocLevel, part, it->second.first - b.x, it->second.second - b.y, g, InfoText::font_of(kit, kTocLevel, part));
+            };
+            partslib::PartsArt::question(kit, cx, kTocLevel, kLevelTitle, name(kMsgLevelTitle));
+            put(kLevelText, InfoText::message(kit, kMsgLevel, {n}, kRed));
+        }
+    }
+
+    if (!boxed && v.item().kind != WonItem::Kind::kLevel) cx.ov[{kTocHelp, 2u}][kPropBank] = 2.0;   // CANCEL greyed; the box over the car and the page of the C-Lv leave it lit
     cx.ov[{kTocHelp, 0u}][kPropBank] = 2.0;               // SHORT CUT MENU greyed
     kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     kit.cp_text(cx);

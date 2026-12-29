@@ -261,7 +261,7 @@ void CategoryArt::draw_event_base(const home::HomeArt& kit, home::HomeArt::Ctx& 
                                   const game::PartList* parts, bool hide_arrows, bool hide_rows_immediately) {
     const int64_t fc = std::max<int64_t>(L - st.frame_first, 0);
     const int64_t c = std::max<int64_t>(L - st.first, 0);
-    const bool fresh_events = (st.state == CategoryState::State::kEvents && st.prev_state < 0);
+    const bool fresh_events = (st.state == CategoryState::State::kEvents && st.prev_state < 0 && !st.settled);
     const bool sliding = (st.event_move_at >= 0);
     const int64_t mt = sliding ? std::max<int64_t>(L - st.event_move_at, 0) : 0;
 
@@ -274,7 +274,7 @@ void CategoryArt::draw_event_base(const home::HomeArt& kit, home::HomeArt::Ctx& 
     const bool cleared = (ev_idx >= 0) && game::CategoryTable::cleared(kit.save(), st.table_idx, ev_idx);
 
     // 1. Background f8 (19437): 0x105 fresh entry only, 0x106 loops.
-    kit.play_seq(cx, kTocBg, kSeqBgIn, fresh_events ? c : lens.events_in, false);
+    if (!st.settled) kit.play_seq(cx, kTocBg, kSeqBgIn, fresh_events ? c : lens.events_in, false);
     kit.play_seq(cx, kTocBg, kSeqBgLoop, fc, true);
     kit.walk(cx, kTocBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
@@ -285,7 +285,7 @@ void CategoryArt::draw_event_base(const home::HomeArt& kit, home::HomeArt::Ctx& 
     const uint32_t old_pic = event_pic_frame(table, st.table_idx, st.course, sliding ? prev_idx : ev_idx);
 
     if (kit.pk_.count(photo_pk) != 0) {
-        kit.play_seq(cx, photo_pk, kSeqPhotoIn, fresh_events ? c : lens.photo_in, false);
+        if (!st.settled) kit.play_seq(cx, photo_pk, kSeqPhotoIn, fresh_events ? c : lens.photo_in, false);
         cx.frame_ov[{photo_pk, 0u}] = old_pic;
         cx.frame_ov[{photo_pk, 1u}] = new_pic;
         if (sliding) {
@@ -320,7 +320,7 @@ void CategoryArt::draw_event_base(const home::HomeArt& kit, home::HomeArt::Ctx& 
     }
 
     // 3. Event data f9 (19438).
-    kit.play_seq(cx, kTocData, kSeqDataIn, fresh_events ? c : lens.data_in, false);
+    if (!st.settled) kit.play_seq(cx, kTocData, kSeqDataIn, fresh_events ? c : lens.data_in, false);
     if (hide_rows_immediately) {
         const int64_t rt = st.from_info ? lens.rows_out : std::max<int64_t>(L - st.icons_first, 0);
         kit.play_seq(cx, kTocData, kSeqRowsOut, rt, false);

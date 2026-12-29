@@ -1,6 +1,6 @@
 #pragma once
 // The pages after a won rival race (screen 9, states 0x12..0x15, 0x19, 0x1A; go_pass.md 6.5): the part, the car, the prize or the data
-// of the rival that the win brought, one after the other, each with OK. Then the map of the parking area.
+// of the rival that the win brought, or the higher C-Lv after a CATEGORY RACE (screen 2, state 0x10; category_race.md 7.4), one after the other, each with OK. Then the map of the parking area.
 #include <climits>
 #include <cstdint>
 #include <vector>
@@ -15,9 +15,9 @@
 namespace garage {
 
 struct WonItem {
-    enum class Kind { kPart, kCar, kPrize, kRival };
+    enum class Kind { kPart, kCar, kPrize, kRival, kLevel };
     Kind kind = Kind::kPart;
-    int value = 0;   // part id, owned car, prize, rival
+    int value = 0;   // part id, owned car, prize, rival, C-Lv
 };
 
 struct BattleNotice {
@@ -33,12 +33,15 @@ struct BattleNotice {
 
     const WonItem& item() const { return items[static_cast<size_t>(index)]; }
     bool last() const { return index + 1 >= static_cast<int>(items.size()); }
+    bool last_shown(int64_t L) const { return !items.empty() && !reads() && last() && out >= 0 && L < end(); }
     int64_t end() const { return out + kFadeOut; }               // first black label after the last page
-    int64_t next_from() const { return end() + load_waits::frames(kGap, 1); }
+    int64_t next_from() const { return end() + load_waits::frames(gap, 1); }
+    bool reads() const { return item().kind == WonItem::Kind::kCar || item().kind == WonItem::Kind::kPrize; }   // a model comes from the disc
     int64_t input_from() const { return ready < 0 ? INT64_MAX : ready + kPageIn; }
     int black(int64_t L) const;                                   // 0 .. 128
 
-    static constexpr int64_t kGap = 100;
+    static constexpr int64_t kGap = 100, kGapLevel = 1;   // black after a page; hardly any after the C-Lv, which stays on screen 2
+    int64_t gap = kGap;
     std::vector<WonItem> items;
     int index = 0;
     int64_t from = 0;     // first label of the page

@@ -196,7 +196,12 @@ C-Lv = number of thresholds (table 0x3D7DF4) <= `sys+0xD0B4`, max 20:
 
 State 12 PRIZE item (ae, b0: msg 0xF1B {5, 4, id+1}, 0x9C6+id, event name, day 0xF1C); 13 → 14 car (turntable, then box 0xF1F); 15 part (box of
 package 6, name + 0xF20); 16 C-Lv up (ae, af: 0xF1D, 0xF1E with the level). Item page first; OK → level page if queued, else state 0.
-Same look as go_pass.md 6.5 (GUESS for sequences and timing).
+Same look as go_pass.md 6.5 (GUESS for sequences and timing). Ported in `battle_notice.*`; the native version keeps no event for the level.
+Level page (19503 over 19502, sequence 0x18E): 0xF1D centred in part 0x14, 0xF1E in colour 3 in part 0x15, CANCEL lit. Out 40 frames, then at once
+state 0, which starts only the loops: no 0x105, photo or data sequence, texts there from the first picture (`CategoryState::settled`).
+Compared with PCSX2_ref (event 1 written into the queue, level 20): page 45 to 54 dB, the race page after it 40 to 52.
+Not compared: the level page after a prize, part or car, and after a GYMKHANA level (same code, FUN_00252190 returns 0x10 there too).
+RETIRE: the original shows the result page (RETIRE, 0 CP, 0 pts, CONTINUE and a dark REPLAY) before this screen; the native version leaves it out (**OPEN**).
 
 ## 8. GYMKHANA (first notes; gymkhana.md is the later and correct study)
 

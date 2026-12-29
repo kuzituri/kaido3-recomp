@@ -307,7 +307,6 @@ CategoryAward gymkhana_apply_award(saveio::SaveData& save, const CategoryTable& 
     res.new_level = lv_after;
     if (lv_after > lv_before) {
         res.level_up = true;
-        day_impl::event_push(s, 1, static_cast<uint32_t>(lv_after), 0, 0, 0, 0, 0);
     }
 
     // Fans: gain table 3 = 0; 1ST gives +1 only if level-failed bit is set.

@@ -784,8 +784,13 @@ void GarageScene::tick_notice(int64_t L, const PadFrame& in) {
             const int64_t first = notice_.next_from();
             category_on_ = true;
             category_log_ = {};
-            category_.open_after_race(first, category_race_ev_.course, category_race_screen_type_,
-                                      category_race_index_, category_table_, *save_, category_lens_);
+            if (notice_to_gym_) {
+                category_.open_gymkhana_after_race(first, category_race_ev_.course, category_race_gym_level_, category_race_ev_.kind == 8 ? 1 : 0, *save_, category_lens_);
+            } else {
+                category_.open_after_race(first, category_race_ev_.course, category_race_screen_type_,
+                                          category_race_index_, category_table_, *save_, category_lens_);
+                category_.settled = true;
+            }
             const bool day = save_->usable() && save_->u8(0xD14) == 0;
             audio::sound().music(rival_waits() ? audio::kSongRivalWaits : day ? audio::kSongHomeDay : audio::kSongHomeNight,
                                  0, static_cast<int>(first - L) + 16);
@@ -1083,6 +1088,7 @@ void GarageScene::leave_category_race(int64_t L, bool retired) {
     const game::CategoryAward aw = was_gym
         ? game::gymkhana_apply_award(*save_, category_table_, category_race_ev_, category_race_ev_.course, gym_lv, gym_mode == 1, rnk, sponsor_bonus)
         : game::category_apply_award(*save_, category_table_, category_race_table_, category_race_index_, rnk, sponsor_bonus, dealer_data_, won_items);
+    if (was_gym && aw.level_up) won_items.push_back({WonItem::Kind::kLevel, aw.new_level});   // the other races add it themselves
     if (!won_items.empty()) art_.kit().cars_changed();
     log_info("category: rank=%d won=%d retired=%d pts=%d frames=%lld award cp=%d bonus=%d c_exp=%d lv=%d%s",
              rnk, won ? 1 : 0, retired ? 1 : 0, points, static_cast<long long>(time_frames),
@@ -1091,6 +1097,7 @@ void GarageScene::leave_category_race(int64_t L, bool retired) {
     if (!won_items.empty()) {
         notice_on_ = true;
         notice_to_category_ = true;
+        notice_to_gym_ = was_gym;
         notice_.open(L + load_waits::frames(BattleNotice::kNoticeAfterRace, modesel::kDisplayLag + 2) - modesel::kDisplayLag - 1, std::move(won_items));
         notice_log_ = {};
         begin_notice_page();
@@ -3174,8 +3181,13 @@ void GarageScene::open_course_data(int64_t L) {
     info_ = {};
     info_.item = kCourseInfoItem;
     info_.first = L + kCancelFade + load_waits::frames(41, 1);
-    info_.course.open_battle(info_.first, parking_.course, static_cast<int16_t>(bp.start_pos[0]), static_cast<int16_t>(bp.start_pos[1]),
-                             bp.battle_kind == 1 || bp.battle_kind == 6);
+    if (id >= 0x1BF)   // rivals of the story and bosses: always the whole course downhill
+        info_.course.open_battle(info_.first, parking_.course, 9, 0, false);
+    else if (bp.course == 0x14)   // the race is a GYMKHANA level
+        info_.course.open_gymkhana(info_.first, std::clamp(static_cast<int>(bp.points[0]) - 1, 0, 9));
+    else
+        info_.course.open_battle(info_.first, parking_.course, static_cast<int16_t>(bp.start_pos[0]), static_cast<int16_t>(bp.start_pos[1]),
+                                 bp.battle_kind == 1 || bp.battle_kind == 6);
     info_.keep(L);
     info_pad_.reset();
     if (log_) log_info("parking: COURSE DATA of rival %d, course %d, points %d to %d (label %lld)", id, parking_.course, info_.course.start(),
@@ -3993,7 +4005,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             gs.clear_target(fb_);   // RETRY: black until the race is there again
         } else if (go_pass_on_) {
             draw_go_pass(L, gs);
-        } else if (notice_on_) {
+        } else if (notice_on_ || (category_on_ && notice_.last_shown(L))) {   // the end of the fade is drawn after the page has gone
             draw_notice(L, gs);
         } else if (parking_on_) {
             draw_parking(L, gs);
