@@ -201,7 +201,7 @@ Level page (19503 over 19502, sequence 0x18E): 0xF1D centred in part 0x14, 0xF1E
 state 0, which starts only the loops: no 0x105, photo or data sequence, texts there from the first picture (`CategoryState::settled`).
 Compared with PCSX2_ref (event 1 written into the queue, level 20): page 45 to 54 dB, the race page after it 40 to 52.
 Not compared: the level page after a prize, part or car, and after a GYMKHANA level (same code, FUN_00252190 returns 0x10 there too).
-RETIRE: the original shows the result page (RETIRE, 0 CP, 0 pts, CONTINUE and a dark REPLAY) before this screen; the native version leaves it out (**OPEN**).
+RETIRE: the result page comes first, see race_pause.md (RETIRE).
 
 ## 8. GYMKHANA (first notes; gymkhana.md is the later and correct study)
 

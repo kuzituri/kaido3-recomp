@@ -104,6 +104,8 @@ public:
     bool category() const { return category_; }
     int item() const { return category_ ? (popup_cursor_ == 0 ? 0 : 2) : solo_ ? popup_cursor_ + 1 : popup_cursor_ == 0 ? 0 : popup_cursor_ + 1; }   // 0 CONTINUE, 1 RETRY, 2 REPLAY, 3 REPLAY SAVE, 4 EXIT
     int fade_a128() const;
+    void open_retired();   // the page right after the race went dark, without a banner
+    bool retired() const { return retired_; }   // REPLAY and REPLAY SAVE are dark
 
 private:
     State state_ = State::kDriving;
@@ -113,6 +115,7 @@ private:
     int64_t popup_blink_c_ = 0;
     bool closing_ = false;
     bool replay_ = false;
+    bool retired_ = false;
     int64_t fade_in_ = 0;   // ticks until the page has its full brightness
     int popup_cursor_ = 0;
     bool solo_ = false;                // popup type 1 (RETRY, REPLAY, REPLAY SAVE, EXIT) in place of 2 (CONTINUE, REPLAY, REPLAY SAVE)
@@ -139,6 +142,10 @@ public:
     void draw_overlay(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
                       const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
+    // The big word that comes over the race when it is over (19212); the value is its first frame.
+    enum class Banner { kCleared = 0, kConclude = 2, kFailure = 4, kRetire = 6 };
+    void draw_banner(const home::HomeArt& kit, int64_t c, Banner which, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+
     // The pages of REPLAY SAVE (replay_save.cpp).
     void draw_replay_save(const home::HomeArt& kit, int64_t L, const ReplaySave& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
@@ -151,7 +158,6 @@ private:
     void draw_sp_panel(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_sg_bar(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_map(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
-    void draw_banner(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_result(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
                      const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_popup(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb, std::vector<GsDraw>& out) const;

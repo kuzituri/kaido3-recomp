@@ -190,7 +190,7 @@ gap drain: SP0 = 0 → lose, else SP1 = 0 → win; then per car: goal (FUN_001B8
 race+0x70C/70E) → that car wins; contact: SP = 0 → that car loses. Result is sent as message
 FUN_001B8E40(.., 0xB, ..); final SP lands in desc+0xDC8, win flag in desc+0xEC9 (writer GUESS).
 
-**Retire**: pause menu as race_pause.md; its effect on a rival race is OPEN.
+**Retire**: a lost battle, see race_pause.md (RETIRE).
 
 ### 5.1 HUD (SEEN unless marked; screen px of 640×448, package positions are top-left anchored)
 

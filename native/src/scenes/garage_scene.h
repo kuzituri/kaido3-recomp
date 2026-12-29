@@ -246,6 +246,7 @@ private:
     void close_race();
     void leave_practice(int64_t L);
     void leave_category_race(int64_t L, bool retired);
+    void set_category_result(int rnk);
     void finish_battle(bool win, int64_t L);   // hook for post-race writes (CP, records); leaves the race without writing save data
     void film_done(int64_t L);
     void use_options(const game::RacePause::Values& v);   // heard and felt at once
@@ -327,6 +328,7 @@ private:
     bool practice_race_ = false;   // the race is that of PRACTICE (practice_ holds its request)
     bool category_race_ = false;
     bool category_result_set_ = false;
+    bool retired_result_ = false;   // the result page after RETIRE
     game::CategoryEvent category_race_ev_{};
     int category_race_table_ = 0;
     int category_race_index_ = 0;

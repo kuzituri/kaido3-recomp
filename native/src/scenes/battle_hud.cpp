@@ -161,6 +161,15 @@ int BattleResult::fade_a128() const {
     return static_cast<int>(fade_in_ * 128 / kPageFadeLen);
 }
 
+void BattleResult::open_retired() {
+    retired_ = true;
+    state_ = State::kResult;
+    player_won_ = false;
+    c_ = win_blink_c_ = 0;
+    closing_ = false;
+    fade_in_ = kPageFadeLen;
+}
+
 void BattleResult::reopen() {
     state_ = State::kPopupIntro;
     c_ = 0;
@@ -219,7 +228,7 @@ void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
             --popup_cursor_;
             popup_blink_c_ = 0;
             audio::sound().cue(audio::kCueMove);
-        } else if (right && popup_cursor_ < (category_ ? 1 : solo_ ? 3 : 2)) {
+        } else if (right && popup_cursor_ < (retired_ ? 0 : category_ ? 1 : solo_ ? 3 : 2)) {
             ++popup_cursor_;
             popup_blink_c_ = 0;
             audio::sound().cue(audio::kCueMove);
@@ -836,7 +845,7 @@ void BattleHud::draw_overlay(const home::HomeArt& kit, const BattleHudState& st,
                              const GpuTexture& fb, std::vector<GsDraw>& out) const {
     if (!loaded_) return;
     if (res.banner_active()) {
-        if (!res.replay()) draw_banner(kit, res, fb, out);
+        if (!res.replay()) draw_banner(kit, res.counter(), Banner::kConclude, fb, out);
     } else if (res.result_active()) {
         draw_result(kit, st, res, fb, out);
         if (res.popup_active()) draw_popup(kit, res, fb, out);
@@ -858,16 +867,15 @@ void BattleHud::draw_overlay(const home::HomeArt& kit, const BattleHudState& st,
     }
 }
 
-void BattleHud::draw_banner(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb,
-                            std::vector<GsDraw>& out) const {
-    const int64_t c = std::min<int64_t>(res.counter(), kBannerLen);
+void BattleHud::draw_banner(const home::HomeArt& kit, int64_t c, Banner which, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    if (!loaded_) return;
     home::HomeArt::Ctx cx;
     cx.fb = &fb;
     cx.out = &out;
-    // k = 2 CONCLUDE (battle_hud.md 5.2).
-    cx.frame_ov[{kTocBanner, 0}] = 2u;
-    cx.frame_ov[{kTocBanner, 1}] = 3u;
-    play_seq(kit, cx, kTocBanner, kSeqBanner, c, false);
+    // battle_hud.md 5.2
+    cx.frame_ov[{kTocBanner, 0}] = static_cast<uint32_t>(which);
+    cx.frame_ov[{kTocBanner, 1}] = static_cast<uint32_t>(which) + 1u;
+    play_seq(kit, cx, kTocBanner, kSeqBanner, std::clamp<int64_t>(c, 0, kBannerLen), false);
     kit.walk(cx, kTocBanner, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 }
 
@@ -995,7 +1003,7 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
                               format_msg(kit, 0x3BA, {}, {0, st.points}), 0, -1, 3, 4);   // "pts" in blue
             } else {
                 put(4, format_msg(kit, 0x35F, {plain_msg(kit, st.solo ? 0x3A6 : 0x363), plain_msg(kit, 0x3A5)}), 1);
-                put(5, format_msg(kit, 0x3B5, {}, {mins, secs, ms}));
+                put(5, res.retired() ? plain_msg(kit, 0x69B) : format_msg(kit, 0x3B5, {}, {mins, secs, ms}));
             }
         }
     }
@@ -1040,6 +1048,10 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
         cx.ov[{pkid, 7u}][kPropAlpha] = 0.0;
         cx.ov[{pkid, 10u}][kPropAlpha] = 0.0;
         for (const uint32_t p : {2u, 3u, 5u, 6u, 8u, 9u}) cx.ov[{pkid, p}][kPropX] = kit.node_default(pkid, p, kPropX) + kTwoIconsX;
+    }
+    if (res.retired()) {
+        cx.ov[{pkid, 3u}][kPropAlpha] = 0.3;
+        if (!res.category()) cx.ov[{pkid, 4u}][kPropAlpha] = 0.3;
     }
     kit.walk(cx, pkid, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 

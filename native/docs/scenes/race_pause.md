@@ -21,6 +21,15 @@ menu is open, the first one starts again afterwards. It goes on after RETIRE (he
 everything stops when the screen is black.
 
 ## RETIRE
+
+Races against a rival and CATEGORY RACE (SEEN): the menu closes, the word RETIRE (19212, frames 6 and 7, sequence 0x1E) comes over the standing race,
+fade after 67 frames, then the result page. Rival: YOU LOSE, BATTLE TIME = message 0x69B RETIRE; the battle counts as lost (stake paid), back to the
+parking area. CATEGORY RACE: banner RETIRE, all prizes 0. Popup: CONTINUE; REPLAY and REPLAY SAVE at alpha 0.3, the cursor does not go there.
+Native: `BattleResult::open_retired`, `BattleHud::draw_banner`. Compared with PCSX2_ref: CATEGORY RACE (CA) 36 to 52 dB with the word (37 dB), the race
+page after it 36 to 40; rival race: page and popup 36 to 52 dB, the word not compared (another rival, so another picture).
+PRACTICE and GYMKHANA: not looked at in the original.
+
+TEST RUN:
 Menu and dark layer vanish at once, the picture stays 67 ticks, fades out in 20, then TEST RUN opens with its cursor on TEST COURSE. PCSX2_ref is black
 for 107 frames after LONG COURSE and 111 after TEST COURSE (loading); native waits only with `--load-waits on` (107). Course and HUD are unloaded.
 The song of HOME starts 16 ticks after the first picture of TEST RUN.

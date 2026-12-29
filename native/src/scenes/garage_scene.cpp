@@ -519,7 +519,41 @@ void GarageScene::tick() {
     }
 }
 
+// What the result page of a CATEGORY RACE shows for this rank (6 = RETIRE).
+void GarageScene::set_category_result(int rnk) {
+    const bool was_cleared = category_race_gym_
+        ? game::GymkhanaTable::cleared(*save_, category_race_ev_.course, category_race_gym_level_, category_race_ev_.kind == 8)
+        : game::CategoryTable::cleared(*save_, category_race_table_, category_race_index_);
+    int32_t prize_k = 0;
+    if (rnk >= 0 && rnk <= 4) prize_k = static_cast<int32_t>(category_race_ev_.prizes[static_cast<size_t>(rnk)]);
+    else if (rnk == 5) prize_k = 1;
+    if (!category_race_gym_ && rnk == 0 && !was_cleared && category_race_ev_.item_type != 0) prize_k = 0;
+    race::BattleResult::CategoryInfo ci;
+    ci.table = category_race_table_;
+    ci.event_index = category_race_index_;
+    ci.name_msg = category_race_gym_ ? 0u : game::CategoryTable::name_msg(category_race_table_, category_race_index_);
+    ci.rank = rnk;
+    ci.prize_k = prize_k;
+    ci.bonus_k = (rnk == 0) ? category_race_sponsor_bonus_ : 0;
+    ci.c_exp = (!category_race_gym_ && rnk == 0) ? static_cast<int32_t>(category_race_ev_.c_exp) : 0;
+    ci.kind = static_cast<int>(category_race_ev_.kind);
+    ci.gym_level = category_race_gym_level_;
+    battle_result_.set_category_info(ci);
+    category_result_set_ = true;
+}
+
 void GarageScene::tick_race(int64_t L, const PadFrame& in) {
+    if (retired_result_) {   // RETIRE has a result page too; a battle is lost by it
+        ++held_ticks_;
+        battle_result_.update(in, true, false);
+        if (battle_result_.done()) {
+            retired_result_ = false;
+            if (category_race_) leave_category_race(L, true);
+            else finish_battle(false, L);
+        }
+        else push_history(L - race_first_ - held_ticks_);
+        return;
+    }
     if (retire_at_ >= 0) {
         // The last picture stays, fades and is black; then everything of the race goes.
         ++held_ticks_;
@@ -532,6 +566,15 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
             }
             else if (replay_) end_replay();
             else if (again_) retry_practice(L);
+            else if (category_race_ || parking_battle_) {
+                if (category_race_) set_category_result(6);
+                battle_result_.open_retired();
+                retired_result_ = true;
+                retire_at_ = -1;
+                pause_.reset();
+                audio::sound().race_end();
+                push_history(L - race_first_ - held_ticks_);
+            }
             else leave_race(L);
         }
         else push_history(L - race_first_ - held_ticks_);
@@ -569,25 +612,7 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
             const int32_t points = category_race_gym_ ? battle_.gym_points() : battle_.ca().total();
             const int64_t time_frames = battle_.sp().clock_ticks;
             const int rnk = game::category_rank(category_race_ev_, won, false, points, time_frames);
-            const bool was_cleared = category_race_gym_
-                ? game::GymkhanaTable::cleared(*save_, category_race_ev_.course, category_race_gym_level_, category_race_ev_.kind == 8)
-                : game::CategoryTable::cleared(*save_, category_race_table_, category_race_index_);
-            int32_t prize_k = 0;
-            if (rnk >= 0 && rnk <= 4) prize_k = static_cast<int32_t>(category_race_ev_.prizes[static_cast<size_t>(rnk)]);
-            else if (rnk == 5) prize_k = 1;
-            if (!category_race_gym_ && rnk == 0 && !was_cleared && category_race_ev_.item_type != 0) prize_k = 0;
-            race::BattleResult::CategoryInfo ci;
-            ci.table = category_race_table_;
-            ci.event_index = category_race_index_;
-            ci.name_msg = category_race_gym_ ? 0u : game::CategoryTable::name_msg(category_race_table_, category_race_index_);
-            ci.rank = rnk;
-            ci.prize_k = prize_k;
-            ci.bonus_k = (rnk == 0) ? category_race_sponsor_bonus_ : 0;
-            ci.c_exp = (!category_race_gym_ && rnk == 0) ? static_cast<int32_t>(category_race_ev_.c_exp) : 0;
-            ci.kind = static_cast<int>(category_race_ev_.kind);
-            ci.gym_level = category_race_gym_level_;
-            battle_result_.set_category_info(ci);
-            category_result_set_ = true;
+            set_category_result(rnk);
         }
         battle_result_.update(in, true, battle_.sp().player_won);
         if (battle_result_.done()) {
@@ -1081,6 +1106,7 @@ void GarageScene::leave_category_race(int64_t L, bool retired) {
     category_race_ = false;
     category_race_gym_ = false;
     category_result_set_ = false;
+    retired_result_ = false;
     audio::sound().loop_cue(audio::kCueCapRise, false);
 
     const int rnk = game::category_rank(category_race_ev_, won, retired, points, time_frames);
@@ -3908,6 +3934,11 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 std::vector<GsDraw> ov_draws;
                 battle_hud_.draw_overlay(art_.kit(), bhs, battle_result_, fb_, ov_draws);
                 for (const GsDraw& d : ov_draws) emit_draw(d, gs);
+            }
+            if (retire_at_ >= 0 && (category_race_ || parking_battle_) && !replay_ && Lr >= retire_at_) {
+                std::vector<GsDraw> word;
+                battle_hud_.draw_banner(art_.kit(), Lr - retire_at_, race::BattleHud::Banner::kRetire, fb_, word);
+                for (const GsDraw& d : word) emit_draw(d, gs);
             }
             const int64_t c = n;   // label since the fade start
             int a128 = c < 0 ? 128 : (c >= kRaceFadeLen ? 0 : static_cast<int>(128 * (kRaceFadeLen - c) / kRaceFadeLen));
