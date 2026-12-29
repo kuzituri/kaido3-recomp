@@ -230,6 +230,10 @@ private:
     void step_race(int64_t n, const PadFrame& in);
     void tick_pause(const PadFrame& in);
     void leave_race(int64_t L);
+    void start_replay(int64_t L);   // the race once more, driven by the recorded controls (replay.md)
+    void end_replay();              // back to the popup of the result
+    void drop_replay();
+    void retry_practice(int64_t L);
     void close_race();
     void leave_practice(int64_t L);
     void leave_category_race(int64_t L, bool retired);
@@ -441,6 +445,7 @@ private:
         game::RaceFlame::Particles flame;
         game::ViewState view;
         game::RaceLens::Drops lens;
+        game::ReplayShot shot;
         std::vector<game::SmokeParticle> smoke;   // tyre smoke / dirt dust particles of this tick (fx3)
     };
     game::DriverView driver_view_;
@@ -468,6 +473,23 @@ private:
     game::CarPhysics car_phys_;
     game::Battle battle_;
     bool battle_on_ = false;
+    // Replay: the controls of every step since the start of the race, and what the result page shows meanwhile kept aside.
+    struct KeptRace {
+        game::Battle battle;
+        race::BattleResult result;
+        race::BattleHudState bhud;
+        race::HudState hud;
+    };
+    bool replay_ = false;
+    bool again_ = false;              // the way out of the menu is RETRY or AGAIN
+    int replay_view_ = 2;             // 0 driver's seat, 1 behind the car, 2 roadside
+    size_t replay_at_ = 0;
+    int64_t replay_goal_ = -1;        // steps since the goal line, -1 = not there
+    std::vector<game::CarInput> record_;
+    std::unique_ptr<KeptRace> kept_;
+    game::ReplayCamera replay_cam_;
+    game::ReplayPick replay_pick_;
+    game::CourseInfo replay_course_;
     int dev_battle_id_ = -1;
     const game::CarPhysics& player_car() const { return battle_on_ ? battle_.car(0) : car_phys_; }
     game::CarPhysics& player_car_mut() { return battle_on_ ? battle_.car_mut(0) : car_phys_; }

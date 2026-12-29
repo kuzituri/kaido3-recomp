@@ -25,6 +25,7 @@
 #include "game/race_lens.h"
 #include "game/race_petals.h"
 #include "game/race_weather.h"
+#include "game/replay_camera.h"
 #include "render/gs_batch.h"
 #include "scenes/garage3d.h"
 #include "scenes/race_cones.h"
@@ -47,6 +48,7 @@ struct RaceCamera {
     double target[3] = {0, 0, 0};
     double mvp[16] = {};
     double car[16] = {};   // car model -> world (row-major, row vectors: rows f, u, r, translation P; race_start.md 12.3)
+    double focal = 0.0;    // 0 = that of the race cameras
     double follow_back = 6.4239845;
     double follow_up = 1.6960847;
     double hub_drop = 0.3118759;     // body origin above the mean wheel hub, the point the camera hangs from
@@ -100,6 +102,8 @@ public:
                           const garage::Garage3D::CarLamps& lamps = {}, const float* ground = nullptr, const float* shade = nullptr,
                           float steer_vis = 0.0f, const float* wheel_susp = nullptr, const float* wheel_omega = nullptr,
                           const float* ghost_box = nullptr);   // ghost: {min, max} of the car in its frame
+    void set_shot(const game::ReplayShot* s) { shot_ = s ? *s : game::ReplayShot{}; }   // camera of a replay in place of the one of the car
+    void set_spectators(bool on) { spectators_on_ = on; }   // a replay has none (SEEN rp2, rp5)
     void set_mirror(bool on) { mirror_wanted_ = on; }   // the mirror of the view from the seat (OPTION)
     bool mirror_on() const { return mirror_wanted_; }
     void emit_mirror(GsBatch& gs, const GpuTexture& fb) const;
@@ -117,6 +121,9 @@ public:
 private:
     bool loaded_ = false;
     RaceCamera start_cam_;
+    game::ReplayShot shot_;
+    bool spectators_on_ = true;
+    modelxf::Mat4 mirror_view_{};   // course -> view of the mirror, left and right exchanged
     ModelPass pass_;
     ModelPass car_pass_;
     ModelPass ghost_pass_;    // the ghost of a CA / TA rival, half through

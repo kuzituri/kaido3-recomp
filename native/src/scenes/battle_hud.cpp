@@ -47,6 +47,7 @@ constexpr int kSoloGoalWait = 7;      // PRACTICE: from the goal line to the ban
 constexpr int kBannerLen = 60;
 constexpr int kBannerWait = 6;
 constexpr int kBannerFadeLen = 21;
+constexpr int kPageFadeLen = 20;       // after a replay (SEEN rp6)
 constexpr int kPopupInLen = 37;
 constexpr int kPopupOutLen = 17;
 constexpr int kLeaveFadeLen = 20;     // GUESS: fade length after CONTINUE is OPEN (battle_hud.md 6.4)
@@ -156,7 +157,14 @@ int BattleResult::fade_a128() const {
         return static_cast<int>(std::min<int64_t>(128, c_ * 128 / kLeaveFadeLen));
     }
     if (state_ == State::kDone) return 128;
-    return 0;
+    return static_cast<int>(fade_in_ * 128 / kPageFadeLen);
+}
+
+void BattleResult::reopen() {
+    state_ = State::kPopupIntro;
+    c_ = 0;
+    closing_ = false;
+    fade_in_ = kPageFadeLen;
 }
 
 void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
@@ -178,6 +186,7 @@ void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
     if (result_active()) ++win_blink_c_;
     ++popup_blink_c_;
     ++c_;
+    if (fade_in_ > 0) --fade_in_;
 
     switch (state_) {
     case State::kBanner:
@@ -219,12 +228,12 @@ void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
             closing_ = true;
             c_ = 0;
         } else if (ok) {
-            if (item() < 2 || item() == 4) {
+            if (item() != 3) {
                 audio::sound().cue(audio::kCueOk);
                 state_ = item() == 0 ? State::kPopupOutro : State::kFadeOut;   // RETRY, EXIT: the popup stays while it gets dark (SEEN pr11)
                 c_ = 0;
             } else {
-                // REPLAY and REPLAY SAVE are not ported: error cue 8.
+                // REPLAY SAVE is not ported: error cue 8.
                 audio::sound().cue(audio::kCueBlocked);
             }
         }
@@ -831,7 +840,7 @@ void BattleHud::draw_overlay(const home::HomeArt& kit, const BattleHudState& st,
                              const GpuTexture& fb, std::vector<GsDraw>& out) const {
     if (!loaded_) return;
     if (res.banner_active()) {
-        draw_banner(kit, res, fb, out);
+        if (!res.replay()) draw_banner(kit, res, fb, out);
     } else if (res.result_active()) {
         draw_result(kit, st, res, fb, out);
         if (res.popup_active()) draw_popup(kit, res, fb, out);

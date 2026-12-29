@@ -63,6 +63,9 @@ public:
 
     void reset(bool solo = false, bool category = false);
     void update(const PadFrame& in, bool ended, bool player_won);
+    void set_replay() { replay_ = true; }   // of a replay: no banner
+    bool replay() const { return replay_; }
+    void reopen();                          // the popup after the replay, on the item REPLAY
 
     struct CategoryInfo {
         int table = 0;
@@ -107,6 +110,8 @@ private:
     int64_t win_blink_c_ = 0;
     int64_t popup_blink_c_ = 0;
     bool closing_ = false;
+    bool replay_ = false;
+    int64_t fade_in_ = 0;   // ticks until the page has its full brightness
     int popup_cursor_ = 0;
     bool solo_ = false;                // popup type 1 (RETRY, REPLAY, REPLAY SAVE, EXIT) in place of 2 (CONTINUE, REPLAY, REPLAY SAVE)
     bool category_ = false;            // category race: CONTINUE and REPLAY only (no RETRY)

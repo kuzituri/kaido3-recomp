@@ -431,7 +431,12 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
     if (retire_at_ >= 0) {
         // The last picture stays, fades and is black; then everything of the race goes.
         ++held_ticks_;
-        if (L >= retire_at_ + kRetireHold + kRetireFade + modesel::kDisplayLag + 1) leave_race(L);
+        if (L >= retire_at_ + kRetireHold + kRetireFade + modesel::kDisplayLag + 1) {
+            if (replay_ && again_) start_replay(L);
+            else if (replay_) end_replay();
+            else if (again_) retry_practice(L);
+            else leave_race(L);
+        }
         else push_history(L - race_first_ - held_ticks_);
         return;
     }
@@ -450,7 +455,13 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
         return;
     }
     step_race(n, in);   // also in the tick of the START button
-    if (battle_on_ && battle_.sp().ended) {
+    if (replay_ && battle_.sp().ended) {
+        battle_result_.update(PadFrame{}, true, false);
+        if (battle_result_.result_active()) {
+            end_replay();
+            return;
+        }
+    } else if (battle_on_ && battle_.sp().ended) {
         if (category_race_ && !category_result_set_) {
             const bool won = battle_.sp().player_won;
             const int32_t points = category_race_gym_ ? battle_.gym_points() : battle_.ca().total();
@@ -477,13 +488,16 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
             category_result_set_ = true;
         }
         battle_result_.update(in, true, battle_.sp().player_won);
-        if (battle_result_.done()) finish_battle(battle_result_.player_won(), L);
+        if (battle_result_.done()) {
+            if (battle_result_.item() == 2) start_replay(L);
+            else finish_battle(battle_result_.player_won(), L);
+        }
         return;
     }
     if (!was_shown && phys_ready_ && n >= 210 && (in.triggered & pad::kStart) != 0) {
         const saveio::SaveData& save = art_.kit().save();
         const auto level = [&](size_t at) { return save.usable() ? static_cast<int>(save.u8(at)) : 15; };
-        pause_.open({level(0x21D6C), level(0x21D6D), vibration_on_});
+        pause_.open({level(0x21D6C), level(0x21D6D), vibration_on_}, replay_ ? game::RacePause::kReplay : practice_race_ ? game::RacePause::kPractice : game::RacePause::kRace);
         audio::sound().race_pause(true);
         audio::sound().cue(audio::kCuePause);
         if (log_) log_info("race: menu opened tick=%llu (n=%lld)", static_cast<unsigned long long>(clock_), static_cast<long long>(n));
@@ -507,8 +521,10 @@ void GarageScene::tick_pause(const PadFrame& in) {
         audio::sound().cue(audio::kCueCancel);
         break;
     case Event::kRetired:
+    case Event::kAgainChosen:
+        again_ = pause_.again();
         retire_at_ = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
-        if (log_) log_info("race: RETIRE tick=%llu", static_cast<unsigned long long>(clock_));
+        if (log_) log_info("race: %s tick=%llu", again_ ? "AGAIN" : replay_ ? "END REPLAY" : "RETIRE", static_cast<unsigned long long>(clock_));
         return;
     case Event::kNone: break;
     }
@@ -532,13 +548,8 @@ void GarageScene::finish_battle(bool win, int64_t L) {
         return;
     }
     if (practice_race_) {
-        const bool again = battle_result_.item() == 1;
-        if (!again) {
-            leave_practice(L);
-            return;
-        }
-        close_race();
-        practice_load_at_ = L + 1 + load_waits::frames(82, 0);   // the same race once more
+        if (battle_result_.item() == 1) retry_practice(L);
+        else leave_practice(L);
         return;
     }
     if (parking_battle_ && battle_rival_id_ >= 0 && dev_battle_id_ < 0) {
@@ -737,6 +748,56 @@ void GarageScene::draw_notice(int64_t L, GsBatch& gs) {
 }
 
 // Back to GO PASS, on its menu.
+void GarageScene::retry_practice(int64_t L) {
+    close_race();
+    practice_load_at_ = L + 1 + load_waits::frames(82, 0);   // the same race once more
+}
+
+void GarageScene::start_replay(int64_t L) {
+    if (!kept_) kept_ = std::make_unique<KeptRace>(KeptRace{battle_, battle_result_, battle_hud_state_, race_hud_state_});
+    replay_ = true;
+    replay_at_ = 0;
+    replay_goal_ = -1;
+    replay_view_ = 2;
+    audio::sound().race_end();
+    start_race(L, L + 1);
+    battle_result_.set_replay();
+    driver_view_.reset(false);
+    race_hud_state_.seat = race_hud_state_.mirror = false;
+    std::string err;
+    if (!replay_cam_.loaded()) {   // the same cameras until the race is left
+        if (replay_cam_.load(*game_, replay_course_, battle_.road(), err)) replay_pick_ = replay_cam_.pick(static_cast<uint32_t>(clock_));
+        else log_info("replay: %s", err.c_str());
+    }
+    replay_cam_.reset(replay_pick_);
+    if (log_) log_info("replay: from tick=%llu, %zu steps", static_cast<unsigned long long>(clock_), record_.size());
+}
+
+void GarageScene::end_replay() {
+    if (log_) log_info("replay: end tick=%llu", static_cast<unsigned long long>(clock_));
+    if (kept_) {
+        battle_ = kept_->battle;
+        battle_result_ = kept_->result;
+        battle_hud_state_ = kept_->bhud;
+        race_hud_state_ = kept_->hud;
+        kept_.reset();
+    }
+    replay_ = again_ = false;
+    category_result_set_ = true;
+    retire_at_ = -1;
+    pause_.reset();
+    hist_.clear();
+    audio::sound().race_end();
+    battle_result_.reopen();
+}
+
+void GarageScene::drop_replay() {
+    replay_ = again_ = false;
+    record_.clear();
+    kept_.reset();
+    replay_cam_ = game::ReplayCamera{};
+}
+
 void GarageScene::leave_practice(int64_t L) {
     close_race();
     practice_race_ = false;
@@ -778,6 +839,7 @@ void GarageScene::close_race() {
     race_first_ = retire_at_ = -1;
     hist_.clear();
     pause_.reset();
+    drop_replay();
 }
 
 void GarageScene::leave_category_race(int64_t L, bool retired) {
@@ -868,10 +930,27 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         shift_up_edge_prev_ = game::edge(in, drive_setup_, 11);
         shift_down_edge_prev_ = game::edge(in, drive_setup_, 10);
         shift_hold_prev_ = game::held(in, drive_setup_, 11) || game::held(in, drive_setup_, 10);
+        if (!replay_) {
+            if (!battle_on_ || !battle_result_.result_active()) record_.push_back(cin);
+        } else {
+            cin = replay_at_ < record_.size() ? record_[replay_at_] : game::CarInput{};
+            ++replay_at_;
+        }
         const bool hold = player_car().state().idle_frames >= 60;   // brake hold of the previous step
         if (battle_on_) battle_.step(cin, go);
         else car_phys_.step(cin, go);
-        driver_view_.step(game::held(in, drive_setup_, 15), game::edge(in, drive_setup_, 6), player_car_mut());
+        if (replay_) {
+            const bool was_seat = replay_view_ == 0;
+            if (game::edge(in, drive_setup_, 6)) replay_view_ = (replay_view_ + 1) % 3;
+            driver_view_.step(false, was_seat != (replay_view_ == 0), player_car_mut());
+            const game::AiCarView& v = battle_.view(0);
+            const auto at = player_car().body_origin();
+            const float pos[3] = {at.x.v, at.y.v, at.z.v};
+            if (battle_.solo() && battle_.sp().ended) ++replay_goal_;
+            if (replay_cam_.loaded()) replay_cam_.step(n, replay_goal_, pos, player_car().state().rot, v.course_idx, v.course_frac);
+        } else {
+            driver_view_.step(game::held(in, drive_setup_, 15), game::edge(in, drive_setup_, 6), player_car_mut());
+        }
         {
             const game::CarPhysicsState& s = player_car().state();
             const auto along = [&s](int row) { return s.vel[0] * s.rot[row] + s.vel[1] * s.rot[row + 1] + s.vel[2] * s.rot[row + 2]; };
@@ -881,7 +960,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
         race_hud_state_.handbrake = player_car().state().handbrake > 0.0f && !(battle_on_ && battle_.sp().ended);   // the car that stops by itself lights no lamp (SEEN pr5)
         race_hud_state_.mirror = course_.mirror_on() && driver_view_.view().driver && !driver_view_.view().back;
         step_smoke();
-        if (go && vibration_on_) vibration_ = race_vibration_.step(player_car().state(), player_car().body_origin());
+        if (go && vibration_on_ && !replay_) vibration_ = race_vibration_.step(player_car().state(), player_car().body_origin());
 
         const game::CarPhysicsState& st = player_car().state();
         const auto org = player_car().body_origin();
@@ -926,7 +1005,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
             }
         }
         if (has_wrong_way_) wrong_way_.step(st.speed_ms * 3.6f, st.vel, arrows_.direction());
-        if (wrong_way_.beep()) audio::sound().cue(audio::kCueWrongWay);
+        if (wrong_way_.beep() && !replay_) audio::sound().cue(audio::kCueWrongWay);
         race_hud_state_.wrong_way = wrong_way_.age();
         arrows_.step(org.x.v, org.z.v, st.speed_ms * 3.6f, wrong_way_.on(), wrong_way_.age() >= 0);
         if (arrows_.has_tunnel()) audio::sound().tunnel(arrows_.in_tunnel());
@@ -971,7 +1050,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
                 race_hud_state_.gym_next_gate = battle_.gym().next();
                 race_hud_state_.gym_points = battle_.gym_points();
             }
-            if (race_hud_state_.caps) {
+            if (race_hud_state_.caps && !replay_) {
                 const bool rose = race_hud_state_.ca.rising();
                 race_hud_state_.ca.tick(battle_.ca(), sp.ended);
                 battle_hud_state_.points = battle_.ca().total();
@@ -1086,6 +1165,7 @@ void GarageScene::push_history(int64_t n) {
     }
     sn.lamps = lamps_;
     sn.view = driver_view_.view();
+    if (replay_ && replay_view_ == 2) sn.shot = replay_cam_.shot();
     sn.lens = lens_.drops();
     sn.smoke = smoke_.particles();
     sn.flame = flame_.particles();
@@ -3272,6 +3352,8 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     phys_go_logged_ = false;
     hist_.clear();
     pause_.reset();
+    again_ = false;
+    if (!replay_) record_.clear();
     lens_.reset(sel.weather);
     wrong_way_.reset();
     has_wrong_way_ = sel.course != 7 && sel.course != 8;
@@ -3292,6 +3374,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
             if (!game::load_drive_curves(*game_, ec)) log_info("race: %s", ec.c_str());
             game::CourseInfo ci;
             if (game::load_course_info(*game_, sel, ci, ec)) {
+                replay_course_ = ci;
                 if (!course_col_.load(*game_, ci.road, sel.ca_open, ec) && log_) log_info("race: course_collision not loaded: %s", ec.c_str());
                 if (!arrows_.load(*game_, ci, ec)) log_info("race: %s", ec.c_str());
                 const auto& bp = params;
@@ -3372,7 +3455,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                         battle_hud_state_.rival_rot[i] = battle_.car(1).state().rot[i];
                     }
                     // Load rival 3D model from RivalTable::record without mutating the active save.
-                    if (r_ && (!alone || battle_.has_ghost())) {
+                    if (r_ && !rival_g3d_ok_ && (!alone || battle_.has_ghost())) {
                         saveio::SaveData rival_sv = save_with_car(kRivalCar + active_rival);
                         std::string er3;
                         rival_g3d_ok_ = rival_g3d_.load(*r_, *game_, rival_sv, er3);
@@ -3481,6 +3564,8 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                         const double none[3] = {};
                         course_.set_other_car(none, st.rot, 0.0f);
                     }
+                    course_.set_spectators(!replay_);
+                    course_.set_shot(sn && sn->shot.on ? &sn->shot : nullptr);
                     course_.update_car_pose(g3d_, body_pos.data(), st.rot, st.cam_q, st.wheel_spin, sn ? sn->lamps : lamps_,
                                             &st.ground_point[0][0], st.ground_shade, sn ? &sn->smoke : &smoke_.particles(),
                                             st.steer_vis, st.susp_z, &skids_, display_tick, st.wheel_omega,
@@ -3503,7 +3588,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             course_.emit_mirror(gs, fb_);
             course_.emit_flares(gs, fb_);
             const bool show_hud = !battle_on_ || !battle_result_.result_active();
-            if (hud_ready_ && show_hud) {
+            if (hud_ready_ && show_hud && !replay_) {
                 std::vector<GsDraw> hud_draws;
                 // Needles, 3D car, speed digits and gear all show the same tick (F - 6), as PCSX2 does. The oracle shows the
                 // digits and the gear one tick earlier (F - 5); do not copy that.
@@ -3516,10 +3601,16 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 race_hud_.draw(art_.kit(), hs, fb_, hud_draws, battle_on_ && (!practice_race_ || category_race_));
                 for (const GsDraw& d : hud_draws) emit_draw(d, gs);
             }
+            if (hud_ready_ && replay_) {
+                const RaceSnap* sh = phys_ready_ ? snap_at(static_cast<int64_t>(frame) - modesel::kDisplayLag) : nullptr;
+                std::vector<GsDraw> frame_draws;
+                if (sh && sh->hud.mirror && !sh->shot.on) race_hud_.draw_mirror_frame(art_.kit(), fb_, frame_draws);
+                for (const GsDraw& d : frame_draws) emit_draw(d, gs);
+            }
             if (battle_on_ && battle_hud_ready_) {
                 const RaceSnap* sh = phys_ready_ ? snap_at(static_cast<int64_t>(frame) - modesel::kDisplayLag) : nullptr;
                 const race::BattleHudState& bhs = sh ? sh->bhud : battle_hud_state_;
-                if (show_hud) {
+                if (show_hud && !replay_) {
                     std::vector<GsDraw> bh_draws;
                     battle_hud_.draw(art_.kit(), bhs, fb_, bh_draws);
                     for (const GsDraw& d : bh_draws) emit_draw(d, gs);

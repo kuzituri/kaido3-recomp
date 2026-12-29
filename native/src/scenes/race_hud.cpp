@@ -26,13 +26,13 @@ constexpr uint32_t kTocGymTa = 19202;          // GYMKHANA TA panel
 constexpr uint32_t kTocLabelTime = 19292;   // the same with PLAYER'S TIME
 constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
-constexpr uint32_t kTocWrongWay = 19192, kTocPause = 19243;
+constexpr uint32_t kTocWrongWay = 19192, kTocPause = 19243, kTocPauseSix = 19244;
 constexpr uint32_t kTocTachFace = 19111, kTocTachFaceLow = 19123;   // type 4..15; type 1..3
 constexpr uint32_t kTocBoostFace = 19101;
 constexpr uint32_t kTocSpeedFace = 19103;
 constexpr uint32_t kTocPlan = 19247, kTocPlanPictures = 19078, kTocGymRouteBase = 19079;
 constexpr int kSeqCountdown = 27;
-constexpr int kSeqWrongWay = 0x1C, kSeqPauseIn = 0x1F, kSeqPauseOut = 0x20, kSeqSquareMusic = 0x21, kSeqSquareEffects = 0x24, kSeqMark = 0x29;
+constexpr int kSeqWrongWay = 0x1C, kSeqPauseIn = 0x1F, kSeqPauseOut = 0x20, kSeqPauseSix = 3, kSeqSquareMusic = 0x21, kSeqSquareEffects = 0x24, kSeqMark = 0x29;
 
 constexpr int kPropX = 2;
 constexpr int kPropY = 3;
@@ -92,7 +92,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -162,6 +162,19 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
         drop();
         return false;
     }
+    {   // AGAIN is only in the messages of the race
+        constexpr uint32_t kTocRaceMessages = 19076, kMsgAgain = 983;
+        BuildToc toc;
+        std::vector<uint8_t> data;
+        UiMessages msgs;
+        if (!toc.load(game, err) || !toc.read_entry(game, kTocRaceMessages, data, err) || !msgs.load(data, err) || msgs.count() <= kMsgAgain) {
+            drop();
+            return false;
+        }
+        again_.clear();
+        for (uint16_t c : msgs.message(kMsgAgain))
+            if (c < 0xFFF0) again_.push_back(c);
+    }
     loaded_ = true;
     return true;
 }
@@ -179,6 +192,15 @@ void RaceHud::unload(Renderer& r) {
     loaded_ = false;
 }
 
+void RaceHud::draw_mirror_frame(const home::HomeArt& kit, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+    if (!loaded_) return;
+    home::HomeArt::Ctx cx;
+    cx.fb = &fb;
+    cx.out = &out;
+    for (uint32_t p = 1; p < 4; ++p) cx.ov[{kTocHud, p}][kPropRot] = p == 1 ? 180.0 : p == 2 ? 90.0 : 270.0;   // rotation stored in the parts
+    kit.walk(cx, kTocHud, 0, 192.0, 72.0, 1.0, 1.0, 1.0, false);
+}
+
 void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out, bool battle) const {
     if (!loaded_) return;
     home::HomeArt::Ctx cx;
@@ -190,10 +212,7 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
 
     // 1. Shadows (group 6 of 19190: tach shadow at centre (552, 336), boost shadow at (456, 248)).
     // The view from the seat has its own groups: 5 shadows, 3 needles, 1 digits and hubs, 0 the frame of the mirror.
-    if (st.mirror) {
-        for (uint32_t p = 1; p < 4; ++p) cx.ov[{kTocHud, p}][kPropRot] = p == 1 ? 180.0 : p == 2 ? 90.0 : 270.0;   // rotation stored in the parts
-        kit.walk(cx, kTocHud, 0, 192.0, 72.0, 1.0, 1.0, 1.0, false);
-    }
+    if (st.mirror) draw_mirror_frame(kit, fb, out);
     if (st.meter) {
         kit.walk(cx, kTocHud, st.seat ? 5 : 6, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 
@@ -535,54 +554,58 @@ void RaceHud::draw_wrong_way(const home::HomeArt& kit, int age, const GpuTexture
 void RaceHud::draw_pause(const home::HomeArt& kit, const game::PauseView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
     if (!loaded_ || v.state == game::PauseView::kClosed) return;
     using Pause = game::RacePause;
-    constexpr uint32_t kMark0 = 23, kChoiceMark0 = 18, kMusicBar = 58, kEffectsBar = 60, kMusicSquare0 = 28, kEffectsSquare0 = 43;
+    const bool six = Pause::rows(v.menu) > Pause::kRows;   // with RETRY or AGAIN: the same picture with one row more
+    const uint32_t scene = six ? kTocPauseSix : kTocPause;
+    const uint32_t kMark0 = six ? 27 : 23, kChoiceMark0 = six ? 22 : 18, kMusicBar = six ? 63 : 58, kEffectsBar = six ? 65 : 60,
+                   kMusicSquare0 = six ? 33 : 28, kEffectsSquare0 = six ? 48 : 43;
     constexpr uint32_t kSquares = 15;
     // The table 0x3D5FA0 names these texts by numbers of its own message file; these are the same texts in the common one.
     constexpr uint32_t kMsgContinue = 0x36C, kMsgMusic = 0x366, kMsgEffects = 0x39D, kMsgVolume = 0x3A8, kMsgVibration = 0x3A7, kMsgRetire = 2718;
+    constexpr uint32_t kMsgRetry = 0x39B, kMsgEnd = 0x37B, kMsgReplay = 0x39A;
     constexpr uint32_t kMsgOn = 0x31E, kMsgOff = 0x31F;
     constexpr int kLatin = 2, kBlack = 0, kRed = 3;
     home::HomeArt::Ctx cx;
     cx.fb = &fb;
     cx.out = &out;
-    const auto alpha = [&](uint32_t part, double a) { cx.ov[{kTocPause, part}][kPropAlpha] = std::clamp(a, 0.0, 1.0); };
+    const auto alpha = [&](uint32_t part, double a) { cx.ov[{scene, part}][kPropAlpha] = std::clamp(a, 0.0, 1.0); };
     const auto blink = [&](int seq, uint32_t obj, int64_t c) {
         const modesel::MotionSeq& sq = hud_seqs_.at(seq);
         return sq.value_bezier(obj, kPropAlpha, c % (static_cast<int64_t>(sq.length) + 1), 1.0);
     };
     const bool open = v.state == game::PauseView::kOpen;
     {
-        const modesel::MotionSeq& sq = hud_seqs_.at(v.state == game::PauseView::kClosing ? kSeqPauseOut : kSeqPauseIn);
+        const modesel::MotionSeq& sq = hud_seqs_.at((v.state == game::PauseView::kClosing ? kSeqPauseOut : kSeqPauseIn) + (six ? kSeqPauseSix : 0));
         const int64_t c = open ? static_cast<int64_t>(sq.length) : std::clamp<int64_t>(v.c, 0, sq.length);
         for (const modesel::MotionTrack& tr : sq.tracks) {
             const int prop = static_cast<int>(tr.prop);
-            cx.ov[{kTocPause, tr.obj}][prop] = std::clamp(sq.value_bezier(tr.obj, tr.prop, c, kit.node_default(kTocPause, tr.obj, prop)), 0.0, 1.0);
+            cx.ov[{scene, tr.obj}][prop] = std::clamp(sq.value_bezier(tr.obj, tr.prop, c, kit.node_default(scene, tr.obj, prop)), 0.0, 1.0);
         }
     }
     // Marks: of the row, or of the chosen button in the row VIBRATION.
-    for (uint32_t i = 0; i < Pause::kRows; ++i) {
+    for (uint32_t i = 0; i < static_cast<uint32_t>(Pause::rows(v.menu)); ++i) {
         const bool here = open && static_cast<int>(i) == v.row;
-        alpha(kMark0 + i, !here ? 0.0 : i == Pause::kVibration ? 1.0 : blink(kSeqMark, 0, v.row_c));
+        alpha(kMark0 + i, !here ? 0.0 : Pause::row_kind(v.menu, v.row) == Pause::kVibration ? 1.0 : blink(kSeqMark, 0, v.row_c));
     }
     for (uint32_t i = 0; i < 2; ++i) alpha(kChoiceMark0 + i, (i == 0) == v.vibration ? blink(kSeqMark, 0, v.row_c) : 0.0);
     // Volumes: the bar has all colours of its value, white squares cover what is not lit. The last lit one blinks in the active row.
     const auto volume = [&](uint32_t bar, uint32_t square0, int row, int value, int seq, uint32_t obj) {
-        cx.ov[{kTocPause, bar}][kPropBank] = value;
+        cx.ov[{scene, bar}][kPropBank] = value;
         for (uint32_t i = 0; i < kSquares; ++i) {
             const int last = value - 1, n = static_cast<int>(i);
-            alpha(square0 + i, n > last ? 1.0 : n == last && v.row == row ? blink(seq, obj, v.bar_c) : 0.0);
+            alpha(square0 + i, n > last ? 1.0 : n == last && Pause::row_kind(v.menu, v.row) == row ? blink(seq, obj, v.bar_c) : 0.0);
         }
     };
     volume(kMusicBar, kMusicSquare0, Pause::kMusic, open ? v.music : 0, kSeqSquareMusic, 64);
     volume(kEffectsBar, kEffectsSquare0, Pause::kEffects, open ? v.effects : 0, kSeqSquareEffects, 69);
-    kit.walk(cx, kTocPause, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.walk(cx, scene, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (!open) return;
 
     garage::TestRunArt::Boxes boxes;
-    garage::TestRunArt::collect_boxes(kit, kTocPause, -1, 0.0, 0.0, boxes);
+    garage::TestRunArt::collect_boxes(kit, scene, -1, 0.0, 0.0, boxes);
     const auto text = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank) {
         const auto it = boxes.find(part);
         if (it == boxes.end()) return;
-        home::HomeArt::Box b = kit.box(kTocPause, part);
+        home::HomeArt::Box b = kit.box(scene, part);
         b.x = static_cast<int>(it->second.first);
         b.y = static_cast<int>(it->second.second);
         std::vector<int> advs;
@@ -602,15 +625,21 @@ void RaceHud::draw_pause(const home::HomeArt& kit, const game::PauseView& v, con
         s.push_back(1u + static_cast<uint32_t>(n % 10));
         return s;
     };
-    text(0, kit.msg(kMsgContinue), kBlack);
-    text(1, two(kMsgMusic, kMsgVolume), kBlack);
-    text(2, two(kMsgEffects, kMsgVolume), kBlack);
-    text(3, kit.msg(kMsgVibration), kBlack);
-    text(4, kit.msg(kMsgRetire), kBlack);
-    text(5, number(v.music), kBlack);
-    text(6, number(v.effects), kBlack);
-    text(7, kit.msg(kMsgOn), v.vibration ? kRed : kBlack);
-    text(8, kit.msg(kMsgOff), v.vibration ? kBlack : kRed);
+    const uint32_t rows = static_cast<uint32_t>(Pause::rows(v.menu));
+    for (uint32_t i = 0; i < rows; ++i) {
+        switch (Pause::row_kind(v.menu, static_cast<int>(i))) {
+        case Pause::kContinue: text(i, kit.msg(kMsgContinue), kBlack); break;
+        case Pause::kAgain: text(i, v.menu == Pause::kReplay ? again_ : kit.msg(kMsgRetry), kBlack); break;
+        case Pause::kMusic: text(i, two(kMsgMusic, kMsgVolume), kBlack); break;
+        case Pause::kEffects: text(i, two(kMsgEffects, kMsgVolume), kBlack); break;
+        case Pause::kVibration: text(i, kit.msg(kMsgVibration), kBlack); break;
+        default: text(i, v.menu == Pause::kReplay ? two(kMsgEnd, kMsgReplay) : kit.msg(kMsgRetire), kBlack); break;
+        }
+    }
+    text(rows, number(v.music), kBlack);
+    text(rows + 1, number(v.effects), kBlack);
+    text(rows + 2, kit.msg(kMsgOn), v.vibration ? kRed : kBlack);
+    text(rows + 3, kit.msg(kMsgOff), v.vibration ? kBlack : kRed);
 }
 
 void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, Words words, const GpuTexture& fb,

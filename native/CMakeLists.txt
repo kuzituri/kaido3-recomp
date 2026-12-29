@@ -98,6 +98,7 @@ add_executable(kaido_native
     src/game/battle.cpp
     src/game/box_contact.cpp
     src/game/ghost_run.cpp
+    src/game/replay_camera.cpp
     src/game/car_tuning.cpp
     src/game/category.cpp
     src/game/gymkhana.cpp

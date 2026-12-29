@@ -76,6 +76,8 @@ public:
     bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int tach_type, int speed_dial, bool plan, std::string& err, int gym_level = -1);
     void unload(Renderer& r);
 
+    // The frame of the mirror; part of draw(), alone in a replay.
+    void draw_mirror_frame(const home::HomeArt& kit, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out, bool battle = false) const;
     // Race-start countdown overlay (package 19191, motion bank 19077 seq 27 at c_seq = n - 2).
     enum class Words { kTestRun, kBattle, kPractice, kCategory };   // the words beside the digits
@@ -92,6 +94,7 @@ private:
     void draw_wrong_way(const home::HomeArt& kit, int age, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_arrows(const home::HomeArt& kit, const std::array<game::CornerArrow, 2>& arrows, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     bool loaded_ = false;
+    std::vector<uint32_t> again_;   // text of the row AGAIN
     uint32_t car_model_ = 0;
     uint8_t maker_id_ = 0;
     GpuTexture tach_tex_[2], boost_tex_[2], speed_tex_[2];   // day, night

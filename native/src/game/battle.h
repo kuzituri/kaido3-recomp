@@ -69,6 +69,7 @@ public:
 
     const CarPhysics& car(int i) const { return cars_[i]; }
     CarPhysics& car_mut(int i) { return cars_[i]; }
+    const GlobalCourseLine& road() const { return road_; }
     const AiCarView& view(int i) const { return views_[i]; }
     const RivalAi& ai() const { return ai_; }
     const AiOutput& last_ai_output() const { return last_ai_; }

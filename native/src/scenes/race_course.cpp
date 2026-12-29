@@ -55,6 +55,7 @@ constexpr double kGlareRadius = 10.0, kGlareFocal = 1000.0;
 constexpr double kCarPitch = 0.00242;
 constexpr float kMirrorX = 192.0f, kMirrorY = 72.0f, kMirrorW = 256.0f, kMirrorH = 64.0f;
 constexpr double kMirrorFocal = 122.943;
+constexpr float kMirrorNear = 2.0f;   // a car whose middle is nearer is left out (GUESS)
 constexpr float kLampNear = 1.0f, kLampFar = 2000.0f;   // far plane of the race view
 constexpr double kSkyTransZ = 32502.252;   // camera-centred sky matrix, race_start.md 11.2
 // Stage environment record of the TEST COURSE (ELF SLPM_660.22 at 0x3ADFA0, race_start.md 16.1): FOGCOL +4, course fog window
@@ -1691,6 +1692,13 @@ void RaceCourse::update_mirror(const RaceCamera& cam, const double up0[3]) {
         for (int k = 0; k < 3; ++k) course[k * 4 + c] = static_cast<float>(col[c][k]);
         course[12 + c] = static_cast<float>(-dot(col[c], cam.eye));
     }
+    mirror_view_ = modelxf::identity();
+    for (int c = 0; c < 3; ++c) {
+        const double* axis = c == 0 ? rt : c == 1 ? up : fw;
+        const double sign = c == 1 ? -1.0 : 1.0;
+        for (int k = 0; k < 3; ++k) mirror_view_.m[k][c] = static_cast<float>(sign * axis[k]);
+        mirror_view_.m[3][c] = static_cast<float>(-sign * dot(axis, cam.eye));
+    }
     const float hw = 0.5f * kMirrorW + 1.0f, hh = 0.5f * kMirrorH + 1.0f;
     sections_of_view(course, hw, hh, mirror_far_);
     for (size_t i = 0; i < mirror_all_draws_.size(); ++i) {
@@ -1963,13 +1971,29 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         game::seat_camera(cam.seat, view, pos, frame, eye, tgt);
         for (int i = 0; i < 3; ++i) up0[i] = uc[i];   // rolls with the car
     }
+    if (shot_.on) {
+        for (int i = 0; i < 3; ++i) {
+            eye[i] = shot_.eye[i];
+            tgt[i] = shot_.target[i];
+        }
+        cam.focal = shot_.focal;
+    }
     double fw[3] = {tgt[0] - eye[0], tgt[1] - eye[1], tgt[2] - eye[2]};
     normalise(fw);
     double rt[3], up[3];
     cross(fw, up0, rt);
     normalise(rt);
     cross(rt, fw, up);
-    const double fx = kFocalX, fy = kFocalX * kFocalAspect;
+    if (shot_.on && shot_.roll != 0.0) {   // GUESS: direction of the turn
+        const double c = std::cos(shot_.roll), s = std::sin(shot_.roll);
+        for (int i = 0; i < 3; ++i) {
+            const double a = rt[i], b = up[i];
+            rt[i] = c * a + s * b;
+            up[i] = c * b - s * a;
+        }
+    }
+    const double focal = cam.focal > 0.0 ? cam.focal : kFocalX;
+    const double fx = focal, fy = focal * kFocalAspect;
     double col[4][3];
     for (int i = 0; i < 3; ++i) {
         col[0][i] = 2048 * fw[i] + fx * rt[i];
@@ -2009,8 +2033,8 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     garage::Garage3D::RaceView v;
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 4; ++j) v.car.m[i][j] = static_cast<float>(cam.car[i * 4 + j]);
-    v.fx = static_cast<float>(kFocalX);
-    v.fy = static_cast<float>(kFocalX * kFocalAspect);
+    v.fx = static_cast<float>(fx);
+    v.fy = static_cast<float>(fy);
     for (int r = 0; r < 4; ++r) {
         const double w = cam.mvp[r * 4 + 3];
         v.view.m[r][0] = static_cast<float>((cam.mvp[r * 4 + 0] - 2048.0 * w) / v.fx);
@@ -2143,6 +2167,23 @@ void RaceCourse::append_rival_car(garage::Garage3D& rival_g, const double pos[3]
     if (last_race_view_.lamps.head > 0.0f) glow = headlight_glow(v.car.m[3], last_race_view_.car.m[3], last_race_view_.car.m[0], last_race_view_.lamps.head, from);
     set_car_light(rival_g, shade, glow, from);
     rival_g.race_draws(v, ghost_box ? ghost_pass_.draws : car_pass_.draws);
+    if (mirror_pass_.draws.empty() || ghost_box) return;
+    v.view = mirror_view_;
+    v.fx = static_cast<float>(kMirrorFocal);
+    v.fy = static_cast<float>(kMirrorFocal * kFocalAspect);
+    v.width = kMirrorW;
+    v.height = kMirrorH;
+    if (mirror_far_ > 0.0f) v.draw = mirror_far_;
+    const float depth = v.car.m[3][0] * v.view.m[0][2] + v.car.m[3][1] * v.view.m[1][2] + v.car.m[3][2] * v.view.m[2][2] + v.view.m[3][2];
+    if (depth < kMirrorNear || (mirror_far_ > 0.0f && depth > mirror_far_)) return;
+    const size_t first = mirror_pass_.draws.size();
+    rival_g.race_draws(v, mirror_pass_.draws);
+    for (size_t i = first; i < mirror_pass_.draws.size(); ++i) {
+        ModelDraw& d = mirror_pass_.draws[i];
+        fit_target(d, v);
+        if (d.cull == ModelCull::kBack) d.cull = ModelCull::kFront;
+        else if (d.cull == ModelCull::kFront) d.cull = ModelCull::kBack;
+    }
 }
 
 // Tyre skid marks (SLPM_660.22 FUN_00371cf0 / 0037b1d0, desc 0x003CB550): dark ribbon quads on the asphalt surface,
@@ -2341,7 +2382,7 @@ void RaceCourse::draw_street_lamps(const garage::Garage3D::RaceView& v, const Fx
 
 // Spectators (battle races only): upright camera-facing alpha-tested billboards from class package part 2.
 void RaceCourse::draw_spectators(const garage::Garage3D::RaceView& v) {
-    if (!r_ || spectators_.empty()) return;
+    if (!r_ || !spectators_on_ || spectators_.empty()) return;
     struct SpecRun {
         size_t pic;
         uint32_t first;
