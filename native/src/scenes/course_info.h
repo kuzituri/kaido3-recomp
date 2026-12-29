@@ -14,7 +14,7 @@
 namespace garage {
 
 struct CourseInfo {
-    enum class Page { kTiles, kList, kDirection, kMap, kCaMap };
+    enum class Page { kTiles, kList, kDirection, kMap, kCaMap, kGymkhana };
     enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kLeave };
     static constexpr int kLong = 11, kCourses = 19, kSections = 10;
     static constexpr int64_t kFade = 40, kGap = 2;
@@ -24,6 +24,8 @@ struct CourseInfo {
     void open(int64_t first, uint32_t courses);
     // From the parking area (FUN_0024A640, previous screen 9): only the map of the race against the rival, from point `from` to `to`.
     void open_battle(int64_t first, int list, int from, int to, bool ca);
+    // From the GYMKHANA pages (previous screen 2): only the plan of the level (0..9).
+    void open_gymkhana(int64_t first, int level);
     // `edges` as from PadRepeat.
     Event tick(int64_t L, uint16_t edges);
     void update(int64_t L);
@@ -65,8 +67,9 @@ struct CourseInfo {
     int section = 0, section_before = 0, section_step = 0;   // 0 = FULL
     int64_t section_move = 0;
     std::vector<CourseMap::Move> camera;
-    bool battle = false;         // opened from the parking area: one tab, OK and CANCEL both leave
+    bool battle = false;         // opened from the parking area or for one race: one page, OK and CANCEL both leave
     bool leave_ok = false;       // left with OK
+    int level = 0;               // GYMKHANA
     int from_point = 0, to_point = 0;
     uint32_t sections = 0x3FF;   // the sections that LEFT / RIGHT go through, bit 0 = FULL
 

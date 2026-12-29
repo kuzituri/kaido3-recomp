@@ -111,6 +111,8 @@ Code: `course_info.*`, `course_map.*`, the film from `course_preview.h`. Package
 - Names on the map: message 0x2C9 + number of the map (kanji), 0x2DE + number (latin).
 - The arrows of the list are gone while it moves.
 
+- The plan of a GYMKHANA level is a sixth page (`Page::kGymkhana`), opened from there only: gymkhana.md 7.
+
 ### 5.2 Map
 
 - One package for each course: road (one sub-part for each section, for the outline and for the CA areas), ground with grid and shadow, marks of start

@@ -67,8 +67,8 @@ void CategoryState::back_from_info(int64_t first_L, const CategorySeqLens& lens)
     info_at = -1;
     prev_state = -1;
     from_info = true;
-    state = State::kIcons;
-    icon = 2;  // COURSE DATA
+    state = is_gymkhana() ? State::kGymkhanaIcons : State::kIcons;
+    icon = is_gymkhana() ? 1 : 2;  // COURSE DATA
     frame_first = first = icons_first = first_L;
     blink_origin = input_from(lens);
 }
@@ -373,8 +373,8 @@ CategoryState::Event CategoryState::tick(int64_t L, uint16_t edges,
                 blink_origin = input_from(lens);
                 return Event::kOk;
             }
-            // icon == 1: COURSE DATA for gymkhana (screen 4) is not known.
-            return Event::kBlocked;
+            info_at = L;
+            return Event::kCourseData;
         }
         if (cancel) {
             exit_at = L;

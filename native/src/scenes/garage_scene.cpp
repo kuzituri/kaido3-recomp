@@ -3323,11 +3323,20 @@ void GarageScene::tick_category(int64_t L, const PadFrame& in) {
 }
 
 void GarageScene::open_course_data_category(int64_t L) {
-    const auto* ev = category_.current_event(category_table_);
-    if (!ev) return;
+    const bool gym = category_.is_gymkhana();
+    const auto* ev = gym ? nullptr : category_.current_event(category_table_);
+    if (!gym && !ev) return;
     info_ = {};
     info_.item = kCourseInfoItem;
     info_.first = L + kCancelFade + load_waits::frames(1, 1);
+    if (gym) {
+        info_.first = L + kCancelFade + load_waits::frames(23, 1);
+        info_.course.open_gymkhana(info_.first, category_.gym_level);
+        info_.keep(L);
+        info_pad_.reset();
+        log_info("category: COURSE DATA of the gymkhana, level %d (label %lld)", category_.gym_level + 1, static_cast<long long>(L));
+        return;
+    }
     info_.course.open_battle(info_.first, ev->course, ev->start_pt, ev->goal_pt, ev->kind == 1);
     info_.keep(L);
     info_pad_.reset();

@@ -17,6 +17,9 @@ constexpr int kSeqNamesIn = 0x90, kSeqNamesRight = 0x92, kSeqNamesLeft = 0x93, k
 constexpr int kSeqBackFirst = 0x288, kSeqBackOpen = 0x289, kSeqBackAgain = 0x28A, kSeqBackLoop = 0x28B;
 constexpr int kSeqTilesIn = 0x28C, kSeqDirectionIn = 0x28E, kSeqDirectionOut = 0x28F;
 constexpr int kSeqMapIn = 0x290, kSeqMapTabs = 0x292, kSeqNext = 0x293, kSeqPrevious = 0x294, kSeqToSection = 0x295, kSeqToCa = 0x296;
+constexpr uint32_t kTocGymBack = 19713, kTocGymPlan = 19714;
+constexpr int kSeqGymBackIn = 0x372, kSeqGymBackLoop = 0x373, kSeqGymPlanIn = 0x374;
+constexpr uint32_t kGymTitle = 0, kGymPlan = 12, kGymTitleFrame = 0x16, kGymPlanFrame = 2;   // 19714: parts and their first frames
 constexpr uint32_t kTocCover = 19652;
 constexpr int kSeqCoverIn = 0x2E6, kSeqCoverOut = 0x2E7, kSeqCover = 0x2E8;
 constexpr int64_t kCoverInLen = 17, kCoverOutLen = 30;
@@ -25,7 +28,7 @@ constexpr double kOff = 0.3;                         // an icon that cannot be c
 constexpr uint32_t kPlate0 = 7, kBase = 15;          // 19622: the plates, and the base under the film
 constexpr uint32_t kMsgTile = 0xBD9, kMsgHelpTile = 0xBDB, kMsgHelpList = 0xBDD, kMsgHelpDirection = 0xBDE, kMsgDirection = 0x333;
 constexpr uint32_t kMsgLatin = 0x2DE, kMsgKanji = 0x2C9, kMsgLength = 0xBCB, kMsgHeight = 0xBCC, kMsgStartGoal = 0xBCD, kMsgMetres = 0xBCE;
-constexpr uint32_t kMsgFull = 0xBCF;
+constexpr uint32_t kMsgFull = 0xBCF, kMsgNoHelp = 0x32E;
 constexpr int kBlue = 4;
 constexpr double kWindow0 = 408.0, kWindow1 = 584.0;   // the name of the section slides behind the arrows
 constexpr int kSectionPlates = 6;                      // group of 19625
@@ -82,8 +85,18 @@ void CourseInfo::open_battle(int64_t first, int list, int from, int to, bool ca)
         for (int i = std::min(from, to); i < std::max(from, to) && i + 1 < kSections; ++i) sections |= 2u << i;
 }
 
+void CourseInfo::open_gymkhana(int64_t first, int gym_level) {
+    *this = CourseInfo{};
+    battle = true;
+    level = gym_level;
+    before = Page::kDirection;   // the page comes out of the black
+    page = Page::kGymkhana;
+    page_from = back_from = first;
+}
+
 int64_t CourseInfo::entry() const {
     switch (page) {
+        case Page::kGymkhana: return 60;
         case Page::kTiles: return again ? 21 : 60;
         case Page::kList: return before == Page::kDirection ? 50 : 70;
         case Page::kDirection: return before == Page::kList ? 29 : 70;
@@ -160,7 +173,7 @@ CourseInfo::Event CourseInfo::tick(int64_t L, uint16_t edges) {
         leave_for(to, L);
         return Event::kMove;
     }
-    if (step == 0) return Event::kNone;
+    if (step == 0 || page == Page::kGymkhana) return Event::kNone;
     if (page == Page::kTiles || page == Page::kDirection) {
         if (page == Page::kTiles && !short_open()) return Event::kBlocked;
         int& v = page == Page::kTiles ? tile : dir;
@@ -209,6 +222,19 @@ size_t InfoArt::course(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const C
         InfoText::put(kit, cx, pk, part, x, y, InfoText::message(kit, mid, a, bank), font);
     };
     const uint32_t course = static_cast<uint32_t>(v.course);
+
+    if (v.page == Page::kGymkhana) {   // state 5: the plan of the level, no texts
+        const uint32_t level = static_cast<uint32_t>(v.level);
+        kit.play_seq(cx, kTocGymBack, kSeqGymBackIn, t, false);
+        kit.play_seq(cx, kTocGymBack, kSeqGymBackLoop, t, true);
+        walk(kTocGymBack);
+        kit.play_seq(cx, kTocGymPlan, kSeqGymPlanIn, t, false);
+        cx.frame_ov[{kTocGymPlan, kGymTitle}] = kGymTitleFrame + level;
+        cx.frame_ov[{kTocGymPlan, kGymPlan}] = kGymPlanFrame + level;
+        walk(kTocGymPlan);
+        help_line(kit, cx, kMsgNoHelp);
+        return 0;
+    }
 
     if (v.map()) {
         const size_t under = cx.out->size();

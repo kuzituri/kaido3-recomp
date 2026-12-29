@@ -477,7 +477,7 @@ void CategoryArt::draw_icons(const home::HomeArt& kit, home::HomeArt::Ctx& cx, i
     kit.walk(cx, kTocIcons, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     // Label p12: steady, or previous != 0 and next != 0, or target screen 4.
     const bool show_label = open || under_popup || st.info_at >= 0 ||
-                            (!leaving && st.prev_state == static_cast<int>(CategoryState::State::kAssist));
+                            (!leaving && st.prev_state != static_cast<int>(CategoryState::State::kEvents));
     if (show_label) {
         TestRunArt::Boxes iboxes;
         TestRunArt::collect_boxes(kit, kTocIcons, -1, 0.0, 0.0, iboxes);
@@ -569,14 +569,19 @@ void CategoryArt::draw_gymkhana_base(const home::HomeArt& kit, home::HomeArt::Ct
     const int64_t mt = sliding ? std::max<int64_t>(L - st.gym_move_at, 0) : 0;
     const bool is_ca = (st.gym_mode == 1);
     const int lv = std::clamp(st.gym_level, 0, 9);
+    // The numbers of the rows and the arrows are there only while the page takes input (FUN_0024E130).
+    const bool rows_live = st.state != CategoryState::State::kGymkhana || sliding || L >= st.input_from(lens);
+    // The page comes out of the black after COURSE DATA: no texts and no cursor yet (FUN_0024DDD0).
+    const bool returning = st.from_info && st.state == CategoryState::State::kGymkhanaIcons && st.prev_state < 0 && L < st.input_from(lens);
 
     // 1. Background f8 (19437).
-    kit.play_seq(cx, kTocBg, kSeqBgIn, fresh ? c : lens.events_in, false);
+    // Back from COURSE DATA the original starts only the loop (FUN_0024FF00 case 4): the other parts stay as in the package.
+    if (!st.from_info) kit.play_seq(cx, kTocBg, kSeqBgIn, fresh ? c : lens.events_in, false);
     kit.play_seq(cx, kTocBg, kSeqBgLoop, fc, true);
     kit.walk(cx, kTocBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
     // 2. Photo fb (19440): frame 1 - m (TA = 1, CA = 0).
-    kit.play_seq(cx, kTocGymPhoto, kSeqGymPhotoIn, fresh ? c : lens.gym_photo_in, false);
+    if (!st.from_info) kit.play_seq(cx, kTocGymPhoto, kSeqGymPhotoIn, fresh ? c : lens.gym_photo_in, false);
     cx.frame_ov[{kTocGymPhoto, 0u}] = static_cast<uint32_t>(1 - st.gym_mode);
     cx.frame_ov[{kTocGymPhoto, 1u}] = static_cast<uint32_t>(1 - st.gym_mode);
     kit.walk(cx, kTocGymPhoto, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
@@ -584,7 +589,7 @@ void CategoryArt::draw_gymkhana_base(const home::HomeArt& kit, home::HomeArt::Ct
     // 3. Level page fa (19439).
     if (fresh) kit.play_seq(cx, kTocGymData, kSeqGymIn, c, false);
     else if (from_icons) kit.play_seq(cx, kTocGymData, kSeqGymFromIcons, c, false);
-    else if (hide_arrows) kit.play_seq(cx, kTocGymData, kSeqGymOut, std::max<int64_t>(L - st.icons_first, 0), false);
+    else if (hide_arrows) kit.play_seq(cx, kTocGymData, kSeqGymOut, st.from_info ? 1000 : std::max<int64_t>(L - st.icons_first, 0), false);
     else kit.play_seq(cx, kTocGymData, kSeqGymIn, lens.gym_in, false);
     kit.play_seq(cx, kTocGymData, kSeqGymLoop, fc, true);
     if (sliding) {
@@ -602,14 +607,14 @@ void CategoryArt::draw_gymkhana_base(const home::HomeArt& kit, home::HomeArt::Ct
         const double arrow_a = kit.seqs_.count(kSeqArrows)
                                    ? kit.seqs_.at(kSeqArrows).value(2, kPropAlpha, fc % 120, 1.0)
                                    : 1.0;
-        cx.ov[{kTocGymData, 18u}][kPropAlpha] = lv > 0 ? arrow_a : 0.0;
-        cx.ov[{kTocGymData, 19u}][kPropAlpha] = lv < 9 ? arrow_a : 0.0;
+        cx.ov[{kTocGymData, 18u}][kPropAlpha] = lv > 0 && rows_live ? arrow_a : 0.0;
+        cx.ov[{kTocGymData, 19u}][kPropAlpha] = lv < 9 && rows_live ? arrow_a : 0.0;
     }
 
     // TA/CA cursor parts 8 / 9 inside group 0x34 (52).
     const double gold = st.state == CategoryState::State::kGymkhana
                             ? kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, std::max<int64_t>(L - st.blink_origin, 0) % kBlinkLoop, 1.0)
-                            : 1.0;
+                            : returning || st.info_at >= 0 ? 0.0 : 1.0;
     cx.ov[{kTocGymData, 8u}][kPropAlpha] = is_ca ? 0.0 : gold;
     cx.ov[{kTocGymData, 9u}][kPropAlpha] = is_ca ? gold : 0.0;
 
@@ -639,7 +644,7 @@ void CategoryArt::draw_gymkhana_base(const home::HomeArt& kit, home::HomeArt::Ct
     InfoText::cut(*cx.out, title_from, 48.0, 304.0, true);
 
     const bool steady = (st.state == CategoryState::State::kGymkhana && L >= st.input_from(lens) && st.exit_at < 0);
-    const bool show_common = steady || st.prev_state >= 0 || st.state != CategoryState::State::kGymkhana;
+    const bool show_common = !returning && (steady || st.prev_state >= 0 || st.state != CategoryState::State::kGymkhana);
     if (show_common) {
         TestRunArt::Boxes boxes;
         TestRunArt::collect_boxes(kit, kTocGymData, -1, 0.0, 0.0, boxes);
@@ -655,7 +660,7 @@ void CategoryArt::draw_gymkhana_base(const home::HomeArt& kit, home::HomeArt::Ct
         put_box(kit, cx, kTocGymData, boxes, 0u, make_attack(kMsgGymTa));
         put_box(kit, cx, kTocGymData, boxes, 1u, make_attack(kMsgGymCa));
 
-        if (!hide_arrows && gym && gym->loaded()) {
+        if (!hide_arrows && rows_live && gym && gym->loaded()) {
             const game::CategoryEvent ev = gym->make_event(st.course, lv, is_ca);
             for (int i = 0; i < 5; ++i) {
                 const uint32_t ui = static_cast<uint32_t>(i);
@@ -688,14 +693,14 @@ void CategoryArt::draw_gymkhana_icons(const home::HomeArt& kit, home::HomeArt::C
     for (uint32_t i = 0; i < 2; ++i) cx.ov[{kTocGymIcons, 4u + i}][kPropAlpha] = 0.0;
     const bool open = !leaving && !under_popup && L >= st.input_from(lens);
     const int icon_cur = std::clamp(st.icon, 0, 1);
-    if (open) {
+    if (open && st.info_at < 0) {
         const int64_t bk = std::max<int64_t>(L - st.blink_origin, 0) % kBlinkLoop;
         cx.ov[{kTocGymIcons, 4u + static_cast<uint32_t>(icon_cur)}][kPropAlpha] =
             kit.seqs_.at(kSeqBlink).value(0, kPropAlpha, bk, 1.0);
     }
     kit.walk(cx, kTocGymIcons, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    const bool show_label = open || under_popup ||
-                            (!leaving && st.prev_state == static_cast<int>(CategoryState::State::kAssist));
+    // Label p9: always, but not while the icons of the level page come or go.
+    const bool show_label = open || under_popup || st.prev_state != static_cast<int>(CategoryState::State::kGymkhana);
     if (show_label) {
         TestRunArt::Boxes iboxes;
         TestRunArt::collect_boxes(kit, kTocGymIcons, -1, 0.0, 0.0, iboxes);

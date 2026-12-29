@@ -160,7 +160,7 @@ Unit = the CP prize unit (×1000). Stored in event +0x30; FUN_001B0DC0 returns i
 
 ## 7. Native port (2026-12-28)
 Code: `src/game/gymkhana.*` (tables, gate rule, award, sponsor bonus), `category_state.*`, `category_art.*`, `battle.*`, `race_cones.*`, `race_course.*`, `race_hud.*`.
-Complete from the level page to the return after the race, with the CLEAR mark. Not ported: COURSE DATA (screen 4) for this mode (blocked cue), replay.
+Complete from the level page to the return after the race, with the CLEAR mark. Not ported: replay.
 
 | Checked against PCSX2_ref | Result |
 |---|---|
@@ -175,11 +175,17 @@ Complete from the level page to the return after the race, with the CLEAR mark. 
 - 19201 (CA), as drawn by the port: TOTAL POINT, 1ST POINT, LEVEL CAnn, CLEAR TIME, PLAYER'S TIME.
 - The way to 1ST place was run in native with a gate list cut to three gates; a whole level was not driven.
 
+### COURSE DATA (screen 4, state 5; FUN_0024A640, FUN_00249A50, FUN_0024A260)
+- Packages 19713 (backdrop: 0x372 in, 0x373 loop) and 19714 (0x374 in; part 0 = title, frame `L`+0x16; part 12 = plan, frame `L`+2). No texts; header
+  and help bar with the empty message 0x32E. The plan depends on the level only, not on the course or on TA / CA. OK and CANCEL both leave.
+- Back in state 4 the original starts only the loop 0x106 of 19437, not 0x105, so the frame of the photo is dark from there on. During the entry of the
+  icons the button texts, the cursor and the car box are missing and the label stays.
+- PCSX2_ref: page 45..52 dB, way in and back 36..50 dB (TA and CA of level 2). The other levels were not compared.
+
 ## 8. Open
 | Item | How to close |
 |---|---|
 | CA race screen, help, result page (mode bar, popup, blank C-EXP row): never compared | capture |
 | gate-pass cue (none found) | FUN_001BC2B0 |
-| COURSE DATA (screen 4) for the gymkhana | screen 4 |
 | why the arrow has half the alpha | VU program of the 0IVX draw |
 | sponsor bonus with stickers on the car: the test car has none (0) | capture |

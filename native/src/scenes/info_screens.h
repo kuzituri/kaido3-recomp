@@ -21,7 +21,7 @@ namespace garage {
 inline int64_t info_open_delay(int item) { return load_waits::frames(item == kCourseInfoItem ? 33 : item == kPrizeInfoItem ? 18 : item == kRivalInfoItem ? 22 : item == kSponsorInfoItem ? 16 : 12, 1); }
 inline int64_t info_close_delay() { return load_waits::frames(26, 1); }
 
-constexpr uint32_t kInfoPackages[] = {19425, 19435, 19397, 19398, 19399, 19400, 19622, 19623, 19624, 19625, 19652,
+constexpr uint32_t kInfoPackages[] = {19425, 19435, 19397, 19398, 19399, 19400, 19622, 19623, 19624, 19625, 19713, 19714, 19652,
                                       19401, 19402, 19403, 19404, 19488, 19449, 19451, 19512};
 
 struct InfoView {
@@ -53,7 +53,7 @@ struct InfoView {
     const RivalInfo& rival_at(int64_t L) const { return logged < 0 ? rival : rival_log[static_cast<size_t>(std::clamp(L, logged - 15, logged) & 15)]; }
     const SponsorInfo& sponsor_at(int64_t L) const { return logged < 0 ? sponsor : sponsor_log[static_cast<size_t>(std::clamp(L, logged - 15, logged) & 15)]; }
     bool active() const { return item >= 0; }
-    int64_t end() const { return leave < 0 ? -1 : leave + kCancelFade + (course.battle ? load_waits::frames(65, 1) : info_close_delay()); }   // first label of GARAGE (of the parking area)
+    int64_t end() const { return leave < 0 ? -1 : leave + kCancelFade + (course.battle ? load_waits::frames(course.page == CourseInfo::Page::kGymkhana ? 33 : 65, 1) : info_close_delay()); }   // first label of GARAGE (of the parking area)
 };
 
 class InfoArt {
