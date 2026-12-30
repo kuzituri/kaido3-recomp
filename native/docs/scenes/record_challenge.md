@@ -114,8 +114,18 @@ GO ATTACK: state 0xD, race of mode 0 and kind 2 (FUN_002CD0A0) on the full cours
 - Rules (flags 0x10000 and 0x20000 at the block +0x9C; FUN_001B1900, FUN_001B6EB0): a touch of a wall starts 60 ticks; the impulses of these ticks divided by the mass are summed; then
   HIT + 1 and LOSS TIME + 0.5 s x step, step 1 to 8 at 1, 5, 10, 15, 20, 30, 40 m/s. A hit still waiting at the goal counts there. The record is the sum of the sections and LOSS TIME.
 - Pause menu: CONTINUE, BGM, SE, VIBRATION, RETIRE (no RETRY).
-- Sections (flag 4, FUN_001B7F80; points of the course in the table 0x3B0A98): "CHECK POINT n", the time of the section and the difference to the best run for 60 frames (group 3, part 58).
-- Result: page of its own with SECTION 1 to 9, LOSS TIME, TOTAL TIME, RP, then PASSWORD and RETRY / 3 pale icons / EXIT.
+- Sections (flag 4, FUN_001B7F80; entries 1 to 8 of the goal list of the course): `CourseInfo::splits`, `BattleSpState::sections`; the time between two ticks as at the goal. The game also shows
+  "CHECK POINT n", the time of the section and the difference to the best run for 60 frames (group 3, part 58).
 
-Compared with rc7 (HAKONE, daytime, before the start): 36.9 to 39.8 dB in both fields. **Not ported**: the check points, the result page (that of PRACTICE is shown for now), the new record,
-RP, the password, the ghost, the replay file.
+Compared with rc7 (HAKONE, daytime, before the start): 36.9 to 39.8 dB in both fields. **Not ported**: the picture of the check points, the ghost, the replay file.
+
+## 8. Result of TIME ATTACK on a long course (CODE FUN_001E3130, FUN_001E1050, FUN_001EB450; SEEN rc8)
+
+- Page kind 5, popup kind 3 (table 0x3D5BC0): RETRY, REPLAY, REPLAY SAVE, GHOST save, EXIT; after RETIRE only the first and the last can be chosen. `BattleResult::RecordInfo`, `BattleHud::draw_record_result`.
+- 19216 backdrop and header: 6 title (lies over the shade of the popup), 7 kind of the car 0x35A.., 8 RP (0x6A8), 9 type, 10 maker, 11 car (font 19067, step 10).
+- 19233: 76 to 79 conditions, 80 to 88 SECTION n, 89 TOTAL TIME, 90 LOSS TIME, 91 to 99 times, 100 hits, 101 total, 102 to 110 differences to the record, 111 loss, 112 total difference.
+  Colours: slower than the record bank 3 with 0x3B6, faster bank 6 with 0x3B7, equal bank 0 with 0x3B8. Without a record the differences are dashes. TOTAL = sections + LOSS TIME.
+- 19222 popup: sequences 0x3A / 0x3B, icons 0 to 4, plates 5 to 9, 24 label, 25 the password of 20 characters (FUN_001B0010, FUN_00386920), dashes after RETIRE.
+
+Compared with rc8 (after RETIRE): page 47 to 48 dB, popup 39.4 dB. The page of a finished run was only looked at in the port. **Not ported**: RP (left empty) and the password of a finished run (dashes),
+the new record, saving the replay and the ghost, the page of the circuits (laps; that of PRACTICE is shown).
