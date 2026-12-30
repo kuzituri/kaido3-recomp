@@ -145,7 +145,7 @@ bool load_pkg_if_needed(const BuildToc& toc, const IFileSource& game, std::map<u
 
 // ------------------------------------------------------------------ BattleResult
 bool BattleResult::icon_on(int i) const {
-    if (record_on_) return i == 0 || i == 4 || ((i == 1 || i == 2) && !retired_);   // the file of the ghost is not ported
+    if (record_on_) return i == 0 || i == 4 || !retired_;
     const bool replay = i == 1;
     const bool save = !category_ && i == 2;
     if (retired_ && (replay || save)) return false;
@@ -1193,7 +1193,7 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
         else if (type == 1) label = plain_msg(kit, 0x39B);
         else if (type == 4) label = plain_msg(kit, 0x37D);
         else if (type == 2) label = plain_msg(kit, 0x39A);
-        else label = format_msg(kit, 0x35F, {plain_msg(kit, 0x39A), plain_msg(kit, 0x39C)});
+        else label = format_msg(kit, 0x35F, {plain_msg(kit, type == 5 ? 0x380 : 0x39A), plain_msg(kit, 0x39C)});
 
         garage::TestRunArt::Boxes boxes;
         garage::TestRunArt::collect_boxes(kit, pkid, -1, 0.0, 0.0, boxes);

@@ -16,7 +16,7 @@ public:
     enum class Page { kCheck, kList, kAsk, kSaving, kDone, kFail, kFull };
     static constexpr int kFade = 20, kPanelIn = 32, kPanelOut = 32, kListIn = 28, kListOut = 15, kInfoIn = 20, kInfoOut = 10;
 
-    void open(int64_t L, const replayio::Preview& own);
+    void open(int64_t L, const replayio::Preview& own, bool ghost = false);
     void close() { on_ = false; }
     bool on() const { return on_; }
     void update(int64_t L, const PadFrame& in);
@@ -43,6 +43,7 @@ public:
     int cursor = 1;           // 0 YES, 1 NO
     garage::ListView list;
     replayio::Preview own;
+    bool ghost = false;       // GHOST SAVE of RECORD CHALLENGE
 
 private:
     void go(int64_t L, Page to);

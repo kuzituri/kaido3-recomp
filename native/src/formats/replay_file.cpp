@@ -140,8 +140,13 @@ void put_steps(Bytes& p, const std::vector<Step>& steps) {
     put32(p, kRunCount, static_cast<uint32_t>(n));
 }
 
-std::string slot_name(int slot, Set set = Set::kConquest) {
-    return std::string(set == Set::kConquest ? "BISLPM-66022-RCQ." : set == Set::kTimeAttack ? "BISLPM-66022-RTA." : "BISLPM-66022-RCA.") + static_cast<char>('0' + slot / 10) + static_cast<char>('0' + slot % 10);
+std::string slot_name(int slot, Set set = Set::kConquest, const Preview& race = {}) {
+    static constexpr const char* kName[5] = {"RCQ", "RTA", "RCA", "T", "C"};   // 0x3C78E0
+    std::string s = std::string("BISLPM-66022-") + kName[static_cast<size_t>(set)];
+    if (set == Set::kGhostTa || set == Set::kGhostCa) {   // FUN_00229BE0
+        for (int v : {race.course, race.dir, race.weather}) s += static_cast<char>('A' + v);
+    }
+    return s + '.' + static_cast<char>('0' + slot / 10) + static_cast<char>('0' + slot % 10);
 }
 
 // Text of the title: the course, the weather and the direction (FUN_00229BE0) or the level (FUN_00229AE0), then the number.
@@ -397,13 +402,13 @@ bool parse(const std::vector<uint8_t>& f, Preview& v) {
     return true;
 }
 
-std::array<Slot, kSlots> list(const std::string& root, Set set) {
+std::array<Slot, kSlots> list(const std::string& root, Set set, const Preview& race) {
     std::array<Slot, kSlots> out;
     if (root.empty()) return out;
     namespace fs = std::filesystem;
     for (int i = 0; i < kSlots; ++i) {
         std::error_code ec;
-        const std::string name = slot_name(i, set);
+        const std::string name = slot_name(i, set, race);
         const fs::path dir = fs::path(root) / name;
         if (!fs::exists(dir, ec) && !ec) continue;
         Bytes d;
@@ -413,9 +418,13 @@ std::array<Slot, kSlots> list(const std::string& root, Set set) {
     return out;
 }
 
-Set set_of(const Preview& race) { return !race.record() ? Set::kConquest : race.kind == 1 ? Set::kCaAttack : Set::kTimeAttack; }
+Set set_of(const Preview& race, bool ghost) {
+    if (ghost) return race.kind == 1 ? Set::kGhostCa : Set::kGhostTa;
+    return !race.record() ? Set::kConquest : race.kind == 1 ? Set::kCaAttack : Set::kTimeAttack;
+}
 
-bool write(const std::string& root, const IFileSource& game, int slot, const std::vector<uint8_t>& file, std::string& backup, std::string& err) {
+bool write(const std::string& root, const IFileSource& game, int slot, const std::vector<uint8_t>& file, std::string& backup, std::string& err,
+           bool ghost) {
     Preview v;
     if (slot < 0 || slot >= kSlots || !parse(file, v)) {
         err = "bad replay";
@@ -423,9 +432,9 @@ bool write(const std::string& root, const IFileSource& game, int slot, const std
     }
     std::string tail;
     if (!title_tail(game, v, slot, tail, err)) return false;
-    const Set set = set_of(v);
-    const uint32_t title = set == Set::kConquest ? 1u : set == Set::kTimeAttack ? 2u : 3u;   // table 0x3C78A0: CQ, TA, CA
-    return saveio::write_folder(root, slot_name(slot, set), game, title, tail, file, backup, err);
+    static constexpr uint32_t kTitle[5] = {1, 2, 3, 5, 6};   // table 0x3C78A0
+    const Set set = set_of(v, ghost);
+    return saveio::write_folder(root, slot_name(slot, set, v), game, kTitle[static_cast<size_t>(set)], tail, file, backup, err);
 }
 
 }  // namespace replayio

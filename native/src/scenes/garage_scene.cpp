@@ -773,6 +773,7 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
         if (battle_result_.done()) {
             if (battle_result_.item() == 2) start_replay(L);
             else if (battle_result_.item() == 3) open_replay_save(L);
+            else if (battle_result_.item() == 5) open_replay_save(L, true);
             else finish_battle(battle_result_.player_won(), L);
         }
         return;
@@ -1155,7 +1156,7 @@ void GarageScene::record_step(int64_t n, const PadFrame& in, bool ended) {
     }
 }
 
-void GarageScene::open_replay_save(int64_t L) {
+void GarageScene::open_replay_save(int64_t L, bool ghost) {
     load_replay_cameras();
     replay_bytes_.clear();
     replayio::Preview own;
@@ -1198,17 +1199,17 @@ void GarageScene::open_replay_save(int64_t L) {
         if (!replayio::build(*game_, file_, replay_bytes_, err)) log_info("replay: no file: %s", err.c_str());
         else replayio::parse(replay_bytes_, own);
     }
-    replay_save_.open(L, own);
+    replay_save_.open(L, own, ghost);
 }
 
 void GarageScene::tick_replay_save(int64_t L, const PadFrame& in) {
     replay_save_.update(L, in);
     if (replay_save_.wants_list()) {
-        replay_save_.set_list(replayio::list(saveio::save_root(memcard_, memcard_write_, game_dir_), replayio::set_of(replay_save_.own)));
+        replay_save_.set_list(replayio::list(saveio::save_root(memcard_, memcard_write_, game_dir_), replayio::set_of(replay_save_.own, replay_save_.ghost), replay_save_.own));
     } else if (replay_save_.wants_write()) {
         const std::string root = saveio::save_root(memcard_, memcard_write_, game_dir_);
         std::string backup, err = "no recorded race";
-        const bool ok = !replay_bytes_.empty() && replayio::write(root, *game_, replay_save_.slot(), replay_bytes_, backup, err);
+        const bool ok = !replay_bytes_.empty() && replayio::write(root, *game_, replay_save_.slot(), replay_bytes_, backup, err, replay_save_.ghost);
         if (ok) log_info("replay: number %d written to %s, backup %s", replay_save_.slot() + 1, root.c_str(), backup.empty() ? "(none)" : backup.c_str());
         else log_info("replay: saving FAILED (%s)", err.c_str());
         replay_save_.written(ok);

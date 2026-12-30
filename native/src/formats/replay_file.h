@@ -11,7 +11,9 @@
 namespace replayio {
 
 constexpr int kSlots = 20;
-enum class Set { kConquest, kTimeAttack, kCaAttack };   // RCQ, RTA, RCA: the last two of RECORD CHALLENGE
+// RCQ, RTA, RCA: the last two of RECORD CHALLENGE. Ghosts: T or C, then a letter each for course, direction and weather, so every
+// such race has a list of its own; the file is that of a replay.
+enum class Set { kConquest, kTimeAttack, kCaAttack, kGhostTa, kGhostCa };
 constexpr size_t kPreview = 0xFB0, kPayload = 0x117E0, kFile = 16 + kPayload;
 
 // The controls of one frame as the file keeps them.
@@ -96,12 +98,13 @@ bool load(const std::string& root, Set set, int slot, Race& out, std::string& er
 // The preview of a whole file; false when the file is damaged.
 bool parse(const std::vector<uint8_t>& file, Preview& out);
 
-std::array<Slot, kSlots> list(const std::string& root, Set set = Set::kConquest);
+std::array<Slot, kSlots> list(const std::string& root, Set set = Set::kConquest, const Preview& race = {});   // race: for the ghosts
 
 // The set a race is saved in: RECORD CHALLENGE has its own.
-Set set_of(const Preview& race);
+Set set_of(const Preview& race, bool ghost = false);
 
 // Writes `file` as number `slot` of its set (set_of) under `root` (saveio::save_root). An existing replay is copied to the backup folder first.
-bool write(const std::string& root, const IFileSource& game, int slot, const std::vector<uint8_t>& file, std::string& backup, std::string& err);
+bool write(const std::string& root, const IFileSource& game, int slot, const std::vector<uint8_t>& file, std::string& backup, std::string& err,
+           bool ghost = false);
 
 }  // namespace replayio

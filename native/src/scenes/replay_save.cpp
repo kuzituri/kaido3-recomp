@@ -26,7 +26,7 @@ constexpr uint32_t kThumb = 0, kArrowUp = 5, kArrowDown = 6, kFirstText = 7, kFi
 constexpr double kRowsX = 56.0, kTop = 104.0, kBottom = 342.0, kTrackY = 32.0, kTrackLen = 240.0, kThumbLen = 16.0;
 constexpr int kHelpX = 24, kHelpY = 393, kLineH = 22;
 constexpr uint32_t kTitlePicture = 23;
-constexpr uint32_t kMsgReplayData = 0x3E5, kMsgCheck = 0x3C4, kMsgAsk = 0x3CE, kMsgOver = 0x3CF, kMsgOverBroken = 0x3D0, kMsgWriting = 0x3D6,
+constexpr uint32_t kMsgReplayData = 0x3E5, kMsgGhostData = 0x3E6, kMsgGhost = 0x380, kMsgCheck = 0x3C4, kMsgAsk = 0x3CE, kMsgOver = 0x3CF, kMsgOverBroken = 0x3D0, kMsgWriting = 0x3D6,
                    kMsgDone = 0x3D7, kMsgFailed = 0x3D8, kMsgFull = 0x3DB, kMsgHelp = 0x3E8;
 constexpr uint32_t kMsgNew = 0x6A5, kMsgReplay = 0x39A, kMsgData = 0x6A4, kMsgBroken = 0x6A6, kMsgConquest = 0x6A1, kMsgDays = 0x69D,
                    kMsgPractice = 0x69E, kMsgDate = 0x3AF, kMsgSize = 0x3B9, kMsgNumber = 0x326, kMsgTwo = 0x35F, kMsgBattle = 0x363,
@@ -54,8 +54,9 @@ uint32_t kind_msg(int kind) {   // FUN_001E4130
 }  // namespace
 
 // ------------------------------------------------------------------ states
-void ReplaySave::open(int64_t L, const replayio::Preview& p) {
+void ReplaySave::open(int64_t L, const replayio::Preview& p, bool ghost_data) {
     *this = ReplaySave{};
+    ghost = ghost_data;
     on_ = true;
     own = p;
     first = L;
@@ -211,7 +212,7 @@ void BattleHud::draw_replay_save(const home::HomeArt& kit, int64_t L, const Repl
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     if (!v.panel()) {
         double pen = kHelpX;
-        for (uint32_t code : format_msg(kit, kMsgHelp, {plain_msg(kit, kMsgReplayData)})) {
+        for (uint32_t code : format_msg(kit, kMsgHelp, {plain_msg(kit, v.ghost ? kMsgGhostData : kMsgReplayData)})) {
             const GpuTexture* t = cell_tex(1, code, 0);
             if (t && t->tex) kit.emit_glyph(cx, t, pen, kHelpY, 128);
             pen += kit.glyph_adv(code, true);
@@ -227,7 +228,7 @@ void BattleHud::draw_replay_panel(const home::HomeArt& kit, home::HomeArt::Ctx& 
     option::OptionArt::CardPanel p;
     p.out = v.out >= 0;
     p.t = p.out ? L - v.out : L - v.from;
-    p.title = kTitlePicture;
+    p.title = v.ghost ? kTitlePicture + 2 : kTitlePicture;
     if (open) {
         if (v.page == Page::kCheck || v.page == Page::kSaving) p.dots = L - v.state_from;
         p.dots_save = v.page == Page::kSaving;
@@ -252,7 +253,7 @@ void BattleHud::draw_replay_panel(const home::HomeArt& kit, home::HomeArt::Ctx& 
     case Page::kFull: mid = kMsgFull; break;
     default: break;
     }
-    const std::vector<uint32_t> name = plain_msg(kit, kMsgReplayData);
+    const std::vector<uint32_t> name = plain_msg(kit, v.ghost ? kMsgGhostData : kMsgReplayData);
     const std::vector<uint32_t> text = format_msg(kit, mid, {name, name, name}, {replayio::kSlots});
     std::vector<std::vector<uint32_t>> lines(1);
     for (uint32_t c : text) {
@@ -312,7 +313,7 @@ void BattleHud::draw_replay_list(const home::HomeArt& kit, home::HomeArt::Ctx& c
             if (const replayio::Slot* s = v.entry(row)) {
                 name = plain_msg(kit, kMsgBroken);
                 if (s->state == replayio::Slot::State::kValid) {
-                    name = plain_msg(kit, kMsgReplay);
+                    name = plain_msg(kit, v.ghost ? kMsgGhost : kMsgReplay);
                     name.push_back(0);
                     const std::vector<uint32_t> tail = format_msg(kit, kMsgData, {}, {v.entry_slot(row) + 1});
                     name.insert(name.end(), tail.begin(), tail.end());

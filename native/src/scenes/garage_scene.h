@@ -581,7 +581,7 @@ private:
     bool memcard_write_ = false;
     void start_file(const game::CourseSelect& sel, const game::BattleSetup& bs, bool practice);
     void record_step(int64_t n, const PadFrame& in, bool ended);
-    void open_replay_save(int64_t L);
+    void open_replay_save(int64_t L, bool ghost = false);
     void tick_replay_save(int64_t L, const PadFrame& in);
     void load_replay_cameras();
     game::ReplayCamera replay_cam_;

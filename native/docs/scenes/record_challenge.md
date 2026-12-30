@@ -159,3 +159,9 @@ LONG COURSE and the circuits are bought with RP in RECORD POINT EXCHANGE. Not th
 - Checked on HAKONE downhill against the record the original holds in memory on the save page: only the values that depend on the run and the date differ. Neither file was loaded in the other program.
 - Pictures: confirm page 46.0 / 45.0 dB, list page 46.5 / 47.2 dB without the digits of the time (the two runs have different times), 34.3 / 34.5 dB with them. Page changes not measured.
 - The files are those of the set RTA (RCQ is CONQUEST, RCA is CA): list, folder name and the title of icon.sys (table 0x3C78A0: 1 CQ, 2 TA, 3 CA, 4 RT, ghosts 5 TA and 6 CA; names 0x3C78E0 + 0x20 each: SYS, RCQ, RTA, RCA, REC, T, C).
+
+## 13. GHOST SAVE of TIME ATTACK
+- The file is the replay file, byte for byte (SEEN rgt: only the second and minute differ from the replay of the same run).
+- Folder: BISLPM-66022-T (CA: C) + three letters 'A' + course, 'A' + direction, 'A' + weather (FUN_00229BE0; HAKONE downhill, fine = TBAA) + number. Every such race has a list of its own with 20 places. Title 5 / 6 of 0x3C78A0.
+- Pages as REPLAY SAVE; title picture 25, name 0x3E6 in the texts, rows 0x380 + DATA + number, popup text 0x380 + 0x39C.
+- Compared with rgt, rgu: saved page 49.8 / 50.4 dB; list page 34.3 dB in one field with the digits of the time, which differ; popup by eye (password and times differ). The ghost of a race at night is in the same list as by day (CODE).
