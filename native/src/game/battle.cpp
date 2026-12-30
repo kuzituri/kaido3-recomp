@@ -137,13 +137,19 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
         const int lane = gap_start || solo_ ? 0 : rev ? (i == 0 ? 8 : 7) : (i == 0 ? 7 : 8);
         float slot[3], ahead[3], behind[3], right[3], left[3];
         road_.line(lane, slot_idx, slot);
-        road_.line(lane, slot_idx + dir, ahead);
-        road_.line(lane, slot_idx - dir, behind);
+        // The car points along the centre line, also in the lanes beside it (FUN_0016FE30).
+        road_.line(0, slot_idx + dir, ahead);
+        road_.line(0, slot_idx - dir, behind);
         road_.line(setup.sel.dir ? 2 : 1, slot_idx, right);
         road_.line(setup.sel.dir ? 1 : 2, slot_idx, left);
         // Each reset() performs 60 settle steps without input (car 0 first, then car 1).
         if (solo_ && setup.solo_grid[0] != nullptr) cars_[0].reset(setup.solo_grid[0], setup.solo_grid[1], setup.solo_grid[2], setup.solo_grid[3], setup.solo_grid[4]);
-        else cars_[i].reset(slot, ahead, behind, right, left);
+        else {
+            float centre[3], shift[3];
+            road_.line(0, slot_idx, centre);
+            road_.lane_shift(lane, slot_idx, shift);
+            cars_[i].reset(centre, ahead, behind, right, left, shift);
+        }
 
         views_[i] = AiCarView{};
         views_[i].course_idx = slot_idx;

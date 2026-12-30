@@ -3630,6 +3630,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     rival_lamps_ = {};
     rival_lamps_.night = sel.night;
     rival_lamps_.head = sel.night ? 1.0f : 0.0f;
+    rival_lamps_.pool = true;
     rival_lamps_.tail = sel.night || sel.weather != 0 ? 1.0f : 0.0f;
     battle_result_.reset(solo, !tape_on_ && category_race_);
     category_result_set_ = false;

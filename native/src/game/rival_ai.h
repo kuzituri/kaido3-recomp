@@ -29,6 +29,7 @@ public:
     // type 0/3 = centre, 1 = edge at lateral 0, 2 = edge at lateral 1,
     // 7 = centre + 1.5 m toward edge 1, 8 = centre + 1.5 m toward edge 2.
     void line(int type, int idx, float out[3]) const;
+    void lane_shift(int type, int idx, float out[3]) const;   // lanes 7 and 8: from the centre line to the lane
 
     // Length of the centre line from its first point to point idx (m).
     float length_to(int idx) const { return idx <= 0 || length_.empty() ? 0.0f : length_[std::min(static_cast<size_t>(idx), length_.size() - 1)]; }

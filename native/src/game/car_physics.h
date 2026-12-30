@@ -277,8 +277,8 @@ public:
     void set_collision(const CourseCollision* col) { col_ = col; }
 
     // slot: start point of the course line; ahead, behind: its neighbours in the driving direction; right, left:
-    // the course edges there.
-    void reset(const float slot[3], const float ahead[3], const float behind[3], const float right[3], const float left[3]);
+    // the course edges there. shift: from the slot on the centre line to the lane of the car.
+    void reset(const float slot[3], const float ahead[3], const float behind[3], const float right[3], const float left[3], const float* shift = nullptr);
 
     // Advances physics by one 1/60 s frame (10 substeps of 1/600 s).
     // Before GO (control_active == false) the car stands in N with the brake held; the throttle and the steering work.

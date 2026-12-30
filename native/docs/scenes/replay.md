@@ -32,9 +32,9 @@ Marks: **SEEN** = seen in PCSX2_ref, **CODE** = read from the game, **GUESS** = 
 ## Checked against PCSX2_ref
 - Eye of the cameras against a memory trace (HAKONE, rival 1): at most 0.023 m off.
 - PRACTICE, HAKONE P7 to P6 (rk7, rk8): 25 - 43 dB, most frames 35 dB or more.
-- Battle, HAKONE, rival 1 (rp2, rp6): 28 - 36 dB from the line-up to the start camera, 27 - 38 dB on the road up to 13.5 s after GO. Later frames cannot
-  be compared: the two drives part when the car hits the wall.
-- Open: the light of the other car on the road is too weak and has another shape; the channels 0x130 and 0x138 are not read.
+- Battle, HAKONE, rival 1 (rp2, rp6): with the throttle pressed in the same frame of the countdown the car stays at the place of the memory trace to 0.0000 m for
+  15 s; 35 - 42 dB from the line-up to 17 s after GO. Below: 7200 odd rows 30.0, 7280 34.7 (tyre smoke, random), 7600 30.5, and from 8100 on 21 - 23.
+- Open: those frames; the channels 0x130 and 0x138 are not read.
 
 ## File (`formats/replay_file`)
 Folder and file `BISLPM-66022-RCQ.00` to `.19`, with `icon.00` and `icon.sys` like the system save (FORMATS.md 8b). Offsets below count from the payload.

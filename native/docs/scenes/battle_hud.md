@@ -123,10 +123,8 @@ Part 44 = track (24,200) 16x224; 40/41 = markers; 42/43 = 16x16 fills scaled ver
 - Words on parts 9 / 10 / 11 of 19191: pictures 17 PREPARE, 18 FOR (**SEEN**), 19 STRUGGLE (GUESS); TEST RUN has 30 RUN, 18 FOR, 31 TRIAL.
 - The brake lamps of the rival are dark until GO (**SEEN**). Our headlights light the rival through the second car light, which is dark in
   TEST RUN: level 0.25, direction from the rival to our car (FIT), fading with angle and distance (GUESS). The same on our car from a rival
-  behind (FL start, rk10 4700: whole screen 27.9 -> 31.3 dB). The beam of
-  the other car also lies on the road: same picture and size as ours, strength 0.3 (FIT), added to ours (GUESS): rk10 4700 31.3 -> 37.0 dB,
-  gp2 4700 38.1 -> 38.9 dB. OPEN: the light on the car is warm (red and green rise by 19, blue by 0); in gp2 the road ahead of the rival
-  rises by 0.28, in the port by 0.13, so the strength may depend on the car.
+  behind (FL start, rk10 4700: whole screen 27.9 -> 31.3 dB). The light of the
+  other car on the road is FUN_001833C4 (race_courses.md section 7). OPEN: the light on the car is warm (red and green rise by 19, blue by 0).
 - Spectators (records without flag 0x200 of the course): square of side `size` standing on the place, picture mirrored, colour 128 = 1 (**SEEN**).
 - Native against PCSX2_ref (whole screen, gp2): 4700 37.5 dB, 4800 37.6 dB, 4900 37.0 dB.
 

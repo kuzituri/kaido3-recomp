@@ -251,7 +251,7 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 * **Rounding**: a spinning car amplifies the last bit of any value to metres within seconds, so the car, ground and wall code uses the arithmetic of the EE (`native/src/game/ps2_ee.h`): FPU add, subtract and
   multiply are chopped and drop the bits of the smaller operand below one guard bit; FPU divide and square root round to nearest; VU0 is chopped everywhere. `sin`, `atan`, `pow` ... are ports of the game's C library.
   The order of the operations matters as much as the rounding: keep it when editing this code.
-* **Placement** (`FUN_0016FE30`, `FUN_0013EC20`): the car is set 0.3 m above the start slot, its axes come from the neighbours of the slot on the course line and the course edges (TOC 14190). 60 steps without
+* **Placement** (`FUN_0016FE30`, `FUN_0013EC20`): the car is set 0.3 m above the road under the point of the centre line, then moved by 1.5 m times the unit vector to the edge if it starts in a lane; its axes come from the neighbours of that point on the centre line (also in a lane) and the course edges (TOC 14190). The rounding of these steps changes the drive by decimetres after 10 s. 60 steps without
   input follow: the car settles on its suspension and the engine starts from 0 rpm. The first step takes the body origin as given; later steps derive it from the centre of mass (`FUN_0016DF60`).
 * **Frame**: world step (section 6) on the pose of the previous frame, then ground, suspension, gearbox, steering, tyres and differential, integration, tyre wear.
 * **Tyre wear** (`FUN_00169110`): from the slip speed and the ground, the same value on the four wheels (their mean); the grip falls with its 4th power.

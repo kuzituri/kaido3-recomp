@@ -309,7 +309,6 @@ private:
     void set_glow(const RaceCamera& cam);
     GpuTexture headlight_tex_;                  // beam of the headlights, raw alpha
     float headlight_[16] = {};                  // course -> beam, [3] = 1: on
-    float headlight2_[16] = {};                 // the same of the other car
     static void beam_of(const double car[16], double reach, float out[16]);
     void set_headlights(const double car[16], const garage::Garage3D::CarLamps& lamps);
     void light_draw(ModelDraw& d, const float* world) const;

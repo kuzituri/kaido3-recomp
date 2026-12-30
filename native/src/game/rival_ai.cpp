@@ -110,6 +110,15 @@ bool GlobalCourseLine::load(const CourseLine& line) {
     return !centre_.empty();
 }
 
+// Unit vector first, then 1.5 (FUN_00142A60, FUN_00142CC0): the rounding decides where the car stands.
+void GlobalCourseLine::lane_shift(int type, int idx, float out[3]) const {
+    out[0] = out[1] = out[2] = 0.0f;
+    if (centre_.empty() || (type != 7 && type != 8)) return;
+    const size_t i = static_cast<size_t>(std::clamp(idx, 0, total() - 1));
+    const ee::V3 u = ee::normalize(ee::sub(ee::load3((type == 7 ? edge1_ : edge2_)[i].data()), ee::load3(centre_[i].data())));
+    ee::store3(out, {u.x * F(1.5f), u.y * F(1.5f), u.z * F(1.5f)});
+}
+
 void GlobalCourseLine::line(int type, int idx, float out[3]) const {
     if (centre_.empty()) {
         out[0] = out[1] = out[2] = 0.0f;
@@ -128,19 +137,9 @@ void GlobalCourseLine::line(int type, int idx, float out[3]) const {
     } else if (type == 2) {
         out[0] = e2[0]; out[1] = e2[1]; out[2] = e2[2];
     } else if (type == 7 || type == 8) {
-        const auto& e = (type == 7) ? e1 : e2;
-        float dx = (F(e[0]) - F(c[0])).v;
-        float dy = (F(e[1]) - F(c[1])).v;
-        float dz = (F(e[2]) - F(c[2])).v;
-        const float len = ee::vu_sqrt(F(dx) * F(dx) + F(dy) * F(dy) + F(dz) * F(dz)).v;
-        if (len > 1e-6f) {
-            const float s = (F(1.5f) / F(len)).v;
-            out[0] = (F(c[0]) + F(dx) * F(s)).v;
-            out[1] = (F(c[1]) + F(dy) * F(s)).v;
-            out[2] = (F(c[2]) + F(dz) * F(s)).v;
-        } else {
-            out[0] = c[0]; out[1] = c[1]; out[2] = c[2];
-        }
+        float shift[3];
+        lane_shift(type, i, shift);
+        ee::store3(out, ee::add(ee::load3(shift), ee::load3(c.data())));
     } else {
         out[0] = c[0]; out[1] = c[1]; out[2] = c[2];
     }

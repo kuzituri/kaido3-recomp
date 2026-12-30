@@ -175,7 +175,8 @@ thunder follows 10 to 59 frames after the end: program 0x10 of bank 0 (0x11 in t
 ## 7. Lamps
 - Night: head, tail and licence-plate lamps are on for the whole race; in rain and snow the tail and plate lamps are on too.
 - Lenses FUN_00181C00, glows FUN_00182BE0 / FUN_00180420 (they shrink as the lamp turns away and grow with the distance), light of the headlights on the
-  road FUN_001833C4. Pictures: TOC 18. GUESS: headlight kind 0 and full beam size.
+  road FUN_001833C4. Pictures: TOC 18. The last one (mesh 5, picture 4, flat on the ground in front
+  of the car) is drawn for the car of the rival and for parked cars, our own car has the projected beam below instead; size 0.7 + 0.1 * headlight level (0x3D42C0).
 - Headlights on the course (FUN_0013A7C0, FUN_001ADCA0): picture TOC 2867 projected from 2 m ahead of the body origin, on a line 0.05 rad above the axis of
   the car and pointing 0.05 rad down. Side / (0.6 k) and distance / k give the place in the picture (k = reach of the lamp), strength = min(1000 / distance^2, 128),
   colour = course colour * (1 + A / 128). Only types with header flag 0x01000000

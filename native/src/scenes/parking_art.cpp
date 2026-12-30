@@ -562,7 +562,6 @@ void Parking3D::load_area_cars(Renderer& r, const BuildToc& toc, const IFileSour
         std::string err;
         if (cars_[s].load(r, game, sv, err)) {
             car_ok_[s] = true;
-            beam_reach_[s] = 0.7f + 0.1f * static_cast<float>(std::min<int>(rec.size() > 0x3D ? rec[0x3D] : 0, 3));
         } else {
             log_info("parking: rival %d car slot %d load failed: %s", rid, s, err.c_str());
         }
@@ -775,7 +774,6 @@ void Parking3D::emit(GsBatch& gs, const GpuTexture& target, const GpuTexture& de
         rv.lamps.head = st.night ? 1.0f : 0.0f;
         rv.lamps.tail = 0.0f;   // a parked car has only its headlights on (SEEN gp3: the small front lamps, same lens slot, are dark)
         rv.lamps.pool = true;
-        rv.lamps.reach = beam_reach_[s];
         rv.lamps.no_side = true;   // FUN_003617C0 leaves the byte +0x3F of the car record out
         rv.lamps.brake = 0.0f;
         // The three nearest lamps give the shadows of the night, as in a race (RaceCourse::lamp_shadows).

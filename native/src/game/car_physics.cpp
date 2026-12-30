@@ -416,7 +416,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
 
 // Placement on the start slot (FUN_0016FE30): 0.3 m above the road, along the course line, then 60 steps without input in which the car
 // settles on its suspension and the engine starts from 0 rpm (FUN_0013EC20).
-void CarPhysics::reset(const float slot[3], const float ahead[3], const float behind[3], const float right[3], const float left[3]) {
+void CarPhysics::reset(const float slot[3], const float ahead[3], const float behind[3], const float right[3], const float left[3], const float* shift) {
     st_ = CarPhysicsState{};
     const V3 p0 = ee::load3(slot);
     const V3 along = ee::sub(ee::load3(ahead), ee::load3(behind));
@@ -429,7 +429,8 @@ void CarPhysics::reset(const float slot[3], const float ahead[3], const float be
     GroundHit road;
     if (!col_ || !col_->query_ground(p0.x.v, p0.y.v, p0.z.v, road)) road.surface_y = slot[1];
     std::fill(std::begin(st_.wheel_strip), std::end(st_.wheel_strip), col_ ? col_->find_strip(p0.x.v, p0.y.v, p0.z.v, -1) : -1);
-    const V3 org = {p0.x, F(0.300000012f) + F(road.surface_y), p0.z};
+    V3 org = {p0.x, F(0.300000012f) + F(road.surface_y), p0.z};
+    if (shift) org = ee::add(org, ee::load3(shift));
     const V3 pos = ee::add(org, ee::mul(rot, {spec_.com_x, spec_.com_y, 0.0f}));   // FUN_0016F2C0
     ee::store3(st_.origin, org);
     st_.placed = true;

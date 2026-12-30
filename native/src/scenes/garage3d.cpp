@@ -1112,8 +1112,9 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
             modelxf::Mat4 pool_proj = proj;
             pool_proj.m[3][2] *= t * 1.0054348f + (1.0f - t) * 1.5f;
             modelxf::Mat4 local = modelxf::identity();
-            local.m[0][0] = 200.0f * v.lamps.reach;
-            local.m[2][2] = 120.0f * v.lamps.reach;
+            const float reach = 0.7f + 0.1f * static_cast<float>(head_kind_);   // 0x3D42C0
+            local.m[0][0] = 200.0f * reach;
+            local.m[2][2] = 120.0f * reach;
             local.m[3][0] = 2.0f * 0.9987492f;
             const float grey[4] = {0.3f, 0.3f, 0.3f, 0.4f * v.lamps.head};
             append_lamp_fx(pass, lamp_fx_, banks_, 5u, lamp_pics_[kPicPool], modelxf::mul(local, shadow_matrix(v.car, g, down)), view, pool_proj, grey);

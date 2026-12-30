@@ -99,7 +99,6 @@ private:
 
     modelxf::Mat4 car_matrix(int slot) const;
 
-    std::array<float, kParkingSlots> beam_reach_{};
     static constexpr int kMapSize = 128;
     GpuTexture map_color_, map_depth_;   // reflection map of the cars, kept until the scene goes
     ModelPass map_pass_;

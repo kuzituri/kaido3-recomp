@@ -58,7 +58,6 @@ struct CourseVsUniform {
     float scr[4];           // x, y = target size, z = oy, w = near plane (depth = near / w)
     float fog[4];           // VU1 fog (race_start.md 16.1): x = far (c), y = k = float32(255 / (far - near)), z = 1 enables
     float light[16];        // object -> beam of the headlights, row-major; [3] = 1 enables (race_courses.md 7); [7] = far plane, 0 = none (race_courses.md)
-    float light2[16];       // the beam of the other car, [3] = 1 enables, [7] = strength
     float rs[4];            // x = render scale (set by the renderer)
     float taa[4];           // as in ModelVsUniform
     float before[16];       // mvp of the frame before
