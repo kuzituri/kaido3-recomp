@@ -1,0 +1,67 @@
+# TIE-UP SPONSOR (screen 0x2B, day HOME icon 3)
+
+Status: being studied, nothing built yet. FACT = read in the code, SEEN = picture of PCSX2_ref.
+
+- Ctor FUN_002FCCC0, vtable 0x3E2C30: build 2FC6B0, enter 2FC670 / 2F9380, redraw and input 2FC5E0, 2F90E0, 2FB700, 2FB220, 2FAD90, leave 23EDF0 (roles to be confirmed).
+- UI instances (list 0x3C5EA0[0x2B]): 0x25..0x27, 0xF1..0xF7, 0x117..0x122, 0x21, 0x143 and the common set.
+- Sponsors 0..0x27. Known: bits `sys+0xCE4C`; under contract: bits `sys+0xCE54` (at most 16). `scr+0x220[40]` = the known ones in order (0xFF = none),
+  `scr+0x248[16]` = those under contract, `scr+0x200` = number known, `scr+0x1EC` = cursor, `scr+0x1E8` = state after the race, previous screen 9: see "First state".
+- Record of a sponsor FUN_0031F910(i) (TOC 3126, 0x28 bytes): s16 +0x22 = number of the test; rival of the test = record 0x18D + that number (FUN_0031F930, TOC 3101).
+- Pages SEEN (save snapshot, day): list = three logos with arrows, name, CONTRACT FEE in CP, badge "not under contract", OK = TRY SPONSOR TEST, count n/16;
+  OK -> battle page (as in GO PASS): course and direction, kind of battle (SP), HELP on TRIANGLE + R1, the car of the TEST turning (not the car of the player, see below), menu GO BATTLE / COURSE DATA;
+  COURSE DATA = the COURSE INFORMATION screen of the other menus (course map, FULL / SECTION).
+- Capture: day by writing 0 to 75A044 at stop 1800; inputs RIGHT 2200, 2250, 2300, OK 2400 (list from 2540), OK 2700 (battle page).
+
+## States (FACT: input FUN_002F90E0, OK FUN_002F8940, CANCEL FUN_002F8780, enter jump table 0x3DC4E0, layout FUN_002FB700)
+
+Default help message `scr+0x210` = 0x32E. A stack of (state, value) at `scr+0x3C`, depth `scr+0xBC`: CANCEL and "back" pop it. OK = pad mask 0x10, CANCEL 0x20, HELP (TRIANGLE + R1) 0x1000. Cues: move 3, refused 4, OK 0, CANCEL 2.
+
+| State | Page | Instances / sequences (part, seq) | OK | CANCEL |
+|---|---|---|---|---|
+| 0 | list of sponsors | 0x117 (0, 0x15B); 0x118 (0, 0x134) (1, 0x135), arrows part 0x15 seq 0x2B; 0x119 (0, 0x136) (1, 0x137); scroll seqs 0x138 / 0x139 and 0x14B / 0x14C | FUN_002FCBA0(sponsor) != 0 -> 3; else the test rival is copied to `scr+0x258`, then 2 when `sys+0xCD8` != 0 and the byte `scr+0x2A0` is 0xB..0x12, else 5 | screen 0xC |
+| 1 | popup (inst 6) | default popup | screen 0xC | screen 0xC |
+| 2 | popup (inst 6), refused | default popup | back | back |
+| 3 | question (inst 7) | 0x2C7 / 0x2C8 | `scr+0x1F2` = 0 -> 4, else back | cursor to 1 (NO) |
+| 4 | popup (inst 6) | default popup | back to 0 | back to 0 |
+| 5 | battle page | 0x11A (0, 0x13E) (2, 0x15A); 0x11B (0, 0x13A) (1, 0x13B); 0x11C (0, 0x13C) (1, 0x13D); two icons, cursor `scr+0x1F0` | icon 0 -> 6; icon 1 -> screen 4 (COURSE DATA) | after a race (FUN_0031CEE0 = 9) screen 9, else back; HELP -> 7 |
+| 6 | question (inst 7): shift assist? | 0x2C7 / 0x2C8, item 1 at alpha 0.3 when `scr+0x204` bit 0 is clear; cursor `scr+0x1F1` from `sys+0x21D40` | FUN_002FC760, then the race (gate 0x34) | back |
+| 7 | HELP of the kind of battle | 0x120 (0, 0x143) (1, 0x144); text `scr+0x208` | back | back |
+| 8 | result page A | 0x11F (0, 0x141) (1, 0x142); 0x11D (0, 0x145) (1, 0x146) | back to 0 | back to 0 |
+| 9 | result page with a choice | 0x122 (0, 0x150) (1, 0x151), choice object 0x24 | `scr+0x1F2` = 0 -> 0xB, else 0xA | cursor to 1 |
+| 0xA | page | 0x121 (0, 8) (1, 9); 0x11D as state 8 | back to 0 | back to 0 |
+| 0xB | list of the contracts (which one to end), cursor `scr+0x1F4` | 0x117..0x119 as state 0, 16 places | 0xC | back |
+| 0xC | question (inst 7) | 0x2C7 / 0x2C8 | 0 -> 0xD, else back | cursor to 1 |
+| 0xD | popup (inst 6) | default popup | 0xE | - |
+| 0xE | new contract | 0x11E (0, 0x13F) (1, 0x140) (2, 0x14F); 0x11D as state 8 | back to 0 | back to 0 |
+
+- 0xD -> 0xE: FUN_00238D20(sys, `scr+0x248[scr+0x1F4]`) ends the old contract, then bit of the sponsor in `sys+0xCE54` is set and `sys+0xC20` += 1.
+- State 4 on entry also calls FUN_00238D20 for the sponsor of the list: state 3 is therefore the question to end a contract that is running.
+- Kind of battle = byte `scr+0x288` (record +0x30). Picture of 0x11C part 0 / part 5: 0 -> 9 / hidden, 1 -> 5 / 3, 2 and 7 -> 10 / 4, 3 -> 7 / hidden, 4 -> 8 / hidden, 5 -> 11 / 4, 6 -> 6 / 3.
+  HELP picture of 0x120 part 0x11 and message: 0 -> 4, 0xF34; 1 -> 0, 0xF35; 2, 7 -> 5, 0xF3A; 3 -> 2, 0xF38; 4 -> 3, 0xF39; 5 -> 6, 0xF36; 6 -> 1, 0xF37.
+- With fewer than 3 known sponsors, a move beyond the end of the list wraps or is refused (cue 4) by the list object.
+- 0x11D shows one of its parts 0, 1, 2 (state 0xE, 8, 0xA) with the picture of the sponsor (frame = number of the sponsor).
+- FUN_002FCBA0(i) = the sponsor is under contract.
+
+## The race of the test (FACT: FUN_002FC760)
+
+- The player drives the car of the sponsor: setup of rival record 0x165 + s16 (sponsor record +0x20), at rec + 0x4C (FUN_003273F0). The other car is record 0x18D + s16 (+0x22), added only for
+  the kinds 4, 3 and 0 of the race block. The battle page shows the car of record 0x165 + n (FUN_002FCB40 -> `scr+0x3DC`).
+- Race block: mode 3 (`+0x14`), course = FUN_0022A0C0(rec 0x18D+n, byte +0x48), direction bit 0x20000000 of its word +0x34, start and goal s16 +0x2C / +0x2E, FUN_0022A200(course, `sys+0xCD8`), byte `sys+0xD14`
+  and, when it is set, word `sys+0xCE4 + 4 * course`; +0x10 = number of the sponsor. Kind 7 (gymkhana): course 8, start 0, goal 1.
+- Shift assist `scr+0x1F1` goes to the player's car block. Afterwards the game comes back with previous screen 9.
+- FUN_00238D20(sys, i) clears bit i of `sys+0xCE54` and walks over the cars of the player (list `sys+0xD74`, count `sys+0xE44`, cars 0xD8 each at `sys+0xE48`): FUN_0032C880(car, byte +0x24 of the
+  sponsor record) takes the stickers of the sponsor off.
+
+## First state (FACT: end of the ctor FUN_002FCCC0; previous screen = manager +0x20)
+
+- 0xC (HOME): state 1 when no sponsor is known, else 0.
+- 9 (back from COURSE DATA is the same screen object; 9 = the race was built and left): state 5, cursor on the sponsor whose test it was, page cursor `scr+0x1F0` = 1, state 0 pushed on the stack.
+- anything else (after the race): the oldest event of type 4 in the event list `sys+0xD0B8`: its sponsor (event word 4) sets the cursor, its kind (word 2) the state:
+  0 -> 0xE (contract signed), 1 -> 8, 2 -> 9 (won, but 16 contracts already: choose). Then all events of type 4 are removed. Which event the race writes and when: OPEN (writer not read yet).
+  The word numbers are from the order of the locals in the decompiler and are to be confirmed with a dump.
+
+## Next steps
+
+1. The writer of the type 4 event after the race and the income (`day_advance.md` has the daily part).
+2. `sponsor(i)` of `game/day_tables.h` and `SponsorRecord` of `game/gymkhana.h` already read TOC 3126; SPONSOR INFO (screen 0x28) already draws logos, names and the end of a contract: reuse.
+3. Pictures wanted: list with another sponsor, HELP, question of the shift assist, question to end a contract, states 8, 9, 0xA, 0xB, 0xE (by poking an event of type 4 and the previous screen, as for the news).
