@@ -1475,6 +1475,19 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
             }
             race_hud_state_.loss_ms = sp.loss_ms;
             race_hud_state_.hits = sp.hits;
+            race_hud_state_.check = 0;
+            if (record_race_ && !sp.ended && !sp.sections.empty()) {   // CHECK POINT n for 60 ticks
+                int64_t end_ms = 0;
+                for (int64_t s : sp.sections) end_ms += s;
+                const size_t n = sp.sections.size();
+                const auto& best = record_request_.best_parts;   // LOSS TIME comes first
+                if (sp.clock_ticks - (end_ms * 60 + 999) / 1000 < 60) {
+                    race_hud_state_.check = static_cast<int>(n);
+                    race_hud_state_.check_ms = sp.sections.back();
+                    race_hud_state_.check_best = n < best.size();
+                    race_hud_state_.check_diff = race_hud_state_.check_best ? sp.sections.back() - best[n] : 0;
+                }
+            }
             if (battle_.solo()) race_hud_state_.time_ms = sp.goal_ms >= 0 ? sp.goal_ms : sp.clock_ticks * 1000 / 60;
             for (int i = 0; i < 3; ++i) {
                 battle_hud_state_.player_pos[i] = pv.pos[i];

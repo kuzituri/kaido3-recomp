@@ -57,6 +57,9 @@ struct HudState {
     int64_t limit_ms = -1;     // battle of kind 1 or 2: CLEAR TIME
     bool record = false;       // RECORD CHALLENGE, TA: BEST TIME, LOSS TIME, HIT
     int64_t best_ms = -1, loss_ms = 0;
+    int check = 0;                 // CHECK POINT n that is shown, 0 = none
+    int64_t check_ms = 0, check_diff = 0;
+    bool check_best = false;       // there is a record to compare with
     int hits = 0;
     int target_points = 0;     // battle of kind 1: CLEAR POINT
     int next_cap = -1;         // test of kind 6: NEXT CAP CLEAR POINT, -1 = none

@@ -302,7 +302,26 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
         clock(32, std::max<int64_t>(st.time_ms, 0));
         clock(48, st.loss_ms);
         cx.ov[{kTocRecordTimes, 69}][kPropAlpha] = 0.0;   // the sign of a negative time
-        cx.ov[{kTocRecordTimes, 58}][kPropAlpha] = 0.0;   // the comparison with the best run at a section, not ported
+        if (st.check > 0) {   // the section that has just ended and the difference to the record
+            cx.frame_ov[{kTocRecordTimes, 21}] = 26u + static_cast<uint32_t>(st.check);
+            clock(6, st.check_ms);
+            if (st.check_best) {
+                const int64_t d = st.check_diff;
+                const double bank = d > 0 ? 1.0 : d < 0 ? 2.0 : 0.0;
+                clock(13, d < 0 ? -d : d);
+                cx.frame_ov[{kTocRecordTimes, 20}] = d > 0 ? 11u : d < 0 ? 10u : 13u;
+                for (uint32_t p = 13; p <= 20; ++p) cx.ov[{kTocRecordTimes, p}][kPropBank] = bank;
+                for (uint32_t p = 3; p <= 5; ++p) cx.ov[{kTocRecordTimes, p}][kPropBank] = bank;
+                cx.ov[{kTocRecordTimes, 23}][kPropX] = -148.0;
+                cx.ov[{kTocRecordTimes, 22}][kPropX] = 0.0;
+            } else {
+                for (uint32_t p : {3u, 4u, 5u, 20u, 24u}) cx.ov[{kTocRecordTimes, p}][kPropAlpha] = 0.0;
+                cx.ov[{kTocRecordTimes, 23}][kPropX] = -64.0;
+                cx.ov[{kTocRecordTimes, 22}][kPropX] = 84.0;
+            }
+        } else {
+            cx.ov[{kTocRecordTimes, 58}][kPropAlpha] = 0.0;
+        }
         for (uint32_t i = 0, v = static_cast<uint32_t>(std::clamp(st.hits, 0, 999)); i < 3; ++i, v /= 10) cx.frame_ov[{kTocRecordTimes, 57 - i}] = v % 10;
         cx.frame_ov[{kTocRecordTimes, 67}] = 36u + static_cast<uint32_t>(st.drive_icon);
         kit.walk(cx, kTocRecordTimes, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);

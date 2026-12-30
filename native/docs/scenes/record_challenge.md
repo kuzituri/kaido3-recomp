@@ -114,10 +114,11 @@ GO ATTACK: state 0xD, race of mode 0 and kind 2 (FUN_002CD0A0) on the full cours
 - Rules (flags 0x10000 and 0x20000 at the block +0x9C; FUN_001B1900, FUN_001B6EB0): a touch of a wall starts 60 ticks; the impulses of these ticks divided by the mass are summed; then
   HIT + 1 and LOSS TIME + 0.5 s x step, step 1 to 8 at 1, 5, 10, 15, 20, 30, 40 m/s. A hit still waiting at the goal counts there. The record is the sum of the sections and LOSS TIME.
 - Pause menu: CONTINUE, BGM, SE, VIBRATION, RETIRE (no RETRY).
-- Sections (flag 4, FUN_001B7F80; entries 1 to 8 of the goal list of the course): `CourseInfo::splits`, `BattleSpState::sections`; the time between two ticks as at the goal. The game also shows
-  "CHECK POINT n", the time of the section and the difference to the best run for 60 frames (group 3, part 58).
+- Sections (flag 4, FUN_001B7F80; entries 1 to 8 of the goal list of the course): `CourseInfo::splits`, `BattleSpState::sections`; the time between two ticks as at the goal. For 60 ticks the
+  panel shows "CHECK POINT n" (part 58: 21 picture 26 + n, 6 to 12 time, 13 to 20 difference in bank 1 slower / 2 faster / 0 equal; without a record only the time, parts 23 and 22 at x -64 and 84).
+  Seen beside rc9: same layout and colour, and time + difference give the same record; the two runs differ, so no PSNR.
 
-Compared with rc7 (HAKONE, daytime, before the start): 36.9 to 39.8 dB in both fields. **Not ported**: the picture of the check points, the ghost, the replay file.
+Compared with rc7 (HAKONE, daytime, before the start): 36.9 to 39.8 dB in both fields. **Not ported**: the ghost, the replay file.
 
 ## 8. Result of TIME ATTACK on a long course (CODE FUN_001E3130, FUN_001E1050, FUN_001EB450; SEEN rc8)
 
