@@ -170,3 +170,6 @@ LONG COURSE and the circuits are bought with RP in RECORD POINT EXCHANGE. Not th
 - JUST BEFORE DATA (icon 1 of the ghost page): the last finished run of the session, as a second car on our start place, driven by the controls of its replay (`BattleSetup::ghost_steps`). It touches nothing and is drawn as the ghost of a rival.
 - It can be chosen for the same course, direction, weather and time of day as the last race only (FUN_002CC0A0).
 - Guesses: after RETIRE the run before stays the last one; RETRY takes the newest run; no ghost in the REPLAY of the race. The saved ghosts (icon 0, page 0x23) are not ported yet.
+- Checked with rgv (HAKONE; inputs timed so that the accelerator goes down in the same step of both runs): distance of the two cars 0.94 / 2.64 m at 2.75 / 4.75 s, PCSX2_ref 0.95 / 2.63 m. The ghost repeats the run it was recorded from exactly.
+- Pictures: before GO 36.2 / 36.4 dB; driving 18 to 31 dB (**below 35, not accepted**): the press of the accelerator cannot be put on the very same frame, the views are up to one frame of travel apart; by eye the same.
+- With a ghost the race block has two cars and 0xF8D = 1 (the row of the ghost page). The replay file of such a race is written here with one car and 0xF8D = 2: what the original writes is not known.
