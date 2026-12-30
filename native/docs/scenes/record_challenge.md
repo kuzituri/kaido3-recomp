@@ -63,7 +63,7 @@ port.
 SEEN rc5: CAR SELECT is category, maker, car, colour, question SHIFT ASSIST (much like the NEW CAR DEALER), then the confirmation with the cursor on CAR SELECT.
 SEEN rc4: COURSE / GHOST is course with map and preview, then position, weather and time as in TEST RUN, then GHOST with three icons, the middle one pale without a ghost.
 
-## 5. Screen 0x1C, the choice of the car (CODE, not ported)
+## 5. Screen 0x1C, the choice of the car (CODE; ported for NORMAL CAR and PLAYER'S CAR)
 
 Constructor FUN_003443A0, vtable 0x3E2F40: packages FUN_00346E90 (list 0x3C5910), animation FUN_00346260, input FUN_00347290, out FUN_00346020 / FUN_00345E60. Category at `+0x1E9`.
 
@@ -74,7 +74,13 @@ Constructor FUN_003443A0, vtable 0x3E2F40: packages FUN_00346E90 (list 0x3C5910)
 | 2 | PLAYER'S CAR: the owned cars |
 | 3 | CUSTOMIZED CAR: the cars of CUSTOM FACTORY (s16 `sys+0xD56C`) |
 | 4 | colours, as state 2 of the dealer |
-| 5 | question SHIFT ASSIST; YES can be chosen only if bit 0 of `+0x224` is set (else alpha 0.3) |
+| 5 | question SHIFT ASSIST (msg 0x343); NO only if the car database has +0x1A0 <= 0, else its text has alpha 0.3 and the cursor is on YES (SEEN rc6) |
 
 Word at the top: part 0xD of the maker's package, frame 0x13 / 0xD / 0x11 (TA / CA / GYMKHANA by the kind at `+0x1E9` of this object, GUESS), part 4 of the car page's, frame 0xB / 4 / 9.
 SEEN rc5: after the question the confirmation comes back with the cursor on CAR SELECT.
+Cars: set `sys+0xD4C4` (264 bits), makers = those with a car in it. The question opens on YES if `sys+0x21D40` is set. Maker 17 has no colours. Help 0x3BE makers, 0x3BF cars, 0x3CD colours.
+Packages: 19317 makers (word part 13, RP text 14), 19318 title, 19319 car pages (RP 2, header 3, word 4), 19320 R1 CAR LIST (sequence 0x333). The car mirrors room 4 at full weight (index 4 of 0x3CAAC0).
+On the question over an owned car the game draws the help bar twice (its shadow is darker).
+CANCEL on the first page leads back to CAR CATEGORY (SEEN rc6).
+Port: `DayShop::open_record`, hosted by `GarageScene::start_record_cars`. Measured (rc5, rc6, both fields): 35.2 to 50 dB, one frame while the question opens 33.7. Not compared: the list of R1 (drawn
+with the header of HOME, a guess), colours other than the first, other makers.

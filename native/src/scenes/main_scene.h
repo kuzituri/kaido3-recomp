@@ -62,7 +62,7 @@ private:
     // kDayShop: day HOME SHOP menu (0x27) and NEW CAR DEALER (0x14), hosted by GarageScene.
     // kGoPass: night HOME GO PASS (0x0B) and parking area (0x09), hosted by GarageScene.
     // kSponsorCourse / kSponsorRace: TIE-UP SPONSOR COURSE DATA and test race, hosted by GarageScene.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kSponsorCourse, kSponsorRace, kTheater, kRivalBattle, kReplays, kReplay, kOption, kRecord, kNameEntry, kNewGameFilm, kNewGameBlack };
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kSponsorCourse, kSponsorRace, kTheater, kRivalBattle, kReplays, kReplay, kOption, kRecord, kRecordCars, kNameEntry, kNewGameFilm, kNewGameBlack };
 
     int home_song() const;    // music of HOME and GARAGE
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame

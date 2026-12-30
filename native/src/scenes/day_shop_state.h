@@ -97,6 +97,7 @@ enum class DealerState {
     kNoMoneyTrade = 9,
     kChangeCar = 0xA,
     kNumberPlate = 0xB,
+    kShift = 0x20,   // RECORD CHALLENGE only: the question SHIFT ASSIST
 };
 
 struct DayShop {
@@ -118,6 +119,8 @@ struct DayShop {
     };
 
     void open(int64_t from, const saveio::SaveData* save, const game::DealerData& data, const SeqLens& lens);
+    // The choice of the car of RECORD CHALLENGE (screen 0x1C, record_challenge.md 5): the same pages without prices.
+    void open_record(int64_t from, int category, bool assist, const saveio::SaveData* save, const game::DealerData& data, const SeqLens& lens);
     void update(int64_t L, saveio::SaveData* save, const game::DealerData& data, const SeqLens& lens);
     Event tick(int64_t L, uint16_t edges, saveio::SaveData* save, const game::DealerData& data, const SeqLens& lens);
 
@@ -145,6 +148,12 @@ struct DayShop {
     int64_t exit_label() const;
     bool exit_to_home_first_car() const { return bought_first_car; }
     bool exit_to_home_cancel() const { return leave_home_cancel; }
+
+    bool record = false;
+    int record_category = 0;      // 0 NORMAL CAR, 1 PLAYER'S CAR
+    bool record_assist = false;   // the setting of OPTION: where the question opens
+    bool manual_ok = true;        // NO can be chosen (not for a car without a clutch, car database +0x1A0)
+    enum class Left { kNo, kCancel, kChosen } record_left = Left::kNo;
 
     Mode mode = Mode::kMenu;
     DealerState state = DealerState::kMakers;

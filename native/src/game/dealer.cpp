@@ -33,7 +33,6 @@ constexpr size_t kCarDbPriceOff = 0x2DC;
 constexpr size_t kCarDbKindOff = 0x2E0;
 constexpr size_t kCarDbUsedOnlyOff = 0x2E4;
 
-constexpr size_t kPoolMain = 0x3BE0;       // 264-bit set of models on sale
 constexpr size_t kPoolUsedOnly = 0x3C04;   // 264-bit set for cardb+0x2E4 != 0
 constexpr size_t kPoolSeen = 0x3BBC;       // 264-bit set of unlocked models
 
@@ -247,25 +246,25 @@ int32_t tuning_price(const std::array<uint8_t, kCarRecSize>& record, const Deale
     return static_cast<int32_t>(static_cast<float>(base + installed_parts_value_scaled(record.data(), data, 1.0)) * 1.25f);
 }
 
-std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std::vector<uint8_t>& car_db) {
+std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std::vector<uint8_t>& car_db, size_t pool) {
     std::vector<int> out;
     if (!save.usable()) return out;
     const int n = std::min(kDealerMaxModels, static_cast<int>(car_db.size() / cardb::kCarDbRecBytes));
     for (int m = 0; m < n; ++m) {
-        if (!bit_is_set(save, kPoolMain, m)) continue;
+        if (!bit_is_set(save, pool, m)) continue;
         const uint8_t* e = db_entry(car_db, m);
         if (e && e[cardb::kCarDbMakerOff] == static_cast<uint8_t>(maker)) out.push_back(m);
     }
     return out;
 }
 
-std::vector<int> makers_on_sale(const saveio::SaveData& save, const std::vector<uint8_t>& car_db) {
+std::vector<int> makers_on_sale(const saveio::SaveData& save, const std::vector<uint8_t>& car_db, size_t pool) {
     std::vector<int> out;
     if (!save.usable()) return out;
     bool present[kDealerMaxMakers] = {};
     const int n = std::min(kDealerMaxModels, static_cast<int>(car_db.size() / cardb::kCarDbRecBytes));
     for (int m = 0; m < n; ++m) {
-        if (!bit_is_set(save, kPoolMain, m)) continue;
+        if (!bit_is_set(save, pool, m)) continue;
         const uint8_t* e = db_entry(car_db, m);
         if (e && e[cardb::kCarDbMakerOff] < kDealerMaxMakers) present[e[cardb::kCarDbMakerOff]] = true;
     }

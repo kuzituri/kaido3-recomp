@@ -1,5 +1,8 @@
 #include "scenes/day_shop_state.h"
 
+#include <cstring>
+
+#include "formats/car_db.h"
 #include "game/new_game.h"
 #include "input/pad_state.h"
 
@@ -15,6 +18,7 @@ int64_t panel_in_len(DealerState s, const SeqLens& lens) {
     case DealerState::kGarageFull:
     case DealerState::kNoMoneyTrade: return lens.notice_in;
     case DealerState::kChangeCar:
+    case DealerState::kShift:
     case DealerState::kNumberPlate: return lens.ask_in;
     default: return 0;
     }
@@ -29,6 +33,7 @@ int64_t panel_out_len(DealerState s, const SeqLens& lens) {
     case DealerState::kGarageFull:
     case DealerState::kNoMoneyTrade: return lens.notice_out;
     case DealerState::kChangeCar:
+    case DealerState::kShift:
     case DealerState::kNumberPlate: return lens.ask_out;
     default: return 0;
     }
@@ -37,7 +42,7 @@ int64_t panel_out_len(DealerState s, const SeqLens& lens) {
 bool is_panel_state(DealerState s) {
     return s == DealerState::kPayment || s == DealerState::kNoMoney || s == DealerState::kGarageFull ||
            s == DealerState::kTradeChoice || s == DealerState::kTradeConfirm || s == DealerState::kNoMoneyTrade ||
-           s == DealerState::kChangeCar || s == DealerState::kNumberPlate;
+           s == DealerState::kChangeCar || s == DealerState::kNumberPlate || s == DealerState::kShift;
 }
 
 }  // namespace
@@ -67,6 +72,7 @@ int32_t DayShop::car_price(const saveio::SaveData* save, const game::DealerData&
 }
 
 int64_t DayShop::exit_label() const {
+    if (record) return record_left != Left::kNo ? fade_out_at + dealer_to_makers_delay() + load_waits::frames(record_left == Left::kChosen ? 31 : 24) : -1;
     if (leave_home_cancel && fade_out_at >= 0) return fade_out_at + shop_to_home_delay();
     if (leave_home_first && fade_out_at >= 0) return fade_out_at + dealer_to_home_delay();
     return -1;
@@ -75,6 +81,15 @@ int64_t DayShop::exit_label() const {
 uint32_t DayShop::help_msg() const {
     if (mode == Mode::kMenu) {
         return 0xBE3u + static_cast<uint32_t>(std::clamp(menu_cursor, 0, kMenuItems - 1));
+    }
+    if (record) {
+        switch (state) {
+        case DealerState::kMakers: return 0x3BEu;
+        case DealerState::kCars:
+        case DealerState::kTradeCar: return 0x3BFu;
+        case DealerState::kColours: return 0x3CDu;
+        default: return record_category == 1 ? 0x3BFu : 0x32Eu;
+        }
     }
     switch (state) {
     case DealerState::kMakers: return 0xDB0u;
@@ -94,6 +109,20 @@ void DayShop::open(int64_t from, const saveio::SaveData* save, const game::Deale
     enter_menu(from, true, 0, save, lens);
 }
 
+void DayShop::open_record(int64_t from, int category, bool assist, const saveio::SaveData* save, const game::DealerData& data, const SeqLens& lens) {
+    *this = DayShop{};
+    first = from;
+    record = true;
+    record_category = category;
+    record_assist = assist;
+    if (category == 0) {
+        enter_makers(from, true, save, data, lens);
+    } else {
+        enter_cars(from, save, data, lens);
+        state = DealerState::kTradeCar;
+    }
+}
+
 void DayShop::enter_menu(int64_t L, bool coming_from_home, int cursor, const saveio::SaveData* save, const SeqLens& lens) {
     mode = Mode::kMenu;
     unshown_k = 0;
@@ -111,7 +140,7 @@ void DayShop::enter_menu(int64_t L, bool coming_from_home, int cursor, const sav
 void DayShop::refresh_maker_models(const saveio::SaveData* save, const game::DealerData& data) {
     models.clear();
     if (save && save->usable() && !makers.empty()) {
-        models = game::cars_on_sale(*save, current_maker(), data.car_db);
+        models = game::cars_on_sale(*save, current_maker(), data.car_db, record ? game::kPoolRecord : game::kPoolMain);
     }
     model_cursor = 0;
 }
@@ -158,7 +187,7 @@ void DayShop::enter_makers(int64_t L, bool full_bg, const saveio::SaveData* save
     col_from = col_out = -1;
     dots_from = dots_out = -1;
     if (save && save->usable()) {
-        makers = game::makers_on_sale(*save, data.car_db);
+        makers = game::makers_on_sale(*save, data.car_db, record ? game::kPoolRecord : game::kPoolMain);
     } else {
         makers.clear();
     }
@@ -205,6 +234,7 @@ void DayShop::open_panel(int64_t L, DealerState target, const SeqLens& lens) {
     state = target;
     panel_from = L;
     panel_out = -1;
+    if (target == DealerState::kShift) ask_cursor = record_assist || !manual_ok ? 0 : 1;
     blink_from = L + panel_in_len(target, lens);
 }
 
@@ -284,7 +314,7 @@ bool DayShop::consume_enter_dress_up() {
 }
 
 bool DayShop::steady(int64_t L, const SeqLens& lens) const {
-    if (leave_home_cancel || leave_home_first || plate_pending) return false;
+    if (leave_home_cancel || leave_home_first || plate_pending || record_left != Left::kNo) return false;
     if (fade_out_at >= 0 || pending_mode_at >= 0) return false;
     if (panel_out >= 0 || col_out >= 0 || dots_out >= 0) return false;
     if (mode == Mode::kMenu) return menu_ready(L, lens);
@@ -305,7 +335,16 @@ bool DayShop::steady(int64_t L, const SeqLens& lens) const {
 }
 
 void DayShop::update(int64_t L, saveio::SaveData* save, const game::DealerData& data, const SeqLens& lens) {
-    if (leave_home_cancel || leave_home_first || plate_pending) return;
+    if (leave_home_cancel || leave_home_first || plate_pending || record_left != Left::kNo) return;
+    if (record) {
+        int model = current_model();
+        if (record_category == 1 && save && save->usable())
+            if (const uint8_t* rec = game::owned_car_record(*save, trade_car_cursor)) model = rec[8] | rec[9] << 8;
+        float automatic = 0.0f;
+        const size_t at = static_cast<size_t>(model) * cardb::kCarDbRecBytes + 0x1A0;
+        if (at + 4 <= data.car_db.size()) std::memcpy(&automatic, data.car_db.data() + at, 4);
+        manual_ok = automatic <= 0.0f;
+    }
 
     if (pending_mode_at >= 0 && L >= pending_mode_at) {
         if (enter_used_pending) {
@@ -354,7 +393,7 @@ void DayShop::update(int64_t L, saveio::SaveData* save, const game::DealerData& 
         L >= dots_out + (state == DealerState::kTradeCar ? lens.dots_out : kDotsToColoursDelay) + kNextPanelDelay) {
         dots_out = -1;
         if (state == DealerState::kTradeCar) {
-            open_panel(L, DealerState::kTradeChoice, lens);
+            open_panel(L, record ? DealerState::kShift : DealerState::kTradeChoice, lens);
             return;
         }
         state = DealerState::kColours;
@@ -368,7 +407,7 @@ void DayShop::update(int64_t L, saveio::SaveData* save, const game::DealerData& 
         col_out = -1;
         if (panel_next == DealerState::kPayment) {
             pay_cursor = 0;
-            open_panel(L, DealerState::kPayment, lens);
+            open_panel(L, record ? DealerState::kShift : DealerState::kPayment, lens);
         } else {
             state = DealerState::kCars;
             dots_from = L;
@@ -412,7 +451,7 @@ void DayShop::update(int64_t L, saveio::SaveData* save, const game::DealerData& 
             state = DealerState::kTradeCar;
             dots_from = L;
             dots_out = -1;
-            trade_car_cursor = 0;
+            if (!record) trade_car_cursor = 0;
             blink_from = L + lens.dots_in;
         } else if (is_panel_state(next)) {
             open_panel(L, next, lens);
@@ -499,6 +538,11 @@ DayShop::Event DayShop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, 
             start_fade(L, dealer_to_cars_delay(), Mode::kNewCar, DealerState::kCars);
             return Event::kOk;
         }
+        if (cancel && record) {
+            record_left = Left::kCancel;
+            fade_out_at = L;
+            return Event::kCancel;
+        }
         if (cancel) {
             start_fade(L, dealer_to_makers_delay(), Mode::kMenu, DealerState::kMakers);
             return Event::kCancel;
@@ -523,7 +567,7 @@ DayShop::Event DayShop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, 
             if (current_maker() == 17) {
                 // Maker 17 skips colour selection.
                 pay_cursor = 0;
-                open_panel(L, DealerState::kPayment, lens);
+                open_panel(L, record ? DealerState::kShift : DealerState::kPayment, lens);
             } else {
                 dots_out = L;
             }
@@ -635,6 +679,7 @@ DayShop::Event DayShop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, 
             return Event::kLoadOwnedCar;
         }
         if (ok && owned > 0) {
+            if (record && !car_ready) return Event::kBlocked;
             const uint8_t* rec = game::owned_car_record(*save, trade_car_cursor);
             base_price_k = car_price(save, data);
             trade_val_all_k = game::trade_value(rec, true, data);
@@ -642,6 +687,11 @@ DayShop::Event DayShop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, 
             trade_choice_cursor = 0;
             dots_out = L;
             return Event::kOk;
+        }
+        if (cancel && record) {
+            record_left = Left::kCancel;
+            fade_out_at = L;
+            return Event::kCancel;
         }
         if (cancel) {
             pay_cursor = 1;
@@ -710,6 +760,25 @@ DayShop::Event DayShop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, 
             } else {
                 close_panel(L, DealerState::kChangeCar);
             }
+            return Event::kOk;
+        }
+        return Event::kNone;
+    }
+
+    case DealerState::kShift: {
+        if (ud != 0) {
+            if (!manual_ok) return Event::kBlocked;
+            ask_cursor ^= 1;
+            blink_from = L;
+            return Event::kMove;
+        }
+        if (cancel) {
+            close_panel(L, record_category == 1 ? DealerState::kTradeCar : current_maker() == 17 ? DealerState::kCars : DealerState::kColours);
+            return Event::kCancel;
+        }
+        if (ok) {
+            record_left = Left::kChosen;
+            fade_out_at = L;
             return Event::kOk;
         }
         return Event::kNone;

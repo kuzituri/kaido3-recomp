@@ -208,8 +208,17 @@ void RecordArt::confirmation(const home::HomeArt& kit, home::HomeArt::Ctx& cx, c
     msg(9, circuit ? kMsgCircuit : 0x33F + static_cast<uint32_t>(v.night));
     msg(11, 0x357 + static_cast<uint32_t>(v.ghost));
     msg(20, 0xA51 + (v.shift_assist ? 1u : 0u));
-    for (uint32_t p : {13u, 15u, 16u, 18u}) msg(p, kMsgNone);   // the choice of the car is not ported yet
-    msg(17, kMsgNoDrive);
+    if (v.car < 0) {
+        for (uint32_t p : {13u, 15u, 16u, 18u}) msg(p, kMsgNone);
+        msg(17, kMsgNoDrive);
+        return;
+    }
+    const uint32_t car = static_cast<uint32_t>(v.car);
+    msg(13, kMsgCategory + static_cast<uint32_t>(v.category));
+    msg(15, static_cast<uint32_t>(v.maker));
+    msg(16, 0x142 + car);
+    msg(17, 0x349 + static_cast<uint32_t>(v.drive));
+    msg(18, 0x16 + car);
 }
 
 }  // namespace record

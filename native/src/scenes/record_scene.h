@@ -23,6 +23,8 @@ public:
 
     void set_clock(uint64_t t) { clock_ = t; }
     void start(int64_t first_label, int item = 0);
+    void back(int64_t first_label, bool cancelled);   // the attack goes on
+    Record& attack() { return now_; }
     Record::Goal goal() const { return now_.goal; }
     int64_t exit_label() const { return now_.leave >= 0 ? now_.leave + kFadeOut + load_waits::frames(14, 1) : -1; }   // first label of the next screen
 

@@ -2373,6 +2373,41 @@ void GarageScene::start_day_shop(int64_t first_label) {
     if (log_) log_info("day_shop: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
+void GarageScene::start_record_cars(int64_t first_label, int category) {
+    start_day_shop(first_label);
+    dealer_silent_load_ = {};   // no car behind the first page
+    dealer_ring_from_ = -1;
+    record_cars_on_ = true;
+    day_shop_.open_record(first_label, category, save_ && save_->usable() && save_->u8(0x21D40) != 0, save_.get(), dealer_data_, day_shop_lens_);
+    day_shop_log_ = {};
+    day_shop_log_.keep(first_label - 1, day_shop_);
+    if (category != 0) load_dealer_car(first_label, true, false, dayshop::car_load_first_wait());
+}
+
+GarageScene::RecordCar GarageScene::leave_record_cars(int64_t L) {
+    RecordCar c;
+    if (day_shop_.record_left == dayshop::DayShop::Left::kChosen && save_) {
+        c.chosen = true;
+        c.assist = day_shop_.ask_cursor == 0;
+        if (day_shop_.record_category == 0) {
+            c.rec = game::new_car_record(day_shop_.current_model(), day_shop_.colour, dealer_data_.car_db);
+        } else if (const uint8_t* rec = game::owned_car_record(*save_, day_shop_.trade_car_cursor)) {
+            std::copy_n(rec, c.rec.size(), c.rec.begin());
+        }
+        c.model = c.rec[8] | c.rec[9] << 8;
+        const size_t at = static_cast<size_t>(c.model) * cardb::kCarDbRecBytes;
+        if (at + cardb::kCarDbRecBytes <= dealer_data_.car_db.size()) {
+            c.maker = dealer_data_.car_db[at + 0x2F5];
+            c.drive = dealer_data_.car_db[at + 0x2F6];
+        }
+    }
+    restore_dealer_special();
+    record_cars_on_ = day_shop_on_ = false;
+    record_cars_end_ = L;
+    update_car(L, true);   // our own car again
+    return c;
+}
+
 void GarageScene::restore_dealer_special() {
     if (dealer_saved_special_ok_ && save_ && save_->sys.size() >= 0x3880 + 0xD8) {
         std::copy(dealer_saved_special_.begin(), dealer_saved_special_.end(), save_->sys.begin() + 0x3880);
@@ -2408,7 +2443,7 @@ void GarageScene::load_dealer_car(int64_t L, bool owned, bool silent, int64_t mi
     dealer_ring_from_ = L;
     dealer_ring_first_ = L <= day_shop_.entry_from;   // it turns already under the black screen
     dealer_ring_ready_ = -1;
-    dealer_car_wait_until_ = L + min_wait;
+    dealer_car_wait_until_ = L + min_wait + (record_cars_on_ ? load_waits::frames(!owned ? 14 : min_wait == dayshop::car_load_first_wait() ? 37 : 24) : 0);
     day_shop_.set_car_ready(false);
     dealer_silent_load_ = std::async(std::launch::async, [this, sv = std::move(sv)] {
         std::string err;
@@ -2504,6 +2539,7 @@ void GarageScene::tick_day_shop(int64_t L, const PadFrame& in) {
     const Mode prev_mode = day_shop_.mode;
     const St prev_state = day_shop_.state;
     const int64_t ex = day_shop_.exit_label();
+    if (record_cars_on_ && ex >= 0 && L >= ex) return;   // leave_record_cars
     if (ex >= 0 && L >= ex) {
         restore_dealer_special();
         day_shop_on_ = false;
@@ -2563,10 +2599,10 @@ void GarageScene::tick_day_shop(int64_t L, const PadFrame& in) {
     }
     // Trigger 3D car load when entering state 1 or state 6 via fade/panel transition.
     if ((day_shop_.mode == Mode::kNewCar && day_shop_.state == St::kCars) &&
-        (prev_mode != Mode::kNewCar || (prev_state != St::kCars && prev_state != St::kColours && prev_state != St::kPayment))) {
+        (prev_mode != Mode::kNewCar || (prev_state != St::kCars && prev_state != St::kColours && prev_state != St::kPayment && prev_state != St::kShift))) {
         load_dealer_car(L, false, false, dayshop::car_load_first_wait());
     } else if (day_shop_.mode == Mode::kNewCar && day_shop_.state == St::kTradeCar && prev_state != St::kTradeCar &&
-               prev_state != St::kTradeChoice) {
+               prev_state != St::kTradeChoice && prev_state != St::kShift) {
         load_dealer_car(L, true, false, dayshop::car_load_first_wait());
     }
     const Event e = day_shop_.tick(L, day_shop_pad_.edges(in), save_.get(), dealer_data_, day_shop_lens_);
@@ -2668,10 +2704,11 @@ void GarageScene::draw_day_shop(int64_t L, GsBatch& gs) {
         const bool loading = dealer_ring_from_ >= 0 && L >= dealer_ring_from_ && (dealer_ring_ready_ < 0 || L < dealer_ring_ready_);
         if (g3d_ok_ && car_ok_ && !loading) {
             const double yaw = modelxf::turntable_yaw_deg(dealer_turn_from_ >= 0 ? static_cast<int>(L - dealer_turn_from_) : 0);
-            reflect_room(true);
+            if (v.record) use_reflection(Garage3D::kRoomNotice);
+            else reflect_room(true);
             g3d_.emit(gs, yaw, kStageAll, [&]() {
                 std::vector<GsDraw> bd;
-                dayshop::DayShopArt::backdrop(art_.kit(), L, g3d_.target(), bd);
+                dayshop::DayShopArt::backdrop(art_.kit(), L, g3d_.target(), bd, 1.0, v.record);
                 for (const GsDraw& d : bd) emit_draw(d, gs);
             });
             composite_3d(gs);
@@ -2680,12 +2717,12 @@ void GarageScene::draw_day_shop(int64_t L, GsBatch& gs) {
             clear.clear = true;
             clear.target = &fb_;
             ui.push_back(clear);
-            dayshop::DayShopArt::backdrop(art_.kit(), L, fb_, ui);
+            dayshop::DayShopArt::backdrop(art_.kit(), L, fb_, ui, 1.0, v.record);
         }
         if (dealer_ring_from_ >= 0) {
             // The cover of the ring is the backdrop of the dealer.
             const double cover = dealer_ring_ready_ >= 0 && L >= dealer_ring_ready_ ? art_.car_select().cover_alpha(art_.kit(), L - dealer_ring_ready_) : 0.0;
-            if (cover > 0.0) dayshop::DayShopArt::backdrop(art_.kit(), L, fb_, ui, cover);
+            if (cover > 0.0) dayshop::DayShopArt::backdrop(art_.kit(), L, fb_, ui, cover, v.record);
             art_.car_select().loading(art_.kit(), L, dealer_ring_from_, dealer_ring_ready_, fb_, ui, false, dealer_ring_first_);
         }
     } else {
@@ -2694,7 +2731,7 @@ void GarageScene::draw_day_shop(int64_t L, GsBatch& gs) {
         clear.target = &fb_;
         ui.push_back(clear);
     }
-    const bool own = v.state == dayshop::DealerState::kTradeCar || v.state == dayshop::DealerState::kTradeChoice ||
+    const bool own = (v.record && v.record_category == 1) || v.state == dayshop::DealerState::kTradeCar || v.state == dayshop::DealerState::kTradeChoice ||
                      v.state == dayshop::DealerState::kTradeConfirm || v.state == dayshop::DealerState::kNoMoneyTrade;
     game::CarStats stats;
     if (show_3d && !own) stats = dayshop::DayShopArt::catalogue_stats(art_.kit(), v.current_model(), dealer_data_);
@@ -4385,7 +4422,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             draw_sticker_tune(L, gs);
         } else if (dress_up_on_) {
             draw_dress_up(L, gs);
-        } else if (day_shop_on_) {
+        } else if (day_shop_on_ || L < record_cars_end_) {
             draw_day_shop(L, gs);
         } else if (practice_race_ && !practice_on_ && practice_load_at_ >= 0) {
             gs.clear_target(fb_);   // RETRY: black until the race is there again

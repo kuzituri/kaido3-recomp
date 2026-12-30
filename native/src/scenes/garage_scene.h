@@ -105,6 +105,15 @@ public:
     void start_rival_battle(int64_t first_label);   // KAIDO THEATER: the list of the rivals (rival_battle.md)
     void leave_rival_battle() { update_car(theater_exit_, true); theater_on_ = false; theater_exit_ = -1; }
     int64_t rival_battle_exit() const { return theater_exit_; }   // first label of the menu of the theater, or -1
+    // RECORD CHALLENGE: the choice of the car (record_challenge.md 5).
+    struct RecordCar {
+        bool chosen = false, assist = false;
+        int model = -1, maker = 0, drive = 0;
+        std::array<uint8_t, game::kCarRecSize> rec{};
+    };
+    void start_record_cars(int64_t first_label, int category);
+    int64_t record_cars_exit() const { return record_cars_on_ ? day_shop_.exit_label() : -1; }
+    RecordCar leave_record_cars(int64_t L);
     int sponsor_result_kind() const { return sponsor_result_kind_; }
     int sponsor_result_sponsor() const { return sponsor_result_sponsor_; }
     // Night HOME -> GO PASS (screen 0x0B) and parking area (screen 0x09).
@@ -530,6 +539,8 @@ private:
     bool replay_ = false;
     bool again_ = false;              // the way out of the menu is RETRY or AGAIN
     // RIVAL BATTLE of KAIDO THEATER: its pages are those of RIVAL INFO, the race is started from there.
+    bool record_cars_on_ = false;
+    int64_t record_cars_end_ = -1;   // its last pictures are shown after it has been left
     bool theater_on_ = false, theater_race_ = false;
     int64_t theater_exit_ = -1, theater_race_at_ = -1;
     bool tape_on_ = false;

@@ -24,6 +24,12 @@ void RecordScene::start(int64_t first_label, int item) {
     log_of_.keep(first_label - 1, now_);
 }
 
+void RecordScene::back(int64_t first_label, bool cancelled) {
+    now_.back(first_label, cancelled);
+    log_of_ = {};
+    log_of_.keep(first_label - 1, now_);
+}
+
 void RecordScene::tick() {
     using Event = Record::Event;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;

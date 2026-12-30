@@ -36,6 +36,12 @@ constexpr uint32_t kTocNotice = 19306;       // 6
 constexpr uint32_t kTocAsk = 19307;          // 7
 constexpr uint32_t kTocHeader = 19301;
 constexpr uint32_t kTocHelp = 19241;
+// RECORD CHALLENGE (record_challenge.md 5)
+constexpr uint32_t kTocRecordMakers = 19317, kTocRecordTitle = 19318, kTocRecordCar = 19319, kTocRecordList = 19320;
+constexpr uint32_t kRecordWord = 13, kRecordPoints = 14, kCarPoints = 2, kCarHeader = 3, kCarWord = 4, kCarRp = 5;
+constexpr uint32_t kWordMakers = 0x13, kWordCar = 0xB;   // TIME ATTACK
+constexpr int kSeqRecordIn = 0x24, kSeqRecordTitle = 0x25, kSeqRecordLoop = 0x3B2, kSeqRecordList = 0x333, kPointsAt = 0xEC68;
+constexpr uint32_t kMsgShift = 0x343, kMsgPoints = 0x326;
 
 // Sequences.
 constexpr int kSeqBlink = 0;
@@ -113,7 +119,7 @@ bool DayShopArt::load(home::HomeArt& kit, const IFileSource& game, std::string& 
     const uint32_t pkgs[] = {
         kTocMenuBg, kTocMenuUi, kTocMkBg, kTocMkTitle, kTocMkLogo, kTocMkRow,
         kTocCarBackdrop, kTocCarList, kTocCarName, kTocColours,
-        kTocPayment, kTocTrade, kTocConfirm, kTocPrice, kTocNotice, kTocAsk,
+        kTocPayment, kTocTrade, kTocConfirm, kTocPrice, kTocNotice, kTocAsk, kTocRecordMakers, kTocRecordTitle, kTocRecordCar, kTocRecordList,
     };
     for (uint32_t id : pkgs) {
         if (kit.pk_.count(id) != 0) continue;
@@ -250,13 +256,15 @@ void DayShopArt::put_centred_lines(const home::HomeArt& kit, home::HomeArt::Ctx&
     }
 }
 
-void DayShopArt::backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out, double weight) {
+void DayShopArt::backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out, double weight, bool record) {
     const size_t from = out.size();
     home::HomeArt::Ctx cx;
     cx.L = L;
     cx.fb = &fb;
     cx.out = &out;
-    kit.walk(cx, kTocCarBackdrop, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (record)
+        for (uint32_t p : {kCarPoints, kCarHeader, kCarWord, kCarRp}) cx.ov[{kTocRecordCar, p}][kPropAlpha] = 0.0;
+    kit.walk(cx, record ? kTocRecordCar : kTocCarBackdrop, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (weight >= 1.0) return;
     for (size_t i = from; i < out.size(); ++i)
         for (GsVtx& p : out[i].verts) p.a = static_cast<int32_t>(std::floor(p.a * weight + 0.5));
@@ -320,12 +328,15 @@ void DayShopArt::draw_menu(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int
 void DayShopArt::draw_makers(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
                              const SeqLens& lens) {
     const int64_t c = std::max<int64_t>(L - v.entry_from, 0);
-    kit.play_seq(cx, kTocMkBg, kSeqMkBgIn, v.replay_mk_bg ? c : lens.mk_bg_in, false, true);
-    kit.play_seq(cx, kTocMkBg, kSeqMkBgLoop, c, true, true);
-    kit.walk(cx, kTocMkBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    const uint32_t bg = v.record ? kTocRecordMakers : kTocMkBg, title = v.record ? kTocRecordTitle : kTocMkTitle;
+    if (v.record) cx.frame_ov[{bg, kRecordWord}] = kWordMakers;
+    kit.play_seq(cx, bg, v.record ? kSeqRecordIn : kSeqMkBgIn, v.replay_mk_bg ? c : lens.mk_bg_in, false, true);
+    kit.play_seq(cx, bg, v.record ? kSeqRecordLoop : kSeqMkBgLoop, c, true, true);
+    kit.walk(cx, bg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (v.record) record_points(kit, cx, bg, kRecordPoints);
 
-    kit.play_seq(cx, kTocMkTitle, kSeqMkTitleIn, c, false, true);
-    kit.walk(cx, kTocMkTitle, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.play_seq(cx, title, v.record ? kSeqRecordTitle : kSeqMkTitleIn, c, false, true);
+    kit.walk(cx, title, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
     // Large logo 19446: part 0 = maker (old during 0x27), part 1 = new maker during 0x27.
     const bool changing = v.logo_change_from >= 0 && (L - v.logo_change_from) <= lens.mk_logo_change;
@@ -560,7 +571,7 @@ void DayShopArt::draw_notice_panel(const home::HomeArt& kit, home::HomeArt::Ctx&
 
 void DayShopArt::draw_ask_panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t panel_from,
                                 int64_t panel_out, int64_t blink_from, int64_t fade_out_at, int cursor,
-                                const SeqLens& lens, uint32_t mid, const std::vector<TextArg>& args) {
+                                const SeqLens& lens, uint32_t mid, const std::vector<TextArg>& args, bool no_ok) {
     const bool closing = panel_out >= 0;
     const int64_t c = std::max<int64_t>(L - (closing ? panel_out : panel_from), 0);
     kit.play_seq(cx, kTocAsk, closing ? kSeqAskOut : kSeqAskIn, c, false);
@@ -574,15 +585,16 @@ void DayShopArt::draw_ask_panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx
         TestRunArt::Boxes boxes;
         TestRunArt::collect_boxes(kit, kTocAsk, -1, 0.0, 0.0, boxes);
         TestRunArt::text_at(kit, cx, kTocAsk, boxes, 0, kMsgYes, kFontLatin);
+        const size_t no_from = cx.out->size();
         TestRunArt::text_at(kit, cx, kTocAsk, boxes, 1, kMsgNo, kFontLatin);
+        if (!no_ok)
+            for (size_t i = no_from; i < cx.out->size(); ++i)
+                for (GsVtx& p : (*cx.out)[i].verts) p.a = static_cast<int32_t>(p.a * 0.3);
         put_centred_lines(kit, cx, kTocAsk, kAskText, InfoText::message(kit, mid, args));
     }
 }
 
-void DayShopArt::draw_header_and_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t help,
-                                      bool shortcut_greyed) {
-    kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    kit.cp_text(cx);
+void DayShopArt::help_bar(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t help, bool shortcut_greyed) {
     kit.help_panel(cx);
     if (shortcut_greyed) cx.ov[{kTocHelp, 0u}][kPropBank] = 2.0; // SELECT / SHORT CUT MENU greyed
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
@@ -593,6 +605,29 @@ void DayShopArt::draw_header_and_help(const home::HomeArt& kit, home::HomeArt::C
             pen += code < 130 ? 11 : 22;
         }
     }
+}
+
+void DayShopArt::record_points(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part) {
+    const saveio::SaveData& save = kit.save();
+    const int points = save.usable() ? static_cast<int16_t>(save.u8(kPointsAt) | save.u8(kPointsAt + 1) << 8) : 0;
+    InfoText::put(kit, cx, pk, part, 0.0, 0.0, InfoText::message(kit, kMsgPoints, {points}), InfoText::font_of(kit, pk, part));
+}
+
+void DayShopArt::record_header(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool with_car, uint32_t help) {
+    if (with_car) {
+        for (uint32_t p : {0u, 1u, 6u, 7u, 8u, 9u, 10u}) cx.ov[{kTocRecordCar, p}][kPropAlpha] = 0.0;
+        cx.frame_ov[{kTocRecordCar, kCarWord}] = kWordCar;
+        kit.walk(cx, kTocRecordCar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        record_points(kit, cx, kTocRecordCar, kCarPoints);
+    }
+    help_bar(kit, cx, help, true);
+}
+
+void DayShopArt::draw_header_and_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t help,
+                                      bool shortcut_greyed) {
+    kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.cp_text(cx);
+    help_bar(kit, cx, help, shortcut_greyed);
 }
 
 void DayShopArt::draw_fade(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t fade_out_at,
@@ -625,7 +660,7 @@ void DayShopArt::draw(const home::HomeArt& kit, int64_t L, const DayShop& v, con
     } else {
         // States 1..0xB: 2D elements drawn over the 3D car layer.
         const bool in_trade_list = (v.state == DealerState::kTradeCar || v.state == DealerState::kTradeChoice ||
-                                    v.state == DealerState::kTradeConfirm || v.state == DealerState::kNoMoneyTrade);
+                                    v.state == DealerState::kTradeConfirm || v.state == DealerState::kNoMoneyTrade || (v.record && v.record_category == 1));
         const int shown_model = in_trade_list
             ? [&]() {
                   const uint8_t* rec = game::owned_car_record(kit.save(), v.trade_car_cursor);
@@ -652,6 +687,10 @@ void DayShopArt::draw(const home::HomeArt& kit, int64_t L, const DayShop& v, con
                          v.colour_count, v.colour_win, data, lens);
         }
 
+        if (v.record && v.state == DealerState::kTradeCar) {   // R1 CAR LIST
+            kit.play_seq(cx, kTocRecordList, kSeqRecordList, std::max<int64_t>(L - v.dots_from, 0), true);
+            kit.walk(cx, kTocRecordList, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        }
         cx.car_index = in_trade_list ? v.trade_car_cursor : -1;
         kit.car_block(cx, show_stats, false);
 
@@ -659,7 +698,7 @@ void DayShopArt::draw(const home::HomeArt& kit, int64_t L, const DayShop& v, con
             ? game::trade_value(game::owned_car_record(kit.save(), v.trade_car_cursor), true, data)
             : v.car_price(&kit.save(), data);
         const bool is_cur = in_trade_list && v.trade_car_cursor == kit.save().current_index();
-        if (v.state != DealerState::kChangeCar && v.state != DealerState::kNumberPlate) {
+        if (!v.record && v.state != DealerState::kChangeCar && v.state != DealerState::kNumberPlate) {
             draw_price(kit, cx, price_shown, is_cur, in_trade_list,
                        v.state == DealerState::kTradeCar ? v.dots_from : -1);
         }
@@ -692,7 +731,9 @@ void DayShopArt::draw(const home::HomeArt& kit, int64_t L, const DayShop& v, con
 
     // Header (day) and help bar: SELECT / SHORT CUT MENU greyed in dealers and while no_car_yet in SHOP menu.
     const bool shortcut_greyed = v.mode != Mode::kMenu || game::no_car_yet(kit.save());
-    draw_header_and_help(kit, cx, v.help_msg(), shortcut_greyed);
+    if (v.record && v.record_category == 1 && v.state == DealerState::kShift) kit.help_panel(cx);   // the game draws the bar twice there
+    if (v.record) record_header(kit, cx, v.state != DealerState::kMakers, v.help_msg());
+    else draw_header_and_help(kit, cx, v.help_msg(), shortcut_greyed);
 
     // Modal popups / dialogs (19306, 19307) drawn over header and help bar.
     if (v.mode == Mode::kNewCar) {
@@ -705,6 +746,9 @@ void DayShopArt::draw(const home::HomeArt& kit, int64_t L, const DayShop& v, con
             break;
         case DealerState::kNoMoneyTrade:
             draw_notice_panel(kit, cx, L, v.panel_from, v.panel_out, lens, kMsgNoMoneyTrade);
+            break;
+        case DealerState::kShift:
+            draw_ask_panel(kit, cx, L, v.panel_from, v.panel_out, v.blink_from, v.fade_out_at, v.ask_cursor, lens, kMsgShift, {}, v.manual_ok);
             break;
         case DealerState::kChangeCar:
             draw_ask_panel(kit, cx, L, v.panel_from, v.panel_out, v.blink_from, v.fade_out_at, v.ask_cursor, lens,

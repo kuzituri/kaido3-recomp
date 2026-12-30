@@ -12,6 +12,9 @@
 
 namespace game {
 
+constexpr size_t kPoolMain = 0x3BE0;       // 264-bit set of models on sale
+constexpr size_t kPoolRecord = 0xD4C4;     // the same for RECORD CHALLENGE
+
 constexpr int kDealerMaxModels = 264;
 constexpr int kDealerMaxMakers = 18;
 constexpr int kDealerGarageCap = 50;
@@ -50,10 +53,10 @@ std::vector<UsedListing> tuning_stock(const saveio::SaveData& save);
 int32_t tuning_price(const std::array<uint8_t, kCarRecSize>& record, const DealerData& data);
 
 // Cars on sale for `maker` (bit set sys+0x3BE0, cardb+0x2F5 == maker), ascending model id.
-std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std::vector<uint8_t>& car_db);
+std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std::vector<uint8_t>& car_db, size_t pool = kPoolMain);
 
 // Makers (0..17) with at least one car on sale in sys+0x3BE0, ascending maker id.
-std::vector<int> makers_on_sale(const saveio::SaveData& save, const std::vector<uint8_t>& car_db);
+std::vector<int> makers_on_sale(const saveio::SaveData& save, const std::vector<uint8_t>& car_db, size_t pool = kPoolMain);
 
 // Number of paint colours for `model` (cardb byte 0x1BC4).
 int colour_count(int model, const std::vector<uint8_t>& car_db);

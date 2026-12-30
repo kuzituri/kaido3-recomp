@@ -12,6 +12,16 @@ void Record::open(int64_t from, int at) {
     blink = page_from + length_in() + 1;
 }
 
+void Record::back(int64_t from, bool cancelled) {
+    first = from;
+    page = cancelled ? Page::kCategory : Page::kConfirm;
+    page_from = confirm_from = from + 1;
+    out = leave = -1;
+    still = false;
+    goal = Goal::kNone;
+    blink = page_from + length_in() + 1;
+}
+
 void Record::turn(int64_t L, Page to) {
     next = to;
     out = L;
@@ -88,7 +98,11 @@ Record::Event Record::tick(int64_t L, uint16_t edges) {
             turn(L, go == 0 ? Page::kNotice : Page::kCategory);
             return Event::kOk;
         case Page::kCategory:
-        case Page::kNotice: return Event::kBlocked;   // not ported yet
+            if (category == 2) return Event::kBlocked;   // CUSTOM FACTORY is not ported yet
+            leave = L;
+            goal = Goal::kCars;
+            return Event::kOk;
+        case Page::kNotice: break;
         case Page::kLeave: turn(L, ask == 0 ? Page::kSave : Page::kMenu); return Event::kOk;
         case Page::kSave:
             leave = L;

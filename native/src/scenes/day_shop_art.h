@@ -20,7 +20,7 @@ public:
     static void fill_lengths(const home::HomeArt& kit, SeqLens& lens);
 
     // Backdrop 19334 for the 3D car target and veil cover (states 1..0xB).
-    static void backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out, double weight = 1.0);
+    static void backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out, double weight = 1.0, bool record = false);
     // Backdrop 19331 for the 3D car target and veil cover behind the SHOP menu.
     static void menu_backdrop(const home::HomeArt& kit, int64_t L, const DayShop& v, const SeqLens& lens,
                               const GpuTexture& fb, std::vector<GsDraw>& out, double weight = 1.0);
@@ -63,13 +63,16 @@ public:
                                   const std::vector<garage::TextArg>& args = {});
     static void draw_ask_panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t panel_from,
                                int64_t panel_out, int64_t blink_from, int64_t fade_out_at, int cursor,
-                               const SeqLens& lens, uint32_t mid, const std::vector<garage::TextArg>& args = {});
+                               const SeqLens& lens, uint32_t mid, const std::vector<garage::TextArg>& args = {}, bool no_ok = true);
     static void draw_header_and_help(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t help,
                                      bool shortcut_greyed = true);
     static void draw_fade(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int64_t fade_out_at,
                           int64_t fade_in_from);
 
 private:
+    static void help_bar(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t help, bool shortcut_greyed);
+    static void record_header(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool with_car, uint32_t help);
+    static void record_points(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part);
     static uint32_t maker_frame(int maker_id);
     static void draw_menu(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
                           const SeqLens& lens, bool with_bg);
