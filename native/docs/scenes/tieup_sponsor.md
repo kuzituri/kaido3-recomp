@@ -73,4 +73,13 @@ Default help message `scr+0x210` = 0x32E. A stack of (state, value) at `scr+0x3C
 
 1. The daily income of a contract is in `day_advance.md`.
 2. `sponsor(i)` of `game/day_tables.h` and `SponsorRecord` of `game/gymkhana.h` already read TOC 3126; SPONSOR INFO (screen 0x28) already draws logos, names and the end of a contract: reuse.
-3. Pictures wanted: list with another sponsor, HELP, question of the shift assist, question to end a contract, states 8, 9, 0xA, 0xB, 0xE (by poking an event of type 4 and the previous screen, as for the news).
+3. Pictures of all pages are taken (tool `ts2.sh NAME KIND SPONSOR STOPS INPUTS`: day HOME, event of type 4 at 766474, previous screen D6CA80 = 0xD at stops 2440..2540; captures ts3 won, ts4 lost,
+   ts5 16 contracts and replace, ts6 refuse and end a contract, ts7 list and CANCEL, ts8 HELP and shift assist).
+
+## Pages SEEN (all in Japanese except titles)
+
+- 0xE SUCCESS: "contract made with <name>", CONTRACT FEE, logo. 8 FAILURE: "no contract", logo. 9: "contracts are full ... end one?", YES / NO vertical, starts on YES. 0xA: "contract not made", logo.
+- 0xB: list of the contracts, help line "choose the sponsor to end". 0xC and 3: "end the contract with <name>?", YES / NO, starts on NO, the list stays dark behind. 0xD and 4: "contract ended"; OK.
+- Badge of the list: red "under contract" with TIE-UP CANCEL, or gold "not under contract" with TRY SPONSOR TEST. The count goes to 15/16 only when the list is entered again.
+- HELP over the battle page (R1 held, then TRIANGLE); question of the shift assist starts on NO (from `sys+0x21D40`); behind both the car keeps turning.
+- CANCEL in the list goes back to the day HOME with the cursor on TIE-UP SPONSOR.
