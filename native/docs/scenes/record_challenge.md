@@ -130,3 +130,12 @@ Compared with rc7 (HAKONE, daytime, before the start): 36.9 to 39.8 dB in both f
 
 Compared with rc8 (after RETIRE): page 47 to 48 dB, popup 39.4 dB. The page of a finished run was only looked at in the port. **Not ported**: RP (left empty) and the password of a finished run (dashes),
 the new record, saving the replay and the ghost, the page of the circuits (laps; that of PRACTICE is shown).
+
+## 9. RP and the new record of TIME ATTACK (CODE FUN_001B2C00, FUN_001B2570, FUN_00314D90, FUN_00316470)
+
+- RP of a finished race (desc + 0xEB8; 0 after RETIRE): 1; +5 when the run is the new best (rank 0); + desc 0xF94 when the sum of the sections is below the target desc 0xF98 + 4 * direction;
+  with no hit (desc 0xDC4 = 0) +15 on a long course, +5 on a circuit (11 to 18), +1 on course 19 / 20. desc 0xEBC adds up over the retries; on leaving it is added to the RP of the save
+  (0xD4C4 + 0x17A4 = 0xEC68, s16, at most 999).
+- The best list (0x108 bytes, copied to 0x4C9190 for the race and back on leaving): 10 nodes of {s16 next, s16 entry}; 0x28 first free node, 0x2C first used node, 0x30 count (s16);
+  0x34 + 16 * entry: {u16 car, u8 weather, u8 time, u32 desc 0xE18, sum of the sections, LOSS TIME}; 0xD4 13 words: the sections of the best run, 0xFC their number.
+  Order: by sections + LOSS TIME, a new run goes after an equal one. With 10 entries the last one is dropped first. The sections are only replaced for rank 0.
