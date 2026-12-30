@@ -15,7 +15,7 @@ struct Record {
     enum class Page { kMenu, kSub, kLeave, kSave, kConfirm, kCategory, kNotice };   // states 0, 3 (14, 16), 1, 2, 7, 8, 9
     enum Item { kTime, kCa, kGymkhana, kFactory, kExchange, kOption, kExit, kItems };
     enum class Event { kNone, kMove, kBlocked, kOk, kCancel };
-    enum class Goal { kNone, kSelect, kOption, kSave, kCars };
+    enum class Goal { kNone, kSelect, kOption, kSave, kCars, kCourse };
     static constexpr int64_t kFirstIn = 60;   // with the backdrop
     static constexpr int64_t kConfirmIn = 37, kConfirmOut = 17, kCategoryIn = 25;
     static constexpr int64_t kMenuIn = 37, kMenuOut = 17, kSubIn = 14, kSubOut = 14, kAskIn = 26, kAskOut = 24, kGap = 2;

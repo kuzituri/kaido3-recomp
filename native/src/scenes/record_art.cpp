@@ -39,7 +39,7 @@ constexpr int kTimeRecords = 0x15E70;   // 0x630 a course, 0x318 a direction, 0x
 bool RecordArt::load(home::HomeArt& kit, const IFileSource& game, std::string& err) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocBack, kTocMenu, kTocSub, kTocConfirm, kTocIcons, kTocTitle, kTocTable, kTocCategory}) {
+    for (uint32_t id : {kTocBack, kTocMenu, kTocSub, kTocConfirm, kTocIcons, kTocTitle, kTocTable, kTocCategory, 19311u, 19312u, 19313u, 19314u, 19315u}) {
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
             err = "RECORD CHALLENGE package " + std::to_string(id) + ": " + err;

@@ -1,6 +1,6 @@
 # RECORD CHALLENGE (mode select, icon 1): screen 0x1E
 
-CODE = read in the game's code, SEEN = seen in PCSX2_ref. Ported: the menu, the sub menu ATTACK PREPARATION / RANKING, OPTION, EXIT, the confirmation of TIME ATTACK with its notice, CAR CATEGORY
+CODE = read in the game's code, SEEN = seen in PCSX2_ref. Ported: the menu, the sub menu ATTACK PREPARATION / RANKING, OPTION, EXIT, the confirmation of TIME ATTACK with its notice, CAR CATEGORY, the choice of the car, course and ghost
 (`record_state.cpp`, `record_art.cpp`, `record_scene.cpp`); everything else gives the "blocked" sound.
 
 ## 1. Object and states (CODE)
@@ -85,7 +85,7 @@ CANCEL on the first page leads back to CAR CATEGORY (SEEN rc6).
 Port: `DayShop::open_record`, hosted by `GarageScene::start_record_cars`. Measured (rc5, rc6, both fields): 35.2 to 50 dB, one frame while the question opens 33.7. Not compared: the list of R1 (drawn
 with the header of HOME, a guess), colours other than the first, other makers.
 
-## 6. Screen 0x1D, course and ghost (CODE, SEEN rc4; not ported)
+## 6. Screen 0x1D, course and ghost (CODE, SEEN rc4)
 
 Constructor FUN_00340AD0, vtable 0x3E2F00: packages FUN_00343D50 (list 0x3C5950: 19311 to 19315, CA / replay pages 19379 to 19381), animation FUN_003430A0, input FUN_00344040, draw FUN_00343C60,
 out FUN_00342D30 / FUN_00342A40. Kind `+0x1E9`, course icon `+0x1EA`, row of the options `+0x1F4`, night `+0x1F7`, ghosts `+0x1F9` (the pale icon).
@@ -98,3 +98,10 @@ out FUN_00342D30 / FUN_00342A40. Kind `+0x1E9`, course icon `+0x1EA`, row of the
 | 3, 4 | GYMKHANA: course and options | 0x66 to 0x70 |
 
 The film behind is that of the course preview of TEST RUN (night film only where the course has one, FUN_0022A380).
+
+Ported in `record_course.cpp` (hosted by `record_scene.cpp`). OK on the ghost page keeps the choice and goes back to the confirmation, CANCEL on the course page drops it. The icon of
+the saved ghosts (page 0x23) gives the "blocked" sound. Help of the ghost page: 0x3C7 load, 0x3C8 last run, 0x3C9 none.
+
+Compared with rc4 (HAKONE, no change of a value): even rows 43 to 52 dB at rest and 35 or more in the fades. Odd rows: 2D parts 44 to 52 dB with native rows 2r, the film 51 dB with
+native rows 2r + 1 (it has no field phase of its own). Single frames while a page changes are lower: 3340 26 dB, 5500 29 dB, because the film and the page are one or two labels apart.
+Not compared: other courses, circuits, moves on the option page, the pale and the first ghost icon.

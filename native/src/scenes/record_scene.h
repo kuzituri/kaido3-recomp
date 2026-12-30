@@ -6,6 +6,8 @@
 #include "render/gs_batch.h"
 #include "render/renderer.h"
 #include "scenes/home_art.h"
+#include "scenes/course_preview.h"
+#include "scenes/record_course.h"
 #include "scenes/record_state.h"
 #include "scenes/scene.h"
 
@@ -26,7 +28,7 @@ public:
     void back(int64_t first_label, bool cancelled);   // the attack goes on
     Record& attack() { return now_; }
     Record::Goal goal() const { return now_.goal; }
-    int64_t exit_label() const { return now_.leave >= 0 ? now_.leave + kFadeOut + load_waits::frames(14, 1) : -1; }   // first label of the next screen
+    int64_t exit_label() const { return now_.leave >= 0 && now_.goal != Record::Goal::kCourse ? now_.leave + kFadeOut + load_waits::frames(14, 1) : -1; }   // first label of the next screen
 
 private:
     bool log_;
@@ -34,6 +36,13 @@ private:
     home::HomeArt* kit_;
     Record now_;
     RecordLog log_of_;
+    void tick_course(int64_t L);
+    Course course_;            // screen 0x1D
+    CourseLog course_log_;
+    int64_t course_from_ = -1, course_end_ = -1;   // its first label and the first one after it
+    bool course_seen_ = false;
+    garage::CoursePreview preview_;
+    Renderer* r_ = nullptr;
     uint64_t clock_ = 0;
     GpuTexture fb_, out_;
 };

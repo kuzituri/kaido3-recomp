@@ -13,10 +13,14 @@ bool RecordScene::load(Renderer& r, std::string& err) {
     if (!RecordArt::load(*kit_, *game_, err)) return false;
     if (!r.create_render_target(Renderer::kTargetW, Renderer::kTargetH, fb_, err)) return false;
     out_ = r.output_target();
+    r_ = &r;
     return true;
 }
 
-void RecordScene::unload(Renderer& r) { r.release_texture(fb_); }
+void RecordScene::unload(Renderer& r) {
+    preview_.close(r);
+    r.release_texture(fb_);
+}
 
 void RecordScene::start(int64_t first_label, int item) {
     now_.open(first_label, item);
@@ -30,9 +34,48 @@ void RecordScene::back(int64_t first_label, bool cancelled) {
     log_of_.keep(first_label - 1, now_);
 }
 
+void RecordScene::tick_course(int64_t L) {
+    using Event = Course::Event;
+    if (course_from_ < 0) {
+        const int64_t first = now_.leave + kFadeOut + load_waits::frames(course_seen_ ? 62 : 142, 1);   // FIT: the second visit loads less
+        if (L < first) return;
+        course_from_ = first;
+        course_seen_ = true;
+        course_end_ = -1;
+        course_.course = now_.course;
+        course_.dir = now_.dir;
+        course_.weather = now_.weather;
+        course_.night = now_.night;
+        course_.ghost = now_.ghost;
+        course_.open(first, kit_->save().usable() ? kit_->save().u32(0x49C4) : 0x7FFFFu);
+        course_log_ = {};
+        course_log_.keep(first - 1, course_);
+    }
+    course_.update(L);
+    const Event e = course_.tick(L, pad().triggered);
+    course_log_.keep(L, course_);
+    if (e != Event::kNone) audio::sound().cue(e == Event::kMove ? audio::kCueMove : e == Event::kBlocked ? audio::kCueBlocked : e == Event::kOk ? audio::kCueOk : audio::kCueCancel);
+    const int64_t ex = course_.exit_label();
+    if (ex < 0 || L < ex) return;
+    if (course_.left == Course::Left::kChosen) {
+        now_.course = course_.course;
+        now_.dir = course_.dir;
+        now_.weather = course_.weather;
+        now_.night = course_.night;
+        now_.ghost = course_.ghost;
+    }
+    course_end_ = ex;
+    back(ex, false);
+}
+
 void RecordScene::tick() {
     using Event = Record::Event;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
+    if (now_.leave >= 0 && now_.goal == Record::Goal::kCourse) {
+        tick_course(L);
+        return;
+    }
+    course_from_ = -1;
     now_.update(L);
     const Event e = now_.tick(L, pad().triggered);
     log_of_.keep(L, now_);
@@ -48,7 +91,16 @@ void RecordScene::draw_gs(GsBatch& gs, uint64_t frame) {
     clear.target = &fb_;
     list.push_back(clear);
     const int64_t L = static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
-    RecordArt::draw(*kit_, L, log_of_.at(L), fb_, list);
+    const bool on_course = course_from_ >= 0 ? L >= course_from_ : L < course_end_;
+    if (on_course) {
+        const Course& v = course_log_.at(L);
+        preview_.update(*r_, *game_, true, false, v.course, v.circuit() ? 0 : v.night, v.first + load_waits::frames(18), L);
+        GsDraw film;
+        RecordArt::course(*kit_, L, v, fb_, preview_.picture(fb_, film) ? &film : nullptr, list);
+    } else {
+        preview_.close(*r_);
+        RecordArt::draw(*kit_, L, log_of_.at(L), fb_, list);
+    }
     for (const GsDraw& d : list) emit_draw(d, gs);
     const float W = static_cast<float>(Renderer::kTargetW), H = static_cast<float>(Renderer::kTargetH);   // as HomeScene
     const GsVertex t1[3] = {{0, 0, 0, 0, 128, 128, 128, 128, 32}, {W, 0, 1, 0, 128, 128, 128, 128, 32}, {0, H, 0, 1, 128, 128, 128, 128, 32}};

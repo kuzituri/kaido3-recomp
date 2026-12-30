@@ -2,6 +2,7 @@
 #include <vector>
 
 #include "scenes/home_art.h"
+#include "scenes/record_course.h"
 #include "scenes/record_state.h"
 
 namespace record {
@@ -10,6 +11,7 @@ namespace record {
 class RecordArt {
 public:
     static bool load(home::HomeArt& kit, const IFileSource& game, std::string& err);
+    static void course(const home::HomeArt& kit, int64_t L, const Course& v, const GpuTexture& fb, const GsDraw* film, std::vector<GsDraw>& out);   // screen 0x1D
     static void draw(const home::HomeArt& kit, int64_t L, const Record& v, const GpuTexture& fb, std::vector<GsDraw>& out);
 
 private:

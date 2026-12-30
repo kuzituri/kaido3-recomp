@@ -1,0 +1,56 @@
+#pragma once
+// RECORD CHALLENGE, course and ghost (screen 0x1D, native/docs/scenes/record_challenge.md 6), as a function of the reference label L.
+#include <algorithm>
+#include <array>
+#include <cstdint>
+
+#include "render/renderer.h"
+#include "scenes/home_art.h"
+#include "scenes/load_waits.h"
+#include "ui/gs_draw.h"
+
+namespace record {
+
+struct Course {
+    enum class Page { kCourse, kOption, kGhost };   // states 0, 1, 2
+    enum class Event { kNone, kMove, kBlocked, kOk, kCancel };
+    enum class Left { kNo, kCancel, kChosen };
+    static constexpr int kCourses = 19, kLong = 11;   // the icons: 0..10 LONG COURSE, 11..18 SHORT COURSE
+    static constexpr int64_t kFadeOut = 40, kFadeIn = 20, kMoveLen = 11, kGap = 1;
+    static constexpr int64_t kIn[3] = {70, 45, 25}, kOut[3] = {20, 20, 17};
+
+    void open(int64_t from, uint32_t courses);
+    void update(int64_t L);
+    Event tick(int64_t L, uint16_t edges);
+    bool steady(int64_t L) const { return left == Left::kNo && out < 0 && L > page_from + kIn[static_cast<int>(page)] && (step == 0 || L >= move + kMoveLen); }
+    bool circuit() const { return course >= kLong; }   // neither weather nor night
+    int64_t exit_label() const { return left != Left::kNo ? leave + kFadeOut + load_waits::frames(35, 1) : -1; }
+
+    int64_t first = 0;
+    Page page = Page::kCourse, next = Page::kCourse;
+    int64_t page_from = 0, out = -1;
+    int64_t backdrop_from = 0, blink = 0;
+    uint32_t mask = 0;            // courses that can be chosen
+    int course = 0, course_was = 0, step = 0;
+    int64_t move = -1;            // label of the last change of the course
+    int row = 0, dir = 0, weather = 0, night = 0;
+    int ghost = 2;                // 0 load ghost data, 1 the last run, 2 NOT INDICATION
+    bool has_ghost[2] = {true, false};   // [1] only after a run on this course
+    Left left = Left::kNo;
+    int64_t leave = -1;
+
+private:
+    void turn(int64_t L, Page to);
+};
+
+struct CourseLog {
+    std::array<Course, 16> log{};
+    int64_t logged = -1;
+    void keep(int64_t L, const Course& now) {
+        for (int64_t l = std::max(logged + 1, L - 15); l <= L; ++l) log[static_cast<size_t>(l & 15)] = now;
+        logged = L;
+    }
+    const Course& at(int64_t L) const { return log[static_cast<size_t>(std::clamp(L, logged - 15, logged) & 15)]; }
+};
+
+}  // namespace record
