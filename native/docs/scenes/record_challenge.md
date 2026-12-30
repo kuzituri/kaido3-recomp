@@ -1,6 +1,7 @@
 # RECORD CHALLENGE (mode select, icon 1): screen 0x1E
 
-CODE = read in the game's code, SEEN = seen in PCSX2_ref. Nothing is ported yet.
+CODE = read in the game's code, SEEN = seen in PCSX2_ref. Ported: the menu, the sub menu ATTACK PREPARATION / RANKING, OPTION and EXIT
+(`record_state.cpp`, `record_art.cpp`, `record_scene.cpp`); everything else gives the "blocked" sound.
 
 ## 1. Object and states (CODE)
 
@@ -41,3 +42,6 @@ CONFIRMATION: 0x43 = 19491 (0x184 in, 0x185 and 0x18C loops), 0x44 = 19492 icons
 GYMKHANA (0x18A, 0x2C8, 0x18B). State 8 / 11: 0x36 = 19316 (0x22, 0x23).
 
 SEEN (rc1, rc2): save with 37 RP; confirmation page without a car and its notice.
+
+Measured (rc3, both fields): menu, sub menu, both questions and the way back to the mode select 35.3 to 40 dB at rest. The song of the title goes on (GUESS). YES of the save question opens
+the save screen of END GAME; it was not run from here. CANCEL in the menu puts the cursor on EXIT, in the first question on NO (CODE, SEEN).

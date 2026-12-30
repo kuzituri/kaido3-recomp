@@ -50,9 +50,10 @@ bool MainScene::load(Renderer& r, std::string& err) {
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
     replays_ = std::make_unique<theater::ReplayTheaterScene>(flow_.log_events, *game_, home_->kit(), saveio::save_root(flow_.memcard, flow_.memcard_write, flow_.game_dir));
+    record_ = std::make_unique<record::RecordScene>(flow_.log_events, *game_, home_->kit());
     option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_, flow_.memcard, flow_.memcard_write, flow_.game_dir);
     name_entry_ = std::make_unique<nameentry::NameEntryScene>(flow_.log_events, *game_, home_->kit());
-    if (!theater_->load(r, err) || !option_->load(r, err) || !replays_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;
+    if (!theater_->load(r, err) || !option_->load(r, err) || !record_->load(r, err) || !replays_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;
     renderer_ = &r;
     if (flow_.dev_battle >= 0) {
         phase_ = Phase::kGarage;
@@ -74,6 +75,7 @@ void MainScene::unload(Renderer& r) {
     if (select_) select_->unload(r);
     if (theater_) theater_->unload(r);
     if (replays_) replays_->unload(r);
+    if (record_) record_->unload(r);
     if (option_) option_->unload(r);
     if (name_entry_) name_entry_->unload(r);
     ng_film_.close(r);
@@ -179,6 +181,7 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kReplays:
     case Phase::kReplay:
     case Phase::kOption:
+    case Phase::kRecord:
     case Phase::kNameEntry:
     case Phase::kNewGameFilm:
     case Phase::kNewGameBlack:
@@ -213,6 +216,10 @@ void MainScene::flow_tick(uint64_t t) {
                 leave(Phase::kReplays, t);
                 replays_->start(ol, 0);
                 if (flow_.log_events) log_info("flow: REPLAY THEATER tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ol));
+            } else if (ol >= 0 && L >= ol && select_->to_record()) {
+                leave(Phase::kRecord, t);
+                record_->start(ol);
+                if (flow_.log_events) log_info("flow: RECORD CHALLENGE tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ol));
             } else if (ol >= 0 && L >= ol) {
                 option_from_select_ = true;
                 leave(Phase::kOption, t);
@@ -404,6 +411,25 @@ void MainScene::flow_tick(uint64_t t) {
                 garage_->close_tape();
                 reopen_replays(t);
             }
+        } else if (phase_ == Phase::kRecord) {
+            record_->set_pad(p);
+            record_->set_clock(t);
+            record_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t ex = record_->exit_label();
+            if (ex >= 0 && L >= ex) {
+                using Goal = record::Record::Goal;
+                if (record_->goal() == Goal::kSelect) {
+                    leave(Phase::kSelect, t);
+                    select_->reopen(ex, modesel::kRecordEntry);
+                } else {
+                    option_from_record_ = true;
+                    option_from_select_ = false;
+                    leave(Phase::kOption, t);
+                    if (record_->goal() == Goal::kSave) option_->start_save(ex);
+                    else option_->start(ex, option::kWaitHome);
+                }
+            }
         } else if (phase_ == Phase::kOption) {
             option_->set_pad(p);
             option_->set_clock(t);
@@ -415,7 +441,16 @@ void MainScene::flow_tick(uint64_t t) {
             }
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
             const int64_t ex = option_->exit_label();
-            if (ex >= 0 && L >= ex) {
+            if (ex >= 0 && L >= ex && option_from_record_) {
+                option_from_record_ = false;
+                if (option_->save_to_select()) {
+                    leave(Phase::kSelect, t);
+                    select_->reopen(ex, modesel::kRecordEntry);
+                } else {
+                    leave(Phase::kRecord, t);
+                    record_->start(ex, option_->direct_save() ? record::Record::kExit : record::Record::kOption);
+                }
+            } else if (ex >= 0 && L >= ex) {
                 if (option_->save_to_select()) {
                     leave(Phase::kSelect, t);
                     select_->reopen(ex, 0);   // FUN_0023EE80: cursor on CONQUEST MODE after saving from END GAME
@@ -530,6 +565,7 @@ void MainScene::draw_gs(GsBatch& gs) {
     if (shown == Phase::kReplays) replays_->draw_gs(gs, frame);
     if (shown == Phase::kTheater) theater_->draw_gs(gs, frame);
     if (shown == Phase::kOption) option_->draw_gs(gs, frame);
+    if (shown == Phase::kRecord) record_->draw_gs(gs, frame);
     if (shown == Phase::kNameEntry) name_entry_->draw_gs(gs, frame);
 }
 
@@ -569,6 +605,7 @@ void MainScene::draw(SpriteBatch& batch) {
     case Phase::kReplays:
     case Phase::kReplay:
     case Phase::kOption:
+    case Phase::kRecord:
         break;  // drawn by draw_gs()
     case Phase::kNameEntry:
         break;  // name entry is drawn by draw_gs()

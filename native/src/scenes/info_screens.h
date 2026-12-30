@@ -15,6 +15,10 @@
 #include "scenes/sponsor_info.h"
 #include "ui/gs_draw.h"
 
+namespace record {
+struct RecordArt;
+}
+
 namespace garage {
 
 // Black between the fade-out and the next screen, both ways (the original reads the packages from the disc).
@@ -57,6 +61,7 @@ struct InfoView {
 };
 
 class InfoArt {
+    friend struct record::RecordArt;
 public:
     bool load(const IFileSource& game, std::string& err) { return table_.load(game, err) && rivals_.load(game, err) && sponsors_.load(game, err); }
     const RivalTable& rivals() const { return rivals_; }

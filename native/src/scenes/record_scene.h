@@ -1,0 +1,39 @@
+#pragma once
+// RECORD CHALLENGE as a Scene (native/docs/scenes/record_challenge.md).
+#include <cstdint>
+#include <string>
+
+#include "render/gs_batch.h"
+#include "render/renderer.h"
+#include "scenes/home_art.h"
+#include "scenes/record_state.h"
+#include "scenes/scene.h"
+
+namespace record {
+
+class RecordScene : public Scene {
+public:
+    // The kit is that of HOME, which is loaded first and unloaded last.
+    RecordScene(bool log_events, const IFileSource& game, home::HomeArt& kit) : log_(log_events), game_(&game), kit_(&kit) {}
+    bool load(Renderer& r, std::string& err) override;
+    void unload(Renderer& r) override;
+    void tick() override;
+    void draw(SpriteBatch& batch) override { (void)batch; }
+    void draw_gs(GsBatch& gs, uint64_t frame);
+
+    void set_clock(uint64_t t) { clock_ = t; }
+    void start(int64_t first_label, int item = 0);
+    Record::Goal goal() const { return now_.goal; }
+    int64_t exit_label() const { return now_.leave >= 0 ? now_.leave + kFadeOut + load_waits::frames(14, 1) : -1; }   // first label of the next screen
+
+private:
+    bool log_;
+    const IFileSource* game_;
+    home::HomeArt* kit_;
+    Record now_;
+    RecordLog log_of_;
+    uint64_t clock_ = 0;
+    GpuTexture fb_, out_;
+};
+
+}  // namespace record
