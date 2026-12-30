@@ -1,0 +1,43 @@
+# RECORD CHALLENGE (mode select, icon 1): screen 0x1E
+
+CODE = read in the game's code, SEEN = seen in PCSX2_ref. Nothing is ported yet.
+
+## 1. Object and states (CODE)
+
+Constructor FUN_002CDD70, vtable 0x3E2910: packages FUN_002CBFF0 (list of instances 0x3C5990), animation in FUN_002CADE0, out FUN_002C9F90, state change FUN_002C6750,
+input FUN_002C6340 (OK FUN_002C5C40, CANCEL FUN_002C5B80 by the table 0x3DB5F0), drawing by the table 0x3DB750.
+
+| state | page | draw |
+|---|---|---|
+| 0 | menu: TIME ATTACK, CA ATTACK, GYMKHANA ATTACK, CUSTOM FACTORY, RECORD POINT EXCHANGE, OPTION, EXIT (`+0x1E9`) | FUN_002C9D90 |
+| 1 / 2 | question "leave" (msg 0xA3A) / question "save" (msg 0xA01), cursor `+0x2FC` (0 = YES) | FUN_002C9D90 |
+| 3 | sub menu ATTACK PREPARATION / RANKING (`+0x1EA`) | FUN_002C9B70 |
+| 4 / 5 / 6 | RANKING of TA / CA / GYMKHANA | FUN_002C8090 / 78E0 / 6D10 |
+| 7 / 10 | CONFIRMATION of TA and CA / of GYMKHANA: GO ATTACK, car, change of the settings (`+0x1EB`) | FUN_002C9380 / 8CA0 |
+| 8 / 11 | choice of the setting to change (`+0x1ED`), OK goes to screen 0x1C | FUN_002C8AF0 |
+| 9 / 12 | notice: no car chosen | as 7 / 10 |
+| 14, 15 | sub menu and notice of CUSTOM FACTORY (screen 0x1F, at most 30 cars: s16 `sys+0xD56C`) | FUN_002C67D0 |
+| 16, 17 | sub menu and notice of RECORD POINT EXCHANGE (screen 0x20) | FUN_002C6A70 |
+
+OK of the menu: 0..2 state 3, 3 state 14, 4 state 16, 5 screen 0x16 (OPTION), 6 state 1. Question 1: YES goes to state 2, NO back. Question 2: YES writes the save (screen 1), NO goes to
+the mode select (0xF). GO ATTACK: without a car (`+0x1F8` = 0) the notice, else the race (screen 0x34), prepared by FUN_003196A0 (compound of the tyres by course and weather) and FUN_002CD0A0.
+The second item of a confirmation is the choice of the car (screen 0x1D), the third state 8 / 11.
+From another screen the object starts in state 7 / 10 (from 0x23, 0x1C, 0x1D and the race), 14 (0x1F), 16 (0x20) or on OPTION (0x16) and EXIT (1).
+
+RP = s16 `sys+0xEC68`, drawn with msg 0x326. A hidden sequence of buttons (table 0x3C6B78) adds 999, to at most 999.
+
+## 2. Packages, sequences, texts of the states 0 to 3 (CODE)
+
+Instance 0x2E = 19308 (backdrop, title, RP), 0x2F = 19309 (menu), 0x30 = 19310 (sub menu), 7 = 19307 (question).
+- Entering the screen: 19308 0xD in, 0xE loop. State 0: 19309 0xF in, 0x10 loop (group 3), 0x11 (group 1); highlight parts 0x1A + i; text part 0x17 = msg 0xA27 + item; help 0xA2E + item.
+- State 3: 19310 0x12 in, 0x13; highlight parts 0x13 + i; texts 0 = msg 0xA35, 1 = msg 0x356; help 0xA36 + item of the menu, RANKING 0xA39. 19309 stays with its name plate and without
+  the icons (parts 0x19, 0x1A, 0x1B off).
+- RP: text 0x11 of 19308.
+
+## 3. The other packages (CODE)
+
+RANKING: 0x3B = 19326 with 0x3C = 19327 (TA) or 0x3D = 19485, lists 0x41 = 19487, 0x42 = 19489; sequences 0x15C to 0x166, 0x178, 0x190 to 0x192.
+CONFIRMATION: 0x43 = 19491 (0x184 in, 0x185 and 0x18C loops), 0x44 = 19492 icons (0x186, 0x187), 0x45 = 19493 (0x188, 0x2C6), 0x46 = 19494 TA and CA (0x189, 0x2C7, 0x18B), 0x47 = 19495
+GYMKHANA (0x18A, 0x2C8, 0x18B). State 8 / 11: 0x36 = 19316 (0x22, 0x23).
+
+SEEN (rc1, rc2): save with 37 RP; confirmation page without a car and its notice.
