@@ -147,3 +147,8 @@ Ported in `game/record_times.cpp`; the save is changed in memory only, when the 
 12 bytes: kind of the race, time, course, direction, weather, sum of the sections, car, category, LOSS TIME / 500 ms, then a checksum in the last two bytes; a block cipher of three words with 64 rounds;
 5 bits a character from "2 to 9, A to Z without I and O". `game::record_password`. The letters are spread over the box (kind 0x18) with the same gap between them.
 With the numbers of rcf the port gives the same 20 characters; the bar is 52.6 dB. Desc 0xDCC (21 bits of the first word) was 0 there and is taken as 0.
+
+## 11. Courses that can be chosen (CODE FUN_00315870, SEEN rcl)
+
+A mask of the courses at save + 0xD4E8 (0xD4C4 + 0x24; the nine words before it are the cars). At the start the courses whose price in BUILD.TOC 3138 is 0 are open (0 to 9);
+LONG COURSE and the circuits are bought with RP in RECORD POINT EXCHANGE. Not the mask of GO PASS (0x49C4). With the reference save the page goes round HAKONE to ASO, 10 courses.
