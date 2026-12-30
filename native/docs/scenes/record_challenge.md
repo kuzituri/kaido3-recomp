@@ -62,3 +62,19 @@ Measured (rc2, rc5, both fields, at rest and with the notice): 41 to 52 dB. CANC
 port.
 SEEN rc5: CAR SELECT is category, maker, car, colour, question SHIFT ASSIST (much like the NEW CAR DEALER), then the confirmation with the cursor on CAR SELECT.
 SEEN rc4: COURSE / GHOST is course with map and preview, then position, weather and time as in TEST RUN, then GHOST with three icons, the middle one pale without a ghost.
+
+## 5. Screen 0x1C, the choice of the car (CODE, not ported)
+
+Constructor FUN_003443A0, vtable 0x3E2F40: packages FUN_00346E90 (list 0x3C5910), animation FUN_00346260, input FUN_00347290, out FUN_00346020 / FUN_00345E60. Category at `+0x1E9`.
+
+| state | page |
+|---|---|
+| 0 | makers (NORMAL CAR only): sequences 0x24 in, 0x3B2 loop, 0x25 title; logo and row as in the NEW CAR DEALER (dealers.md) |
+| 1 | cars of the maker, as state 1 of the dealer |
+| 2 | PLAYER'S CAR: the owned cars |
+| 3 | CUSTOMIZED CAR: the cars of CUSTOM FACTORY (s16 `sys+0xD56C`) |
+| 4 | colours, as state 2 of the dealer |
+| 5 | question SHIFT ASSIST; YES can be chosen only if bit 0 of `+0x224` is set (else alpha 0.3) |
+
+Word at the top: part 0xD of the maker's package, frame 0x13 / 0xD / 0x11 (TA / CA / GYMKHANA by the kind at `+0x1E9` of this object, GUESS), part 4 of the car page's, frame 0xB / 4 / 9.
+SEEN rc5: after the question the confirmation comes back with the cursor on CAR SELECT.
