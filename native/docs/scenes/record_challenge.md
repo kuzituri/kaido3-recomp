@@ -14,15 +14,15 @@ input FUN_002C6340 (OK FUN_002C5C40, CANCEL FUN_002C5B80 by the table 0x3DB5F0),
 | 1 / 2 | question "leave" (msg 0xA3A) / question "save" (msg 0xA01), cursor `+0x2FC` (0 = YES) | FUN_002C9D90 |
 | 3 | sub menu ATTACK PREPARATION / RANKING (`+0x1EA`) | FUN_002C9B70 |
 | 4 / 5 / 6 | RANKING of TA / CA / GYMKHANA | FUN_002C8090 / 78E0 / 6D10 |
-| 7 / 10 | CONFIRMATION of TA and CA / of GYMKHANA: GO ATTACK, car, change of the settings (`+0x1EB`) | FUN_002C9380 / 8CA0 |
-| 8 / 11 | choice of the setting to change (`+0x1ED`), OK goes to screen 0x1C | FUN_002C8AF0 |
+| 7 / 10 | CONFIRMATION of TA and CA / of GYMKHANA: GO ATTACK, COURSE / GHOST, car (`+0x1EB`) | FUN_002C9380 / 8CA0 |
+| 8 / 11 | category of the car (`+0x1ED`), OK goes to screen 0x1C | FUN_002C8AF0 |
 | 9 / 12 | notice: no car chosen | as 7 / 10 |
 | 14, 15 | sub menu and notice of CUSTOM FACTORY (screen 0x1F, at most 30 cars: s16 `sys+0xD56C`) | FUN_002C67D0 |
 | 16, 17 | sub menu and notice of RECORD POINT EXCHANGE (screen 0x20) | FUN_002C6A70 |
 
 OK of the menu: 0..2 state 3, 3 state 14, 4 state 16, 5 screen 0x16 (OPTION), 6 state 1. Question 1: YES goes to state 2, NO back. Question 2: YES writes the save (screen 1), NO goes to
 the mode select (0xF). GO ATTACK: without a car (`+0x1F8` = 0) the notice, else the race (screen 0x34), prepared by FUN_003196A0 (compound of the tyres by course and weather) and FUN_002CD0A0.
-The second item of a confirmation is the choice of the car (screen 0x1D), the third state 8 / 11.
+The second item of a confirmation is COURSE / GHOST (screen 0x1D: course, start position with weather and time, ghost; SEEN rc4), the third the car (state 8 / 11: category, then screen 0x1C).
 From another screen the object starts in state 7 / 10 (from 0x23, 0x1C, 0x1D and the race), 14 (0x1F), 16 (0x20) or on OPTION (0x16) and EXIT (1).
 
 RP = s16 `sys+0xEC68`, drawn with msg 0x326. A hidden sequence of buttons (table 0x3C6B78) adds 999, to at most 999.
@@ -45,3 +45,13 @@ SEEN (rc1, rc2): save with 37 RP; confirmation page without a car and its notice
 
 Measured (rc3, both fields): menu, sub menu, both questions and the way back to the mode select 35.3 to 40 dB at rest. The song of the title goes on (GUESS). YES of the save question opens
 the save screen of END GAME; it was not run from here. CANCEL in the menu puts the cursor on EXIT, in the first question on NO (CODE, SEEN).
+
+## 4. State 7, the confirmation of TA and CA (FUN_002C9380, CODE)
+
+Texts of 19494: names (blue) 2 msg 0xA3F, 4 0xA40, 6 0xA41, 8 0xA42, 10 0xA44, 12 0xA45, 14 0xA46, 19 0xA47; values 3 course FUN_00319F10, 5 start position FUN_00319EE0, 7 weather
+FUN_00319E10 of FUN_0022A200(course, icon), 9 time FUN_00319E80 (7 and 9 msg 0x370 on the circuits, courses 11 to 18), 11 ghost 0x357 + `+0x1F2` (2 = NOT INDICATION), 20 0xA51 + `+0x2C0`
+(MT / AT), 13 category 0x35A + `+0x1ED`, 15 / 16 / 18 maker, name and type of the car (FUN_0031A010 / A030 / A040 of the car number `+0x204`), 17 0x349 + drive of the car (FUN_00185C10 `+0x2F6`).
+Without a car 0x371, 17 0x36F. BEST: 0 msg 0xA50 (CA 0xA43), 1 the record of the course (table `sys+0xD4C4`: FUN_00315280 TA, FUN_00315330 CA; empty: 99'59"999 or 0) with msg 0x3B7.
+Text 11 of 19492: 0xA4D + item. Highlighted rows: COURSE / GHOST parts 0x33 to 0x37, car 0x38 to 0x3B. Icons: parts 0xE + i. RP: text 10 of 19491. Help 0xA48 + kind, 0xA4B, 0xA4C.
+Notice without a car: msg 0xA55. The word TIME ATTACK at the top is part 9 of 19491, frame 0x10 (CA 9, GYMKHANA 0xE); title part 0 of 19493, frame 0 / 1 / 2.
+A new visit from the menu starts with course 0, position 0, weather 0, day, no ghost, no car, category 0, AT / MT of `sys+0x21D40`.
