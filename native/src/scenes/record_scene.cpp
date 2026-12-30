@@ -109,4 +109,9 @@ void RecordScene::draw_gs(GsBatch& gs, uint64_t frame) {
     gs.add_triangle(out_, &fb_, GsBlend::kNormal, t2);
 }
 
+int64_t RecordScene::best_ms() const {
+    int m = 0, s = 0, ms = 0;
+    return RecordArt::best_time(kit_->save(), now_, m, s, ms) ? (m * 60LL + s) * 1000 + ms : -1;
+}
+
 }  // namespace record

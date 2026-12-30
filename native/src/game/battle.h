@@ -34,6 +34,7 @@ struct BattleSetup {
     bool caps = false;           // CA ATTACK: points for sliding
     bool solo = false;           // our car alone, against the clock: PRACTICE and the battles of kinds 1 and 2
     bool solo_damage = false;    // TAC (category kind 5): SP 12000, wall damage x1.5, 0 = lost
+    bool loss_time = false;      // TA of RECORD CHALLENGE: the walls cost time
     bool gymkhana = false;       // GYMKHANA (category kinds 7/8): gate crossing, no goal gate
     bool gymkhana_ca = false;    // GYMKHANA CA (kind 8): drift points every tick while not in reverse
     std::vector<GymkhanaGate> gymkhana_gates;
@@ -53,6 +54,8 @@ struct BattleSpState {
     float distance_km = 0.0f;       // of the own car (desc+0xE1C)
     int64_t clock_ticks = 0;        // freezes on end
     int64_t goal_ms = -1;           // solo: the time of the goal line, between two ticks (FUN_001B6B30)
+    int64_t loss_ms = 0;            // RECORD CHALLENGE: LOSS TIME and HIT
+    int hits = 0;
     bool contact_dmg[2] = {false, false};   // true if contact damage reduced SP this frame (battle_hud.md 1.1)
     bool ended = false;
     bool player_won = false;
@@ -99,6 +102,11 @@ private:
     bool ready_ = false;
     bool solo_ = false;
     bool solo_damage_ = false;
+    void tick_loss();
+    void take_loss();
+    bool loss_time_ = false;
+    int loss_wait_ = 0;          // ticks until the hit counts
+    float loss_speed_ = 0.0f;    // m/s given to the walls since the first touch
     bool gymkhana_ = false;
     bool gymkhana_ca_ = false;
     GymkhanaRun gym_;

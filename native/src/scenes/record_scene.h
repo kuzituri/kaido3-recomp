@@ -28,7 +28,8 @@ public:
     void back(int64_t first_label, bool cancelled);   // the attack goes on
     Record& attack() { return now_; }
     Record::Goal goal() const { return now_.goal; }
-    int64_t exit_label() const { return now_.leave >= 0 && now_.goal != Record::Goal::kCourse ? now_.leave + kFadeOut + load_waits::frames(14, 1) : -1; }   // first label of the next screen
+    int64_t best_ms() const;   // BEST TIME of the chosen course, -1 = none
+    int64_t exit_label() const { return now_.leave >= 0 && now_.goal != Record::Goal::kCourse ? now_.leave + kFadeOut + load_waits::frames(now_.goal == Record::Goal::kRace ? 368 : 14, 1) : -1; }   // first label of the next screen
 
 private:
     bool log_;

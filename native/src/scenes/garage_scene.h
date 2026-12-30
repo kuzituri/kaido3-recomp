@@ -114,6 +114,14 @@ public:
     void start_record_cars(int64_t first_label, int category);
     int64_t record_cars_exit() const { return record_cars_on_ ? day_shop_.exit_label() : -1; }
     RecordCar leave_record_cars(int64_t L);
+    // RECORD CHALLENGE, TIME ATTACK: the race itself (record_challenge.md 7).
+    struct RecordRace {
+        int course = 0, dir = 0, weather = 0, night = 0;   // icons of the pages
+        int64_t best_ms = -1;
+        RecordCar car;
+    };
+    void start_record_race(int64_t first_label, const RecordRace& race);
+    int64_t record_race_exit() const { return record_race_exit_; }
     int sponsor_result_kind() const { return sponsor_result_kind_; }
     int sponsor_result_sponsor() const { return sponsor_result_sponsor_; }
     // Night HOME -> GO PASS (screen 0x0B) and parking area (screen 0x09).
@@ -368,6 +376,9 @@ private:
     int64_t parking_race_load_at_ = -1;
     int64_t practice_load_at_ = -1;
     int64_t category_load_at_ = -1;
+    bool record_race_ = false;     // practice_race_ is that of RECORD CHALLENGE
+    int64_t record_race_exit_ = -1;
+    RecordRace record_request_;
     bool practice_race_ = false;   // the race is that of PRACTICE (practice_ holds its request)
     bool category_race_ = false;
     bool category_result_set_ = false;

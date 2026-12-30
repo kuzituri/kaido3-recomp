@@ -55,6 +55,9 @@ struct HudState {
     int gym_points = 0;        // CA total points (no caps)
     int64_t time_ms = -1;      // PRACTICE: PLAYER'S TIME at the top right, -1 = none
     int64_t limit_ms = -1;     // battle of kind 1 or 2: CLEAR TIME
+    bool record = false;       // RECORD CHALLENGE, TA: BEST TIME, LOSS TIME, HIT
+    int64_t best_ms = -1, loss_ms = 0;
+    int hits = 0;
     int target_points = 0;     // battle of kind 1: CLEAR POINT
     int next_cap = -1;         // test of kind 6: NEXT CAP CLEAR POINT, -1 = none
     double sp = -1.0, sp_trail = 0.0;   // race of kind 5: the SP bar in place of the names (0..1), -1 = none

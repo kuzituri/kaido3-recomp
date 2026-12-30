@@ -55,6 +55,9 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     ready_ = false;
     solo_ = setup.solo;
     solo_damage_ = setup.solo && setup.solo_damage;
+    loss_time_ = setup.solo && setup.loss_time;
+    loss_wait_ = 0;
+    loss_speed_ = 0.0f;
     gymkhana_ = setup.solo && setup.gymkhana;
     gymkhana_ca_ = gymkhana_ && setup.gymkhana_ca;
     gym_points_ = 0;
@@ -435,6 +438,29 @@ void Battle::update_car_view(int i) {
 }
 
 // go_pass.md section 5: SP rules for battle kind 0, the gap for kinds 3 and 4.
+// FUN_001B1900: the touches of one second make one hit.
+void Battle::tick_loss() {
+    const CarPhysicsState& cs = cars_[0].state();
+    if (cs.wall_hit_count > 0) {
+        loss_speed_ += cs.wall_hits[cs.wall_hit_count - 1].impulse / cars_[0].spec().mass;
+        if (loss_wait_ == 0) loss_wait_ = 60;
+    }
+    if (loss_wait_ > 0 && --loss_wait_ == 0) take_loss();
+}
+
+// FUN_001B6EB0: half a second for each step of the lost speed.
+void Battle::take_loss() {
+    static constexpr float kSteps[7] = {1.0f, 5.0f, 10.0f, 15.0f, 20.0f, 30.0f, 40.0f};
+    if (sp_.hits < 999) {
+        int steps = 1;
+        for (float s : kSteps) steps += loss_speed_ >= s ? 1 : 0;
+        sp_.loss_ms += steps * 500;
+        ++sp_.hits;
+    }
+    loss_wait_ = 0;
+    loss_speed_ = 0.0f;
+}
+
 void Battle::update_sp_rules(bool go) {
     sp_.contact_dmg[0] = false;
     sp_.contact_dmg[1] = false;
@@ -475,6 +501,7 @@ void Battle::update_sp_rules(bool go) {
             ++caps_left_;
             ca_.end_combo();
         }
+        if (loss_time_) tick_loss();
         if (solo_damage_) {
             const CarPhysicsState& cs = cars_[0].state();
             if (cs.wall_hit_count > 0) {
@@ -504,6 +531,7 @@ void Battle::update_sp_rules(bool go) {
             const float whole = views_[0].course_frac + steps - solo_frac_;
             const float part = whole != 0.0f ? (to_goal - solo_frac_) / whole : 1.0f;
             sp_.goal_ms = static_cast<int64_t>(static_cast<float>(sp_.clock_ticks * 1000 / 60) - (1.0f - part) * 0.016666668f * 1000.0f);
+            if (loss_wait_ > 0) take_loss();
             sp_.ended = true;
             (target_points_ < 0 || ca_.total() >= target_points_ ? sp_.player_won : sp_.rival_won) = true;   // FUN_001B8350
         }

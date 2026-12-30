@@ -105,3 +105,17 @@ the saved ghosts (page 0x23) gives the "blocked" sound. Help of the ghost page: 
 Compared with rc4 (HAKONE, no change of a value): even rows 43 to 52 dB at rest and 35 or more in the fades. Odd rows: 2D parts 44 to 52 dB with native rows 2r, the film 51 dB with
 native rows 2r + 1 (it has no field phase of its own). Single frames while a page changes are lower: 3340 26 dB, 5500 29 dB, because the film and the page are one or two labels apart.
 Not compared: other courses, circuits, moves on the option page, the pale and the first ghost icon.
+
+## 7. The race of TIME ATTACK (CODE, SEEN rc7, rc8, rc9)
+
+GO ATTACK: state 0xD, race of mode 0 and kind 2 (FUN_002CD0A0) on the full course, no spectators, words ATTACK FOR TA STYLE. `GarageScene::start_record_race`, `Phase::kRecordRace`.
+
+- Panel 19204 (row 11 of 0x3D6140, FUN_001F02B0): BEST TIME 25.., PLAYER'S TIME 32.., LOSS TIME 48.. (sign 69), HIT 55..57, names 59 maker, 60 type, 61 car, icon 67 = 36 + drive.
+- Rules (flags 0x10000 and 0x20000 at the block +0x9C; FUN_001B1900, FUN_001B6EB0): a touch of a wall starts 60 ticks; the impulses of these ticks divided by the mass are summed; then
+  HIT + 1 and LOSS TIME + 0.5 s x step, step 1 to 8 at 1, 5, 10, 15, 20, 30, 40 m/s. A hit still waiting at the goal counts there. The record is the sum of the sections and LOSS TIME.
+- Pause menu: CONTINUE, BGM, SE, VIBRATION, RETIRE (no RETRY).
+- Sections (flag 4, FUN_001B7F80; points of the course in the table 0x3B0A98): "CHECK POINT n", the time of the section and the difference to the best run for 60 frames (group 3, part 58).
+- Result: page of its own with SECTION 1 to 9, LOSS TIME, TOTAL TIME, RP, then PASSWORD and RETRY / 3 pale icons / EXIT.
+
+Compared with rc7 (HAKONE, daytime, before the start): 36.9 to 39.8 dB in both fields. **Not ported**: the check points, the result page (that of PRACTICE is shown for now), the new record,
+RP, the password, the ghost, the replay file.

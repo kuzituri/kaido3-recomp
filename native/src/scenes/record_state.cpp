@@ -94,7 +94,11 @@ Record::Event Record::tick(int64_t L, uint16_t edges) {
             turn(L, Page::kConfirm);
             return Event::kOk;
         case Page::kConfirm:
-            if (go == 0 && car >= 0) return Event::kBlocked;   // not ported yet
+            if (go == 0 && car >= 0) {
+                leave = L;
+                goal = Goal::kRace;
+                return Event::kOk;
+            }
             if (go == 1) {
                 leave = L;
                 goal = Goal::kCourse;
