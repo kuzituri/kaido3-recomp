@@ -240,6 +240,8 @@ private:
     void texts_19329(Ctx& cx) const;
     void texts_icons(Ctx& cx) const;
     void car_block(Ctx& cx, const game::CarStats* override_stats = nullptr, bool marks = true) const;   // the stats block: badges, names and numbers
+    void car_block_of(Ctx& cx, uint32_t car_id, const uint8_t* record) const;  // FUN_00222AF0 for an explicit car record
+    void car_block_draw(Ctx& cx, uint32_t car_id, const game::CarStats& s, const game::CarStats* base, bool marks) const;
     struct CarInfo {
         uint32_t car_id = 0;
         game::CarStats stats;

@@ -97,6 +97,13 @@ public:
     bool start_tape(const replayio::Race& tape, int64_t first_label);   // REPLAY THEATER: plays a file; false = it cannot be played
     bool tape_left() const { return tape_left_; }                       // END REPLAY was chosen and the last fade is over
     void close_tape();                                                  // puts the save back; called by the owner after tape_left()
+    // TIE-UP SPONSOR: COURSE DATA for rival id, and the test race (borrowing the sponsor's car).
+    void start_sponsor_course(int64_t first_label, int rival_id);
+    int64_t sponsor_course_exit_label() const { return sponsor_course_exit_; }
+    void start_sponsor_race(int64_t first_label, int rival_id, int car_id, bool shift_assist);
+    int64_t sponsor_race_exit_label() const { return sponsor_race_exit_; }
+    int sponsor_result_kind() const { return sponsor_result_kind_; }
+    int sponsor_result_sponsor() const { return sponsor_result_sponsor_; }
     // Night HOME -> GO PASS (screen 0x0B) and parking area (screen 0x09).
     void start_go_pass(int64_t first_label);
     bool go_pass_on() const { return go_pass_on_ || parking_on_ || practice_on_ || category_on_; }
@@ -184,9 +191,12 @@ private:
     void tick_practice(int64_t L, const PadFrame& in);
     void tick_category(int64_t L, const PadFrame& in);
     void open_course_data(int64_t L);
+    void open_course_data_rival(int64_t first, int rival_id, int course);
     void open_course_data_practice(int64_t L);
     void open_course_data_category(int64_t L);
     void tick_course_data(int64_t L, const PadFrame& in);
+    void borrow_car(const uint8_t* record, bool clear_headlight_glow);
+    void restore_car();
     void start_practice(int course, int start, int goal, int kind, int assist);
     void start_category_race(const game::CategoryEvent& ev, int assist);
     void draw_go_pass(int64_t L, GsBatch& gs);
@@ -319,6 +329,12 @@ private:
     bool practice_on_ = false;
     bool category_on_ = false;
     bool parking_battle_ = false;
+    bool sponsor_course_on_ = false;
+    int64_t sponsor_course_exit_ = -1;
+    bool sponsor_race_ = false;
+    int64_t sponsor_race_exit_ = -1;
+    int sponsor_result_kind_ = 1;
+    int sponsor_result_sponsor_ = 0;
     int battle_rival_id_ = -1;
     bool battle_shift_assist_ = false;
     uint32_t parking_rng_ = 0;

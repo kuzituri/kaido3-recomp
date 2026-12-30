@@ -1,6 +1,7 @@
 #include "scenes/garage_scene.h"
 
 #include "scenes/battle_reward.h"
+#include "scenes/tieup_sponsor.h"
 
 #include <algorithm>
 #include <chrono>
@@ -176,6 +177,35 @@ void GarageScene::start_dev_battle(int rival_id, int64_t first_label) {
     start_race(first_label, first_label);
 }
 
+void GarageScene::borrow_car(const uint8_t* record, bool clear_headlight_glow) {
+    if (!save_ || !save_->usable() || save_->sys.size() < 0x3880 + 0xD8 || !record) return;
+    if (!tape_saved_ok_) {
+        std::copy_n(save_->sys.begin() + 0x387C, 4, tape_saved_index_.begin());
+        std::copy_n(save_->sys.begin() + 0x3880, 0xD8, tape_saved_car_.begin());
+        tape_saved_ok_ = true;
+    }
+    std::copy_n(record, 0xD8, save_->sys.begin() + 0x3880);
+    save_->select_car(-1);
+    if (g3d_ok_ && r_) {
+        std::string err;
+        // SEEN: the headlights of our car do not glow like their part (grade 2, colour 2); the standard glow is the nearest, a little too weak.
+        if (clear_headlight_glow) std::fill_n(save_->sys.begin() + 0x3880 + 0x3D, 2, uint8_t{0});
+        const std::shared_ptr<CarFiles> car = Garage3D::read_car(toc_, *game_, *save_, err);
+        if (clear_headlight_glow) std::copy_n(record + 0x3D, 2, save_->sys.begin() + 0x3880 + 0x3D);
+        car_ok_ = car && g3d_.use_car(*r_, *car, err);
+        if (!err.empty()) log_error("garage: borrowed car not shown: %s", err.c_str());
+    }
+}
+
+void GarageScene::restore_car() {
+    if (tape_saved_ok_ && save_ && save_->sys.size() >= 0x3880 + 0xD8) {
+        std::copy(tape_saved_index_.begin(), tape_saved_index_.end(), save_->sys.begin() + 0x387C);
+        std::copy(tape_saved_car_.begin(), tape_saved_car_.end(), save_->sys.begin() + 0x3880);
+        tape_saved_ok_ = false;
+        save_generation_ = save_->generation - 1;
+    }
+}
+
 bool GarageScene::start_tape(const replayio::Race& tape, int64_t first_label) {
     if (!save_ || !save_->usable() || save_->sys.size() < 0x3880 + 0xD8) return false;
     // 0 RECORD CHALLENGE, 2 battle, 4 practice
@@ -184,20 +214,7 @@ bool GarageScene::start_tape(const replayio::Race& tape, int64_t first_label) {
     if (tape.cars.empty() || tape.cars[0].record.size() < 0xD8) return false;
     if (tape.race_type == 2 && (tape.rival_id < 0 || tape.rival_id >= RivalTable::kCount)) return false;
 
-    std::copy_n(save_->sys.begin() + 0x387C, 4, tape_saved_index_.begin());
-    std::copy_n(save_->sys.begin() + 0x3880, 0xD8, tape_saved_car_.begin());
-    tape_saved_ok_ = true;
-    std::copy_n(tape.cars[0].record.begin(), 0xD8, save_->sys.begin() + 0x3880);
-    save_->select_car(-1);
-    if (g3d_ok_ && r_) {
-        std::string err;
-        // SEEN: the headlights of our car do not glow like their part (grade 2, colour 2); the standard glow is the nearest, a little too weak.
-        std::fill_n(save_->sys.begin() + 0x3880 + 0x3D, 2, uint8_t{0});
-        const std::shared_ptr<CarFiles> car = Garage3D::read_car(toc_, *game_, *save_, err);
-        std::copy_n(tape.cars[0].record.begin() + 0x3D, 2, save_->sys.begin() + 0x3880 + 0x3D);
-        car_ok_ = car && g3d_.use_car(*r_, *car, err);
-        if (!err.empty()) log_error("replay: tape car not shown: %s", err.c_str());
-    }
+    borrow_car(tape.cars[0].record.data(), true);
 
     tape_ = tape;
     tape_on_ = true;
@@ -253,14 +270,39 @@ bool GarageScene::start_tape(const replayio::Race& tape, int64_t first_label) {
 }
 
 void GarageScene::close_tape() {
-    if (tape_saved_ok_ && save_ && save_->sys.size() >= 0x3880 + 0xD8) {
-        std::copy(tape_saved_index_.begin(), tape_saved_index_.end(), save_->sys.begin() + 0x387C);
-        std::copy(tape_saved_car_.begin(), tape_saved_car_.end(), save_->sys.begin() + 0x3880);
-        tape_saved_ok_ = false;
-        save_generation_ = save_->generation - 1;
-    }
+    restore_car();
     tape_on_ = false;   // tape_left_ stays: black until another screen starts
     tape_ = replayio::Race{};
+}
+
+void GarageScene::start_sponsor_course(int64_t first_label, int rival_id) {
+    tape_left_ = false;
+    started_ = true;
+    sponsor_course_on_ = true;
+    sponsor_course_exit_ = -1;
+    const RivalTable::BattleParams bp = art_.info().rivals().battle_params(rival_id);
+    open_course_data_rival(first_label, rival_id, game::course_of_list(bp.course));
+    info_.keep(first_label - 1);
+    info_.keep(first_label);
+    if (log_) log_info("tieup: COURSE DATA rival=%d course=%d (first draw label %lld)",
+                       rival_id, bp.course, static_cast<long long>(first_label));
+}
+
+void GarageScene::start_sponsor_race(int64_t first_label, int rival_id, int car_id, bool shift_assist) {
+    tape_left_ = false;
+    started_ = true;
+    enter_ = first_label;
+    dev_battle_id_ = -1;
+    parking_battle_ = false;
+    sponsor_race_ = true;
+    sponsor_race_exit_ = -1;
+    battle_rival_id_ = rival_id;
+    battle_shift_assist_ = shift_assist;
+    const auto rec = art_.info().rivals().record(car_id);
+    borrow_car(rec.data(), false);
+    start_race(first_label, first_label);
+    if (log_) log_info("tieup: sponsor race rival=%d car=%d assist=%d (first draw label %lld)",
+                       rival_id, car_id, shift_assist ? 1 : 0, static_cast<long long>(first_label));
 }
 
 void GarageScene::start_go_pass(int64_t first_label) {
@@ -348,6 +390,10 @@ void GarageScene::tick() {
     }
     if (race_ready_ && race_first_ >= 0 && L >= race_first_) {
         tick_race(L, in);
+        return;
+    }
+    if (sponsor_course_on_) {
+        tick_course_data(L, in);
         return;
     }
     if (go_pass_on_) {
@@ -566,7 +612,7 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
             }
             else if (replay_) end_replay();
             else if (again_) retry_practice(L);
-            else if (category_race_ || parking_battle_ || practice_race_) {
+            else if (category_race_ || parking_battle_ || sponsor_race_ || practice_race_) {
                 if (category_race_) set_category_result(6);
                 battle_result_.open_retired();
                 retired_result_ = true;
@@ -671,6 +717,16 @@ void GarageScene::use_options(const game::RacePause::Values& v) {
 }
 
 void GarageScene::finish_battle(bool win, int64_t L) {
+    if (sponsor_race_) {
+        sponsor_result_sponsor_ = battle_rival_id_ - 0x18D;
+        sponsor_result_kind_ = tieup::apply_sponsor_result(*save_, sponsor_result_sponsor_, battle_rival_id_, win);
+        close_race();
+        restore_car();
+        sponsor_race_ = false;
+        sponsor_race_exit_ = L + load_waits::frames(1, 1);
+        art_.kit().cars_changed();
+        return;
+    }
     if (category_race_) {
         leave_category_race(L, false);
         return;
@@ -1307,6 +1363,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
                 race_hud_state_.gym_next_gate = battle_.gym().next();
                 race_hud_state_.gym_points = battle_.gym_points();
             }
+            if (battle_on_ && battle_.next_cap_mark() > 0) race_hud_state_.next_cap = battle_.next_cap_mark();
             if (race_hud_state_.caps && !replay_) {
                 const bool rose = race_hud_state_.ca.rising();
                 race_hud_state_.ca.tick(battle_.ca(), sp.ended);
@@ -3200,22 +3257,26 @@ void GarageScene::tick_parking(int64_t L, const PadFrame& in) {
     }
 }
 
-// COURSE DATA of the parking area: the map page of COURSE INFO for the race against this rival (FUN_0024A640).
-void GarageScene::open_course_data(int64_t L) {
-    const int id = parking_.current_rival(*save_);
-    const RivalTable::BattleParams bp = art_.info().rivals().battle_params(id);
+// COURSE DATA of the parking area or TIE-UP SPONSOR: the map page of COURSE INFO for the race against this rival (FUN_0024A640).
+void GarageScene::open_course_data_rival(int64_t first, int rival_id, int course) {
+    const RivalTable::BattleParams bp = art_.info().rivals().battle_params(rival_id);
     info_ = {};
     info_.item = kCourseInfoItem;
-    info_.first = L + kCancelFade + load_waits::frames(41, 1);
-    if (id >= 0x1BF)   // rivals of the story and bosses: always the whole course downhill
-        info_.course.open_battle(info_.first, parking_.course, 9, 0, false);
+    info_.first = first;
+    if (rival_id >= 0x1BF)   // rivals of the story and bosses: always the whole course downhill
+        info_.course.open_battle(info_.first, course, 9, 0, false);
     else if (bp.course == 0x14)   // the race is a GYMKHANA level
         info_.course.open_gymkhana(info_.first, std::clamp(static_cast<int>(bp.points[0]) - 1, 0, 9));
     else
-        info_.course.open_battle(info_.first, parking_.course, static_cast<int16_t>(bp.start_pos[0]), static_cast<int16_t>(bp.start_pos[1]),
+        info_.course.open_battle(info_.first, course, static_cast<int16_t>(bp.start_pos[0]), static_cast<int16_t>(bp.start_pos[1]),
                                  bp.battle_kind == 1 || bp.battle_kind == 6);
-    info_.keep(L);
     info_pad_.reset();
+}
+
+void GarageScene::open_course_data(int64_t L) {
+    const int id = parking_.current_rival(*save_);
+    open_course_data_rival(L + kCancelFade + load_waits::frames(41, 1), id, parking_.course);
+    info_.keep(L);
     if (log_) log_info("parking: COURSE DATA of rival %d, course %d, points %d to %d (label %lld)", id, parking_.course, info_.course.start(),
                        info_.course.goal(), static_cast<long long>(L));
 }
@@ -3224,7 +3285,11 @@ void GarageScene::tick_course_data(int64_t L, const PadFrame& in) {
     const uint16_t edges = info_pad_.edges(in);
     if (info_.leave >= 0) {
         if (L >= info_.end()) {
-            if (category_on_) category_.back_from_info(info_.end(), category_lens_);
+            if (sponsor_course_on_) {
+                sponsor_course_exit_ = info_.end();
+                sponsor_course_on_ = false;
+                info_ = {};
+            } else if (category_on_) category_.back_from_info(info_.end(), category_lens_);
             else if (practice_on_) practice_.back_from_info(info_.end(), practice_lens_);
             else parking_.back_from_info(info_.end());   // the original reads the cars again
         }
@@ -3490,7 +3555,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         : -1;
     const bool tape_practice = tape_on_ && tape_.race_type != 2;
     const int active_rival = tape_on_ ? (tape_practice ? -1 : tape_.rival_id)
-                           : (dev_battle_id_ >= 0) ? dev_battle_id_ : (parking_battle_ ? battle_rival_id_ : cat_rival_id);
+                           : (dev_battle_id_ >= 0) ? dev_battle_id_ : (parking_battle_ || sponsor_race_) ? battle_rival_id_ : cat_rival_id;
     const bool solo = tape_on_ ? tape_practice : (practice_race_ || (category_race_ && !cat_vs_rival));
     const bool gym_ta = !tape_on_ && category_race_ && category_race_gym_ && category_race_ev_.kind == 7;
     const bool gym_ca = !tape_on_ && category_race_ && category_race_gym_ && category_race_ev_.kind == 8;
@@ -3501,8 +3566,13 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     // Kinds 1 (CA) and 2 (TA): against the clock and a mark. A rival never beaten who failed the level for us asks less (FUN_00327940).
     const auto params = is_battle && !solo && !tape_on_ ? art_.info().rivals().battle_params(active_rival) : RivalTable::BattleParams{};
     const uint32_t battle_kind = tape_on_ ? tape_.kind : params.battle_kind;
-    const bool alone = solo || (!cat_vs_rival && (battle_kind == 1 || battle_kind == 2));
-    const bool easier = is_battle && !solo && !cat_vs_rival && !tape_on_ && save_->usable() && save_->u32(0x49CC + 6 * static_cast<size_t>(active_rival)) >> 16 == 0 &&
+    const bool sponsor_gym = !tape_on_ && sponsor_race_ && battle_kind == 7;
+    const int sponsor_gym_lv = std::clamp(static_cast<int>(params.points[0]) - 1, 0, 9);
+    const bool test_tac = !tape_on_ && sponsor_race_ && battle_kind == 5, test_cat = !tape_on_ && sponsor_race_ && battle_kind == 6;   // FUN_002711F0: only kinds 0, 3 and 4 have a rival
+    const bool alone = solo || sponsor_gym || test_tac || test_cat || (!cat_vs_rival && (battle_kind == 1 || battle_kind == 2));
+    // Table at 0x49CC ends at 0x165: sponsor test rivals (>= 0x165) never set easier.
+    const bool easier = is_battle && !solo && !cat_vs_rival && !tape_on_ && active_rival < 0x165 && save_->usable() &&
+                        save_->u32(0x49CC + 6 * static_cast<size_t>(active_rival)) >> 16 == 0 &&
                         (save_->u32(0xCA0 + static_cast<size_t>(active_rival) / 32 * 4) >> (active_rival % 32) & 1u) != 0;
     game::CourseSelect sel;
     if (tape_on_) {
@@ -3539,6 +3609,14 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         sel.weather = save.usable() ? game::course_weather(sel.course, save.weather()) : 0;
         sel.night = save.usable() && save.night() ? 1 : 0;
         if (sel.night) sel.ca_open = save.u32(0xCE4 + 4 * static_cast<size_t>(practice_.course));
+    } else if (sponsor_gym) {
+        const saveio::SaveData& save = art_.kit().save();
+        sel.course = game::kCourseGymkhana;
+        sel.dir = 1;
+        sel.start_entry = 0;
+        sel.goal_entry = 1;
+        sel.weather = save.usable() ? game::course_weather(sel.course, save.weather()) : 0;
+        sel.night = save.usable() && save.night() ? 1 : 0;
     } else if (is_battle) {
         const auto bp = art_.info().rivals().battle_params(active_rival);
         const saveio::SaveData& save = art_.kit().save();
@@ -3578,18 +3656,18 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     race_hud_state_.limit_ms = tape_on_ ? (alone && !solo ? tape_.limit_ms : -1)
                              : (cat_ca || gym_ca) ? static_cast<int64_t>(category_race_ev_.ca_limit_frames) * 1000 / 60
                              : (cat_ta || gym_ta) ? static_cast<int64_t>(category_race_ev_.targets[0]) * 1000 / 60
-                             : (alone && !solo) ? static_cast<int64_t>(params.limit[easier]) * 1000 / 60 : -1;
+                             : (alone && !solo && !test_cat) ? static_cast<int64_t>(params.limit[easier]) * 1000 / 60 : -1;
     race_hud_state_.target_points = tape_on_ ? tape_.target_points
                                   : (cat_ca || gym_ca) ? static_cast<int>(category_race_ev_.targets[0]) : params.points[easier];
-    race_hud_state_.sp = cat_tac ? 1.0 : -1.0;
-    race_hud_state_.caps = tape_on_ ? (tape_.kind == 1) : category_race_ ? cat_ca : solo ? practice_.kind == 1 : params.battle_kind == 1;
-    race_hud_state_.gym_level = !tape_on_ && category_race_gym_ ? category_race_gym_level_ : -1;
+    race_hud_state_.sp = cat_tac || test_tac ? 1.0 : -1.0;
+    race_hud_state_.caps = tape_on_ ? (tape_.kind == 1) : category_race_ ? cat_ca : solo ? practice_.kind == 1 : params.battle_kind == 1 || test_cat;
+    race_hud_state_.gym_level = !tape_on_ && category_race_gym_ ? category_race_gym_level_ : sponsor_gym ? sponsor_gym_lv : -1;
     race_hud_state_.gym_ca = gym_ca;
     race_hud_state_.gym_next_gate = 0;
     race_hud_state_.gym_points = 0;
     race_hud_state_.ca.reset();
     battle_hud_state_.points = race_hud_state_.caps ? 0 : -1;
-    race_hud_state_.mt = tape_on_ ? !tape_.cars[0].automatic : category_race_ ? category_race_assist_ == 0 : solo ? practice_.assist != 0 : parking_battle_ ? !battle_shift_assist_ : !r.shift_assist;
+    race_hud_state_.mt = tape_on_ ? !tape_.cars[0].automatic : category_race_ ? category_race_assist_ == 0 : solo ? practice_.assist != 0 : (parking_battle_ || sponsor_race_) ? !battle_shift_assist_ : !r.shift_assist;
     race_hud_state_.night = sel.night;
     {   // FUN_00313B20(0) + 0x21D44, a 32-bit value: the mirror of the view from the seat
         const saveio::SaveData& save = art_.kit().save();
@@ -3632,7 +3710,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     rival_lamps_.head = sel.night ? 1.0f : 0.0f;
     rival_lamps_.pool = true;
     rival_lamps_.tail = sel.night || sel.weather != 0 ? 1.0f : 0.0f;
-    battle_result_.reset(solo, !tape_on_ && category_race_);
+    battle_result_.reset(solo || sponsor_gym, !tape_on_ && category_race_);
     category_result_set_ = false;
     battle_hud_state_ = race::BattleHudState{};
     race_first_ = first;
@@ -3694,18 +3772,32 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     bs.solo = true;
                     bs.caps = tape_on_ ? (tape_.kind == 1) : practice_.kind == 1;
                     bs.solo_grid = {sc.slot, sc.slot_ahead, sc.slot_behind, sc.slot_right, sc.slot_left};
+                } else if (sponsor_gym) {
+                    const race::RaceCamera& sc = course_.start_camera();
+                    bs.solo = true;
+                    bs.gymkhana = true;
+                    bs.gymkhana_ca = false;
+                    bs.gymkhana_gates = gymkhana_table_.level(sponsor_gym_lv).gates;
+                    bs.gymkhana_grid = course_.cones().grid();
+                    bs.limit_ticks = params.limit[0];
+                    bs.target_points = -1;
+                    bs.solo_grid = {sc.slot, sc.slot_ahead, sc.slot_behind, sc.slot_right, sc.slot_left};
+                    bs.battle_kind = 7;
                 } else {
                     bs.solo = alone;
-                    bs.caps = battle_kind == 1;
-                    if (alone) bs.limit_ticks = tape_on_ ? tape_limit_ticks : bp.limit[easier];
-                    if (bs.caps) bs.target_points = tape_on_ ? tape_.target_points : bp.points[easier];
+                    bs.caps = battle_kind == 1 || test_cat;
+                    bs.solo_damage = test_tac;
+                    if (test_cat) bs.cap_marks = game::cap_marks(*game_, bp.limit[0]);
+                    if (alone && !test_cat) bs.limit_ticks = tape_on_ ? tape_limit_ticks : bp.limit[easier];
+                    if (bs.caps && !test_cat) bs.target_points = tape_on_ ? tape_.target_points : bp.points[easier];
                     bs.easier = easier;
-                    bs.ghost = alone && (!save.usable() || save.u32(0x21D5C) != 0);   // OPTION: GHOST
+                    bs.ghost = alone && !sponsor_race_ && (!save.usable() || save.u32(0x21D5C) != 0);   // OPTION: GHOST
                     if (const uint8_t* row = art_.info().rivals().raw_row(active_rival)) {
                         bs.rival_car_id = static_cast<uint32_t>(static_cast<int16_t>(row[0x170] | (row[0x171] << 8)));
                     }
                     bs.rival_record = art_.info().rivals().record(active_rival);
                 }
+                race_hud_state_.next_cap = bs.cap_marks.empty() ? -1 : bs.cap_marks[0];
                 bs.battle_kind = tape_on_ ? tape_.kind : cat_vs_rival ? category_race_ev_.kind : bp.battle_kind;
                 bs.ability = tape_on_ ? tape_.ability : bp.ability;
                 bs.speed_factor = tape_on_ ? tape_.speed_factor : (sel.weather == 0 || sel.weather == 3) ? bp.speed_dry : bp.speed_wet;
@@ -3721,8 +3813,8 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     race_vibration_.reset();
                     vibration_on_ = !save.usable() || (save.u8(0x21D64) | save.u8(0x21D65) | save.u8(0x21D66) | save.u8(0x21D67)) != 0;
                     race_hud_state_.brake_frac = 0.0;
-                    battle_hud_state_.solo = solo;
-                    battle_hud_state_.gymkhana = !tape_on_ && category_race_gym_;
+                    battle_hud_state_.solo = solo || sponsor_gym;
+                    battle_hud_state_.gymkhana = !tape_on_ && (category_race_gym_ || sponsor_gym);
                     battle_hud_state_.alone = alone;
                     battle_hud_state_.ghost = battle_.has_ghost();
                     battle_hud_state_.rival_id = active_rival;
@@ -3808,7 +3900,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     if (r_ && !hud_ready_) {
         std::string eh;
         hud_ready_ = race_hud_.load(*r_, *game_, art_.kit(), player_car().spec().tach_type, player_car().spec().speed_dial, course_.cones().any(), eh,
-                                    !tape_on_ && category_race_gym_ ? category_race_gym_level_ : -1);
+                                    !tape_on_ && category_race_gym_ ? category_race_gym_level_ : sponsor_gym ? sponsor_gym_lv : -1);
         if (!hud_ready_) log_info("race: HUD not loaded: %s", eh.c_str());
     }
     if (log_) log_info("test_run: race start requested (label %lld): course=%d direction=%d weather=%d night=%d shift_assist=%d",
@@ -3924,6 +4016,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 const Words words = tape_on_ ? (tape_.race_type == 0 ? Words::kAttack : tape_.race_type != 2 ? Words::kPractice : Words::kBattle)
                                   : category_race_ && category_race_ev_.kind != 5 ? Words::kCategory
                                   : practice_race_ ? Words::kPractice
+                                  : sponsor_race_ ? Words::kSponsor
                                   : battle_on_ ? Words::kBattle
                                   : Words::kTestRun;
                 race_hud_.draw_countdown(art_.kit(), n, words, fb_, cd_draws, race_hud_state_.caps);
@@ -3936,7 +4029,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 battle_hud_.draw_overlay(art_.kit(), bhs, battle_result_, fb_, ov_draws);
                 for (const GsDraw& d : ov_draws) emit_draw(d, gs);
             }
-            if (retire_at_ >= 0 && (category_race_ || parking_battle_ || practice_race_) && !replay_ && Lr >= retire_at_) {
+            if (retire_at_ >= 0 && (category_race_ || parking_battle_ || sponsor_race_ || practice_race_) && !replay_ && Lr >= retire_at_) {
                 std::vector<GsDraw> word;
                 battle_hud_.draw_banner(art_.kit(), Lr - retire_at_, race::BattleHud::Banner::kRetire, fb_, word);
                 for (const GsDraw& d : word) emit_draw(d, gs);

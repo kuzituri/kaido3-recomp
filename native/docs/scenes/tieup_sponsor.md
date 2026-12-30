@@ -1,6 +1,6 @@
 # TIE-UP SPONSOR (screen 0x2B, day HOME icon 3)
 
-Status: the list, the questions and the result pages are built (`scenes/tieup_sponsor.cpp`; 42 - 49 dB, both rows, one blink phase 35.6); the battle page and the race are not (OK gives the refused cue). FACT = read in the code, SEEN = picture of PCSX2_ref.
+Status: built (`scenes/tieup_sponsor.cpp`, race in `garage_scene.cpp`). List, questions, result pages 42 - 49 dB; battle page 42 - 50 dB (car region aligned on its own, loading takes another time); countdown and race of a CAT and a TAC test 35.0 - 36.4 dB (even and odd rows are swapped in those captures). Not compared: a won race, the other kinds, the end of a race. FACT = read in the code, SEEN = picture of PCSX2_ref.
 
 - Ctor FUN_002FCCC0, vtable 0x3E2C30: build 2FC6B0, enter 2FC670 / 2F9380, redraw and input 2FC5E0, 2F90E0, 2FB700, 2FB220, 2FAD90, leave 23EDF0 (roles to be confirmed).
 - UI instances (list 0x3C5EA0[0x2B]): 0x25..0x27, 0xF1..0xF7, 0x117..0x122, 0x21, 0x143 and the common set.
@@ -119,3 +119,12 @@ Battle page (states 5, 6, 7; FACT: FUN_002F93F0):
   SPONSOR INFO already draws 19449 and 19451.
 - SEEN: the backdrop 19449 stands at the end of its entry (dots) behind all pages; its entry plays again with that of the list after every result page, also for 0xB. The help line is there from the
   first label of the entry. Texts of the result pages are centred in their box, 22 lines apart. The light of YES / NO in 0x122 = parts 6, 7 (group 2); the loop 0x14F of SUCCESS runs from the first label.
+
+## Kinds of the race (FACT: FUN_002711F0, FUN_001B3E40, FUN_001B1900, race type byte 3)
+
+- Only the kinds 0, 3 and 4 have the rival's car; 1, 2, 5, 6, 7 are driven alone, no ghost. Sponsors 0..39 use the kinds 0, 2, 3, 4, 5, 6, 7 (none has kind 1).
+- 5 TAC: goal, SP 12000 with wall damage x1.5, time limit = word +0x18; panel 19200.
+- 6 CAT: goal and caps, no time limit; word +0x18 = row of 0x3C7070 (0x24 bytes: number, points of up to 8 caps). When a cap is left with fewer points than its mark the race is lost, else the count of good caps in a row starts again
+  and the next mark is shown; panel 19196 = NEXT CAP CLEAR POINT (parts 0..5, frames from 3) and REST THE CAP (7, 8, frames from 14) (FUN_001F2880). The battle page shows the sum of the marks with "pts".
+- SEEN: the words of the countdown are SPONSOR / TEST / READY (frames 25, 26, 22 of 19191).
+- SEEN: the battle page uses camera preset B and room 4; the car turns from the moment it is loaded; parts 4, 5 of 19452 = gold tiles.

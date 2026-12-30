@@ -803,15 +803,13 @@ const HomeArt::CarInfo& HomeArt::car(int index) const {
 }
 
 // FUN_00222AF0.
-void HomeArt::car_block(Ctx& cx, const game::CarStats* override_stats, bool marks) const {
-    const CarInfo& c = car(cx.car_index == INT_MIN ? save().current_index() : cx.car_index);
-    const game::CarStats& s = override_stats ? *override_stats : c.stats;
+void HomeArt::car_block_draw(Ctx& cx, uint32_t car_id, const game::CarStats& s, const game::CarStats* base, bool marks) const {
     cx.frame_ov[{cx.car_pkid, 0}] = static_cast<uint32_t>(s.drive_icon);
     cx.frame_ov[{cx.car_pkid, 1}] = s.turbo ? 7u : 6u;
     walk(cx, cx.car_pkid, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     small_row(cx, 2, msg(static_cast<uint32_t>(s.maker_msg)), 0);
-    small_row(cx, 3, msg(0x16 + c.car_id), 0);
-    small_row(cx, 4, msg(0x142 + c.car_id), kCpBank);
+    small_row(cx, 3, msg(0x16 + car_id), 0);
+    small_row(cx, 4, msg(0x142 + car_id), kCpBank);
     const auto number = [&](uint32_t part, int v, int decimals) {
         std::vector<uint32_t> codes(5, kPalDash);   // dashes: the numbers of a rival car are secret
         if (s.known) {
@@ -833,16 +831,31 @@ void HomeArt::car_block(Ctx& cx, const game::CarStats* override_stats, bool mark
     small_row(cx, 15, {108, 24}, kCpBank);
     small_row(cx, 16, {107}, kCpBank);
     small_row(cx, 17, {107}, kCpBank);
-    if (override_stats == nullptr || !s.known || !marks) return;
+    if (base == nullptr || !s.known || !marks) return;
     // Up (0x313) or down (0x314) marks against the car as it is; a lighter car is the better one (FUN_00222AF0).
     const auto mark = [&](uint32_t part, double now, double then, bool less_is_better) {
         if (now == then) return;
         const bool down = then < now;
         small_row(cx, part, msg(down ? 0x314u : 0x313u), down != less_is_better ? 4 : 2);
     };
-    mark(18, c.stats.weight_kg, s.weight_kg, true);
-    mark(20, c.stats.ps, s.ps, false);
-    mark(21, c.stats.torque_x10, s.torque_x10, false);
+    mark(18, base->weight_kg, s.weight_kg, true);
+    mark(20, base->ps, s.ps, false);
+    mark(21, base->torque_x10, s.torque_x10, false);
+}
+
+void HomeArt::car_block(Ctx& cx, const game::CarStats* override_stats, bool marks) const {
+    const CarInfo& c = car(cx.car_index == INT_MIN ? save().current_index() : cx.car_index);
+    const game::CarStats& s = override_stats ? *override_stats : c.stats;
+    car_block_draw(cx, c.car_id, s, override_stats ? &c.stats : nullptr, marks);
+}
+
+void HomeArt::car_block_of(Ctx& cx, uint32_t car_id, const uint8_t* record) const {
+    game::CarStats s;
+    std::string err;
+    if (game_ && record && !game::car_stats(*game_, car_id, record, s, err)) {
+        log_error("car %u: no numbers: %s", car_id, err.c_str());
+    }
+    car_block_draw(cx, car_id, s, nullptr, false);
 }
 
 void HomeArt::help_text(Ctx& cx) const {

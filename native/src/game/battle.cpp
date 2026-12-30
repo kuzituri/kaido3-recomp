@@ -61,6 +61,8 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     gym_.clear();
     limit_ticks_ = setup.limit_ticks;
     target_points_ = setup.target_points;
+    cap_marks_ = setup.cap_marks;
+    caps_left_ = 0;
     ghost_ = GhostRun{};
     ghost_in_ = CarInput{};
     ghost_frame_ = 0;
@@ -458,10 +460,20 @@ void Battle::update_sp_rules(bool go) {
             }
             return;
         }
+        const int rest_before = caps_ ? ca_.rest() : 0;
         if (caps_) {
             const int rest = ca_.rest(), had = ca_.section();
             ca_.tick(cars_[0], views_[0].course_idx, views_[0].slip_rad, cars_[0].state().wall_hit_count > 0);
             if (ca_.rest() != rest) log_info("practice: cap %s at %lld, %d points, total %d, %d in a row", ca_.lost() ? "lost" : "done", static_cast<long long>(sp_.clock_ticks), ca_.lost() ? had : ca_.section(), ca_.total(), ca_.combo());
+        }
+        if (caps_ && !cap_marks_.empty() && ca_.rest() != rest_before) {   // FUN_001B1900, flag 0x200
+            if (ca_.section() < next_cap_mark()) {
+                sp_.ended = true;
+                sp_.rival_won = true;
+                return;
+            }
+            ++caps_left_;
+            ca_.end_combo();
         }
         if (solo_damage_) {
             const CarPhysicsState& cs = cars_[0].state();

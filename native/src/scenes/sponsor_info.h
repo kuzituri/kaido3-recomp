@@ -16,6 +16,8 @@ public:
     static constexpr int kCount = 40;
     bool load(const IFileSource& game, std::string& err);
     int money(int id) const { return money_[static_cast<size_t>(id)]; }   // of the contract, in units of 1,000 CP
+    int test_car(int id) const { return (id >= 0 && id < kCount) ? 0x165 + car_num_[static_cast<size_t>(id)] : -1; }      // s16 +0x20
+    int test_rival(int id) const { return (id >= 0 && id < kCount) ? 0x18D + test_num_[static_cast<size_t>(id)] : -1; }   // s16 +0x22
     static bool contracted(const saveio::SaveData& s, int id) { return (s.u8(0xCE54 + static_cast<size_t>(id) / 8) >> (id % 8) & 1) != 0; }
     static int contracts(const saveio::SaveData& s) {
         int n = 0;
@@ -33,6 +35,8 @@ public:
 
 private:
     std::array<int, kCount> money_{};
+    std::array<int16_t, kCount> car_num_{};
+    std::array<int16_t, kCount> test_num_{};
 };
 
 struct SponsorInfo {

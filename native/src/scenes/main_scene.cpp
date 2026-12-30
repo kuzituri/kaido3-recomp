@@ -172,6 +172,8 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kGarage:
     case Phase::kDayShop:
     case Phase::kGoPass:
+    case Phase::kSponsorCourse:
+    case Phase::kSponsorRace:
     case Phase::kTheater:
     case Phase::kReplays:
     case Phase::kReplay:
@@ -237,8 +239,22 @@ void MainScene::flow_tick(uint64_t t) {
             // HOME -> GARAGE placeholder: the 0x0A screen takes over at OK label + 53 (home.md 10.7; the first 0x0A draw
             // of the oracle is at V 11933 = OK V + 53). Before that the HOME frame is black (k > 40), so the switch is not visible.
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t scl = home_->sponsor_course_label();
+            const int64_t srl = home_->sponsor_race_label();
             const int64_t gl = home_->next_label();
-            if (gl >= 0 && L >= gl && home_->end_game_save()) {
+            if (scl >= 0 && L >= scl) {
+                home_->close_sponsor_car();
+                leave(Phase::kSponsorCourse, t);
+                garage_->start_sponsor_course(scl, home_->sponsor_rival_id());
+                if (flow_.log_events) log_info("flow: sponsor COURSE DATA tick=%llu (first draw label %lld)",
+                                               static_cast<unsigned long long>(t), static_cast<long long>(scl));
+            } else if (srl >= 0 && L >= srl) {
+                home_->close_sponsor_car();
+                leave(Phase::kSponsorRace, t);
+                garage_->start_sponsor_race(srl, home_->sponsor_rival_id(), home_->sponsor_car_id(), home_->sponsor_shift_assist());
+                if (flow_.log_events) log_info("flow: sponsor race tick=%llu (first draw label %lld)",
+                                               static_cast<unsigned long long>(t), static_cast<long long>(srl));
+            } else if (gl >= 0 && L >= gl && home_->end_game_save()) {
                 option_from_select_ = false;
                 leave(Phase::kOption, t);
                 option_->start_save(gl);
@@ -308,6 +324,32 @@ void MainScene::flow_tick(uint64_t t) {
                 home_->cars_changed();
                 home_->start(ex, cursor);
                 if (flow_.log_events) log_info("flow: GO PASS -> HOME tick=%llu (first draw label %lld)",
+                                               static_cast<unsigned long long>(t), static_cast<long long>(ex));
+            }
+        } else if (phase_ == Phase::kSponsorCourse) {
+            garage_->set_pad(p);
+            garage_->set_clock(t);
+            garage_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t ex = garage_->sponsor_course_exit_label();
+            if (ex >= 0 && L >= ex) {
+                leave(Phase::kHome, t);
+                home_->return_from_sponsor_course(ex);
+                if (flow_.log_events) log_info("flow: sponsor COURSE DATA -> battle page tick=%llu (label %lld)",
+                                               static_cast<unsigned long long>(t), static_cast<long long>(ex));
+            }
+        } else if (phase_ == Phase::kSponsorRace) {
+            garage_->set_pad(p);
+            garage_->set_clock(t);
+            garage_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t ex = garage_->sponsor_race_exit_label();
+            if (ex >= 0 && L >= ex) {
+                leave(Phase::kHome, t);
+                home_->cars_changed();
+                home_->open_sponsor_result(ex, garage_->sponsor_result_kind(), garage_->sponsor_result_sponsor());
+                audio::sound().music(home_song(), 0, kMenuMusicDelay);
+                if (flow_.log_events) log_info("flow: sponsor race -> result tick=%llu (label %lld)",
                                                static_cast<unsigned long long>(t), static_cast<long long>(ex));
             }
         } else if (phase_ == Phase::kTheater) {
@@ -440,7 +482,9 @@ void MainScene::flow_tick(uint64_t t) {
     }
 }
 
-uint8_t MainScene::vibration() const { return phase_ == Phase::kGarage ? garage_->vibration() : 0; }
+uint8_t MainScene::vibration() const {
+    return (phase_ == Phase::kGarage || phase_ == Phase::kSponsorRace) ? garage_->vibration() : 0;
+}
 
 bool MainScene::movie(MoviePass& out) const {
     if (flow_.enabled && phase_ == Phase::kTheater) return theater_->movie(out);
@@ -465,7 +509,8 @@ void MainScene::draw_gs(GsBatch& gs) {
     const Phase shown = frame < left_tick_ + modesel::kDisplayLag ? left_ : phase_;
     if (shown == Phase::kSelect) select_->draw_gs(gs, frame);
     if (shown == Phase::kHome) home_->draw_gs(gs, frame);
-    if (shown == Phase::kGarage || shown == Phase::kDayShop || shown == Phase::kGoPass || shown == Phase::kReplay) garage_->draw_gs(gs, frame);
+    if (shown == Phase::kGarage || shown == Phase::kDayShop || shown == Phase::kGoPass ||
+        shown == Phase::kSponsorCourse || shown == Phase::kSponsorRace || shown == Phase::kReplay) garage_->draw_gs(gs, frame);
     if (shown == Phase::kReplays) replays_->draw_gs(gs, frame);
     if (shown == Phase::kTheater) theater_->draw_gs(gs, frame);
     if (shown == Phase::kOption) option_->draw_gs(gs, frame);
@@ -495,6 +540,8 @@ void MainScene::draw(SpriteBatch& batch) {
     case Phase::kGarage:
     case Phase::kDayShop:
     case Phase::kGoPass:
+    case Phase::kSponsorCourse:
+    case Phase::kSponsorRace:
         if (garage_ && garage_->film_active()) {
             const int64_t shown = static_cast<int64_t>(ticks_) - 1 - modesel::kDisplayLag + modesel::kLabelOfTick;
             modesel::draw_black_overlay(batch, white_, garage_->film_black(shown), Renderer::kTargetW, Renderer::kTargetH);

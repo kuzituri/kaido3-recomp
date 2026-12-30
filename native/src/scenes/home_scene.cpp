@@ -43,6 +43,7 @@ void HomeScene::ensure_rng(int64_t L) {
 }
 
 void HomeScene::unload(Renderer& r) {
+    tieup_art_.close_battle_car(r);
     news_art_.close(r);
     art_.unload(r);
     r.release_texture(fb_);
@@ -83,6 +84,7 @@ void HomeScene::start(int64_t first_label, int cursor, bool news) {
 }
 
 void HomeScene::open_sponsor_result(int64_t first_label, int kind, int sponsor) {
+    if (r_) tieup_art_.close_battle_car(*r_);
     started_ = true;
     tieup_open_ = true;
     tieup_returning_ = false;
@@ -90,6 +92,22 @@ void HomeScene::open_sponsor_result(int64_t first_label, int kind, int sponsor) 
     tieup_log_ = {};
     tieup_log_.keep(first_label - 1, tieup_);
     if (log_) log_info("home: TIE-UP SPONSOR result kind=%d sponsor=%d (first draw label %lld)", kind, sponsor,
+                       static_cast<long long>(first_label));
+}
+
+void HomeScene::return_from_sponsor_course(int64_t first_label) {
+    started_ = true;
+    tieup_open_ = true;
+    tieup_returning_ = false;
+    tieup_.return_from_course(first_label, save_ ? *save_ : saveio::SaveData::zeroed());
+    if (r_ && save_ && tieup_.battle_car_changed) {
+        tieup_.battle_car_changed = false;
+        tieup_art_.open_battle_car(*r_, *game_, *save_, tieup_.battle_car);
+    }
+    tieup_log_ = {};
+    tieup_log_.keep(first_label - 1, tieup_);
+    tieup_log_.keep(first_label, tieup_);
+    if (log_) log_info("home: TIE-UP SPONSOR battle return from COURSE DATA (first draw label %lld)",
                        static_cast<long long>(first_label));
 }
 
@@ -152,14 +170,22 @@ void HomeScene::tick() {
     if (tieup_open_) {
         using Event = tieup::TieUp::Event;
         tieup_.update(L, save_.get());
-        const Event e = tieup_.tick(L, pad().triggered, save_.get());
+        if (tieup_.battle_car_changed) {
+            tieup_.battle_car_changed = false;
+            if (r_ && save_) tieup_art_.open_battle_car(*r_, *game_, *save_, tieup_.battle_car);
+        }
+        if (!tieup_.battle_visible() && r_) tieup_art_.close_battle_car(*r_);
+        const Event e = tieup_.tick(L, pad().triggered, pad().pressed, save_.get(),
+                                    &tieup::TieUpArt::sponsors(), &tieup::TieUpArt::rivals());
         tieup_log_.keep(L, tieup_);
         if (e == Event::kMove) audio::sound().cue(audio::kCueMove);
         else if (e == Event::kBlocked) audio::sound().cue(audio::kCueBlocked);
         else if (e == Event::kOk) audio::sound().cue(audio::kCueOk);
         else if (e == Event::kCancel) audio::sound().cue(audio::kCueCancel);
+        if (e == Event::kOk && tieup_.race_out == L) audio::sound().music(audio::kSongNone, audio::kRaceFadeOut);
         const int64_t ex = tieup_.exit_label();
         if (ex >= 0 && L >= ex) {
+            if (r_) tieup_art_.close_battle_car(*r_);
             if (tieup_.written > 0) cars_changed();
             tieup_open_ = false;
             tieup_returning_ = true;
@@ -328,7 +354,9 @@ void HomeScene::draw_gs(GsBatch& gs, uint64_t frame) {
             } else {
                 if (shop_returning_ && L >= first_) shop_returning_ = false;
                 if ((tieup_open_ && L >= tieup_.first) || (tieup_returning_ && L < first_)) {
-                    tieup::TieUpArt::draw(art_, L, tieup_log_.at(L), fb_, list);
+                    for (const GsDraw& d : list) emit_draw(d, gs);
+                    list.clear();
+                    tieup_art_.draw_frame(art_, gs, L, tieup_log_.at(L), fb_);
                 } else {
                     if (tieup_returning_ && L >= first_) tieup_returning_ = false;
                     if (news_.active()) {

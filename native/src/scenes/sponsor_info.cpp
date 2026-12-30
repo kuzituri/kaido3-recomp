@@ -50,8 +50,10 @@ bool SponsorTable::load(const IFileSource& game, std::string& err) {
         return false;
     }
     for (size_t i = 0; i < money_.size(); ++i) {
-        const uint8_t* p = &b[i * 0x28 + 4];
-        money_[i] = static_cast<int>(p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24);
+        const uint8_t* p = &b[i * 0x28];
+        money_[i] = static_cast<int>(p[4] | p[5] << 8 | p[6] << 16 | static_cast<uint32_t>(p[7]) << 24);
+        car_num_[i] = static_cast<int16_t>(p[0x20] | (p[0x21] << 8));
+        test_num_[i] = static_cast<int16_t>(p[0x22] | (p[0x23] << 8));
     }
     return true;
 }

@@ -56,6 +56,7 @@ struct HudState {
     int64_t time_ms = -1;      // PRACTICE: PLAYER'S TIME at the top right, -1 = none
     int64_t limit_ms = -1;     // battle of kind 1 or 2: CLEAR TIME
     int target_points = 0;     // battle of kind 1: CLEAR POINT
+    int next_cap = -1;         // test of kind 6: NEXT CAP CLEAR POINT, -1 = none
     double sp = -1.0, sp_trail = 0.0;   // race of kind 5: the SP bar in place of the names (0..1), -1 = none
     bool caps = false;         // CA ATTACK: the points in place of the names
     game::CaView ca;
@@ -80,7 +81,7 @@ public:
     void draw_mirror_frame(const home::HomeArt& kit, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out, bool battle = false) const;
     // Race-start countdown overlay (package 19191, motion bank 19077 seq 27 at c_seq = n - 2).
-    enum class Words { kTestRun, kBattle, kPractice, kCategory, kAttack };   // the words beside the digits
+    enum class Words { kTestRun, kBattle, kPractice, kCategory, kAttack, kSponsor };   // the words beside the digits
     void draw_countdown(const home::HomeArt& kit, int64_t n, Words words, const GpuTexture& fb, std::vector<GsDraw>& out, bool caps = false) const;
 
     // The menu of the START button over everything else.

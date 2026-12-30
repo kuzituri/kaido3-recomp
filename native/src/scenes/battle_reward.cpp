@@ -134,6 +134,19 @@ void win_stake(saveio::SaveData& save, const game::DealerData& prices, const Riv
 
 }  // namespace
 
+bool current_level_failed(const saveio::SaveData& save) {
+    if (!save.usable()) return false;
+    auto& buf = const_cast<std::vector<uint8_t>&>(save.sys);
+    const Sys s(buf);
+    return (s.u32(level_flags(s)) & 3u) != 0;
+}
+
+void take_from_parking(saveio::SaveData& save, int rival) {
+    if (!save.usable()) return;
+    Sys s(save.sys);
+    take_from_parking(s, rival);
+}
+
 bool grant_prize(saveio::SaveData& save, int prize_id, int32_t source_id, std::vector<WonItem>& won) {
     if (!save.usable() || prize_id < 0 || prize_id >= 40) return false;
     Sys s(save.sys);

@@ -43,6 +43,14 @@ public:
     void cars_changed() { art_.cars_changed(); }   // drop cached car data after the owned cars are reordered
     // Start TIE-UP SPONSOR directly on a result page (kind: 0 success, 1 failure, 2 full).
     void open_sponsor_result(int64_t first_label, int kind, int sponsor);
+    // Return to TIE-UP SPONSOR battle page after COURSE DATA (cursor on icon 1).
+    void return_from_sponsor_course(int64_t first_label);
+    void close_sponsor_car() { if (r_) tieup_art_.close_battle_car(*r_); }
+    int64_t sponsor_course_label() const { return tieup_open_ ? tieup_.course_label() : -1; }
+    int64_t sponsor_race_label() const { return tieup_open_ ? tieup_.race_label() : -1; }
+    int sponsor_rival_id() const { return tieup_.battle_rival; }
+    int sponsor_car_id() const { return tieup_.battle_car; }
+    bool sponsor_shift_assist() const { return tieup_.assist != 0; }
 
     bool input_open(int64_t L) const { return started_ && !news_.active() && L >= first_ + kInputUnlockC + 1; }
     int64_t first() const { return first_; }
@@ -100,6 +108,7 @@ private:
     shop::ShopLog shop_log_;
     shop::SeqLens shop_lens_;
     tieup::TieUp tieup_;
+    tieup::TieUpArt tieup_art_;
     tieup::TieUpLog tieup_log_;
     int64_t first_ = 0;
     uint64_t clock_ = 0;

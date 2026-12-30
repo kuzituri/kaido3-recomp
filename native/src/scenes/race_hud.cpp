@@ -20,6 +20,7 @@ constexpr uint32_t kTocPoints = 19291;      // CA ATTACK: TOTAL POINT, REST THE 
 constexpr uint32_t kTocCap = 19269;         // the counter of a cap, the words beside the car
 constexpr uint32_t kTocBattlePoints = 19195;   // CA battle: TOTAL POINT, CLEAR POINT, REST THE CAP, CLEAR TIME, PLAYER'S TIME
 constexpr uint32_t kTocBattleTimes = 19199;    // TA battle: car, CLEAR TIME, PLAYER'S TIME
+constexpr uint32_t kTocNextCap = 19196;        // test of kind 6: NEXT CAP CLEAR POINT, REST THE CAP (FUN_001F2880)
 constexpr uint32_t kTocSpTimes = 19200;        // race of kind 5: SP bar, CLEAR TIME, PLAYER'S TIME
 constexpr uint32_t kTocGymCa = 19201;          // GYMKHANA CA panel
 constexpr uint32_t kTocGymTa = 19202;          // GYMKHANA TA panel
@@ -92,7 +93,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocNextCap, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -383,6 +384,12 @@ void RaceHud::draw_points_panel(const home::HomeArt& kit, const HudState& st, co
         digits(toc, first + 3, 2, static_cast<int>(t / 1000 % 60), frame, true);
         digits(toc, first + 6, 3, static_cast<int>(t % 1000), frame, true);
     };
+    if (st.next_cap >= 0) {
+        digits(kTocNextCap, 5, 6, st.next_cap, 3, false);
+        digits(kTocNextCap, 8, 2, st.ca.rest, 14, true);
+        kit.walk(cx, kTocNextCap, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+        return;
+    }
     if (battle) {
         digits(kTocBattlePoints, 35, 6, st.ca.total, 2, false);
         digits(kTocBattlePoints, 5, 6, st.target_points, 2, false);
@@ -657,11 +664,11 @@ void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, Words words, c
 
     // Words on parts 9 / 10 / 11: RUN / FOR / TRIAL in a test run, PREPARE / FOR / STRUGGLE in a battle,
     // SECTION / PRACTICE / READY in practice, CATEGORY / RACE in category race (frames 23, 24).
-    cx.frame_ov[{kTocCountdown, 9}] = words == Words::kCategory ? 23u : words == Words::kBattle ? 17u : words == Words::kPractice ? 20u : words == Words::kAttack ? 27u : 30u;
-    cx.frame_ov[{kTocCountdown, 10}] = words == Words::kCategory ? 24u : words == Words::kPractice ? 21u : 18u;
+    cx.frame_ov[{kTocCountdown, 9}] = words == Words::kSponsor ? 25u : words == Words::kCategory ? 23u : words == Words::kBattle ? 17u : words == Words::kPractice ? 20u : words == Words::kAttack ? 27u : 30u;
+    cx.frame_ov[{kTocCountdown, 10}] = words == Words::kSponsor ? 26u : words == Words::kCategory ? 24u : words == Words::kPractice ? 21u : 18u;
     cx.frame_ov[{kTocCountdown, 11}] = words == Words::kBattle ? 19u : 31u;
     if (words == Words::kAttack) cx.frame_ov[{kTocCountdown, 11}] = caps ? 28u : 29u;   // ATTACK / FOR / CA STYLE or TA STYLE (SEEN: TA)
-    if (words == Words::kPractice) cx.frame_ov[{kTocCountdown, 11}] = 22u;   // GUESS: READY, not seen yet
+    if (words == Words::kPractice || words == Words::kSponsor) cx.frame_ov[{kTocCountdown, 11}] = 22u;   // READY (SEEN: test of a sponsor)
 
     // ms counter (part 13 children 1..3): ".000" for n < 32, countdown for 32 <= n <= 210, hold ".016" from n = 211.
     if (n >= 32) {

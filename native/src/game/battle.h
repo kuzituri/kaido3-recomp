@@ -41,6 +41,7 @@ struct BattleSetup {
     std::array<const float*, 5> solo_grid{};   // PRACTICE: slot, ahead, behind, right, left (CarPhysics::reset); empty = the start of a battle, centre line
     int64_t limit_ticks = -1;    // kinds 1 and 2: the race is lost when the clock passes it (rival+0x18, easier +0x1C)
     int target_points = -1;      // kind 1: points needed at the goal (rival+0x20, easier +0x24)
+    std::vector<int> cap_marks;  // kind 6: points asked for in each cap; a cap left with less is the end
     bool easier = false;         // a rival who won before
     bool ghost = false;          // kinds 1 and 2: show the recorded run of the rival
 };
@@ -76,6 +77,7 @@ public:
     const BattleSpState& sp() const { return sp_; }
     const AiInfo& info() const { return info_; }
     bool solo() const { return solo_; }
+    int next_cap_mark() const { return caps_left_ < cap_marks_.size() ? cap_marks_[caps_left_] : 0; }
     bool has_ghost() const { return ghost_.loaded(); }   // the rival is a recorded run: nothing touches it
     bool rival_brakes() const { return solo_ ? ghost_in_.brake > 0.0f || ghost_in_.handbrake > 0.0f : last_ai_.input.brake > 0.0f; }
     const CaPoints& ca() const { return ca_; }
@@ -103,6 +105,8 @@ private:
     int32_t gym_points_ = 0;
     int64_t limit_ticks_ = -1;
     int target_points_ = -1;
+    std::vector<int> cap_marks_;
+    size_t caps_left_ = 0;   // caps left behind
     bool caps_ = false;
     CaPoints ca_;
     GhostRun ghost_;

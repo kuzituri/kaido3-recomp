@@ -4,12 +4,26 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <utility>
 #include <vector>
 
+#include "formats/car_db.h"
 #include "game/car_physics.h"
+#include "vfs/file_source.h"
 
 namespace game {
+
+// Test of kind 6 (CAT): points asked for in each cap (ELF table 0x3C7070, rows of 0x24 bytes: number, points).
+inline std::vector<int> cap_marks(const IFileSource& game, int row) {
+    std::array<uint8_t, 0x24> b{};
+    std::string err;
+    std::vector<int> marks;
+    if (row < 0 || row >= 0x40 || !cardb::elf_read(game, 0x3C7070 + 0x24 * static_cast<uint32_t>(row), b.data(), b.size(), err)) return marks;
+    const auto word = [&](size_t i) { return b[4 * i] | b[4 * i + 1] << 8 | b[4 * i + 2] << 16 | b[4 * i + 3] << 24; };
+    for (int i = 0, n = std::clamp(word(0), 0, 8); i < n; ++i) marks.push_back(word(static_cast<size_t>(i) + 1));
+    return marks;
+}
 
 class CaPoints {
 public:
@@ -58,6 +72,7 @@ public:
     int section() const { return section_; }   // points of this cap, or of the last one
     int total() const { return total_; }
     int rest() const { return rest_; }
+    void end_combo() { combo_ = 0; }
     int combo() const { return combo_; }       // caps in a row with 1000 points or more
     bool inside() const { return inside_; }
     bool lost() const { return lost_; }        // the last cap ended at a wall or at a standstill
