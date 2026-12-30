@@ -22,6 +22,7 @@ struct Record {
 
     void open(int64_t from, int item);
     void back(int64_t from, bool cancelled);   // from the choice of the car or of the course
+    void after_race(int64_t from);             // the sub menu, with the course and the car as they were
     void update(int64_t L);
     Event tick(int64_t L, uint16_t edges);
     bool steady(int64_t L) const { return out < 0 && L > page_from + length_in(); }

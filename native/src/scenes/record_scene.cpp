@@ -34,6 +34,12 @@ void RecordScene::back(int64_t first_label, bool cancelled) {
     log_of_.keep(first_label - 1, now_);
 }
 
+void RecordScene::after_race(int64_t first_label) {
+    now_.after_race(first_label);
+    log_of_ = {};
+    log_of_.keep(first_label - 1, now_);
+}
+
 void RecordScene::tick_course(int64_t L) {
     using Event = Course::Event;
     if (course_from_ < 0) {

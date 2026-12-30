@@ -457,7 +457,7 @@ void MainScene::flow_tick(uint64_t t) {
             const int64_t ex = garage_->record_race_exit();
             if (ex >= 0 && L >= ex) {
                 leave(Phase::kRecord, t);
-                record_->back(ex, false);
+                record_->after_race(ex);
                 record_->set_last_run(garage_->last_race());
                 audio::sound().music(audio::kSongTitle, 0, 16);
             }

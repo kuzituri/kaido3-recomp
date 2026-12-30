@@ -22,6 +22,14 @@ void Record::back(int64_t from, bool cancelled) {
     blink = page_from + length_in() + 1;
 }
 
+void Record::after_race(int64_t from) {
+    back(from, false);
+    page = Page::kSub;   // state 3 (FUN_002CDD70)
+    sub = go = 0;
+    ghost = 2;
+    blink = page_from + length_in() + 1;
+}
+
 void Record::turn(int64_t L, Page to) {
     next = to;
     out = L;

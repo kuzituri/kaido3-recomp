@@ -23,7 +23,7 @@ input FUN_002C6340 (OK FUN_002C5C40, CANCEL FUN_002C5B80 by the table 0x3DB5F0),
 OK of the menu: 0..2 state 3, 3 state 14, 4 state 16, 5 screen 0x16 (OPTION), 6 state 1. Question 1: YES goes to state 2, NO back. Question 2: YES writes the save (screen 1), NO goes to
 the mode select (0xF). GO ATTACK: without a car (`+0x1F8` = 0) the notice, else the race (screen 0x34), prepared by FUN_003196A0 (compound of the tyres by course and weather) and FUN_002CD0A0.
 The second item of a confirmation is COURSE / GHOST (screen 0x1D: course, start position with weather and time, ghost; SEEN rc4), the third the car (state 8 / 11: category, then screen 0x1C).
-From another screen the object starts in state 7 / 10 (from 0x23, 0x1C, 0x1D and the race), 14 (0x1F), 16 (0x20) or on OPTION (0x16) and EXIT (1).
+From another screen the object starts in state 7 / 10 (from 0x23, 0x1C and 0x1D), in state 3 after a race (course, category and car are kept, the ghost is NOT INDICATION again; CODE, SEEN rgv), 14 (0x1F), 16 (0x20) or on OPTION (0x16) and EXIT (1).
 
 RP = s16 `sys+0xEC68`, drawn with msg 0x326. A hidden sequence of buttons (table 0x3C6B78) adds 999, to at most 999.
 

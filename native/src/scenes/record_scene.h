@@ -27,6 +27,7 @@ public:
     void set_clock(uint64_t t) { clock_ = t; }
     void start(int64_t first_label, int item = 0);
     void back(int64_t first_label, bool cancelled);   // the attack goes on
+    void after_race(int64_t first_label);
     Record& attack() { return now_; }
     void set_last_run(const std::array<int, 3>& race) { last_run_ = race; }   // can be raced again as a ghost
     Record::Goal goal() const { return now_.goal; }
