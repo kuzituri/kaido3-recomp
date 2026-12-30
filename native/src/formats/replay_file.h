@@ -98,7 +98,10 @@ bool parse(const std::vector<uint8_t>& file, Preview& out);
 
 std::array<Slot, kSlots> list(const std::string& root, Set set = Set::kConquest);
 
-// Writes `file` as number `slot` under `root` (saveio::save_root). An existing replay is copied to the backup folder first.
+// The set a race is saved in: RECORD CHALLENGE has its own.
+Set set_of(const Preview& race);
+
+// Writes `file` as number `slot` of its set (set_of) under `root` (saveio::save_root). An existing replay is copied to the backup folder first.
 bool write(const std::string& root, const IFileSource& game, int slot, const std::vector<uint8_t>& file, std::string& backup, std::string& err);
 
 }  // namespace replayio

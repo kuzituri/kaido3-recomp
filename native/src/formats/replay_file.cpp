@@ -413,6 +413,8 @@ std::array<Slot, kSlots> list(const std::string& root, Set set) {
     return out;
 }
 
+Set set_of(const Preview& race) { return !race.record() ? Set::kConquest : race.kind == 1 ? Set::kCaAttack : Set::kTimeAttack; }
+
 bool write(const std::string& root, const IFileSource& game, int slot, const std::vector<uint8_t>& file, std::string& backup, std::string& err) {
     Preview v;
     if (slot < 0 || slot >= kSlots || !parse(file, v)) {
@@ -421,7 +423,9 @@ bool write(const std::string& root, const IFileSource& game, int slot, const std
     }
     std::string tail;
     if (!title_tail(game, v, slot, tail, err)) return false;
-    return saveio::write_folder(root, slot_name(slot), game, 1, tail, file, backup, err);
+    const Set set = set_of(v);
+    const uint32_t title = set == Set::kConquest ? 1u : set == Set::kTimeAttack ? 2u : 3u;   // table 0x3C78A0: CQ, TA, CA
+    return saveio::write_folder(root, slot_name(slot, set), game, title, tail, file, backup, err);
 }
 
 }  // namespace replayio
