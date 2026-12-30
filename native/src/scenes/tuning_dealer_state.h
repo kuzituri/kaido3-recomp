@@ -41,6 +41,9 @@ struct TuningDealer {
         kLoadCar,
         kSwapColour,
         kLoadOwnedCar,
+        kStateCar,
+        kCarList,
+        kDemo,
         kOpenPlate,
         kPurchaseCommit,
         kExitShop,
@@ -63,6 +66,10 @@ struct TuningDealer {
     const game::UsedListing* current_stock() const;
     int current_car_model() const;
     int current_owned_index() const;
+    // Back from another screen (STATE CAR, the car list, DEMONSTRATION MODEL): drawn again from label `from` on, panels come in again.
+    void resume(int64_t from, const SeqLens& lens);
+    int state_car_owned_index() const { return state == TuningDealerState::kCarMenu ? -1 : trade_car_cursor; }
+    const std::array<uint8_t, game::kCarRecSize>& state_car_record() const { return selected_record; }
     int current_owned_model(const saveio::SaveData& save) const;
     int32_t current_car_price(const game::DealerData& data) const;
     int64_t exit_label() const;

@@ -27,7 +27,7 @@
 7. HOME の MYSTERIOUS SHOP（買い物）: 実装済み
 8. HOME の END GAME: 実装済み（セーブの質問の YES も）
 9. NEW GAME と ADVANCE NEW GAME: 名前の入力から最初の昼の HOME まで実装済み（`docs/scenes/new_game.md`）
-10. 昼の SHOP: メニューと 3 つの CAR DEALER は実装済み（`docs/scenes/dealers.md`。DEMONSTRATION MODEL、STATE CAR、R1 の一覧は未実装）。PARTS SHOP も実装済み（`docs/scenes/parts_shop.md`。LIGHT のページで点くライトの光は未実装）。DRESS UP SHOP も実装済み（`docs/scenes/dress_up_shop.md`、`body_color.md`、`sticker_tune.md`）。TIE-UP SPONSOR は 11
+10. 昼の SHOP: メニューと 3 つの CAR DEALER は実装済み（`docs/scenes/dealers.md`。DEMONSTRATION MODEL、STATE CAR、R1 の一覧を含む）。PARTS SHOP も実装済み（`docs/scenes/parts_shop.md`。LIGHT のページで点くライトの光は未実装）。DRESS UP SHOP も実装済み（`docs/scenes/dress_up_shop.md`、`body_color.md`、`sticker_tune.md`）。TIE-UP SPONSOR は 11
 11. 昼の HOME のニュースと TIE-UP SPONSOR（スポンサーテストのレースを含む）: 実装済み（`docs/scenes/tieup_sponsor.md`。勝ったあとの画面の流れは元のゲームと見比べていない）
 
 GARAGE の CONNECTION NET は元のサービスの状態を含めて未調査。

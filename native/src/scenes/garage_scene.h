@@ -170,6 +170,16 @@ private:
     int64_t turntable_start() const { return turntable_from_ >= 0 ? turntable_from_ : entry_3d() + kTurntableResetAfterEnter; }
     void open_car_pages(int64_t L, bool state_car);
     void tick_car_pages(int64_t L, const PadFrame& in);
+    enum class DealerPagesHost { kNone, kDayShop, kUsed, kTuning };
+    void open_dealer_pages(int64_t L, DealerPagesHost host, bool state_car, int owned_index, const uint8_t* record = nullptr);
+    void tick_dealer_pages(int64_t L, const PadFrame& in);
+    void open_demo(int64_t L, DealerPagesHost host);
+    void tick_demo(int64_t L, const PadFrame& in);
+    void keep_dealer(int64_t L, DealerPagesHost host);
+    int64_t dealer_pages_from_ = 0;                       // black from this label on
+    void open_test_run(int64_t L);
+    DealerPagesHost demo_host_ = DealerPagesHost::kNone;   // the dealer DEMONSTRATION MODEL was opened from
+    int demo_index_ = 0;                                  // the current car, chosen again afterwards
     // The turntable after a screen without it, seen from label `first` on. As after a car change the ring turns while the car is read;
     // with `reload` = false it is still in memory.
     void bring_back_car(int64_t first, int index, bool reload);
@@ -278,6 +288,11 @@ private:
     bool rival_car_ = false;   // the turntable has the car of a rival
     CarPagesView pages_;       // the page behind PLAYER'S CAR opened last
     bool pages_on_ = false;    // it takes the input
+    DealerPagesHost dealer_pages_host_ = DealerPagesHost::kNone;
+    bool dealer_pages_on_ = false;
+    bool dealer_pages_list_ = false;
+    bool dealer_pages_chosen_ = false;
+    bool dealer_pages_sorted_ = false;
     bool cars_sorted_ = false; // the car on the turntable may have another number now
     PadRepeat info_pad_;
     // Car change on the turntable: labels from swap_from_ to swap_ready_ have no car (swap_ready_ = -1: still loading).

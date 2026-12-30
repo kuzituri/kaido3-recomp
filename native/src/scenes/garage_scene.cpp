@@ -436,6 +436,14 @@ void GarageScene::tick() {
         tick_plate(L, in);
         return;
     }
+    if (demo_host_ != DealerPagesHost::kNone) {
+        tick_demo(L, in);
+        return;
+    }
+    if (dealer_pages_on_) {
+        tick_dealer_pages(L, in);
+        return;
+    }
     if (used_dealer_on_) {
         tick_used_dealer(L, in);
         return;
@@ -1568,6 +1576,154 @@ void GarageScene::tick_car_pages(int64_t L, const PadFrame& in) {
     cars_.resume(p.end(), index);
 }
 
+void GarageScene::open_dealer_pages(int64_t L, DealerPagesHost host, bool state_car, int owned_index, const uint8_t* record) {
+    pages_ = {};
+    const int64_t from = L + kCancelFade + car_pages_open_delay();
+    const CarCatalog& catalog = art_.car_pages().catalog();
+    if (state_car) {
+        CarSheet sh = record != nullptr ? catalog.sheet(*save_, record) : catalog.sheet(*save_, owned_index);
+        sh.in_shop = true;
+        std::fill_n(sh.rec.begin() + 0xCC, 8, uint8_t{0});   // SEEN: the distance and the days of an owned car are shown as 0 here
+        pages_.now.open_sheet(from, std::make_shared<const CarSheet>(sh), save_->current_index());
+    } else {
+        pages_.now.open_list(from, std::make_shared<const OwnedCars>(catalog.owned(*save_)), save_->current_index(), owned_index);
+    }
+    pages_.keep(L);
+    dealer_pages_on_ = true;
+    dealer_pages_host_ = host;
+    dealer_pages_from_ = L + kCancelFade;
+    dealer_pages_list_ = !state_car;
+    dealer_pages_chosen_ = false;
+    dealer_pages_sorted_ = false;
+    info_pad_.reset();
+    if (host == DealerPagesHost::kDayShop) {
+        day_shop_.fade_out_at = L;
+        day_shop_log_.keep(L, day_shop_);
+    } else if (host == DealerPagesHost::kUsed) {
+        used_dealer_.fade_out_at = L;
+        used_dealer_log_.keep(L, used_dealer_);
+    } else if (host == DealerPagesHost::kTuning) {
+        tuning_dealer_.fade_out_at = L;
+        tuning_dealer_log_.keep(L, tuning_dealer_);
+    }
+}
+
+constexpr int kDemoTurnLag = 4, kSheetTurnLag = 12;   // FIT: the turntable starts this many labels after the panels
+
+// DEMONSTRATION MODEL: the TEST RUN screens and their races with the car on sale, whose record is already in the place of a car that is not owned.
+void GarageScene::open_demo(int64_t L, DealerPagesHost host) {
+    demo_host_ = host;
+    demo_index_ = save_->current_index();
+    save_->select_car(-1);
+    if (host == DealerPagesHost::kUsed) {
+        used_dealer_.fade_out_at = L;
+        used_dealer_log_.keep(L, used_dealer_);
+    } else {
+        tuning_dealer_.fade_out_at = L;
+        tuning_dealer_log_.keep(L, tuning_dealer_);
+    }
+    open_test_run(L);
+}
+
+void GarageScene::keep_dealer(int64_t L, DealerPagesHost host) {
+    if (host == DealerPagesHost::kDayShop) day_shop_log_.keep(L, day_shop_);
+    else if (host == DealerPagesHost::kUsed) used_dealer_log_.keep(L, used_dealer_);
+    else if (host == DealerPagesHost::kTuning) tuning_dealer_log_.keep(L, tuning_dealer_);
+}
+
+void GarageScene::tick_demo(int64_t L, const PadFrame& in) {
+    if (test_.back_first() < 0 || L < test_.back_first()) keep_dealer(L, demo_host_);
+    const int64_t back = test_.back_first();
+    if (back < 0) {
+        tick_test_run(L, in);
+        return;
+    }
+    if (L < back) return;
+    save_->select_car(demo_index_);
+    test_on_ = false;
+    dealer_turn_from_ = back + kDemoTurnLag;
+    day_shop_pad_.reset();
+    if (demo_host_ == DealerPagesHost::kUsed) {
+        used_dealer_.resume(back, day_shop_lens_);
+        used_dealer_log_.keep(L, used_dealer_);
+    } else {
+        tuning_dealer_.resume(back, day_shop_lens_);
+        tuning_dealer_log_.keep(L, tuning_dealer_);
+    }
+    demo_host_ = DealerPagesHost::kNone;
+}
+
+void GarageScene::open_test_run(int64_t L) {
+    test_on_ = true;
+    if (save_->usable()) test_.set_courses(save_->u32(0x49C4));
+    test_.set_assist(save_->usable() && save_->u32(0x21D40) == 1);
+    test_.enter(L);
+}
+
+void GarageScene::tick_dealer_pages(int64_t L, const PadFrame& in) {
+    using Event = CarPages::Event;
+    CarPages& p = pages_.now;
+    if (p.leave < 0 || L < p.end()) keep_dealer(L, dealer_pages_host_);
+    if (p.leave >= 0) {
+        pages_.keep(L);
+        if (L < p.end()) return;
+        // The turntable starts again after the list; it stood still behind STATE CAR.
+        if (dealer_pages_list_) dealer_turn_from_ = p.end();
+        else dealer_turn_from_ += p.end() - dealer_pages_from_ + kSheetTurnLag;
+        const DealerPagesHost host = dealer_pages_host_;
+        const bool is_list = dealer_pages_list_;
+        const bool chosen = dealer_pages_chosen_;
+        const bool sorted = dealer_pages_sorted_;
+        dealer_pages_on_ = false;
+        dealer_pages_host_ = DealerPagesHost::kNone;
+        day_shop_pad_.reset();
+        if (host == DealerPagesHost::kDayShop) {
+            const int before = day_shop_.trade_car_cursor;
+            if (is_list && chosen) day_shop_.trade_car_cursor = p.list.cursor;
+            day_shop_.resume(p.end(), day_shop_lens_);
+            day_shop_log_.keep(L, day_shop_);
+            if (is_list && (sorted || day_shop_.trade_car_cursor != before)) {
+                load_dealer_car(L, true, false, dayshop::car_load_move_wait());
+            }
+        } else if (host == DealerPagesHost::kUsed) {
+            const bool sell = used_dealer_.state == dayshop::UsedDealerState::kSellList;
+            const int before = sell ? used_dealer_.sell_car_cursor : used_dealer_.trade_car_cursor;
+            if (is_list && chosen) {
+                if (sell) used_dealer_.sell_car_cursor = p.list.cursor;
+                else used_dealer_.trade_car_cursor = p.list.cursor;
+            }
+            const int after = used_dealer_.current_owned_index();
+            used_dealer_.resume(p.end(), day_shop_lens_);
+            used_dealer_log_.keep(L, used_dealer_);
+            if (is_list && (sorted || after != before)) {
+                load_used_car(L, true, after, nullptr, dayshop::owned_load_move_wait());
+            }
+        } else if (host == DealerPagesHost::kTuning) {
+            const int before = tuning_dealer_.trade_car_cursor;
+            if (is_list && chosen) tuning_dealer_.trade_car_cursor = p.list.cursor;
+            tuning_dealer_.resume(p.end(), day_shop_lens_);
+            tuning_dealer_log_.keep(L, tuning_dealer_);
+            if (is_list && (sorted || tuning_dealer_.trade_car_cursor != before)) {
+                load_used_car(L, true, tuning_dealer_.trade_car_cursor, nullptr, dayshop::owned_load_move_wait());
+            }
+        }
+        return;
+    }
+    if (p.update(L)) {
+        const CarCatalog& catalog = art_.car_pages().catalog();
+        save_->reorder_cars(catalog.sorted(*p.cars, p.sorts.cursor));
+        art_.kit().cars_changed();
+        p.resorted(std::make_shared<const OwnedCars>(catalog.owned(*save_)), save_->current_index());
+        dealer_pages_sorted_ = true;
+    }
+    const Event e = p.tick(L, info_pad_.edges(in));
+    pages_.keep(L);
+    if (e == Event::kNone) return;
+    audio::sound().cue(e == Event::kMove ? audio::kCueMove : e == Event::kBlocked ? audio::kCueBlocked
+                       : e == Event::kOk || e == Event::kChosen ? audio::kCueOk : audio::kCueCancel);
+    if (e == Event::kChosen || e == Event::kLeave) dealer_pages_chosen_ = (e == Event::kChosen);
+}
+
 void GarageScene::bring_back_car(int64_t first, int index, bool reload) {
     if (reload) {
         swap_from_ = swap_ready_ = -1;
@@ -1915,10 +2071,7 @@ void GarageScene::tick_tune_up(int64_t L, const PadFrame& in) {
                 return;
             }
             // OK on TEST RUN (row 4): 40-frame fade out of TUNE UP, then TEST RUN state 0 (tune_up.md 9.2).
-            test_on_ = true;
-            if (save_->usable()) test_.set_courses(save_->u32(0x49C4));
-            test_.set_assist(save_->usable() && save_->u32(0x21D40) == 1);
-            test_.enter(L);
+            open_test_run(L);
             if (log_) log_info("tune_up: OK on TEST RUN tick=%llu (label %lld): fade out",
                                static_cast<unsigned long long>(clock_), static_cast<long long>(L));
             return;
@@ -2377,6 +2530,14 @@ void GarageScene::tick_day_shop(int64_t L, const PadFrame& in) {
         audio::sound().cue(audio::kCueMove);
         load_dealer_car(L, true, false, dayshop::car_load_move_wait());
         break;
+    case Event::kStateCar:
+        audio::sound().cue(audio::kCueOk);
+        open_dealer_pages(L, DealerPagesHost::kDayShop, true, day_shop_.state_car_owned_index());
+        break;
+    case Event::kCarList:
+        audio::sound().cue(audio::kCueOk);
+        open_dealer_pages(L, DealerPagesHost::kDayShop, false, day_shop_.state_car_owned_index());
+        break;
     case Event::kPurchaseCommit:
         audio::sound().cue(audio::kCueOk);
         art_.kit().refresh_variant();
@@ -2537,6 +2698,18 @@ void GarageScene::tick_used_dealer(int64_t L, const PadFrame& in) {
         audio::sound().cue(audio::kCueMove);
         load_used_car(L, true, used_dealer_.current_owned_index(), nullptr, dayshop::owned_load_move_wait());
         break;
+    case Event::kStateCar:
+        audio::sound().cue(audio::kCueOk);
+        open_dealer_pages(L, DealerPagesHost::kUsed, true, used_dealer_.state_car_owned_index());
+        break;
+    case Event::kDemo:
+        audio::sound().cue(audio::kCueOk);
+        open_demo(L, DealerPagesHost::kUsed);
+        break;
+    case Event::kCarList:
+        audio::sound().cue(audio::kCueOk);
+        open_dealer_pages(L, DealerPagesHost::kUsed, false, used_dealer_.state_car_owned_index());
+        break;
     case Event::kPurchaseCommit:
         audio::sound().cue(audio::kCueOk);
         art_.kit().refresh_variant();
@@ -2656,6 +2829,21 @@ void GarageScene::tick_tuning_dealer(int64_t L, const PadFrame& in) {
     case Event::kLoadOwnedCar:
         audio::sound().cue(audio::kCueMove);
         load_used_car(L, true, tuning_dealer_.current_owned_index(), nullptr, dayshop::owned_load_move_wait());
+        break;
+    case Event::kStateCar: {
+        audio::sound().cue(audio::kCueOk);
+        const int idx = tuning_dealer_.state_car_owned_index();
+        open_dealer_pages(L, DealerPagesHost::kTuning, true, idx,
+                          idx < 0 ? tuning_dealer_.state_car_record().data() : nullptr);
+        break;
+    }
+    case Event::kDemo:
+        audio::sound().cue(audio::kCueOk);
+        open_demo(L, DealerPagesHost::kTuning);
+        break;
+    case Event::kCarList:
+        audio::sound().cue(audio::kCueOk);
+        open_dealer_pages(L, DealerPagesHost::kTuning, false, tuning_dealer_.state_car_owned_index());
         break;
     case Event::kPurchaseCommit:
         audio::sound().cue(audio::kCueOk);
@@ -4051,6 +4239,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
         const int64_t L = pin_.on ? enter_ + pin_.label_after_enter
                                   : static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
         update_car(L);
+        const bool demo_page = demo_host_ != DealerPagesHost::kNone && test_.view(L).mode != TestMode::kTune;
         if (info_.active() && L >= info_.first && (info_.end() < 0 || L < info_.end())) {
             std::vector<GsDraw> ui;
             GsDraw film;
@@ -4112,9 +4301,9 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             if (plate_from_used_) draw_used_dealer(L, gs);
             else if (plate_from_tuning_) draw_tuning_dealer(L, gs);
             else draw_day_shop(L, gs);
-        } else if (used_dealer_on_) {
+        } else if (used_dealer_on_ && !demo_page) {
             draw_used_dealer(L, gs);
-        } else if (tuning_dealer_on_) {
+        } else if (tuning_dealer_on_ && !demo_page) {
             draw_tuning_dealer(L, gs);
         } else if (parts_shop_on_) {
             draw_parts_shop(L, gs);
@@ -4178,6 +4367,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             std::vector<GsDraw> ui;
             TestRunView tv;
             if (test_on_) tv = test_.view(L);
+            tv.demo = demo_host_ != DealerPagesHost::kNone;
             if (r_) preview_.update(*r_, *game_, tv, L);
             const bool tdraw = test_on_ && tv.mode != TestMode::kTune;  // TEST RUN screen or black
             const bool tblack = tdraw && tv.mode == TestMode::kBlack;

@@ -188,6 +188,7 @@ void TestRunArt::ui(const home::HomeArt& kit, int64_t L, const TestRunView& v, c
         kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         kit.cp_text(cx);
         kit.help_panel(cx);
+        if (v.demo) cx.ov[{kTocHelp, 0}][kPropBank] = 2;   // SHORT CUT MENU cannot be opened
         kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
         int pen = kHelpX;
         for (uint32_t code : kit.msg(v.help_next ? (v.tile == kTileGymkhana ? kMsgOptionHelp[1] : kHelpCourse0) : kHelpTiles0 + tile)) {

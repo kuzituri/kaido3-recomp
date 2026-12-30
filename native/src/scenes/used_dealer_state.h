@@ -43,6 +43,9 @@ struct UsedDealer {
         kCancel,
         kLoadListing,
         kLoadOwnedCar,
+        kStateCar,
+        kCarList,
+        kDemo,
         kOpenPlate,
         kPurchaseCommit,
         kSaleCommit,
@@ -66,6 +69,9 @@ struct UsedDealer {
     const game::UsedListing* current_listing() const;
     int current_listing_model() const;
     int current_owned_index() const;
+    // Back from another screen (STATE CAR, the car list, DEMONSTRATION MODEL): drawn again from label `from` on, panels come in again.
+    void resume(int64_t from, const SeqLens& lens);
+    int state_car_owned_index() const { return current_owned_index(); }
     int current_owned_model(const saveio::SaveData& save) const;
     int32_t current_listing_price(const game::DealerData& data) const;
     int64_t exit_label() const;
@@ -125,6 +131,7 @@ struct UsedDealer {
 
     // Sell flow (states 0xF..0x12).
     int sell_car_cursor = 0;
+    bool list_after_pages = false;   // SEEN: after CAR LIST the price of the car is made with the part factor of the other dealers, until the next key
     int sell_choice_cursor = 0;   // 0 SELL ALL, 1 SELL CAR ONLY, 2 STATE CAR
     bool sell_all = true;
     int32_t sell_val_all_k = 0;

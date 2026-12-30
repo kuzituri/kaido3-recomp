@@ -58,6 +58,23 @@ CarSheet CarCatalog::sheet(const saveio::SaveData& s, int index) const {
     return out;
 }
 
+CarSheet CarCatalog::sheet(const saveio::SaveData& s, const uint8_t* rec) const {
+    CarSheet out;
+    out.index = -1;
+    if (rec != nullptr) {
+        std::memcpy(out.rec.data(), rec, out.rec.size());
+        out.car = static_cast<uint16_t>(out.rec[0x08] | (out.rec[0x09] << 8));
+        if (out.car < cars_.size()) {
+            out.maker = cars_[out.car].maker;
+            out.drive = cars_[out.car].drive;
+        }
+    }
+    out.engine_match = game::parts_match(out.rec.data(), false);
+    out.turbo_match = game::parts_match(out.rec.data(), true);
+    out.spares = parts_.spares(s, out.rec.data());
+    return out;
+}
+
 OwnedCars CarCatalog::owned(const saveio::SaveData& s) const {
     OwnedCars out;
     saveio::SaveData sv = s;
@@ -207,7 +224,8 @@ CarPages::Event CarPages::tick_sheet(int64_t L, uint16_t edges) {
     }
     if (pressed(pad::kRight) || pressed(pad::kLeft)) {
         const bool right = pressed(pad::kRight);
-        if (page == (right ? Page::kSpare : Page::kSpec)) return Event::kBlocked;
+        if (page == (right ? sheet->in_shop ? Page::kParts : Page::kSpare : Page::kSpec)) return Event::kBlocked;
+        if (sheet->in_shop && right && sheet->rec[0xC4] != 0) return Event::kBlocked;
         const Page over = right ? Page::kSpare : Page::kSpec;
         aside(L, page == Page::kParts || sheet->no_parts() ? over : Page::kParts, right ? 1 : -1);
         return Event::kMove;

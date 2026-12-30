@@ -25,8 +25,15 @@ Port: `game/dealer.*`, `scenes/day_shop_state.*`, `scenes/day_shop_art.*`, hoste
 - Result: at rest 36.0 dB or more on every compared stop. Under 35 dB only frames in which a panel or a row of frames opens
   (3380, 3620, 4612..4628, 4820..4836) and 4005, 4308 of capture `sq1`: 30..34 dB.
 
-Not built: the 3D car behind the SHOP menu, the rival popup, SHOP items 1..4, STATE CAR and R1 in the dealer, the slide of the maker and
+Not built: the 3D car behind the SHOP menu, the rival popup, SHOP items 1..4, the slide of the maker and
 colour rows, `FUN_0032B030`. The trade path is built but not compared.
+
+DEMONSTRATION MODEL, STATE CAR and the car list (built, used car dealer compared with captures of PCSX2_ref):
+- FACT: DEMONSTRATION MODEL opens screen 0x2A, the TEST RUN of TUNE UP, with the record of the car on sale (FUN_0034D6E0, previous screen 0x2D / 0x2E). SHORT CUT MENU is grey there. CANCEL on the tiles leads back.
+- SEEN: after any of the three the panels come in again. The turntable starts from 0 after the test run and the list; behind STATE CAR it stood still.
+- SEEN: STATE CAR has the tabs of 19552 (SPEC, EQUIPMENT only), and shows 0 days and 0 km for an owned car. FACT: EQUIPMENT is refused if record +0xC4 is not 0.
+- SEEN: after the car list the price of an owned car in the used car dealer is made with the part factor 0.1 instead of 0.125 until the next key.
+- Result: 33 - 36 dB while a car turns; the lower values come from the car itself, as on the other pages. The opening of a panel 24 - 31 dB. Not compared: the tuning car dealer, the new car dealer, the race of the test run.
 
 ## 1. Common things
 

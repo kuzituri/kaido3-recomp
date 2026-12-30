@@ -12,7 +12,7 @@
 
 namespace garage {
 
-constexpr uint32_t kCarPagesPackages[] = {19433, 19434, 19429, 19430, 19431, 19432, 19580};
+constexpr uint32_t kCarPagesPackages[] = {19433, 19434, 19429, 19430, 19431, 19432, 19580, 19552};
 
 class CarPagesArt {
 public:

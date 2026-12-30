@@ -28,6 +28,7 @@ constexpr int kSpecRows = 13;
 // 19430.
 constexpr uint32_t kTabSpec = 2, kTabEquip = 3, kTabParts = 4;
 constexpr double kTabOff = 0.3;
+constexpr uint32_t kTocShopTabs = 19552;   // parts 1 SPEC, 2 EQUIPMENT
 // 19431.
 constexpr uint32_t kEngineBadge = 18, kTurboBadge = 47, kSheet = 235, kSheetArrows = 237, kArrowUp = 228, kArrowDown = 229, kThumb = 230;
 constexpr int kSheetGroup = 86;
@@ -115,6 +116,13 @@ void CarPagesArt::sheet(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const 
     if (v.page == Page::kSpec) spec(kit, cx, v);
     else if (v.page == Page::kParts) equipment(kit, cx, v);
     else spares(kit, cx, v);
+    if (v.sheet->in_shop) {   // SPEC and EQUIPMENT only
+        cx.ov[{kTocShopTabs, 1u}][kPropBank] = v.page == Page::kSpec ? 1.0 : 0.0;
+        cx.ov[{kTocShopTabs, 2u}][kPropBank] = v.page == Page::kSpec ? 0.0 : 1.0;
+        if (v.sheet->rec[0xC4] != 0) cx.ov[{kTocShopTabs, 2u}][kPropAlpha] = kTabOff;
+        kit.walk(cx, kTocShopTabs, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        return;
+    }
     kit.play_seq(cx, kTocTabs, kSeqTabsIn, cx.L - v.first + 1, false, true);
     const uint32_t on = v.page == Page::kSpec ? kTabSpec : v.page == Page::kParts ? kTabEquip : kTabParts;
     for (uint32_t t : {kTabSpec, kTabEquip, kTabParts}) cx.ov[{kTocTabs, t}][kPropBank] = t == on ? 1.0 : 0.0;

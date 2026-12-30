@@ -109,6 +109,8 @@ struct DayShop {
         kLoadNewCar,     // state 1 entered or car changed (show ring)
         kSwapColour,     // state 2 colour changed (silent reload, no ring)
         kLoadOwnedCar,   // state 6 entered or owned car changed
+        kStateCar,       // state 7 cursor 2: open STATE CAR for trade_car_cursor
+        kCarList,        // state 6 R1: open owned car list
         kOpenPlate,      // state 0xB YES: host should open plate editor for last owned car
         kPurchaseCommit, // save was mutated (refresh kit/header/car)
         kExitHome,       // leave to day HOME (after first car purchase)
@@ -136,6 +138,9 @@ struct DayShop {
     uint32_t help_msg() const;
     int current_maker() const;
     int current_model() const;
+    // Back from another screen (STATE CAR, the car list, DEMONSTRATION MODEL): drawn again from label `from` on, panels come in again.
+    void resume(int64_t from, const SeqLens& lens);
+    int state_car_owned_index() const { return trade_car_cursor; }
     int32_t car_price(const saveio::SaveData* save, const game::DealerData& data) const;
     int64_t exit_label() const;
     bool exit_to_home_first_car() const { return bought_first_car; }

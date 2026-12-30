@@ -58,6 +58,7 @@ struct TestRunView {
     bool pressed = false;          // the TEST RUN press has happened (TUNE UP under the fade-out has no highlight)
     int a128 = 0;                  // black overlay alpha over the drawing (0 = none, 128 = black)
     int tile = 0;                  // state 0 cursor
+    bool demo = false;             // opened from a CAR DEALER
     int dir = 0;                   // START POSITION: state 1 0 CLOCK WISE, 1 ANTI CLOCK WISE; state 4 0 DOWNHILL, 1 HILLCLIMB
     int sel = 0;                   // state 1 / 4 row: 0 START POSITION, 1 WEATHER, 2 TIME; state 6: 0 WEATHER, 1 TIME
     int list = 0;                  // course of the list, 0..18

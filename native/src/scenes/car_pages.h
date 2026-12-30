@@ -34,6 +34,7 @@ struct CarSheet {
     std::array<uint8_t, 0xD8> rec{};        // its record of the save
     int engine_match = 0, turbo_match = 0;  // game::parts_match
     std::vector<game::PartList::Spare> spares;
+    bool in_shop = false;                   // opened in a CAR DEALER: no page of the spare parts
     // Two kinds of rival cars have no list of their parts.
     bool no_parts() const { return rec[0xC4] == 2 || rec[0xC4] == 3; }
 };
@@ -45,6 +46,7 @@ public:
     bool load(const IFileSource& game, std::string& err);
     OwnedCars owned(const saveio::SaveData& s) const;
     CarSheet sheet(const saveio::SaveData& s, int index) const;
+    CarSheet sheet(const saveio::SaveData& s, const uint8_t* rec) const;
     const game::PartList& parts() const { return parts_; }
     // FUN_00325D30: the places the cars have now, in their new order.
     std::vector<int> sorted(const OwnedCars& cars, int by) const;

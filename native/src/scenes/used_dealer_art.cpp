@@ -230,7 +230,7 @@ void UsedDealerArt::draw(const home::HomeArt& kit, int64_t L, const UsedDealer& 
 
         if (!v.hides_price()) {
             const int32_t price_shown = owned
-                ? game::trade_value(game::owned_car_record(kit.save(), owned_idx), true, data, 6)
+                ? game::trade_value(game::owned_car_record(kit.save(), owned_idx), true, data, v.list_after_pages ? 5 : 6)
                 : v.current_listing_price(data);
             const bool is_cur = owned && owned_idx == kit.save().current_index();
             DayShopArt::draw_price(kit, cx, price_shown, is_cur, owned,

@@ -120,6 +120,12 @@ void TuningDealer::open_panel(int64_t L, TuningDealerState target, const SeqLens
     blink_from = L + panel_in_len(target, lens);
 }
 
+void TuningDealer::resume(int64_t from, const SeqLens& lens) {
+    fade_out_at = -1;
+    fade_in_from = from;
+    if (!(shows_r1())) open_panel(from, state, lens);
+}
+
 void TuningDealer::close_panel(int64_t L, TuningDealerState next) {
     panel_out = L;
     panel_next = next;
@@ -406,7 +412,8 @@ TuningDealer::Event TuningDealer::tick(int64_t L, uint16_t edges, saveio::SaveDa
             return Event::kMove;
         }
         if (ok) {
-            if (car_menu_cursor != 0) return Event::kBlocked; // DEMONSTRATION and STATE CAR not built
+            if (car_menu_cursor == 2) return Event::kStateCar;
+            if (car_menu_cursor == 1) return Event::kDemo;
             pay_cursor = 0;
             close_panel(L, TuningDealerState::kPayment);
             return Event::kOk;
@@ -487,7 +494,7 @@ TuningDealer::Event TuningDealer::tick(int64_t L, uint16_t edges, saveio::SaveDa
 
     case TuningDealerState::kTradeCar: {
         const int owned = (save && save->usable()) ? save->owned_cars() : 0;
-        if (pressed(pad::kR1)) return Event::kBlocked;
+        if (pressed(pad::kR1)) return owned > 0 ? Event::kCarList : Event::kBlocked;
         if (lr != 0) {
             if (owned <= 1) return Event::kBlocked;
             trade_car_cursor = (trade_car_cursor + lr + owned) % owned;
@@ -523,7 +530,7 @@ TuningDealer::Event TuningDealer::tick(int64_t L, uint16_t edges, saveio::SaveDa
             return Event::kMove;
         }
         if (ok) {
-            if (trade_choice_cursor == 2) return Event::kBlocked; // STATE CAR not built
+            if (trade_choice_cursor == 2) return Event::kStateCar;
             trade_all = (trade_choice_cursor == 0);
             const int32_t val = trade_all ? trade_val_all_k : trade_val_car_k;
             const int32_t diff = base_price_k - val;

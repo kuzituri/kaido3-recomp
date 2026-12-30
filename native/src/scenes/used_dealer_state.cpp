@@ -147,6 +147,15 @@ void UsedDealer::open_panel(int64_t L, UsedDealerState target, const SeqLens& le
     blink_from = L + panel_in_len(target, lens);
 }
 
+void UsedDealer::resume(int64_t from, const SeqLens& lens) {
+    fade_out_at = -1;
+    fade_in_from = from;
+    list_after_pages = shows_r1();
+    if (shows_r1()) return;
+    open_panel(from, state, lens);
+    if (state == UsedDealerState::kCarMenu) blink_from -= 4;   // FIT
+}
+
 void UsedDealer::close_panel(int64_t L, UsedDealerState next) {
     panel_out = L;
     panel_next = next;
@@ -435,7 +444,7 @@ UsedDealer::Event UsedDealer::tick(int64_t L, uint16_t edges, saveio::SaveData* 
             return Event::kMove;
         }
         if (ok) {
-            if (car_menu_cursor == 1) return Event::kBlocked; // DEMONSTRATION not built
+            if (car_menu_cursor == 1) return save && game::no_car_yet(*save) ? Event::kBlocked : Event::kDemo;
             pay_cursor = 0;
             close_panel(L, UsedDealerState::kPayment);
             return Event::kOk;
@@ -518,9 +527,10 @@ UsedDealer::Event UsedDealer::tick(int64_t L, uint16_t edges, saveio::SaveData* 
 
     case UsedDealerState::kTradeCar: {
         const int owned = (save && save->usable()) ? save->owned_cars() : 0;
-        if (pressed(pad::kR1)) return Event::kBlocked;
+        if (pressed(pad::kR1)) return owned > 0 ? Event::kCarList : Event::kBlocked;
         if (lr != 0) {
             if (owned <= 1) return Event::kBlocked;
+            list_after_pages = false;
             trade_car_cursor = (trade_car_cursor + lr + owned) % owned;
             name_from = L;
             car_ready = false;
@@ -530,6 +540,7 @@ UsedDealer::Event UsedDealer::tick(int64_t L, uint16_t edges, saveio::SaveData* 
         if (ok && owned > 0) {
             const uint8_t* rec = game::owned_car_record(*save, trade_car_cursor);
             base_price_k = current_listing_price(data);
+            list_after_pages = false;
             trade_val_all_k = game::trade_value(rec, true, data, 6);
             trade_val_car_k = game::trade_value(rec, false, data, 6);
             trade_choice_cursor = 0;
@@ -554,7 +565,7 @@ UsedDealer::Event UsedDealer::tick(int64_t L, uint16_t edges, saveio::SaveData* 
             return Event::kMove;
         }
         if (ok) {
-            if (trade_choice_cursor == 2) return Event::kBlocked; // STATE CAR not built
+            if (trade_choice_cursor == 2) return Event::kStateCar;
             trade_all = (trade_choice_cursor == 0);
             const int32_t val = trade_all ? trade_val_all_k : trade_val_car_k;
             const int32_t diff = base_price_k - val;
@@ -676,7 +687,7 @@ UsedDealer::Event UsedDealer::tick(int64_t L, uint16_t edges, saveio::SaveData* 
 
     case UsedDealerState::kSellList: {
         const int owned = (save && save->usable()) ? save->owned_cars() : 0;
-        if (pressed(pad::kR1)) return Event::kBlocked;
+        if (pressed(pad::kR1)) return owned > 0 ? Event::kCarList : Event::kBlocked;
         if (lr != 0) {
             if (owned <= 1) return Event::kBlocked;
             sell_car_cursor = (sell_car_cursor + lr + owned) % owned;
@@ -691,6 +702,7 @@ UsedDealer::Event UsedDealer::tick(int64_t L, uint16_t edges, saveio::SaveData* 
                 open_panel(L, UsedDealerState::kCannotSellCurrent, lens);
             } else {
                 const uint8_t* rec = game::owned_car_record(*save, sell_car_cursor);
+                list_after_pages = false;
                 sell_val_all_k = game::trade_value(rec, true, data, 6);
                 sell_val_car_k = game::trade_value(rec, false, data, 6);
                 sell_choice_cursor = 0;
@@ -720,7 +732,7 @@ UsedDealer::Event UsedDealer::tick(int64_t L, uint16_t edges, saveio::SaveData* 
             return Event::kMove;
         }
         if (ok) {
-            if (sell_choice_cursor == 2) return Event::kBlocked; // STATE CAR not built
+            if (sell_choice_cursor == 2) return Event::kStateCar;
             sell_all = (sell_choice_cursor == 0);
             ask_cursor = 0;
             close_panel(L, UsedDealerState::kSellConfirm);

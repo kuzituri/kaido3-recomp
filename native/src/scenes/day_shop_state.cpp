@@ -208,6 +208,12 @@ void DayShop::open_panel(int64_t L, DealerState target, const SeqLens& lens) {
     blink_from = L + panel_in_len(target, lens);
 }
 
+void DayShop::resume(int64_t from, const SeqLens& lens) {
+    fade_out_at = -1;
+    fade_in_from = from;
+    if (!(state == DealerState::kTradeCar)) open_panel(from, state, lens);
+}
+
 void DayShop::close_panel(int64_t L, DealerState next) {
     panel_out = L;
     panel_next = next;
@@ -621,7 +627,7 @@ DayShop::Event DayShop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, 
 
     case DealerState::kTradeCar: {
         const int owned = (save && save->usable()) ? save->owned_cars() : 0;
-        if (pressed(pad::kR1)) return Event::kBlocked; // owned car list not wired here
+        if (pressed(pad::kR1)) return owned > 0 ? Event::kCarList : Event::kBlocked;
         if (lr != 0) {
             if (owned <= 1) return Event::kBlocked;
             trade_car_cursor = (trade_car_cursor + lr + owned) % owned;
@@ -654,7 +660,7 @@ DayShop::Event DayShop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, 
             return Event::kMove;
         }
         if (ok) {
-            if (trade_choice_cursor == 2) return Event::kBlocked; // STATE CAR not built
+            if (trade_choice_cursor == 2) return Event::kStateCar;
             trade_all = (trade_choice_cursor == 0);
             const int32_t val = trade_all ? trade_val_all_k : trade_val_car_k;
             const int32_t diff = base_price_k - val;
