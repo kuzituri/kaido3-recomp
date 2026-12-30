@@ -1,13 +1,19 @@
 #include "scenes/record_scene.h"
 
 #include "audio/sound_system.h"
+#include "game/course_table.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
 #include "scenes/mode_select_scene.h"
 #include "scenes/record_art.h"
+#include "scenes/replay_theater_art.h"
 #include "ui/gs_draw.h"
 
 namespace record {
+
+namespace {
+constexpr int kWaitLoaded = 30, kWaitCancelled = 42;   // frames in PCSX2_ref (rgy, rgc)
+}
 
 bool RecordScene::load(Renderer& r, std::string& err) {
     if (!RecordArt::load(*kit_, *game_, err)) return false;
@@ -72,6 +78,56 @@ void RecordScene::tick_course(int64_t L) {
         now_.ghost = course_.ghost;
     }
     course_end_ = ex;
+    if (course_.left == Course::Left::kGhosts) {
+        ghosts_.open_ghosts(ex);
+        ghosts_log_ = {};
+        ghosts_log_.keep(ex - 1, ghosts_);
+        on_ghosts_ = true;
+        ghosts_from_ = ex;
+        ghosts_end_ = -1;
+        return;
+    }
+    back(ex, false);
+}
+
+void RecordScene::tick_ghosts(int64_t L) {
+    using Theater = theater::ReplayTheater;
+    using Event = Theater::Event;
+    ghosts_.update(L);
+    if (ghosts_.wants_list() || ghosts_.wants_replay()) {
+        replayio::Preview race;
+        race.course = game::course_of_list(course_.course);
+        race.dir = course_.dir;
+        race.weather = game::course_weather(race.course, course_.weather);
+        if (ghosts_.wants_list()) {
+            ghosts_.set_list(replayio::list(root_, replayio::Set::kGhostTa, race));
+            if (log_) log_info("ghosts: %zu of course %d", ghosts_.rows.size(), race.course);
+        } else {
+            std::string err;
+            const bool ok = replayio::load(root_, replayio::Set::kGhostTa, ghosts_.slot(), ghost_run_, err, race) && !ghost_run_.cars.empty();
+            log_info("ghosts: number %d %s%s", ghosts_.slot() + 1, ok ? "loaded" : "not loaded: ", err.c_str());
+            ghosts_.loaded(ok);
+        }
+    }
+    const Event e = ghosts_.tick(L, pad().triggered);
+    ghosts_log_.keep(L, ghosts_);
+    if (e != Event::kNone) audio::sound().cue(e == Event::kMove ? audio::kCueMove : e == Event::kBlocked ? audio::kCueBlocked : e == Event::kOk ? audio::kCueOk : audio::kCueCancel);
+    const int64_t ex = ghosts_.leave >= 0 ? ghosts_.leave + Theater::kFadeOut + load_waits::frames(ghosts_.to_replay ? kWaitLoaded : kWaitCancelled, 1) : -1;
+    if (ex < 0 || L < ex) return;
+    on_ghosts_ = false;
+    ghosts_end_ = ex;
+    if (!ghosts_.to_replay) {
+        course_.reopen_ghost(ex);
+        course_from_ = ex;
+        course_log_ = {};
+        course_log_.keep(ex - 1, course_);
+        return;
+    }
+    now_.course = course_.course;
+    now_.dir = course_.dir;
+    now_.weather = course_.weather;
+    now_.night = course_.night;
+    now_.ghost = 0;
     back(ex, false);
 }
 
@@ -79,7 +135,8 @@ void RecordScene::tick() {
     using Event = Record::Event;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
     if (now_.leave >= 0 && now_.goal == Record::Goal::kCourse) {
-        tick_course(L);
+        if (on_ghosts_) tick_ghosts(L);
+        else tick_course(L);
         return;
     }
     course_from_ = -1;
@@ -99,9 +156,12 @@ void RecordScene::draw_gs(GsBatch& gs, uint64_t frame) {
     list.push_back(clear);
     const int64_t L = static_cast<int64_t>(frame) - modesel::kDisplayLag + modesel::kLabelOfTick;
     const bool on_course = course_from_ >= 0 ? L >= course_from_ : L < course_end_;
-    if (on_course) {
+    if (ghosts_from_ >= 0 && L >= ghosts_from_ && (ghosts_end_ < 0 || L < ghosts_end_)) {
+        preview_.close(*r_);
+        theater::ReplayTheaterArt::draw(*kit_, L, ghosts_log_.at(L), fb_, list);
+    } else if (on_course) {
         const Course& v = course_log_.at(L);
-        preview_.update(*r_, *game_, true, false, v.course, v.circuit() ? 0 : v.night, v.first + load_waits::frames(18), L);
+        preview_.update(*r_, *game_, true, false, v.course, v.circuit() ? 0 : v.night, v.first + load_waits::frames(v.film_wait), L);
         GsDraw film;
         RecordArt::course(*kit_, L, v, fb_, preview_.picture(fb_, film) ? &film : nullptr, list);
     } else {

@@ -93,7 +93,7 @@ bool build(const IFileSource& game, const Race& race, std::vector<uint8_t>& out,
 bool read(const std::vector<uint8_t>& file, Race& out);
 
 // Reads the replay of place `slot` under `root` (as list() does) and calls read().
-bool load(const std::string& root, Set set, int slot, Race& out, std::string& err);
+bool load(const std::string& root, Set set, int slot, Race& out, std::string& err, const Preview& race = {});   // race: for the ghosts
 
 // The preview of a whole file; false when the file is damaged.
 bool parse(const std::vector<uint8_t>& file, Preview& out);

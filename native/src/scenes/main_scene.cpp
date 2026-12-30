@@ -50,7 +50,7 @@ bool MainScene::load(Renderer& r, std::string& err) {
     if (!home_->load(r, err)) return false;
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
     replays_ = std::make_unique<theater::ReplayTheaterScene>(flow_.log_events, *game_, home_->kit(), saveio::save_root(flow_.memcard, flow_.memcard_write, flow_.game_dir));
-    record_ = std::make_unique<record::RecordScene>(flow_.log_events, *game_, home_->kit());
+    record_ = std::make_unique<record::RecordScene>(flow_.log_events, *game_, home_->kit(), saveio::save_root(flow_.memcard, flow_.memcard_write, flow_.game_dir));
     option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_, flow_.memcard, flow_.memcard_write, flow_.game_dir);
     name_entry_ = std::make_unique<nameentry::NameEntryScene>(flow_.log_events, *game_, home_->kit());
     if (!theater_->load(r, err) || !option_->load(r, err) || !record_->load(r, err) || !replays_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;
@@ -440,6 +440,7 @@ void MainScene::flow_tick(uint64_t t) {
                     race.category = a.category;
                     race.ghost = a.ghost;
                     race.car = {true, a.shift_assist, a.car, a.maker, a.drive, a.car_rec};
+                    if (race.ghost == 0) garage_->set_saved_ghost(record_->ghost_run());
                     garage_->start_record_race(ex, race);
                 } else {
                     option_from_record_ = true;

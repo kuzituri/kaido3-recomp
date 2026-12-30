@@ -16,12 +16,20 @@ void Course::open(int64_t from, uint32_t courses) {
     out = leave = move = -1;
     step = row = 0;
     left = Left::kNo;
+    film_wait = 18;
     mask = courses & 0x7FFFFu;
     if (mask == 0) mask = 1;
     if ((mask >> course & 1) == 0)
         for (course = 0; (mask >> course & 1) == 0;) ++course;
     course_was = course;
     blink = page_from + kIn[0] + 1;
+}
+
+void Course::reopen_ghost(int64_t from) {
+    open(from, mask);
+    page = next = Page::kGhost;
+    film_wait = 1;
+    blink = page_from + kIn[2] + 1;
 }
 
 void Course::turn(int64_t L, Page to) {
@@ -55,9 +63,8 @@ Course::Event Course::tick(int64_t L, uint16_t edges) {
         return Event::kCancel;
     }
     if (ok) {
-        if (page == Page::kGhost && ghost == 0) return Event::kBlocked;   // the page of the saved ghosts (0x23) is not ported yet
         if (page == Page::kGhost) {
-            left = Left::kChosen;
+            left = ghost == 0 ? Left::kGhosts : Left::kChosen;
             leave = L;
         } else {
             turn(L, page == Page::kCourse ? Page::kOption : Page::kGhost);

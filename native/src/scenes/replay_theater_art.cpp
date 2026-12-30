@@ -5,6 +5,7 @@
 #include "formats/toc.h"
 #include "scenes/info_text.h"
 #include "scenes/option_art.h"
+#include "scenes/record_art.h"
 #include "scenes/test_run_art.h"
 
 namespace theater {
@@ -25,8 +26,9 @@ constexpr uint32_t kTitle = 8, kHighlights = 6, kLabel = 14;
 constexpr uint32_t kThumb = 0, kArrowUp = 5, kArrowDown = 6, kFirstText = 7, kFirstLight = 18, kRowTexts = 39, kLights = 40, kPlates = 41, kArrows = 43, kRows = 44;
 constexpr double kRowsX = 56.0, kTop = 104.0, kBottom = 342.0, kTrackY = 32.0, kTrackLen = 240.0, kThumbLen = 16.0;
 constexpr uint32_t kTitlePicture = 22;   // LOAD REPLAY DATA
+constexpr uint32_t kTitleGhost = 24;     // LOAD GHOST DATA
 
-constexpr uint32_t kMsgMode = 0xAF5, kMsgModeHelp = 0xAFA, kMsgPractice = 0xAF9, kMsgBroken = 0xAFE, kMsgReplayData = 0x434, kMsgHelp = 0x438, kMsgCheck = 0x413,
+constexpr uint32_t kMsgMode = 0xAF5, kMsgModeHelp = 0xAFA, kMsgPractice = 0xAF9, kMsgBroken = 0xAFE, kMsgReplayData = 0x434, kMsgGhostData = 0x435, kMsgGhost = 0x380, kMsgHelp = 0x438, kMsgCheck = 0x413,
                    kMsgAsk = 0x41A, kMsgLoading = 0x420, kMsgDone = 0x421, kMsgFailed = 0x422, kMsgNothing = 0x43C;
 constexpr uint32_t kMsgReplay = 0x39A, kMsgData = 0x43A, kMsgDays = 0x43B, kMsgDate = 0x3AF, kMsgSize = 0x3B0, kMsgNumber = 0x326, kMsgTwo = 0x35F,
                    kMsgBattle = 0x363, kMsgAttack = 0x361, kMsgCourse = 0x2C9, kMsgGymkhana = 0x2DE, kMsgModel = 0x16, kMsgGrade = 0x142, kMsgTeam = 0x6C0,
@@ -80,12 +82,15 @@ void ReplayTheaterArt::draw(const home::HomeArt& kit, int64_t L, const ReplayThe
     cx.show = true;
     cx.fb = &fb;
     cx.out = &out;
-    kit.play_seq(cx, kTocBack, kSeqBackIn, L - v.first + 1, false, true);
-    kit.play_seq(cx, kTocBack, kSeqBack, L - v.first, true, true);
+    if (!v.ghost) {
+        kit.play_seq(cx, kTocBack, kSeqBackIn, L - v.first + 1, false, true);
+        kit.play_seq(cx, kTocBack, kSeqBack, L - v.first, true, true);
+    }
     if (v.page != Page::kMenu) cx.ov[{kTocBack, kTitle}][kPropAlpha] = 0.0;
     else if (v.out >= 0) kit.play_seq(cx, kTocBack, kSeqTitleOut, L - v.out, false, true);
     else if (v.from != v.first) kit.play_seq(cx, kTocBack, kSeqTitleIn, L - v.from, false, true);
-    kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (v.ghost) record::RecordArt::backdrop(kit, cx, v.first);
+    else kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (v.page == Page::kMenu) menu(kit, cx, v);
     else if (v.page == Page::kList) list(kit, cx, v);
     else panel(kit, cx, v);
@@ -99,7 +104,7 @@ void ReplayTheaterArt::draw(const home::HomeArt& kit, int64_t L, const ReplayThe
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     if (!v.panel()) {
         const InfoText::Glyphs text = v.page == Page::kMenu ? InfoText::message(kit, kMsgModeHelp + static_cast<uint32_t>(v.item))
-                                                            : InfoText::message(kit, kMsgHelp, {InfoText::message(kit, kMsgReplayData)});
+                                                            : InfoText::message(kit, kMsgHelp, {InfoText::message(kit, v.ghost ? kMsgGhostData : kMsgReplayData)});
         int pen = kHelpX;
         for (uint32_t c : text) {
             const uint32_t code = c & 0xFFFF;
@@ -129,7 +134,7 @@ void ReplayTheaterArt::panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, c
     option::OptionArt::CardPanel p;
     p.out = v.out >= 0;
     p.t = p.out ? L - v.out : L - v.from;
-    p.title = kTitlePicture;
+    p.title = v.ghost ? kTitleGhost : kTitlePicture;
     if (open) {
         if (v.page == Page::kCheck || v.page == Page::kLoading) p.dots = L - v.state_from;
         p.yes_no = v.page == Page::kAsk;
@@ -142,7 +147,7 @@ void ReplayTheaterArt::panel(const home::HomeArt& kit, home::HomeArt::Ctx& cx, c
 
     const uint32_t mid = v.page == Page::kAsk ? kMsgAsk : v.page == Page::kLoading ? kMsgLoading : v.page == Page::kDone ? kMsgDone : v.page == Page::kFail ? kMsgFailed
                          : v.page == Page::kNone ? kMsgNothing : kMsgCheck;
-    const InfoText::Glyphs name = InfoText::message(kit, kMsgReplayData);
+    const InfoText::Glyphs name = InfoText::message(kit, v.ghost ? kMsgGhostData : kMsgReplayData);
     std::vector<garage::TextArg> args;
     for (uint16_t c : kit.raw_msg(mid)) {
         if (c == 0xFFFF) break;
@@ -195,7 +200,7 @@ void ReplayTheaterArt::list(const home::HomeArt& kit, home::HomeArt::Ctx& cx, co
             if (s == nullptr || (i == l.lines && moving < 0)) continue;
             InfoText::Glyphs name = InfoText::message(kit, kMsgBroken);
             if (s->state == replayio::Slot::State::kValid) {
-                name = InfoText::message(kit, kMsgReplay);
+                name = InfoText::message(kit, v.ghost ? kMsgGhost : kMsgReplay);
                 name.push_back(0);
                 const InfoText::Glyphs tail = InfoText::message(kit, kMsgData, {v.rows[static_cast<size_t>(row)] + 1});
                 name.insert(name.end(), tail.begin(), tail.end());

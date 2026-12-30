@@ -144,10 +144,27 @@ bool RecordArt::best_time(const saveio::SaveData& save, const Record& v, int& mi
 }
 
 // States 7 to 9 (record_challenge.md 4).
+void RecordArt::backdrop(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from) {
+    const int64_t since = cx.L - from + 1;
+    kit.play_seq(cx, kTocConfirm, kSeqConfirmIn, since, false, true);
+    kit.play_seq(cx, kTocConfirm, kSeqConfirmLoop, since - 1, true, true);
+    kit.play_seq(cx, kTocConfirm, kSeqConfirmMove, since - 1, true, true);
+    kit.walk(cx, kTocConfirm, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    const saveio::SaveData& save = kit.save();
+    const int points = save.usable() ? static_cast<int16_t>(save.u8(kPointsAt) | save.u8(kPointsAt + 1) << 8) : 0;
+    garage::TestRunArt::Boxes boxes;
+    garage::TestRunArt::collect_boxes(kit, kTocConfirm, -1, 0.0, 0.0, boxes);
+    const auto it = boxes.find(kConfirmPoints);
+    if (it == boxes.end()) return;
+    const home::HomeArt::Box b = kit.box(kTocConfirm, kConfirmPoints);
+    InfoText::put(kit, cx, kTocConfirm, kConfirmPoints, it->second.first - b.x, it->second.second - b.y, InfoText::message(kit, kMsgPoints, {points}),
+                  InfoText::font_of(kit, kTocConfirm, kConfirmPoints));
+}
+
 void RecordArt::confirmation(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Record& v) {
     using Page = Record::Page;
     using garage::TestRunArt;
-    const int64_t L = cx.L, since = L - v.confirm_from + 1;
+    const int64_t L = cx.L;
     const bool out_now = v.out >= 0 && L > v.out;
     const int64_t t = out_now ? L - v.out - 1 : v.still || v.page == Page::kNotice ? kOver : L - v.page_from + 1;
     const bool out = out_now && v.page != Page::kNotice && v.next != Page::kNotice;
@@ -166,13 +183,7 @@ void RecordArt::confirmation(const home::HomeArt& kit, home::HomeArt::Ctx& cx, c
     };
     const saveio::SaveData& save = kit.save();
 
-    kit.play_seq(cx, kTocConfirm, kSeqConfirmIn, since, false, true);
-    kit.play_seq(cx, kTocConfirm, kSeqConfirmLoop, since - 1, true, true);
-    kit.play_seq(cx, kTocConfirm, kSeqConfirmMove, since - 1, true, true);
-    kit.walk(cx, kTocConfirm, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    const int points = save.usable() ? static_cast<int16_t>(save.u8(kPointsAt) | save.u8(kPointsAt + 1) << 8) : 0;
-    TestRunArt::collect_boxes(kit, kTocConfirm, -1, 0.0, 0.0, boxes);
-    put(kTocConfirm, kConfirmPoints, InfoText::message(kit, kMsgPoints, {points}));
+    backdrop(kit, cx, v.confirm_from);
 
     if (v.page == Page::kCategory) {
         kit.play_seq(cx, kTocCategory, out ? kSeqCategoryOut : kSeqCategoryIn, t, false, true);

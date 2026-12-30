@@ -271,12 +271,12 @@ bool read(const std::vector<uint8_t>& file, Race& out) {
     return true;
 }
 
-bool load(const std::string& root, Set set, int slot, Race& out, std::string& err) {
+bool load(const std::string& root, Set set, int slot, Race& out, std::string& err, const Preview& race) {
     if (root.empty() || slot < 0 || slot >= kSlots) {
         err = "bad replay slot";
         return false;
     }
-    const std::string name = slot_name(slot, set);
+    const std::string name = slot_name(slot, set, race);
     Bytes d;
     if (!saveio::read_file((std::filesystem::path(root) / name / name).string(), d)) {
         err = "cannot read replay";

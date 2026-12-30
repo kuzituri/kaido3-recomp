@@ -10,6 +10,7 @@
 #include "scenes/course_preview.h"
 #include "scenes/record_course.h"
 #include "scenes/record_state.h"
+#include "scenes/replay_theater_state.h"
 #include "scenes/scene.h"
 
 namespace record {
@@ -17,7 +18,8 @@ namespace record {
 class RecordScene : public Scene {
 public:
     // The kit is that of HOME, which is loaded first and unloaded last.
-    RecordScene(bool log_events, const IFileSource& game, home::HomeArt& kit) : log_(log_events), game_(&game), kit_(&kit) {}
+    // root: folder of the saves (saveio::save_root).
+    RecordScene(bool log_events, const IFileSource& game, home::HomeArt& kit, std::string root) : log_(log_events), game_(&game), kit_(&kit), root_(std::move(root)) {}
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
     void tick() override;
@@ -30,6 +32,7 @@ public:
     void after_race(int64_t first_label);
     Record& attack() { return now_; }
     void set_last_run(const std::array<int, 4>& race) { last_run_ = race; }   // can be raced again as a ghost
+    const replayio::Race& ghost_run() const { return ghost_run_; }   // of LOAD GHOST DATA
     Record::Goal goal() const { return now_.goal; }
     int64_t best_ms() const;   // BEST TIME of the chosen course, -1 = none
     std::vector<int64_t> best_parts() const;   // LOSS TIME, then the sections of the record; empty = none
@@ -45,6 +48,13 @@ private:
     Course course_;
     std::array<int, 4> last_run_{-1, -1, -1, -1};            // screen 0x1D
     CourseLog course_log_;
+    void tick_ghosts(int64_t L);
+    std::string root_;
+    theater::ReplayTheater ghosts_;                          // screen 0x23
+    theater::ReplayTheaterLog ghosts_log_;
+    replayio::Race ghost_run_;
+    bool on_ghosts_ = false;
+    int64_t ghosts_from_ = -1, ghosts_end_ = -1;
     int64_t course_from_ = -1, course_end_ = -1;   // its first label and the first one after it
     bool course_seen_ = false;
     garage::CoursePreview preview_;

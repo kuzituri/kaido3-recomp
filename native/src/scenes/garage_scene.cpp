@@ -4192,11 +4192,12 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     bs.solo = true;
                     bs.caps = tape_on_ ? (tape_.kind == 1) : practice_.kind == 1;
                     bs.loss_time = record_race_;
-                    if (record_race_ && !replay_ && record_request_.ghost == 1 && !last_run_.cars.empty()) {
-                        const std::vector<uint8_t>& rec = last_run_.cars[0].record;
+                    const replayio::Race& ghost_run = record_request_.ghost == 0 ? saved_ghost_ : last_run_;
+                    if (record_race_ && !replay_ && record_request_.ghost != 2 && !ghost_run.cars.empty()) {
+                        const std::vector<uint8_t>& rec = ghost_run.cars[0].record;
                         bs.ghost_record = rec;
                         bs.ghost_car_id = static_cast<uint32_t>(rec[8] | (rec[9] << 8));
-                        bs.ghost_steps = tape_inputs(last_run_);
+                        bs.ghost_steps = tape_inputs(ghost_run);
                     }
                     bs.solo_grid = {sc.slot, sc.slot_ahead, sc.slot_behind, sc.slot_right, sc.slot_left};
                 } else if (sponsor_gym) {

@@ -6,6 +6,7 @@ namespace theater {
 
 namespace {
 constexpr int kCheckWait = 27, kLoadWait = 30;   // frames in PCSX2_ref (SEEN th7, th8)
+constexpr int kGhostCheckWait = 15, kGhostLoadWait = 37;   // (rgy)
 }
 
 void ReplayTheater::open(int64_t L, int on_item) {
@@ -13,6 +14,22 @@ void ReplayTheater::open(int64_t L, int on_item) {
     first = L;
     item = on_item;
     enter(L, Page::kMenu);
+}
+
+void ReplayTheater::open_ghosts(int64_t L) {
+    *this = ReplayTheater{};
+    ghost = true;
+    first = L;
+    item = kChallengeTa;
+    enter(L, Page::kCheck);
+}
+
+void ReplayTheater::quit(int64_t L) {
+    if (!ghost) {
+        go(L, Page::kMenu);
+        return;
+    }
+    leave = out = L;   // the page closes while the picture fades
 }
 
 void ReplayTheater::enter(int64_t L, Page to) {
@@ -61,10 +78,10 @@ void ReplayTheater::update(int64_t L) {
     if (!steady(L)) return;
     if (page == Page::kCheck) {
         if (!asked_) asked_ = want_list_ = true;
-        else if (answered_ && L >= state_from + load_waits::frames(kCheckWait, 1)) go(L, rows.empty() ? Page::kNone : Page::kList);
+        else if (answered_ && L >= state_from + load_waits::frames(ghost ? kGhostCheckWait : kCheckWait, 1)) go(L, rows.empty() ? Page::kNone : Page::kList);
     } else if (page == Page::kLoading) {
         if (!asked_) asked_ = want_replay_ = true;
-        else if (answered_ && L >= state_from + load_waits::frames(kLoadWait, 1)) go(L, ok_ ? Page::kDone : Page::kFail);
+        else if (answered_ && L >= state_from + load_waits::frames(ghost ? kGhostLoadWait : kLoadWait, 1)) go(L, ok_ ? Page::kDone : Page::kFail);
     }
 }
 
@@ -92,7 +109,7 @@ ReplayTheater::Event ReplayTheater::tick(int64_t L, uint16_t edges) {
     case Page::kList:
         if (list.scrolled(L) >= 0) return Event::kNone;
         if (cancel) {
-            go(L, Page::kMenu);
+            quit(L);
             return Event::kCancel;
         }
         if (ok) {
@@ -118,13 +135,15 @@ ReplayTheater::Event ReplayTheater::tick(int64_t L, uint16_t edges) {
         return Event::kMove;
     case Page::kDone:
         if (!ok) return Event::kNone;
-        leave = L;
         to_replay = true;
+        if (ghost) quit(L);
+        else leave = L;
         return Event::kOk;
     case Page::kFail:
     case Page::kNone:
         if (!ok) return Event::kNone;
-        go(L, page == Page::kFail ? Page::kList : Page::kMenu);
+        if (page == Page::kFail) go(L, Page::kList);
+        else quit(L);
         return Event::kOk;
     default: return Event::kNone;
     }

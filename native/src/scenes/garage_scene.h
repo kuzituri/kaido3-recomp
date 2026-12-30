@@ -128,6 +128,7 @@ public:
     void set_record_result();   // what the result page shows
     game::RecordRun record_run() const;
     void store_record();        // the finished run goes into the save, in memory only
+    void set_saved_ghost(const replayio::Race& run) { saved_ghost_ = run; }   // for RecordRace::ghost = 0
     std::array<int, 4> last_race() const { return last_race_; }   // course, direction, weather and night of last_run_, -1 = none
     int64_t record_race_exit() const { return record_race_exit_; }
     int sponsor_result_kind() const { return sponsor_result_kind_; }
@@ -388,6 +389,7 @@ private:
     int64_t record_race_exit_ = -1;
     RecordRace record_request_;
     std::array<int, 4> last_race_{-1, -1, -1, -1};
+    replayio::Race saved_ghost_;   // LOAD GHOST DATA
     replayio::Race last_run_;      // the last finished TIME ATTACK: "JUST BEFORE DATA"
     bool practice_race_ = false;   // the race is that of PRACTICE (practice_ holds its request)
     bool category_race_ = false;

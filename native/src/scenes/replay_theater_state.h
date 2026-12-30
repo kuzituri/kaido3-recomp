@@ -20,6 +20,7 @@ struct ReplayTheater {
     static constexpr int64_t kFadeOut = 40, kFadeInLen = 20;
 
     void open(int64_t L, int on_item);
+    void open_ghosts(int64_t L);                  // of RECORD CHALLENGE: no menu, starts with the check of the card
     void update(int64_t L);                       // turns the pages; before the input
     Event tick(int64_t L, uint16_t edges);
 
@@ -39,6 +40,7 @@ struct ReplayTheater {
     bool steady(int64_t L) const { return out < 0 && L >= from + length_in(); }
     bool open_at(int64_t L) const { return steady(L) && (leave < 0 || L < leave); }
 
+    bool ghost = false;
     int64_t first = 0;
     Page page = Page::kMenu, next = Page::kMenu;
     int64_t from = 0, out = -1;
@@ -55,6 +57,7 @@ struct ReplayTheater {
 private:
     void enter(int64_t L, Page to);
     void go(int64_t L, Page to);
+    void quit(int64_t L);         // to the menu; the ghosts have none and leave the screen
 
     bool want_list_ = false, want_replay_ = false, asked_ = false, answered_ = false, ok_ = false;
 };

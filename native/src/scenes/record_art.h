@@ -16,6 +16,8 @@ public:
                           std::vector<int64_t>* parts = nullptr);
     static void draw(const home::HomeArt& kit, int64_t L, const Record& v, const GpuTexture& fb, std::vector<GsDraw>& out);
 
+    static void backdrop(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from);   // of the confirmation and the saved ghosts, with RP
+
 private:
     static void confirmation(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Record& v);
 };
