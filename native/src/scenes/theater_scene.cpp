@@ -51,6 +51,12 @@ void TheaterScene::start(int64_t first_label) {
     log_of_.keep(first_label - 1, now_);
 }
 
+void TheaterScene::back_from_battle(int64_t first_label) {
+    now_.back_from_battle(first_label);
+    log_of_ = {};
+    log_of_.keep(first_label - 1, now_);
+}
+
 int64_t TheaterScene::shown() const { return static_cast<int64_t>(clock_) - modesel::kDisplayLag + modesel::kLabelOfTick; }
 
 void TheaterScene::open_film() {

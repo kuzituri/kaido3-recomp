@@ -187,6 +187,7 @@ add_executable(kaido_native
     src/scenes/info_text.cpp
     src/scenes/prize_info.cpp
     src/scenes/rival_info.cpp
+    src/scenes/rival_battle.cpp
     src/scenes/sponsor_info.cpp
     src/scenes/tieup_sponsor.cpp
     src/scenes/prize_model.cpp

@@ -26,6 +26,11 @@ void Theater::open(int64_t from) {
     enter(from + 1);   // the fade is one label ahead
 }
 
+void Theater::back_from_battle(int64_t from) {
+    open(from);
+    item = kRivalBattle;
+}
+
 void Theater::back_to_films(int64_t from) {
     first = back_from = from;
     back_in = false;
@@ -61,7 +66,11 @@ Theater::Event Theater::tick(int64_t L, uint16_t edges) {
             return Event::kLeave;
         }
         if (ok) {
-            if (item == kRivalBattle) return Event::kBlocked;   // not ported yet
+            if (item == kRivalBattle) {
+                leave = L;
+                to_battle = true;
+                return Event::kOk;
+            }
             turn(L, item == kMovie ? Page::kFilms : item == kSoundTest ? Page::kSongs : Page::kEffects);
             return Event::kOk;
         }

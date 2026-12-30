@@ -141,8 +141,16 @@ bool load_pkg_if_needed(const BuildToc& toc, const IFileSource& game, std::map<u
 }  // namespace
 
 // ------------------------------------------------------------------ BattleResult
-void BattleResult::reset(bool solo, bool category) {
+bool BattleResult::icon_on(int i) const {
+    const bool replay = i == 1;
+    const bool save = !category_ && i == 2;
+    if (retired_ && (replay || save)) return false;
+    return !(no_save_ && save);
+}
+
+void BattleResult::reset(bool solo, bool category, bool no_save) {
     *this = BattleResult{};
+    no_save_ = no_save;
     solo_ = solo;
     category_ = category;
 }
@@ -224,14 +232,17 @@ void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
         }
         break;
     case State::kPopupInput:
-        if (left && popup_cursor_ > 0) {
-            popup_cursor_ -= retired_ ? popup_cursor_ : 1;   // the dark icons are left out
-            popup_blink_c_ = 0;
-            audio::sound().cue(audio::kCueMove);
-        } else if (right && popup_cursor_ < (category_ ? (retired_ ? 0 : 1) : solo_ ? 3 : retired_ ? 0 : 2)) {
-            popup_cursor_ += retired_ ? 3 : 1;
-            popup_blink_c_ = 0;
-            audio::sound().cue(audio::kCueMove);
+        if (left || right) {
+            // Around the ends, the pale icons are left out (SEEN rb3).
+            const int n = category_ ? 2 : solo_ ? 4 : 3;
+            int to = popup_cursor_;
+            do to = (to + (right ? 1 : n - 1)) % n;
+            while (to != popup_cursor_ && !icon_on(to));
+            if (to != popup_cursor_) {
+                popup_cursor_ = to;
+                popup_blink_c_ = 0;
+                audio::sound().cue(audio::kCueMove);
+            }
         } else if (cancel) {
             audio::sound().cue(audio::kCueCancel);
             state_ = State::kPopupOutro;
@@ -855,6 +866,11 @@ void BattleHud::draw_overlay(const home::HomeArt& kit, const BattleHudState& st,
         cx.fb = &fb;
         cx.out = &out;
         cx.night = kit.save().night();
+        if (res.no_save()) {   // RIVAL BATTLE: the time of day of the race (SEEN rb2)
+            cx.header_night = st.night;
+            cx.frame_ov[{kTocHeader, 12}] = 18u + (st.night ? 1u : 0u);
+            cx.frame_ov[{kTocHeader, 20}] = 22u + (st.night ? 1u : 0u);
+        }
         kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         kit.cp_text(cx);
     }
@@ -1049,6 +1065,7 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
         cx.ov[{pkid, 10u}][kPropAlpha] = 0.0;
         for (const uint32_t p : {2u, 3u, 5u, 6u, 8u, 9u}) cx.ov[{pkid, p}][kPropX] = kit.node_default(pkid, p, kPropX) + kTwoIconsX;
     }
+    if (res.no_save()) cx.ov[{pkid, 4u}][kPropAlpha] = 0.3;
     if (res.retired()) {
         cx.ov[{pkid, 3u}][kPropAlpha] = 0.3;
         if (!res.category()) cx.ov[{pkid, 4u}][kPropAlpha] = 0.3;

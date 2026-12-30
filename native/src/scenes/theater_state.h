@@ -25,6 +25,7 @@ struct Theater {
 
     void open(int64_t from);            // from HOME
     void back_to_films(int64_t from);   // from a film
+    void back_from_battle(int64_t from);   // from the RIVAL BATTLE: the menu with the cursor on it
     void update(int64_t L);             // before the input and before drawing
     Event tick(int64_t L, uint16_t edges);
 
@@ -43,6 +44,7 @@ struct Theater {
     bool back_in = true;       // it comes in with the menu; after a film it is just there
     int64_t leave = -1;        // press that leaves the screen
     bool to_film = false;
+    bool to_battle = false;    // `leave` goes to the RIVAL BATTLE
     int item = 0;
     int64_t item_blink = 0;
     garage::ListView films, songs, effects;

@@ -194,6 +194,7 @@ private:
         uint32_t ip = 0;                       // icon package (TOC id of the row)
         bool n8 = true;
         bool night = true;                     // taken from the save at draw time
+        int header_night = -1;                 // the time of day of the common header; -1: that of the save
         bool show = false;                     // texts and car panel: c >= 60
         uint32_t car_pkid = 19304;             // car panel package of the stats texts (19304 HOME, 19305 GARAGE)
         int32_t cp_add = 0;      // added to the money of the save for the header

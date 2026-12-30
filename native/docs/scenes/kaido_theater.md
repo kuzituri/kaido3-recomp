@@ -18,7 +18,7 @@ the opening). Constructor in the game: FUN_0027BB60. The screen has no music: OK
 - SOUND TEST: OK plays the entry from its start, CANCEL stops it, a second CANCEL goes back. S.E. TEST: every move stops the sound.
 - Entry to song: FUN_0027B770; entry to program and note of bank 0: FUN_0027B690 / FUN_0027B650; entry to film: FUN_0027B960, an index in the file table of the ELF at 0x3B1B84 (0 = 00_OP,
   1..38 = 03_CRS01 .. 08_STF02, 39 = 02_CNQOP).
-- RIVAL BATTLE is a race (screen 0x24) and is not ported: OK gives the "blocked" sound.
+- RIVAL BATTLE (screen 0x24): rival_battle.md.
 
 ## 2. Films
 

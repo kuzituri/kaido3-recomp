@@ -28,7 +28,9 @@ public:
 
     void set_clock(uint64_t t) { clock_ = t; }
     void start(int64_t first_label);
-    int64_t exit_label() const { return now_.leave >= 0 && !now_.to_film ? now_.leave + home_delay() : -1; }   // first label of HOME
+    int64_t battle_label() const { return now_.leave >= 0 && now_.to_battle ? now_.leave + home_delay() : -1; }   // first label of the RIVAL BATTLE
+    void back_from_battle(int64_t first_label);
+    int64_t exit_label() const { return now_.leave >= 0 && !now_.to_film && !now_.to_battle ? now_.leave + home_delay() : -1; }   // first label of HOME
 
 private:
     static constexpr int kFilmFade = 30;

@@ -22,7 +22,7 @@ inline int64_t info_open_delay(int item) { return load_waits::frames(item == kCo
 inline int64_t info_close_delay() { return load_waits::frames(26, 1); }
 
 constexpr uint32_t kInfoPackages[] = {19425, 19435, 19397, 19398, 19399, 19400, 19622, 19623, 19624, 19625, 19713, 19714, 19652,
-                                      19401, 19402, 19403, 19404, 19488, 19449, 19451, 19512};
+                                      19401, 19402, 19403, 19404, 19488, 19449, 19451, 19512, 19314, 19694, 19699, 19700, 19701};
 
 struct InfoView {
     int item = -1;          // the item of the GARAGE row, -1 = no such screen
@@ -72,6 +72,7 @@ private:
     void player(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t c) const;
     size_t prize(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const PrizeInfo& v, bool leaving) const;
     size_t course(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const CourseInfo& v, const GsDraw* film) const;
+    void battle_pages(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const RivalInfo& v, bool leaving) const;   // RIVAL BATTLE
     size_t rival(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const RivalInfo& v, bool leaving) const;
     void profile(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const RivalInfo& v, int64_t t) const;
     void sponsor(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const SponsorInfo& v, bool leaving) const;

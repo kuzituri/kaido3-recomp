@@ -484,7 +484,7 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     auto bank_it = P.find(kPropBank);
     const double bank_v = bank_it != P.end() ? bank_it->second : static_cast<double>(sp.clut_sel);
     int bank = static_cast<int>(bank_v);   // truncated like the game (the icon frames of 0x271 step through their banks)
-    if (pkid == kTocHeader && p == 18) bank = save().night() ? 1 : 0;
+    if (pkid == kTocHeader && p == 18) bank = (cx.header_night >= 0 ? cx.header_night != 0 : save().night()) ? 1 : 0;
     const GpuTexture* tex = picture_texture(pkid, fr.image, bank);
     const UiPicture& pp = pk.pictures[fr.image];
     const double left = gx + gsx * (x + sp.anchor_x * sx);

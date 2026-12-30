@@ -63,7 +63,9 @@ public:
         kDone,
     };
 
-    void reset(bool solo = false, bool category = false);
+    void reset(bool solo = false, bool category = false, bool no_save = false);
+    bool no_save() const { return no_save_; }   // RIVAL BATTLE: REPLAY SAVE is pale
+    bool icon_on(int i) const;                  // an icon of the popup that can be chosen
     void update(const PadFrame& in, bool ended, bool player_won);
     void set_replay() { replay_ = true; }   // of a replay: no banner
     bool replay() const { return replay_; }
@@ -119,6 +121,7 @@ private:
     int64_t fade_in_ = 0;   // ticks until the page has its full brightness
     int popup_cursor_ = 0;
     bool solo_ = false;                // popup type 1 (RETRY, REPLAY, REPLAY SAVE, EXIT) in place of 2 (CONTINUE, REPLAY, REPLAY SAVE)
+    bool no_save_ = false;
     bool category_ = false;            // category race: CONTINUE and REPLAY only (no RETRY)
     CategoryInfo cat_{};
 };

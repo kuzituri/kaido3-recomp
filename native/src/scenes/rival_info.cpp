@@ -20,6 +20,8 @@ constexpr uint32_t kMakerRankVa = 0x3DDB00;   // place of each maker in the orde
 
 constexpr uint32_t kTocBack = 19397, kTocNone = 19400, kTocList = 19401, kTocSort = 19402, kTocRival = 19403, kTocMarks = 19404,
                    kTocProfile = 19488;
+constexpr uint32_t kTocTheater = 19694, kTocBattleTitle = 19699;   // RIVAL BATTLE of KAIDO THEATER
+constexpr int kSeqTheater = 0x341;
 constexpr int kSeqBlink = 0, kSeqArrows = 0x2B;
 constexpr int kSeqListIn = 0x167, kSeqListOut = 0x168, kSeqDown = 0x169, kSeqUp = 0x16A;
 constexpr int kSeqSortIn = 0x16B, kSeqSortOut = 0x16C, kSeqSortDown = 0x16D, kSeqSortUp = 0x16E;
@@ -288,8 +290,24 @@ int64_t RivalInfo::length_out() const {
         case Page::kProfile: return kProfileOut;
         case Page::kQuestion: return kAskOut;
         case Page::kDone: return kNoticeOut;
+        case Page::kCourse: return kCourseOut;
+        case Page::kType: return kTypeOut;
+        case Page::kAssist: return kAskOut;
     }
     return 0;
+}
+
+int RivalInfo::course() const { return rivals_->rival(id()).course; }
+bool RivalInfo::only_day() const { return course() >= 11; }
+
+void RivalInfo::back_to_list(int64_t first) {
+    page = Page::kList;
+    page_from = fade_from = first;
+    page_out = turn = dlg_from = dlg_out = -1;
+    still = sorted = from_course = false;
+    const int64_t steady = first + kListIn;
+    list.scroll = -1;
+    list.blink = list.arrows = steady;
 }
 
 void RivalInfo::go(int64_t L, Page to) {
@@ -300,7 +318,14 @@ void RivalInfo::go(int64_t L, Page to) {
 void RivalInfo::update(int64_t L) {
     if (page == Page::kQuestion && dlg_out >= 0 && L > dlg_out + kAskOut) {
         dlg_out = -1;
-        if (dlg_next == Page::kDone) {
+        if (dlg_next == Page::kCourse) {
+            page = Page::kCourse;
+            page_from = name_from = L;
+            still = false;
+            dlg_from = -1;
+            row = dir = weather = night = 0;
+            blink_from = L + kCourseIn;
+        } else if (dlg_next == Page::kDone) {
             page = Page::kDone;
             page_from = dlg_from = L;
             still = true;
@@ -311,6 +336,16 @@ void RivalInfo::update(int64_t L) {
             dlg_from = -1;
             text = 0;
             arrows = L + kProfileIn;
+        }
+        return;
+    }
+    if (page == Page::kAssist) {
+        if (dlg_out >= 0 && dlg_next == Page::kType && L > dlg_out + kAskOut) {
+            page = Page::kType;   // it was there all the time
+            page_from = L;
+            still = true;
+            dlg_out = dlg_from = -1;
+            blink_from = L;
         }
         return;
     }
@@ -334,6 +369,10 @@ void RivalInfo::update(int64_t L) {
     const int64_t at = next_from();
     const bool faded = fading();
     still = (page == Page::kSort && !faded) || page == Page::kProfile;
+    from_course = page == Page::kCourse && next == Page::kProfile;
+    if (next == Page::kType) type = 0;
+    if (from_course) text = 0;
+    if (page == Page::kProfile && next == Page::kQuestion) from_course = false;
     page = next;
     page_from = at;
     page_out = turn = -1;
@@ -352,6 +391,7 @@ void RivalInfo::update(int64_t L) {
         order = std::move(o);
         list = ListView{};
     }
+    if (page == Page::kCourse || page == Page::kType) blink_from = at + length_in();
     if (page == Page::kList) list.open(RivalTable::kCount, kLines, at + length_in());
     arrows = at + length_in();
 }
@@ -370,7 +410,7 @@ RivalInfo::Event RivalInfo::act(int64_t L, uint16_t edges) {
         }
         if (ok) {
             dlg_out = L;
-            dlg_next = ask == 0 ? Page::kDone : Page::kProfile;
+            dlg_next = ask != 0 ? Page::kProfile : theater ? Page::kCourse : Page::kDone;
             return Event::kOk;
         }
         if (step != 0) {
@@ -379,6 +419,60 @@ RivalInfo::Event RivalInfo::act(int64_t L, uint16_t edges) {
             return Event::kMove;
         }
         return Event::kNone;
+    }
+    if (page == Page::kCourse) {
+        const int d = pressed(pad::kRight) ? 1 : pressed(pad::kLeft) ? -1 : 0;
+        if (cancel) {
+            go(L, Page::kProfile);
+            return Event::kCancel;
+        }
+        if (ok) {
+            go(L, Page::kType);
+            return Event::kOk;
+        }
+        if (step != 0) {
+            row = (row + step + 3) % 3;
+        } else if (d != 0) {
+            if (row > 0 && only_day()) return Event::kBlocked;
+            int& value = row == 0 ? dir : row == 1 ? weather : night;
+            const int n = row == 1 ? 4 : 2;
+            value = (value + d + n) % n;
+        } else {
+            return Event::kNone;
+        }
+        blink_from = L;
+        return Event::kMove;
+    }
+    if (page == Page::kType) {
+        const int d = pressed(pad::kRight) ? 1 : pressed(pad::kLeft) ? -1 : 0;
+        if (cancel) {
+            go(L, Page::kCourse);
+            return Event::kCancel;
+        }
+        if (ok) {
+            page = Page::kAssist;   // over the page, which stays
+            page_from = dlg_from = L + kGap;
+            dlg_out = -1;
+            blink_from = dlg_from + kAskIn;
+            ask = save_->usable() && save_->u32(0x21D40) != 0 ? 0 : 1;
+            return Event::kOk;
+        }
+        if (d == 0) return Event::kNone;
+        type = (type + d + 3) % 3;
+        blink_from = L;
+        return Event::kMove;
+    }
+    if (page == Page::kAssist) {
+        if (cancel) {
+            dlg_out = L;
+            dlg_next = Page::kType;
+            return Event::kCancel;
+        }
+        if (ok) return Event::kRace;
+        if (step == 0) return Event::kNone;
+        ask = 1 - ask;
+        blink_from = L;
+        return Event::kMove;
     }
     if (page == Page::kDone) {
         if (!ok && !cancel) return Event::kNone;
@@ -430,7 +524,7 @@ RivalInfo::Event RivalInfo::act(int64_t L, uint16_t edges) {
             return Event::kCancel;
         }
         if (ok) {
-            if (RivalTable::status(*save_, id()) < 3) return Event::kBlocked;
+            if (!theater && RivalTable::status(*save_, id()) < 3) return Event::kBlocked;
             go(L, Page::kQuestion);
             return Event::kOk;
         }
@@ -449,7 +543,7 @@ RivalInfo::Event RivalInfo::act(int64_t L, uint16_t edges) {
         if (RivalTable::wins(*save_, id()) == 0) return Event::kBlocked;
         page = Page::kProfile;   // over the page of the rival, which stays
         page_from = L + kProfileDelay;
-        still = false;
+        still = from_course = false;
         turn = -1;
         text = 0;
         arrows = page_from + kProfileIn;
@@ -495,8 +589,18 @@ size_t InfoArt::rival(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Ri
         kit.walk(cx, pk, gid, at(kPropX, x), at(kPropY, y), 1.0, 1.0, at(kPropAlpha, 1.0), true);
         alpha(pk, part, 0.0);
     };
-    kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (v.theater) {
+        kit.play_seq(cx, kTocTheater, kSeqTheater, L - v.fade_from, true, true);
+        kit.walk(cx, kTocTheater, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    } else {
+        kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    }
     const size_t under = cx.out->size();
+    if (v.theater) kit.walk(cx, kTocBattleTitle, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (v.battle_page()) {
+        battle_pages(kit, cx, v, leaving);
+        return under;
+    }
     const bool out = v.page_out >= 0, open = v.open_at(L) && !leaving;
     const int64_t t = out ? L - v.page_out - 1 : L - v.page_from;
     constexpr int64_t kOver = 1000;   // the entry animation is over
@@ -608,8 +712,8 @@ size_t InfoArt::rival(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Ri
 
     // The page of one rival; the profile lies over it.
     const bool on_rival = v.page == Page::kRival, is_open = open && on_rival;
-    const int64_t at = on_rival && (out || !v.still) ? t : kOver;
-    const bool rival_out = on_rival && out;
+    const bool rival_out = (on_rival && out) || v.to_course();   // RIVAL BATTLE: the page goes with the question
+    const int64_t at = v.to_course() ? L - v.dlg_out - 1 : (on_rival && (out || !v.still)) || (v.page == Page::kProfile && v.from_course && !out) ? t : kOver;
     const int id = v.shown(L);
     const RivalTable::Rival& r = rivals.rival(id);
     const bool known = RivalTable::known(s, id), won = RivalTable::wins(s, id) != 0;
@@ -636,7 +740,7 @@ size_t InfoArt::rival(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Ri
     } else {
         kit.walk(cx, kTocNone, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     }
-    if ((is_open && (v.turn < 0 || !v.turning(L))) || !on_rival) {
+    if ((is_open && (v.turn < 0 || !v.turning(L))) || (!on_rival && !rival_out && at > RivalInfo::kRivalIn)) {
         InfoText::put(kit, cx, kTocRival, 15, 0.0, 0.0, InfoText::message(kit, kMsgNo, {kBlue, id}), InfoText::kLatin);
         const uint32_t u = static_cast<uint32_t>(id);
         InfoText::put(kit, cx, kTocRival, 7, 120.0, 364.0, message(known ? kMsgName + u : kMsgUnknown), InfoText::kSmall);
@@ -673,7 +777,8 @@ void InfoArt::profile(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Ri
     alpha(kTextArrows, arrows);
     if (v.text <= 0) alpha(kTextUp, 0.0);
     if (v.text >= v.steps - 1) alpha(kTextDown, 0.0);
-    if (RivalTable::status(s, id) < 3) alpha(kSaveMark, 0.0);
+    if (v.theater) cx.frame_ov[{kTocProfile, 1}] = 1;   // BATTLE START
+    else if (RivalTable::status(s, id) < 3) alpha(kSaveMark, 0.0);
     cx.frame_ov[{kTocProfile, kDrive}] = static_cast<uint32_t>(stats_.drive_icon + 2);
     cx.frame_ov[{kTocProfile, kTurbo}] = rivals_.car(r.car).turbo != 0 ? 9u : 8u;
     kit.walk(cx, kTocProfile, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);

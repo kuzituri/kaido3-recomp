@@ -9,7 +9,7 @@
 ## B. 大きいもの（A のあと。順番はユーザーが決める）
 
 - 本物のレース（HOME → GO PASS、0x0B）: パーキング → SP BATTLE → 結果 → パーキングは一周できる（`scenes/parking.md`、`scenes/battle_hud.md`、`scenes/rival_drive.md`）。SP / CA / TA / FL / LF の対戦、PRACTICE、TIRE EXCHANGE、勝敗でパーツや車が動くところも実装済み（`scenes/go_pass.md`、`scenes/practice.md`）。CA / TA の相手のゴーストも実装済み（ディスクの記録）。勝ったあとの獲得の画面（パーツ、車、賞品、仲間）も実装済み（`scenes/go_pass.md` 6.5）。コースの初訪問、ボス戦の前、ボスに勝ったあとのムービーも実装済み（6.6）。残りは CATEGORY RACE の一部（下の行）。リプレイの再生と保存も実装済み（`scenes/replay.md`）
-- KAIDO THEATER の RIVAL BATTLE（0x24、レース）
+- KAIDO THEATER の RIVAL BATTLE（0x24）は実装済み（rival_battle.md）。勝ったレース、SP と FL、夜と雨、サーキットは元の画面と比べていない
 - モード選択の RECORD CHALLENGE、RECORD TOUR、VS BATTLE（REPLAY THEATER は実装済み。`scenes/replay.md`）
 - ハンドル型コントローラー（社外のホイールとマフラーは実装済み: 1b75114、29d10a2）
 

@@ -78,8 +78,8 @@ private:
 };
 
 struct RivalInfo {
-    enum class Page { kList, kSort, kRival, kProfile, kQuestion, kDone };
-    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kLeave };
+    enum class Page { kList, kSort, kRival, kProfile, kQuestion, kDone, kCourse, kType, kAssist };   // the last three only in the RIVAL BATTLE
+    enum class Event { kNone, kMove, kBlocked, kOk, kCancel, kLeave, kRace };
     static constexpr int kLines = 9, kSortLines = 7;
     static constexpr int64_t kListIn = 36, kListOut = 14, kSortIn = 32, kSortOut = 24, kRivalIn = 20, kRivalOut = 10, kProfileIn = 20,
                              kProfileOut = 24, kTurn = 20;
@@ -89,7 +89,10 @@ struct RivalInfo {
     static constexpr int64_t kProfileDelay = 2;   // labels between OK and the first of the profile
     static constexpr int kTextLines = 4;   // of the profile
 
+    static constexpr int64_t kCourseIn = 45, kCourseOut = 20, kTypeIn = 30, kTypeOut = 20;   // rival_battle.md 2 and 3
+
     void open(int64_t first, const RivalTable* rivals, saveio::SaveData* save);
+    void back_to_list(int64_t first);   // from the race: cursor, scroll and order are kept
     // `edges` as from PadRepeat; `text_lines(id)` = lines of the profile of a rival.
     template <class Lines>
     Event tick(int64_t L, uint16_t edges, Lines&& text_lines) {
@@ -102,11 +105,11 @@ struct RivalInfo {
     void update(int64_t L);
 
     bool popup() const { return page == Page::kQuestion || page == Page::kDone; }
-    int64_t length_in() const { return still ? 0 : page == Page::kList ? kListIn : page == Page::kSort ? kSortIn : page == Page::kRival ? kRivalIn : kProfileIn; }
+    int64_t length_in() const { return still ? 0 : page == Page::kList ? kListIn : page == Page::kSort ? kSortIn : page == Page::kRival ? kRivalIn : page == Page::kCourse ? kCourseIn : page == Page::kType ? kTypeIn : kProfileIn; }
     int64_t length_out() const;
     int64_t next_from() const { return page_out + length_out() + (fading() ? 1 : kGap); }
     bool open_at(int64_t L) const {
-        if (page == Page::kQuestion) return dlg_out < 0 && L >= dlg_from + kAskIn;
+        if (page == Page::kQuestion || page == Page::kAssist) return dlg_out < 0 && L >= dlg_from + kAskIn;
         if (page == Page::kDone) return dlg_out < 0 && L >= dlg_from + kNoticeIn;
         return page_out < 0 && L > page_from + length_in();
     }
@@ -136,6 +139,16 @@ struct RivalInfo {
     int text = 0, steps = 0;   // first line of the profile that is shown, and the number of such positions
     int ask = 0;               // 0 = YES, 1 = NO
     int64_t dlg_from = -1, dlg_out = -1, blink_from = 0;
+
+    // RIVAL BATTLE of KAIDO THEATER (rival_battle.md)
+    bool theater = false;
+    bool from_course = false;  // the profile comes in together with the page of the rival
+    int row = 0, dir = 0, weather = 0, night = 0, type = 0;   // type: 0 SP, 1 FL, 2 LF
+    int64_t name_from = 0;     // the name of the course came in
+    bool only_day() const;     // the circuits have neither weather nor night
+    int course() const;        // of the rival, number of the table of the rivals
+    bool battle_page() const { return page == Page::kCourse || page == Page::kType || page == Page::kAssist; }
+    bool to_course() const { return page == Page::kQuestion && dlg_out >= 0 && dlg_next == Page::kCourse; }
 
 private:
     Event act(int64_t L, uint16_t edges);

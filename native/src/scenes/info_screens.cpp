@@ -20,6 +20,7 @@ constexpr int kPropAlpha = 15, kPropBank = 23;
 constexpr uint32_t kNoticeText = 17, kAskText = 35;
 constexpr uint32_t kMsgYes = 0x2C7, kMsgNo = 0x2C8;
 constexpr uint32_t kMsgSponsorAsk = 0xE65, kMsgSponsorDone = 0xE64, kMsgSponsorEmpty = 0xE67;
+constexpr uint32_t kMsgBattleAsk = 0xFA7, kMsgAssist = 0x343;
 constexpr uint32_t kMsgRivalAsk = 0xE55, kMsgRivalDone = 0xE56;
 constexpr int64_t kTextsFrom = 31;                       // the values are written when the entry animation has ended
 constexpr uint32_t kPlayerNames = 0xE3F;                 // names of the 15 rows
@@ -131,8 +132,10 @@ size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, con
         if (ri.fading()) gone = L - ri.page_out;
         const int id = ri.shown(L);
         if ((ri.page == RivalInfo::Page::kRival && RivalTable::wins(kit.save(), id) == 0) ||
-            (ri.page == RivalInfo::Page::kProfile && RivalTable::status(kit.save(), id) < 3))
+            (!ri.theater && ri.page == RivalInfo::Page::kProfile && RivalTable::status(kit.save(), id) < 3))
             cx.ov[{kTocHelp, 1}][kPropBank] = 2.0;   // OK is off
+        header = !ri.theater;
+        help = !ri.battle_page();
     }
     if (v.item == kSponsorInfoItem) {
         const SponsorInfo& si = v.sponsor_at(L);
@@ -160,7 +163,8 @@ size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, con
     // Popups lie above everything on the screen, below the fades.
     if (v.item == kRivalInfoItem) {
         const RivalInfo& ri = v.rival_at(L);
-        if (ri.page == RivalInfo::Page::kQuestion) popup_yes_no(kit, cx, ri.dlg_from, ri.dlg_out, ri.ask, ri.blink_from, kMsgRivalAsk);
+        if (ri.page == RivalInfo::Page::kQuestion) popup_yes_no(kit, cx, ri.dlg_from, ri.dlg_out, ri.ask, ri.blink_from, ri.theater ? kMsgBattleAsk : kMsgRivalAsk);
+        else if (ri.page == RivalInfo::Page::kAssist) popup_yes_no(kit, cx, ri.dlg_from, ri.dlg_out, ri.ask, ri.blink_from, kMsgAssist);
         else if (ri.page == RivalInfo::Page::kDone) popup_ok(kit, cx, ri.dlg_from, ri.dlg_out, kMsgRivalDone);
     }
     if (v.item == kSponsorInfoItem) {

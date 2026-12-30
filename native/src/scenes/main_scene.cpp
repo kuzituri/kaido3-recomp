@@ -175,6 +175,7 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kSponsorCourse:
     case Phase::kSponsorRace:
     case Phase::kTheater:
+    case Phase::kRivalBattle:
     case Phase::kReplays:
     case Phase::kReplay:
     case Phase::kOption:
@@ -357,12 +358,27 @@ void MainScene::flow_tick(uint64_t t) {
             theater_->set_clock(t);
             theater_->tick();
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
-            const int64_t ex = theater_->exit_label();
+            const int64_t ex = theater_->exit_label(), battle = theater_->battle_label();
+            if (battle >= 0 && L >= battle) {
+                leave(Phase::kRivalBattle, t);
+                garage_->start_rival_battle(battle);
+            } else
             if (ex >= 0 && L >= ex) {
                 leave(Phase::kHome, t);
                 home_->start(ex, kTheaterItem);
                 audio::sound().music(home_song(), 0, kMenuMusicDelay);
                 if (flow_.log_events) log_info("flow: HOME rebuilt tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ex));
+            }
+        } else if (phase_ == Phase::kRivalBattle) {
+            garage_->set_pad(p);
+            garage_->set_clock(t);
+            garage_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t ex = garage_->rival_battle_exit();
+            if (ex >= 0 && L >= ex) {
+                garage_->leave_rival_battle();
+                leave(Phase::kTheater, t);
+                theater_->back_from_battle(ex);
             }
         } else if (phase_ == Phase::kReplays) {
             replays_->set_pad(p);
@@ -483,7 +499,7 @@ void MainScene::flow_tick(uint64_t t) {
 }
 
 uint8_t MainScene::vibration() const {
-    return (phase_ == Phase::kGarage || phase_ == Phase::kSponsorRace) ? garage_->vibration() : 0;
+    return (phase_ == Phase::kGarage || phase_ == Phase::kSponsorRace || phase_ == Phase::kRivalBattle) ? garage_->vibration() : 0;
 }
 
 bool MainScene::movie(MoviePass& out) const {
@@ -510,7 +526,7 @@ void MainScene::draw_gs(GsBatch& gs) {
     if (shown == Phase::kSelect) select_->draw_gs(gs, frame);
     if (shown == Phase::kHome) home_->draw_gs(gs, frame);
     if (shown == Phase::kGarage || shown == Phase::kDayShop || shown == Phase::kGoPass ||
-        shown == Phase::kSponsorCourse || shown == Phase::kSponsorRace || shown == Phase::kReplay) garage_->draw_gs(gs, frame);
+        shown == Phase::kSponsorCourse || shown == Phase::kSponsorRace || shown == Phase::kRivalBattle || shown == Phase::kReplay) garage_->draw_gs(gs, frame);
     if (shown == Phase::kReplays) replays_->draw_gs(gs, frame);
     if (shown == Phase::kTheater) theater_->draw_gs(gs, frame);
     if (shown == Phase::kOption) option_->draw_gs(gs, frame);
