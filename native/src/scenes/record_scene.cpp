@@ -47,6 +47,7 @@ void RecordScene::tick_course(int64_t L) {
         course_.weather = now_.weather;
         course_.night = now_.night;
         course_.ghost = now_.ghost;
+        std::copy(last_run_.begin(), last_run_.end(), course_.last);
         course_.open(first, kit_->save().usable() ? kit_->save().u32(0xD4E8) : 0x7FFFFu);
         course_log_ = {};
         course_log_.keep(first - 1, course_);

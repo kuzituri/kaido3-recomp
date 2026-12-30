@@ -438,6 +438,7 @@ void MainScene::flow_tick(uint64_t t) {
                     race.best_ms = record_->best_ms();
                     race.best_parts = record_->best_parts();
                     race.category = a.category;
+                    race.ghost = a.ghost;
                     race.car = {true, a.shift_assist, a.car, a.maker, a.drive, a.car_rec};
                     garage_->start_record_race(ex, race);
                 } else {
@@ -457,6 +458,7 @@ void MainScene::flow_tick(uint64_t t) {
             if (ex >= 0 && L >= ex) {
                 leave(Phase::kRecord, t);
                 record_->back(ex, false);
+                record_->set_last_run(garage_->last_race());
                 audio::sound().music(audio::kSongTitle, 0, 16);
             }
         } else if (phase_ == Phase::kRecordCars) {

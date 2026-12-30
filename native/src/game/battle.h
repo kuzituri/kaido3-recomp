@@ -45,6 +45,10 @@ struct BattleSetup {
     std::vector<int> cap_marks;  // kind 6: points asked for in each cap; a cap left with less is the end
     bool easier = false;         // a rival who won before
     bool ghost = false;          // kinds 1 and 2: show the recorded run of the rival
+    // RECORD CHALLENGE: a run of our own as ghost, a second car on our start place driven by the controls of its replay.
+    std::vector<uint8_t> ghost_record;
+    uint32_t ghost_car_id = 0;
+    std::vector<CarInput> ghost_steps;   // one per frame from the line-up on
 };
 
 struct BattleSpState {
@@ -82,7 +86,7 @@ public:
     const AiInfo& info() const { return info_; }
     bool solo() const { return solo_; }
     int next_cap_mark() const { return caps_left_ < cap_marks_.size() ? cap_marks_[caps_left_] : 0; }
-    bool has_ghost() const { return ghost_.loaded(); }   // the rival is a recorded run: nothing touches it
+    bool has_ghost() const { return ghost_.loaded() || !ghost_steps_.empty(); }   // the rival is a recorded run: nothing touches it
     bool rival_brakes() const { return solo_ ? ghost_in_.brake > 0.0f || ghost_in_.handbrake > 0.0f : last_ai_.input.brake > 0.0f; }
     const CaPoints& ca() const { return ca_; }
     bool gymkhana() const { return gymkhana_; }
@@ -121,6 +125,8 @@ private:
     GhostRun ghost_;
     CarInput ghost_in_;
     int ghost_frame_ = 0;
+    std::vector<CarInput> ghost_steps_;
+    size_t ghost_step_ = 0;
     CarPhysics cars_[2];
     AiCarView views_[2];
     GlobalCourseLine road_;

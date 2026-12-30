@@ -69,6 +69,9 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     ghost_ = GhostRun{};
     ghost_in_ = CarInput{};
     ghost_frame_ = 0;
+    ghost_steps_.clear();
+    ghost_step_ = 0;
+    if (solo_ && setup.ghost_record.size() >= kSaveCarBytes) ghost_steps_ = setup.ghost_steps;
     if (solo_ && setup.ghost) {
         std::string ge;
         if (!ghost_.load(game, setup.rival_id, setup.easier, ge) && !ge.empty()) log_info("battle: %s", ge.c_str());
@@ -114,7 +117,12 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     rival_rec[0xC4] = 3;   // its own part levels: 1.04 road grip for rival 1 in PCSX2
     const auto s8 = [&](size_t o) { return static_cast<int8_t>(rival_rec[o]); };
     const CarTune rival_tune{s8(0x58), s8(0x59), s8(0x5A), s8(0x5B), s8(0x68), s8(0x69), s8(0x1B), rival_rec.data(), true};
-    if ((!solo_ || ghost_.loaded()) && !cars_[1].load_spec(game, setup.rival_car_id, rival_tune, setup.sel.course, setup.sel.weather, err)) {
+    if (!ghost_steps_.empty()) {
+        const uint8_t* g = setup.ghost_record.data();
+        const auto own = [&](size_t o) { return static_cast<int8_t>(g[o]); };
+        const CarTune tune{own(0x58), own(0x59), own(0x5A), own(0x5B), own(0x68), own(0x69), own(0x1B), g};
+        if (!cars_[1].load_spec(game, setup.ghost_car_id, tune, setup.sel.course, setup.sel.weather, err)) return false;
+    } else if ((!solo_ || ghost_.loaded()) && !cars_[1].load_spec(game, setup.rival_car_id, rival_tune, setup.sel.course, setup.sel.weather, err)) {
         return false;
     }
     cars_[1].set_collision(col);
@@ -143,7 +151,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     // Gap battles stand on the centre line, 4 indices (10 m) apart: FL (3) has the player in front, LF (4) the rival.
     const bool gap_start = !solo_ && (setup.battle_kind == 3 || setup.battle_kind == 4);
     const auto slots_back = [&](int i) { return setup.battle_kind == 3 ? 4 * i : setup.battle_kind == 4 ? 4 * (1 - i) : 2 * (1 - i); };
-    for (int i = 0; i < (solo_ && !ghost_.loaded() ? 1 : 2); ++i) {
+    for (int i = 0; i < (solo_ && !has_ghost() ? 1 : 2); ++i) {
         const int slot_idx = std::clamp(solo_ ? start_idx_ : start_idx_ - dir * slots_back(i), 1, std::max(1, road_.total() - 2));
         const int lane = gap_start || solo_ ? 0 : rev ? (i == 0 ? 8 : 7) : (i == 0 ? 7 : 8);
         float slot[3], ahead[3], behind[3], right[3], left[3];
@@ -154,7 +162,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
         road_.line(setup.sel.dir ? 2 : 1, slot_idx, right);
         road_.line(setup.sel.dir ? 1 : 2, slot_idx, left);
         // Each reset() performs 60 settle steps without input (car 0 first, then car 1).
-        if (solo_ && setup.solo_grid[0] != nullptr) cars_[0].reset(setup.solo_grid[0], setup.solo_grid[1], setup.solo_grid[2], setup.solo_grid[3], setup.solo_grid[4]);
+        if (solo_ && setup.solo_grid[0] != nullptr) cars_[i].reset(setup.solo_grid[0], setup.solo_grid[1], setup.solo_grid[2], setup.solo_grid[3], setup.solo_grid[4]);
         else {
             float centre[3], shift[3];
             road_.line(0, slot_idx, centre);
@@ -647,6 +655,13 @@ void Battle::step(const CarInput& player_in, bool go) {
             ghost_in_ = ghost_.input(ghost_frame_);
             cars_[1].step(ghost_in_, go);
             ghost_.place(ghost_frame_, cars_[1]);
+            update_car_view(1);
+        } else if (!ghost_steps_.empty()) {
+            CarInput stop;   // after its goal
+            stop.brake = stop.handbrake = 1.0f;
+            stop.automatic = true;
+            ghost_in_ = ghost_step_ < ghost_steps_.size() ? ghost_steps_[ghost_step_++] : stop;
+            cars_[1].step(ghost_in_, go);
             update_car_view(1);
         }
         update_car_view(0);

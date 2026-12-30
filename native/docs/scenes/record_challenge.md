@@ -165,3 +165,7 @@ LONG COURSE and the circuits are bought with RP in RECORD POINT EXCHANGE. Not th
 - Folder: BISLPM-66022-T (CA: C) + three letters 'A' + course, 'A' + direction, 'A' + weather (FUN_00229BE0; HAKONE downhill, fine = TBAA) + number. Every such race has a list of its own with 20 places. Title 5 / 6 of 0x3C78A0.
 - Pages as REPLAY SAVE; title picture 25, name 0x3E6 in the texts, rows 0x380 + DATA + number, popup text 0x380 + 0x39C.
 - Compared with rgt, rgu: saved page 49.8 / 50.4 dB; list page 34.3 dB in one field with the digits of the time, which differ; popup by eye (password and times differ). The ghost of a race at night is in the same list as by day (CODE).
+
+## 14. Racing against a ghost
+- JUST BEFORE DATA (icon 1 of the ghost page): the last finished run of the session, as a second car on our start place, driven by the controls of its replay (`BattleSetup::ghost_steps`). It touches nothing and is drawn as the ghost of a rival.
+- Guesses: it can be chosen for the same course, direction and weather only; RETRY takes the newest run; no ghost in the REPLAY of the race. The saved ghosts (icon 0, page 0x23) are not ported yet.

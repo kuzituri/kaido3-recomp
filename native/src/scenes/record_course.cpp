@@ -36,6 +36,7 @@ void Course::update(int64_t L) {
     page = next;
     step = 0;
     if (page == Page::kOption) row = 0;
+    if (page == Page::kGhost && ghost < 2 && !ghost_on(ghost)) ghost = 2;
     blink = page_from + kIn[static_cast<int>(page)] + 1;
 }
 
@@ -81,7 +82,7 @@ Course::Event Course::tick(int64_t L, uint16_t edges) {
         if (lr == 0) return Event::kNone;
         int to = ghost;
         do to = (to + lr + 3) % 3;
-        while (to < 2 && !has_ghost[to]);
+        while (to < 2 && !ghost_on(to));
         if (to == ghost) return Event::kBlocked;
         ghost = to;
         blink = L;
@@ -202,7 +203,7 @@ void RecordArt::course(const home::HomeArt& kit, int64_t L, const Course& v, con
         kit.play_seq(cx, kTocGhost, out_now ? kSeqGhostOut : kSeqGhostIn, t, false, true);
         for (uint32_t i = 0; i < 3; ++i) {
             alpha(kTocGhost, 5 + i, open && static_cast<int>(i) == v.ghost ? loop(kSeqBlink, 0) : 0.0);
-            if (i < 2 && !v.has_ghost[i]) alpha(kTocGhost, 2 + i, 0.3);
+            if (i < 2 && !v.ghost_on(static_cast<int>(i))) alpha(kTocGhost, 2 + i, 0.3);
         }
         kit.walk(cx, kTocGhost, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         if (shown) {

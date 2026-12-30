@@ -1,5 +1,6 @@
 #pragma once
 // RECORD CHALLENGE as a Scene (native/docs/scenes/record_challenge.md).
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -27,6 +28,7 @@ public:
     void start(int64_t first_label, int item = 0);
     void back(int64_t first_label, bool cancelled);   // the attack goes on
     Record& attack() { return now_; }
+    void set_last_run(const std::array<int, 3>& race) { last_run_ = race; }   // can be raced again as a ghost
     Record::Goal goal() const { return now_.goal; }
     int64_t best_ms() const;   // BEST TIME of the chosen course, -1 = none
     std::vector<int64_t> best_parts() const;   // LOSS TIME, then the sections of the record; empty = none
@@ -39,7 +41,8 @@ private:
     Record now_;
     RecordLog log_of_;
     void tick_course(int64_t L);
-    Course course_;            // screen 0x1D
+    Course course_;
+    std::array<int, 3> last_run_{-1, -1, -1};            // screen 0x1D
     CourseLog course_log_;
     int64_t course_from_ = -1, course_end_ = -1;   // its first label and the first one after it
     bool course_seen_ = false;
