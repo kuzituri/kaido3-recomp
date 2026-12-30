@@ -1,6 +1,9 @@
 #include "game/record_times.h"
 
 #include <algorithm>
+#include <array>
+
+#include "game/course_table.h"
 
 namespace game {
 namespace {
@@ -107,6 +110,44 @@ int record_store(saveio::SaveData& save, const RecordRun& run, int points) {
     put32(save, entry + 8, packed(sum_of(run)));
     put32(save, entry + 12, packed(run.loss_ms));
     return place;
+}
+
+std::string record_password(const RecordRun& run) {
+    const int64_t total = std::clamp<int64_t>(sum_of(run), 0, 99LL * 60000 + 59999);
+    constexpr uint32_t kWeather[6] = {0, 2, 2, 1, 3, 3};   // FUN_0022A1A0
+    uint32_t a[3];
+    // Bits 0-1 of the first word: 0 = TIME ATTACK; bits 11-31 (desc 0xDCC) were 0 in the run that was seen.
+    a[0] = static_cast<uint32_t>(run.night & 1) << 2 | static_cast<uint32_t>(course_of_list(run.course) & 31) << 3 | static_cast<uint32_t>(run.dir & 1) << 8 |
+           kWeather[std::clamp(run.weather, 0, 5)] << 9;
+    a[1] = static_cast<uint32_t>(total / 60000) | static_cast<uint32_t>(total / 1000 % 60) << 7 | static_cast<uint32_t>(total % 1000) << 13 | static_cast<uint32_t>(run.car) << 23;
+    a[2] = static_cast<uint32_t>(run.category & 3) | static_cast<uint32_t>(run.loss_ms / 500 & 0x3FFF) << 2;
+    // FUN_00385DB0: the complement of the sum of the big-endian halves goes into the last two bytes.
+    uint32_t sum = 0;
+    for (uint32_t w : a) sum += ((w & 0xFF) << 8 | (w >> 8 & 0xFF)) + ((w >> 16 & 0xFF) << 8 | w >> 24);
+    sum = ~sum & 0xFFFF;
+    a[2] |= (sum >> 8) << 16 | (sum & 0xFF) << 24;
+    // FUN_003865F0, FUN_003864F0: the cipher.
+    const auto rol = [](uint32_t v, uint32_t n) { n &= 31; return n == 0 ? v : v << n | v >> (32 - n); };
+    uint32_t key[3] = {0x506A7270, 0x42543253, 0x46454443};
+    std::array<uint32_t, 195> s;
+    for (uint32_t i = 0; i < s.size(); ++i) s[i] = 0xB7E15163u + i * 0x9E3779B9u;
+    uint32_t x = 0, y = 0;
+    for (uint32_t k = 0; k < 585; ++k) {
+        x = s[k % 195] = rol(s[k % 195] + x + y, 3);
+        y = key[k % 3] = rol(key[k % 3] + x + y, x + y);
+    }
+    for (int i = 0; i < 3; ++i) a[i] += s[i];
+    for (int r = 1; r <= 64; ++r)
+        for (int i = 0; i < 3; ++i) a[i] = rol(a[i] ^ a[(i + 1) % 3], a[(i + 1) % 3]) + s[3 * r + i];
+    // FUN_00386280: 5 bits a character.
+    std::string out;
+    for (int i = 0; i < 20; ++i) {
+        const int bit = 5 * i;
+        uint32_t v = a[bit / 32] >> (bit % 32);
+        if (bit % 32 > 27 && bit / 32 < 2) v |= a[bit / 32 + 1] << (32 - bit % 32);
+        out += "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"[v & 31];
+    }
+    return out;
 }
 
 RecordTarget record_target(const IFileSource& game, int course, int dir) {

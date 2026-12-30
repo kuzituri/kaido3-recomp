@@ -128,7 +128,7 @@ Compared with rc7 (HAKONE, daytime, before the start): 36.9 to 39.8 dB in both f
   Colours: slower than the record bank 3 with 0x3B6, faster bank 6 with 0x3B7, equal bank 0 with 0x3B8. Without a record the differences are dashes. TOTAL = sections + LOSS TIME.
 - 19222 popup: sequences 0x3A / 0x3B, icons 0 to 4, plates 5 to 9, 24 label, 25 the password of 20 characters (FUN_001B0010, FUN_00386920), dashes after RETIRE.
 
-Compared with rc8 (after RETIRE): page 47 to 48 dB, popup 39.4 dB. The page of a finished run was compared by eye (rcf: 302 hits, 12'31"424, RP +1; the port with the same input 309 hits, 12'40"741, RP +1). **Not ported**: the password of a finished run (dashes), saving the replay and the ghost, the page of the circuits (laps; that of PRACTICE is shown).
+Compared with rc8 (after RETIRE): page 47 to 48 dB, popup 39.4 dB. The page of a finished run was compared by eye (rcf: 302 hits, 12'31"424, RP +1; the port with the same input 309 hits, 12'40"741, RP +1). **Not ported**: saving the replay and the ghost, the page of the circuits (laps; that of PRACTICE is shown).
 
 ## 9. RP and the new record of TIME ATTACK (CODE FUN_001B2C00, FUN_001B2570, FUN_00314D90, FUN_00316470)
 
@@ -141,3 +141,9 @@ Compared with rc8 (after RETIRE): page 47 to 48 dB, popup 39.4 dB. The page of a
 - Bonus and targets: BUILD.TOC 3138, 24 bytes a course: {price, RP, TIME ATTACK target of both directions, CA ATTACK target of both directions}; the times in 1/60 s.
 
 Ported in `game/record_times.cpp`; the save is changed in memory only, when the result page is left. Run in the port: third place, RP 37 to 38. A new best run and a full list have not been run.
+
+## 10. PASSWORD (CODE FUN_001B0010, FUN_00386920)
+
+12 bytes: kind of the race, time, course, direction, weather, sum of the sections, car, category, LOSS TIME / 500 ms, then a checksum in the last two bytes; a block cipher of three words with 64 rounds;
+5 bits a character from "2 to 9, A to Z without I and O". `game::record_password`. The letters are spread over the box (kind 0x18) with the same gap between them.
+With the numbers of rcf the port gives the same 20 characters; the bar is 52.6 dB. Desc 0xDCC (21 bits of the first word) was 0 there and is taken as 0.

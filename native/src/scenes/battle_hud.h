@@ -91,6 +91,7 @@ public:
         std::vector<int64_t> sections, best;           // best: the sections of the record, empty = none
         int64_t loss_ms = 0, best_loss_ms = 0;
         int hits = 0, points = 0;
+        std::string password;                          // 20 characters, empty = dashes
     };
     void set_record(const RecordInfo& info) { record_on_ = true, record_ = info; }
     bool record() const { return record_on_; }

@@ -661,6 +661,7 @@ void GarageScene::set_record_result() {
     }
     v.loss_ms = sp.loss_ms;
     v.hits = sp.hits;
+    if (sp.ended) v.password = game::record_password(record_run());
     if (sp.ended) v.points = game::record_points(*save_, record_run(), game::record_target(*game_, record_request_.course, record_request_.dir));
     battle_result_.set_record(v);
 }

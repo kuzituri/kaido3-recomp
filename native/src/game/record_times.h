@@ -27,6 +27,8 @@ int record_rank(const saveio::SaveData& save, const RecordRun& run);
 int record_points(const saveio::SaveData& save, const RecordRun& run, const RecordTarget& target);
 // Puts the run into the list and adds the RP, in memory only. Returns the place. FUN_00316470, FUN_00314D90.
 int record_store(saveio::SaveData& save, const RecordRun& run, int points);
+// The 20 characters of a finished run. FUN_001B0010, FUN_00386920.
+std::string record_password(const RecordRun& run);
 // Target of a course from the disc.
 RecordTarget record_target(const IFileSource& game, int course, int dir);
 

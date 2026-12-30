@@ -45,7 +45,6 @@ constexpr int kSeqPopupIn = 0x38;     // len 37
 constexpr int kSeqPopupOut = 0x39;    // len 17
 constexpr int kSeqPopupSoloIn = 0x36, kSeqPopupSoloOut = 0x37;
 constexpr int kNameFont = 3;              // narrow font 19067
-constexpr double kPasswordStep = 548.0 / 19.0;   // SEEN rc8
 constexpr int kSeqPopupRecordIn = 0x3A, kSeqPopupRecordOut = 0x3B;
 
 constexpr int kSoloGoalWait = 7;      // PRACTICE: from the goal line to the banner (FIT pr5)
@@ -1203,12 +1202,28 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
         const double gx = (it != boxes.end()) ? (it->second.first - b.x) : 0.0;
         const double gy = (it != boxes.end()) ? (it->second.second - b.y) : 0.0;
         draw_text_box(kit, cx, pkid, label_part, gx, gy, label, 0);
-        if (five) {   // the password of the run, not ported: always the dashes of a retired run
+        if (five) {   // the password of the run; dashes after RETIRE
             const auto at = boxes.find(25);
             const home::HomeArt::Box p = kit.box(pkid, 25);
-            for (int i = 0; i < 20; ++i)   // spread over the whole bar
-                draw_text_box(kit, cx, pkid, 25, (at != boxes.end() ? at->second.first - p.x : 0.0) + i * kPasswordStep, at != boxes.end() ? at->second.second - p.y : 0.0,
-                              plain_msg(kit, 0x36E), 0);
+            const std::string& word = res.record_info().password;
+            std::vector<uint32_t> codes;
+            if (word.empty()) for (int i = 0; i < 20; ++i) codes.push_back(plain_msg(kit, 0x36E).at(0));
+            else codes = garage::InfoText::ascii(word.c_str(), word.size());
+            // Kind 0x18: the same gap between all letters, over the whole box.
+            const UiPackage& pk = kit.pkg(pkid);
+            int type = 0;
+            uint32_t idx = 0;
+            pk.part(25, type, idx);
+            const uint32_t font = pk.data[pk.others[idx]];
+            const auto adv = [&](uint32_t c) { return font == 0 && c < 128 ? kit.adv(c) : kit.glyph_adv(c, font == 3); };
+            int total = 0;
+            for (uint32_t c : codes) total += adv(c);
+            const double gap = codes.size() > 1 ? static_cast<double>(p.w - total) / static_cast<double>(codes.size() - 1) : 0.0;
+            double pen = at != boxes.end() ? at->second.first - p.x : 0.0;
+            for (uint32_t c : codes) {
+                draw_text_box(kit, cx, pkid, 25, pen, at != boxes.end() ? at->second.second - p.y : 0.0, {c}, 0);
+                pen += adv(c) + gap;
+            }
         }
     }
 
