@@ -1,0 +1,33 @@
+#pragma once
+// RECORD CHALLENGE, TIME ATTACK: the RP of a race and the list of the best runs (record_challenge.md 9).
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "formats/save_data.h"
+#include "formats/toc.h"
+
+namespace game {
+
+struct RecordRun {
+    int course = 0, dir = 0, category = 0;   // course: as in the lists of the menus (10 = LONG COURSE, 11 to 18 = circuits)
+    int car = 0, weather = 0, night = 0, hits = 0;
+    int64_t loss_ms = 0;
+    std::vector<int64_t> sections;
+};
+
+struct RecordTarget {
+    int points = 0;        // RP for a run below the target
+    int64_t ms = 0;        // 0 = none
+};
+
+// Place in the list, 0 = the best; 10 = none.
+int record_rank(const saveio::SaveData& save, const RecordRun& run);
+// RP of a finished race. FUN_001B2C00.
+int record_points(const saveio::SaveData& save, const RecordRun& run, const RecordTarget& target);
+// Puts the run into the list and adds the RP, in memory only. Returns the place. FUN_00316470, FUN_00314D90.
+int record_store(saveio::SaveData& save, const RecordRun& run, int points);
+// Target of a course from the disc.
+RecordTarget record_target(const IFileSource& game, int course, int dir);
+
+}  // namespace game

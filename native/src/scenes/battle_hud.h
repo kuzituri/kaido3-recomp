@@ -90,7 +90,7 @@ public:
         uint32_t car_kind = 0, maker = 0, model = 0;   // car_kind: 0 NORMAL, 1 PLAYER'S, 2 CUSTOM CAR
         std::vector<int64_t> sections, best;           // best: the sections of the record, empty = none
         int64_t loss_ms = 0, best_loss_ms = 0;
-        int hits = 0;
+        int hits = 0, points = 0;
     };
     void set_record(const RecordInfo& info) { record_on_ = true, record_ = info; }
     bool record() const { return record_on_; }

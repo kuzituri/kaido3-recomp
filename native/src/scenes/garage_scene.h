@@ -12,6 +12,7 @@
 
 #include "formats/save_data.h"
 #include "formats/toc.h"
+#include "game/record_times.h"
 #include "game/battle.h"
 #include "game/car_physics.h"
 #include "game/category.h"
@@ -124,6 +125,8 @@ public:
     };
     void start_record_race(int64_t first_label, const RecordRace& race);
     void set_record_result();   // what the result page shows
+    game::RecordRun record_run() const;
+    void store_record();        // the finished run goes into the save, in memory only
     int64_t record_race_exit() const { return record_race_exit_; }
     int sponsor_result_kind() const { return sponsor_result_kind_; }
     int sponsor_result_sponsor() const { return sponsor_result_sponsor_; }

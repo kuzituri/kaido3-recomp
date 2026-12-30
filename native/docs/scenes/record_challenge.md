@@ -128,8 +128,7 @@ Compared with rc7 (HAKONE, daytime, before the start): 36.9 to 39.8 dB in both f
   Colours: slower than the record bank 3 with 0x3B6, faster bank 6 with 0x3B7, equal bank 0 with 0x3B8. Without a record the differences are dashes. TOTAL = sections + LOSS TIME.
 - 19222 popup: sequences 0x3A / 0x3B, icons 0 to 4, plates 5 to 9, 24 label, 25 the password of 20 characters (FUN_001B0010, FUN_00386920), dashes after RETIRE.
 
-Compared with rc8 (after RETIRE): page 47 to 48 dB, popup 39.4 dB. The page of a finished run was only looked at in the port. **Not ported**: RP (left empty) and the password of a finished run (dashes),
-the new record, saving the replay and the ghost, the page of the circuits (laps; that of PRACTICE is shown).
+Compared with rc8 (after RETIRE): page 47 to 48 dB, popup 39.4 dB. The page of a finished run was compared by eye (rcf: 302 hits, 12'31"424, RP +1; the port with the same input 309 hits, 12'40"741, RP +1). **Not ported**: the password of a finished run (dashes), saving the replay and the ghost, the page of the circuits (laps; that of PRACTICE is shown).
 
 ## 9. RP and the new record of TIME ATTACK (CODE FUN_001B2C00, FUN_001B2570, FUN_00314D90, FUN_00316470)
 
@@ -137,5 +136,8 @@ the new record, saving the replay and the ghost, the page of the circuits (laps;
   with no hit (desc 0xDC4 = 0) +15 on a long course, +5 on a circuit (11 to 18), +1 on course 19 / 20. desc 0xEBC adds up over the retries; on leaving it is added to the RP of the save
   (0xD4C4 + 0x17A4 = 0xEC68, s16, at most 999).
 - The best list (0x108 bytes, copied to 0x4C9190 for the race and back on leaving): 10 nodes of {s16 next, s16 entry}; 0x28 first free node, 0x2C first used node, 0x30 count (s16);
-  0x34 + 16 * entry: {u16 car, u8 weather, u8 time, u32 desc 0xE18, sum of the sections, LOSS TIME}; 0xD4 13 words: the sections of the best run, 0xFC their number.
+  0x34 + 16 * entry: {u16 car, u8 weather, u8 time, u32 hits, sum of the sections, LOSS TIME}; 0xD4 13 words: the sections of the best run, 0xFC their number, 0x100 LOSS TIME, 0x104 hits.
   Order: by sections + LOSS TIME, a new run goes after an equal one. With 10 entries the last one is dropped first. The sections are only replaced for rank 0.
+- Bonus and targets: BUILD.TOC 3138, 24 bytes a course: {price, RP, TIME ATTACK target of both directions, CA ATTACK target of both directions}; the times in 1/60 s.
+
+Ported in `game/record_times.cpp`; the save is changed in memory only, when the result page is left. Run in the port: third place, RP 37 to 38. A new best run and a full list have not been run.

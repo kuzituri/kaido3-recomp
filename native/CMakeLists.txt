@@ -118,6 +118,7 @@ add_executable(kaido_native
     src/game/day_rules.cpp
     src/game/day_tables.cpp
     src/game/dealer.cpp
+    src/game/record_times.cpp
     src/game/new_game.cpp
     src/scenes/test_scene.cpp
     src/scenes/dev_garage3d_scene.cpp

@@ -661,7 +661,37 @@ void GarageScene::set_record_result() {
     }
     v.loss_ms = sp.loss_ms;
     v.hits = sp.hits;
+    if (sp.ended) v.points = game::record_points(*save_, record_run(), game::record_target(*game_, record_request_.course, record_request_.dir));
     battle_result_.set_record(v);
+}
+
+game::RecordRun GarageScene::record_run() const {
+    const game::BattleSpState& sp = battle_.sp();
+    game::RecordRun r;
+    r.course = record_request_.course;
+    r.dir = record_request_.dir;
+    r.category = record_request_.category;
+    r.car = record_request_.car.model;
+    r.weather = game::course_weather(game::course_of_list(r.course), record_request_.weather);
+    r.night = record_request_.night;
+    r.hits = sp.hits;
+    r.loss_ms = sp.loss_ms;
+    r.sections = sp.sections;
+    return r;
+}
+
+void GarageScene::store_record() {
+    if (!battle_result_.record() || battle_result_.retired() || !battle_.sp().ended) return;
+    const game::RecordRun run = record_run();
+    const int points = battle_result_.record_info().points;
+    const int place = game::record_store(*save_, run, points);
+    if (place == 0) {   // RETRY runs against the new record
+        record_request_.best_parts.assign(1, run.loss_ms);
+        record_request_.best_parts.insert(record_request_.best_parts.end(), run.sections.begin(), run.sections.end());
+        record_request_.best_ms = run.loss_ms;
+        for (int64_t s : run.sections) record_request_.best_ms += s;
+    }
+    if (log_) log_info("record: place %d, RP +%d", place + 1, points);
 }
 
 void GarageScene::tick_race(int64_t L, const PadFrame& in) {
@@ -825,6 +855,7 @@ void GarageScene::finish_battle(bool win, int64_t L) {
         return;
     }
     if (practice_race_) {
+        if (record_race_) store_record();
         if (battle_result_.item() == 1) retry_practice(L);
         else leave_practice(L);
         return;

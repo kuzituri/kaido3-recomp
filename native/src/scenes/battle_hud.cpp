@@ -946,7 +946,7 @@ void BattleHud::draw_record_result(const home::HomeArt& kit, home::HomeArt::Ctx&
     name(9, 0x142u + v.model, 4);
     name(10, v.maker, 0);
     name(11, 0x16u + v.model, 0);
-    if (res.retired()) put(kTocRecordBg, boxes, 8, format_msg(kit, 0x6A8, {}, {0}));   // RP of a finished run: not ported
+    put(kTocRecordBg, boxes, 8, format_msg(kit, 0x6A8, {}, {res.retired() ? 0 : v.points}));
 
     if (course_name_toc_ != 0 && kit.pk_.count(course_name_toc_) != 0) {
         for (uint32_t p : {0u, 2u, 3u, 4u}) cx.ov[{course_name_toc_, p}][kPropAlpha] = 0.0;
