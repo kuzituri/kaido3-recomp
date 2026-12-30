@@ -56,12 +56,21 @@ Default help message `scr+0x210` = 0x32E. A stack of (state, value) at `scr+0x3C
 
 - 0xC (HOME): state 1 when no sponsor is known, else 0.
 - 9 (back from COURSE DATA is the same screen object; 9 = the race was built and left): state 5, cursor on the sponsor whose test it was, page cursor `scr+0x1F0` = 1, state 0 pushed on the stack.
-- anything else (after the race): the oldest event of type 4 in the event list `sys+0xD0B8`: its sponsor (event word 4) sets the cursor, its kind (word 2) the state:
-  0 -> 0xE (contract signed), 1 -> 8, 2 -> 9 (won, but 16 contracts already: choose). Then all events of type 4 are removed. Which event the race writes and when: OPEN (writer not read yet).
-  The word numbers are from the order of the locals in the decompiler and are to be confirmed with a dump.
+- anything else (after the race): the oldest event of type 4 in the event list `sys+0xD0B8`: its sponsor (w3) sets the cursor, its kind (w1) the state (names of the words as in day_night.md 3.4):
+  0 -> 0xE (contract signed), 1 -> 8, 2 -> 9 (won, but 16 contracts already: choose). Then all events of type 4 are removed.
+
+## Result of the test (FACT: FUN_0022C2F0, case 3 = mode of the race block)
+
+- The statistics of FUN_0022C2F0 are only for modes 1 and 2, so a test adds none (distance, time, wear of tyres). First FUN_0032DB60(sys+0x5258, rival) as after the other rivals.
+- Number of the sponsor = rival - 0x18D.
+- Won (`race+0xEC9` = 1): C-EXP `sys+0xC30` and `sys+0xD6C` += 15 (FUN_00327DE0), but only 1 when the last open course (table 0x49C4 with FUN_00327240) has one of its two level bits
+  at `sys+0xC88 + 4 * course`. Fewer than 16 contracts: contract bit in `sys+0xCE54` set, `sys+0xC20` += 1, event {4; w1 = 0, w3 = sponsor}. 16 contracts: event {4; w1 = 2, w3 = sponsor}, nothing else.
+- Not won: `sys+0xD6C` -= 3 (FUN_00327DD0), not below 0; event {4; w1 = 1, w3 = sponsor}.
+- No prize money here. Only this function posts events of type 4.
+- The same test can be started from the parking area (FUN_002711F0: rival of kind sponsor in the lineup; same race block, course = the one of the parking area).
 
 ## Next steps
 
-1. The writer of the type 4 event after the race and the income (`day_advance.md` has the daily part).
+1. The daily income of a contract is in `day_advance.md`.
 2. `sponsor(i)` of `game/day_tables.h` and `SponsorRecord` of `game/gymkhana.h` already read TOC 3126; SPONSOR INFO (screen 0x28) already draws logos, names and the end of a contract: reuse.
 3. Pictures wanted: list with another sponsor, HELP, question of the shift assist, question to end a contract, states 8, 9, 0xA, 0xB, 0xE (by poking an event of type 4 and the previous screen, as for the news).
