@@ -47,7 +47,7 @@ modelxf::Mat4 view_projection(const Garage3D::View& v, bool mirror) {
 }
 
 bool views_equal(const Garage3D::View& a, const Garage3D::View& b) {
-    return std::memcmp(a.view.m, b.view.m, sizeof(a.view.m)) == 0 && a.fx == b.fx && a.fy == b.fy && a.shift == b.shift;
+    return std::memcmp(a.view.m, b.view.m, sizeof(a.view.m)) == 0 && a.fx == b.fx && a.fy == b.fy && a.shift == b.shift && a.head == b.head && a.side == b.side;
 }
 
 uint32_t le32(const std::vector<uint8_t>& d, size_t o) {
@@ -764,6 +764,10 @@ void Garage3D::floor_quad(ModelPass& pass) const {
     pass.draws.push_back(d);
 }
 
+namespace {
+void lamp_draw(ModelDraw& d, const GpuTexture& pic, float level);
+}
+
 void Garage3D::build_passes(double yaw_deg, bool car, const View* cam) {
     const float theta = static_cast<float>(yaw_deg * kPi / 180.0);
     const modelxf::Mat4 view = cam ? cam->view : modelxf::view_matrix();
@@ -816,8 +820,32 @@ void Garage3D::build_passes(double yaw_deg, bool car, const View* cam) {
         u.rot = obj_up;
         u.cull = ModelCull::kBack;
         u.env_tex = &e_real_;
-        append_body_upright(pass_b_, u);
+        const std::function<void(uint32_t)> lamps = [&](uint32_t mesh) {
+            const auto lit = [&](const ModelGpu& from, uint32_t lens) {
+                for (const ModelGpu::SubDraw* s : mesh_subs(from, lens)) {
+                    if (&from == &lod0_ && (s->mat.flags & 0xFFu) == 0x50) continue;
+                    const size_t first = pass_b_.draws.size();
+                    from.append(pass_b_, u, *s, banks_);
+                    for (size_t i = first; i < pass_b_.draws.size(); ++i) lamp_draw(pass_b_.draws[i], lamp_pics_[kPicLens], 1.0f);
+                }
+            };
+            if (cam && cam->side && mesh == 7) {
+                lit(lod0_, 2);
+                lit(lod0_, 3);
+            }
+            if (cam && cam->head && mesh == 11) lit(shared_, 76);
+        };
+        append_body_upright(pass_b_, u, lamps);
         append_wheels(pass_b_, yaw_deg, false, ModelCull::kBack, &e_real_, nullptr, nullptr, nullptr, nullptr, 0.0f, nullptr, nullptr, cam);
+        if (cam && cam->head) {
+            RaceView v;
+            v.car = obj_up;
+            v.view = view;
+            v.fx = cam->fx;
+            v.fy = cam->fy;
+            v.lamps.head = 1.0f;
+            append_lamp_glows(pass_b_, v, proj_u);
+        }
     }
     built_yaw_ = yaw_deg;
     built_has_view_ = (cam != nullptr);

@@ -320,7 +320,7 @@ marks), 19367 61/62 (58 arrows, 59 marks), 19361 41/42, 19372 27/28, 19497 and 1
 
 Pages with the 3D car on 19352: part 6 (ramp) is drawn over the scene with alpha 0.8; without the car it is not seen. 19728 (BOMEX) is not seen.
 Help overlay: a page turn takes 40 labels before the next OK. 0x1D: the Equip mark stands at `+0x1C + 3*+0x1D` for any muffler.
-0x15: tab 19355 = level of the tyre. Not done: the head lamps are lit on the LIGHT page (lamp switch, parts_library.md 8.3).
+0x15: tab 19355 = level of the tyre. The head lamps are lit on the LIGHT page, the small lamps on the WINKER TUNE page (lamp switch, parts_library.md 8.3): lens and glow of the race at full strength, 38 - 41 dB.
 
 ## 9. OPEN and the capture that settles each
 1. Sell tyres/wheels "both": confirm net 0 (money before/after selling a pair; leave without saving).

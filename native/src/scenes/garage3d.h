@@ -56,6 +56,7 @@ public:
     struct View {
         modelxf::Mat4 view = modelxf::view_matrix();
         float fx = modelxf::kFx, fy = modelxf::kFy, shift = 0.0f;
+        bool head = false, side = false;   // the headlights / the small lamps beside them are lit (pages of the lamps)
     };
     // Adds the ops of one frame to `gs`: clear T3, `backdrop()` (the scene's 2D backdrop into T3), then the model passes
     // with the environment-map builds in between. `yaw_deg` = turntable yaw of the car (modelxf::turntable_yaw_deg).

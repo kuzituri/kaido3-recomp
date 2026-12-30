@@ -416,6 +416,8 @@ void PartsPreview::step(int64_t L, const Parts& shown, const garage::Garage3D& g
     }
 
     view_ = make_view(pr, pitch_, yaw_, dolly_, pan_x_, pan_y_);
+    view_.head = !is_wheel && shown.active_part_cat() == 0x25;   // FUN_002A3100
+    view_.side = !is_wheel && shown.active_part_cat() == 0x26;
     had_car_ = car_ready_;
     last_back_from_ = shown.back_from;
     last_view_num_ = vnum;
