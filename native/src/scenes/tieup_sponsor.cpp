@@ -1,0 +1,729 @@
+#include "scenes/tieup_sponsor.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "formats/toc.h"
+#include "scenes/info_text.h"
+#include "scenes/test_run_art.h"
+
+namespace tieup {
+namespace {
+
+using garage::InfoText;
+using garage::SponsorTable;
+using garage::TestRunArt;
+
+// Packages (tieup_sponsor.md)
+constexpr uint32_t kTocHeader = 19301, kTocHelp = 19241;
+constexpr uint32_t kTocNotice = 19306, kTocAsk = 19307;
+constexpr uint32_t kTocBack = 19449, kTocPanel = 19450, kTocLogos = 19451;
+constexpr uint32_t kTocSuccess = 19454, kTocFailure = 19455, kTocResLogo = 19458;
+constexpr uint32_t kTocNotMade = 19459, kTocFull = 19460;
+
+// Sequences (tieup_sponsor.md: slot 0 = entry, slot 1 = exit, slot 2 = loop)
+constexpr int kSeqBackIn = 0x15B;
+constexpr int kSeqPanelIn = 0x134, kSeqPanelOut = 0x135;
+constexpr int kSeqLogosIn = 0x136, kSeqLogosOut = 0x137;
+constexpr int kSeqLogosNext = 0x138, kSeqLogosPrev = 0x139;
+constexpr int kSeqNameNext = 0x14B, kSeqNamePrev = 0x14C;
+constexpr int kSeqArrows = 0x2B;
+constexpr int kSeqLogoIn = 0x145, kSeqLogoOut = 0x146;
+constexpr int kSeqSuccessIn = 0x13F, kSeqSuccessOut = 0x140, kSeqSuccessLoop = 0x14F;
+constexpr int kSeqFailureIn = 0x141, kSeqFailureOut = 0x142;
+constexpr int kSeqNotMadeIn = 8, kSeqNotMadeOut = 9;
+constexpr int kSeqFullIn = 0x150, kSeqFullOut = 0x151;
+constexpr int kSeqNoticeIn = 0x8, kSeqNoticeOut = 0x9;
+constexpr int kSeqAskIn = 0xA, kSeqAskOut = 0xB;
+
+// Node properties & parts
+constexpr int kPropX = 2, kPropAlpha = 15, kPropBank = 23;
+constexpr uint32_t kArrowRight = 0, kArrowLeft = 1, kArrows = 0x15, kBadge = 9, kStamp = 0x1A;
+constexpr uint32_t kNoticeText = 17, kAskText = 35;
+constexpr uint32_t kFullLight = 6;   // the two lights of YES / NO
+
+// Messages (tieup_sponsor.md)
+constexpr uint32_t kMsgName = 0x8D1;
+constexpr uint32_t kMsgHelpEmpty = 0x32E;
+constexpr uint32_t kMsgCountLabel = 0xF21, kMsgFeeLabel = 0xF22, kMsgOf = 0xF23;
+constexpr uint32_t kMsgNone = 0xF24, kMsgFull = 0xF25;
+constexpr uint32_t kMsgAskEnd = 0xF26, kMsgEnded = 0xF27;
+constexpr uint32_t kMsgSuccess = 0xF28, kMsgFailure = 0xF29, kMsgNotMade = 0xF2A;
+constexpr uint32_t kMsgHelpTry = 0xF2F, kMsgHelpCancel = 0xF30, kMsgHelpChoose = 0xF31;
+constexpr uint32_t kMsgRefused = 0xF33;
+constexpr uint32_t kMsgYes = 0x2C7, kMsgNo = 0x2C8;
+
+}  // namespace
+
+// Drawing helpers (nested, so that they see HomeArt as its friend does).
+struct TieUpArt::Parts {
+static InfoText::Glyphs name_msg(const home::HomeArt& kit, uint32_t mid, int sid) {
+    if (sid < 0) return InfoText::message(kit, mid);
+    const std::vector<uint16_t> raw = kit.raw_msg(mid);
+    const bool has_arg = std::find(raw.begin(), raw.end(), static_cast<uint16_t>(0xFFFB)) != raw.end();
+    if (has_arg) return InfoText::message(kit, mid, {kit.msg(kMsgName + static_cast<uint32_t>(sid))});
+    InfoText::Glyphs g = InfoText::message(kit, kMsgName + static_cast<uint32_t>(sid));
+    const InfoText::Glyphs tail = InfoText::message(kit, mid);
+    g.insert(g.end(), tail.begin(), tail.end());
+    return g;
+}
+
+static void put_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, const InfoText::Glyphs& g,
+             const TestRunArt::Boxes& boxes) {
+    const auto it = boxes.find(part);
+    if (it == boxes.end()) return;
+    const home::HomeArt::Box b = kit.box(pk, part);
+    InfoText::put(kit, cx, pk, part, it->second.first - b.x, it->second.second - b.y, g, InfoText::font_of(kit, pk, part));
+}
+
+static void draw_centered_text(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part,
+                        const InfoText::Glyphs& text) {
+    constexpr int kLine = 22;
+    TestRunArt::Boxes boxes;
+    TestRunArt::collect_boxes(kit, pk, -1, 0.0, 0.0, boxes);
+    const auto it = boxes.find(part);
+    if (it == boxes.end()) return;
+    const home::HomeArt::Box b = kit.box(pk, part);
+    const double x = it->second.first - b.x;
+    double y = it->second.second - b.y;
+    std::vector<InfoText::Glyphs> lines(1);
+    for (uint32_t c : text) {
+        if (c == InfoText::kBreak) lines.emplace_back();
+        else lines.back().push_back(c);
+    }
+    y += (b.h - kLine * static_cast<int>(lines.size())) / 2;
+    for (const InfoText::Glyphs& line : lines) {
+        InfoText::put(kit, cx, pk, part, x + std::floor((b.w - InfoText::width(kit, line, InfoText::kBig)) / 2.0), y,
+                      line, InfoText::kBig);
+        y += kLine;
+    }
+}
+
+static void popup_notice(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, int64_t in_len,
+                  const InfoText::Glyphs& text) {
+    const bool closing = out >= 0;
+    const int64_t c = cx.L - (closing ? out : from);
+    kit.play_seq(cx, kTocNotice, closing ? kSeqNoticeOut : kSeqNoticeIn, c, false);
+    kit.walk(cx, kTocNotice, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!closing && c >= in_len) draw_centered_text(kit, cx, kTocNotice, kNoticeText, text);
+}
+
+static void popup_yes_no(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, int64_t in_len,
+                  int ask, int64_t blink_from, const InfoText::Glyphs& text) {
+    const bool closing = out >= 0;
+    const int64_t c = cx.L - (closing ? out : from);
+    kit.play_seq(cx, kTocAsk, closing ? kSeqAskOut : kSeqAskIn, c, false);
+    const bool texts = !closing && c >= in_len;
+    const modesel::MotionSeq& sq = kit.seqs_.at(0);
+    const double bl = sq.value(0, kPropAlpha, std::max<int64_t>(cx.L - blink_from, 0) % (static_cast<int64_t>(sq.length) + 1), 1.0);
+    for (int i = 0; i < 2; ++i) {
+        cx.ov[{kTocAsk, 8u + static_cast<uint32_t>(i)}][kPropAlpha] = (texts && ask == i) ? bl : 0.0;
+    }
+    kit.walk(cx, kTocAsk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!texts) return;
+    TestRunArt::Boxes boxes;
+    TestRunArt::collect_boxes(kit, kTocAsk, -1, 0.0, 0.0, boxes);
+    TestRunArt::text_at(kit, cx, kTocAsk, boxes, 0, kMsgYes, InfoText::kLatin);
+    TestRunArt::text_at(kit, cx, kTocAsk, boxes, 1, kMsgNo, InfoText::kLatin);
+    draw_centered_text(kit, cx, kTocAsk, kAskText, text);
+}
+};
+
+// ------------------------------------------------------------------ TieUp state machine
+bool TieUp::is_known(const saveio::SaveData& s, int id) {
+    return s.usable() && id >= 0 && id < kMaxKnown && (s.u8(0xCE4C + static_cast<size_t>(id) / 8) >> (id % 8) & 1) != 0;
+}
+
+bool TieUp::is_contracted(const saveio::SaveData& s, int id) {
+    return s.usable() && id >= 0 && id < kMaxKnown && SponsorTable::contracted(s, id);
+}
+
+void TieUp::refresh_known(const saveio::SaveData& s) {
+    known.fill(0xFF);
+    known_count = 0;
+    if (!s.usable()) return;
+    for (int i = 0; i < kMaxKnown; ++i) {
+        if (is_known(s, i)) known[static_cast<size_t>(known_count++)] = static_cast<uint8_t>(i);
+    }
+}
+
+void TieUp::refresh_contracts(const saveio::SaveData& s) {
+    contracts.fill(0xFF);
+    contract_count = 0;
+    display_mask = 0;
+    if (!s.usable()) return;
+    for (int i = 0; i < kMaxKnown; ++i) {
+        if (!SponsorTable::contracted(s, i)) continue;
+        display_mask |= (1ull << i);
+        if (contract_count < kMaxContracts) contracts[static_cast<size_t>(contract_count++)] = static_cast<uint8_t>(i);
+    }
+}
+
+int TieUp::sponsor_at_list(int idx) const {
+    const int n = active_count();
+    if (n <= 0) return -1;
+    const int k = ((idx % n) + n) % n;
+    return is_choose_group() ? static_cast<int>(contracts[static_cast<size_t>(k)])
+                             : static_cast<int>(known[static_cast<size_t>(k)]);
+}
+
+int64_t TieUp::page_in_len(State s) const {
+    switch (s) {
+    case State::kSuccess: return std::max(lens.success_in, lens.logo_in);
+    case State::kFailure: return std::max(lens.failure_in, lens.logo_in);
+    case State::kNotMade: return std::max(lens.notmade_in, lens.logo_in);
+    case State::kFull: return lens.full_in;
+    default: return 0;
+    }
+}
+
+int64_t TieUp::page_out_len(State s) const {
+    switch (s) {
+    case State::kSuccess: return std::max(lens.success_out, lens.logo_out);
+    case State::kFailure: return std::max(lens.failure_out, lens.logo_out);
+    case State::kNotMade: return std::max(lens.notmade_out, lens.logo_out);
+    case State::kFull: return lens.full_out;
+    default: return 0;
+    }
+}
+
+void TieUp::open(int64_t first_label, const saveio::SaveData& save, int cursor_sponsor) {
+    const SeqLens keep_lens = lens;
+    const bool keep_battle = battle_built;
+    *this = TieUp{};
+    lens = keep_lens;
+    battle_built = keep_battle;
+    first = fade_in_from = first_label;
+    refresh_known(save);
+    refresh_contracts(save);
+    if (known_count == 0) {
+        state = State::kNone;
+        dlg_from = first_label;
+        return;
+    }
+    state = State::kList;
+    cursor = 0;
+    for (int i = 0; i < known_count; ++i) {
+        if (known[static_cast<size_t>(i)] == static_cast<uint8_t>(cursor_sponsor)) {
+            cursor = i;
+            break;
+        }
+    }
+    before = cursor;
+    list_from = first_label;
+    list_enter = true;
+    arrows = first_label + list_in_len() + 1;
+}
+
+void TieUp::open_result(int64_t first_label, const saveio::SaveData& save, int kind, int sponsor) {
+    const SeqLens keep_lens = lens;
+    const bool keep_battle = battle_built;
+    *this = TieUp{};
+    lens = keep_lens;
+    battle_built = keep_battle;
+    first = fade_in_from = first_label;
+    result_sponsor = sponsor;
+    refresh_known(save);
+    refresh_contracts(save);
+    cursor = 0;
+    for (int i = 0; i < known_count; ++i) {
+        if (known[static_cast<size_t>(i)] == static_cast<uint8_t>(sponsor)) {
+            cursor = i;
+            break;
+        }
+    }
+    before = cursor;
+    state = kind == 0 ? State::kSuccess : kind == 1 ? State::kFailure : State::kFull;
+    ask = 0;   // kFull starts on YES
+    page_from = first_label;
+    blink_from = first_label + page_in_len(state);
+}
+
+void TieUp::update(int64_t L, saveio::SaveData* save) {
+    if (leave_at >= 0) return;
+    if (battle_out >= 0) {
+        if (L >= battle_out + kFadeOut) {
+            battle_out = -1;
+            state = State::kBattle;
+        }
+        return;
+    }
+
+    // Popups closing (19306 / 19307)
+    if (dlg_out >= 0) {
+        const bool is_ask = (state == State::kAskEnd || state == State::kAskReplace);
+        const int64_t out_len = is_ask ? lens.ask_out : lens.notice_out;
+        if (L > dlg_out + out_len) {
+            dlg_out = -1;
+            const State prev = state;
+            state = dlg_next;
+            if (state == State::kEnded) {
+                // FUN_00238D20: end the contract when state 4 begins; list badge/help/count update when it closes.
+                dlg_from = L;
+                const int sid = sponsor_at_list(cursor);
+                if (save && save->usable() && sid >= 0) {
+                    SponsorTable::cancel_contract(*save, sid);
+                    ++written;
+                }
+            } else if (state == State::kReplaced) {
+                dlg_from = L;
+            } else if (state == State::kSuccess) {
+                if (save && save->usable()) refresh_contracts(*save);
+                page_from = L;
+                page_out = -1;
+            } else if (state == State::kList) {
+                dlg_from = -1;
+                if (prev == State::kEnded && save && save->usable()) refresh_contracts(*save);
+                list_enter = false;
+                arrows = L;
+            } else if (state == State::kChoose) {
+                dlg_from = -1;
+                list_enter = false;
+                arrows = L;
+            }
+        }
+        return;
+    }
+
+    // Result pages closing
+    if (page_out >= 0 && L > page_out + page_out_len(state)) {
+        page_out = -1;
+        state = page_next;
+        if (state == State::kChoose) {
+            if (save && save->usable()) refresh_contracts(*save);
+            choose_cursor = 0;
+            before = 0;
+            dir = 0;
+            turn = -1;
+            list_enter = true;
+            list_from = L;
+            arrows = L + list_in_len() + 1;
+        } else if (state == State::kNotMade) {
+            page_from = L;
+        } else if (state == State::kList) {
+            if (save && save->usable()) {
+                refresh_known(*save);
+                refresh_contracts(*save);
+            }
+            if (known_count == 0) {
+                state = State::kNone;
+                dlg_from = L;
+                return;
+            }
+            cursor = 0;
+            for (int i = 0; i < known_count; ++i) {
+                if (known[static_cast<size_t>(i)] == static_cast<uint8_t>(result_sponsor)) {
+                    cursor = i;
+                    break;
+                }
+            }
+            before = cursor;
+            dir = 0;
+            turn = -1;
+            list_from = L;
+            list_enter = true;
+            arrows = L + list_in_len() + 1;
+        }
+    }
+}
+
+TieUp::Event TieUp::tick(int64_t L, uint16_t edges, saveio::SaveData* save) {
+    if (leave_at >= 0 || battle_out >= 0 || dlg_out >= 0 || page_out >= 0 || state == State::kBattle) {
+        return Event::kNone;
+    }
+    const bool ok = (edges & pad::kCross) != 0;
+    const bool cancel = (edges & pad::kTriangle) != 0;
+
+    // Notice popups (19306)
+    if (state == State::kNone || state == State::kRefused || state == State::kEnded || state == State::kReplaced) {
+        if (L < dlg_from + lens.notice_in) return Event::kNone;
+        if (state == State::kNone) {
+            if (!ok && !cancel) return Event::kNone;
+            leave_at = L;
+            return ok ? Event::kOk : Event::kCancel;
+        }
+        if (state == State::kReplaced) {
+            if (!ok) return Event::kNone;
+            // End old contract, set new contract bit in sys+0xCE54, and increment sys+0xC20.
+            if (save && save->usable()) {
+                const int old_id = (choose_cursor >= 0 && choose_cursor < contract_count)
+                                       ? static_cast<int>(contracts[static_cast<size_t>(choose_cursor)])
+                                       : -1;
+                if (old_id >= 0) SponsorTable::cancel_contract(*save, old_id);
+                if (result_sponsor >= 0 && result_sponsor < kMaxKnown) {
+                    const size_t byte = 0xCE54 + static_cast<size_t>(result_sponsor) / 8;
+                    save->set_u8(byte, static_cast<uint8_t>(save->u8(byte) | (1u << (result_sponsor % 8))));
+                    save->set_s32(0xC20, save->s32(0xC20) + 1);
+                }
+                ++written;
+            }
+            dlg_out = L;
+            dlg_next = State::kSuccess;
+            return Event::kOk;
+        }
+        if (!ok && !cancel) return Event::kNone;
+        dlg_out = L;
+        dlg_next = State::kList;
+        return ok ? Event::kOk : Event::kCancel;
+    }
+
+    // YES/NO question popups (19307)
+    if (state == State::kAskEnd || state == State::kAskReplace) {
+        if (L < dlg_from + lens.ask_in) return Event::kNone;
+        if (cancel) {
+            if (ask != 1) blink_from = L;
+            ask = 1;
+            return Event::kCancel;
+        }
+        if (ok) {
+            dlg_out = L;
+            if (state == State::kAskEnd) dlg_next = ask == 0 ? State::kEnded : State::kList;
+            else dlg_next = ask == 0 ? State::kReplaced : State::kChoose;
+            return Event::kOk;
+        }
+        if ((edges & (pad::kUp | pad::kDown)) != 0) {
+            ask = 1 - ask;
+            blink_from = L;
+            return Event::kMove;
+        }
+        return Event::kNone;
+    }
+
+    // Full-contracts choice page (state 9)
+    if (state == State::kFull) {
+        if (L < page_from + page_in_len(state)) return Event::kNone;
+        if (cancel) {
+            if (ask != 1) blink_from = L;
+            ask = 1;
+            return Event::kCancel;
+        }
+        if (ok) {
+            page_out = L;
+            page_next = ask == 0 ? State::kChoose : State::kNotMade;
+            return Event::kOk;
+        }
+        if ((edges & (pad::kUp | pad::kDown)) != 0) {
+            ask = 1 - ask;
+            blink_from = L;
+            return Event::kMove;
+        }
+        return Event::kNone;
+    }
+
+    // Result pages (8, 0xA, 0xE)
+    if (state == State::kSuccess || state == State::kFailure || state == State::kNotMade) {
+        if (L < page_from + page_in_len(state)) return Event::kNone;
+        if (!ok && !cancel) return Event::kNone;
+        page_out = L;
+        page_next = State::kList;
+        return ok ? Event::kOk : Event::kCancel;
+    }
+
+    // List pages (state 0 / state 0xB)
+    if (!list_open_at(L) || turning(L, lens.names_turn + 2)) return Event::kNone;
+    if (state == State::kList) {
+        if (cancel) {
+            leave_at = L;
+            return Event::kCancel;
+        }
+        if (ok) {
+            const int sid = sponsor_at_list(cursor);
+            if (sid < 0) return Event::kNone;
+            if (display_contracted(sid)) {
+                state = State::kAskEnd;
+                ask = 1;   // starts on NO
+                dlg_from = L;
+                dlg_out = -1;
+                blink_from = L + lens.ask_in;
+                return Event::kOk;
+            }
+            if (!battle_built) return Event::kBlocked;
+            battle_out = L;
+            return Event::kOk;
+        }
+    } else {
+        // State::kChoose (0xB)
+        if (cancel) {
+            state = State::kFull;
+            ask = 0;   // starts on YES
+            page_from = L;
+            page_out = -1;
+            blink_from = L + page_in_len(State::kFull);
+            return Event::kCancel;
+        }
+        if (ok) {
+            if (contract_count <= 0) return Event::kNone;
+            state = State::kAskReplace;
+            ask = 1;   // starts on NO
+            dlg_from = L;
+            dlg_out = -1;
+            blink_from = L + lens.ask_in;
+            return Event::kOk;
+        }
+    }
+
+    const int d = (edges & pad::kRight) != 0 ? 1 : (edges & pad::kLeft) != 0 ? -1 : 0;
+    const int n = active_count();
+    if (d == 0 || n < 2) return Event::kNone;
+    int& cur = is_choose_group() ? choose_cursor : cursor;
+    // Around the ends only when there are three or more.
+    if (n == 2 && (cur + d < 0 || cur + d >= n)) return Event::kBlocked;
+    before = cur;
+    cur = (cur + d + n) % n;
+    dir = d;
+    turn = arrows = L;
+    return Event::kMove;
+}
+
+// ------------------------------------------------------------------ TieUpArt
+bool TieUpArt::load(home::HomeArt& kit, const IFileSource& game, std::string& err) {
+    BuildToc toc;
+    if (!toc.load(game, err)) return false;
+    for (uint32_t id : {kTocBack, kTocPanel, kTocLogos, kTocSuccess, kTocFailure, kTocResLogo, kTocNotMade, kTocFull,
+                        kTocNotice, kTocAsk}) {
+        if (kit.pk_.count(id) != 0) continue;
+        std::vector<uint8_t> data;
+        if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
+            err = "TIE-UP package " + std::to_string(id) + ": " + err;
+            return false;
+        }
+    }
+    return sponsors_.load(game, err);
+}
+
+void TieUpArt::fill_lengths(const home::HomeArt& kit, SeqLens& lens) {
+    const auto len = [&](int seq, int64_t fallback) {
+        const auto it = kit.seqs_.find(seq);
+        return it != kit.seqs_.end() ? static_cast<int64_t>(it->second.length) : fallback;
+    };
+    lens.back_in = len(kSeqBackIn, lens.back_in);
+    lens.panel_in = len(kSeqPanelIn, lens.panel_in);
+    lens.panel_out = len(kSeqPanelOut, lens.panel_out);
+    lens.logos_in = len(kSeqLogosIn, lens.logos_in);
+    lens.logos_out = len(kSeqLogosOut, lens.logos_out);
+    lens.logos_turn = len(kSeqLogosNext, lens.logos_turn);
+    lens.names_turn = len(kSeqNameNext, lens.names_turn);
+    lens.logo_in = len(kSeqLogoIn, lens.logo_in);
+    lens.logo_out = len(kSeqLogoOut, lens.logo_out);
+    lens.success_in = len(kSeqSuccessIn, lens.success_in);
+    lens.success_out = len(kSeqSuccessOut, lens.success_out);
+    lens.success_loop = len(kSeqSuccessLoop, lens.success_loop);
+    lens.failure_in = len(kSeqFailureIn, lens.failure_in);
+    lens.failure_out = len(kSeqFailureOut, lens.failure_out);
+    lens.notmade_in = len(kSeqNotMadeIn, lens.notmade_in);
+    lens.notmade_out = len(kSeqNotMadeOut, lens.notmade_out);
+    lens.full_in = len(kSeqFullIn, lens.full_in);
+    lens.full_out = len(kSeqFullOut, lens.full_out);
+    lens.notice_in = len(kSeqNoticeIn, lens.notice_in);
+    lens.notice_out = len(kSeqNoticeOut, lens.notice_out);
+    lens.ask_in = len(kSeqAskIn, lens.ask_in);
+    lens.ask_out = len(kSeqAskOut, lens.ask_out);
+}
+
+void TieUpArt::draw(const home::HomeArt& kit, int64_t L, const TieUp& v, const GpuTexture& fb,
+                    std::vector<GsDraw>& out) {
+    using State = TieUp::State;
+    if (L < v.first) return;
+    home::HomeArt::Ctx cx;
+    cx.L = L;
+    cx.night = false;   // day colours
+    cx.show = true;
+    cx.fb = &fb;
+    cx.out = &out;
+
+    const auto alpha = [&](uint32_t pk, uint32_t part, double a) { cx.ov[{pk, part}][kPropAlpha] = a; };
+    const bool leaving = v.leave_at >= 0 || v.battle_out >= 0;
+    const bool list_vis = v.list_visible();
+    const bool on_list = v.state == State::kList || v.state == State::kChoose;
+    const bool list_open = v.list_open_at(L);
+
+    // 1. Backdrop 19449: with entry on the list when entering, without entry behind result pages.
+    const int64_t back_c = (list_vis && v.list_enter) ? std::max<int64_t>(L - v.list_from, 0) : v.lens.back_in;
+    kit.play_seq(cx, kTocBack, kSeqBackIn, back_c, false, true);
+    kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+    // 2. List (19450 panel + 19451 logos): stays visible behind popups 2, 3, 4, 0xC, 0xD.
+    if (list_vis) {
+        const int n = v.active_count();
+        const int cur = v.active_cursor();
+        if (n > 0) {
+            const int shown = v.shown_index(L, v.lens.logos_turn);
+            const bool turning = v.turning(L, v.lens.logos_turn);
+            const int64_t logos_c = v.list_enter ? std::max<int64_t>(L - v.list_from, 0) : v.lens.logos_in;
+            kit.play_seq(cx, kTocLogos, kSeqLogosIn, logos_c, false, true);
+            if (turning) kit.play_seq(cx, kTocLogos, v.dir > 0 ? kSeqLogosNext : kSeqLogosPrev, L - v.turn, false, true);
+            for (int i = 0; i < 4; ++i) {
+                const int idx = i == 3 && turning && v.dir < 0 ? shown - 2 : shown + i - 1;
+                const int sid = v.sponsor_at_list(idx);
+                if (sid >= 0) cx.frame_ov[{kTocLogos, static_cast<uint32_t>(i)}] = static_cast<uint32_t>(sid);
+            }
+            if (n < 3) {
+                if (shown < 1) alpha(kTocLogos, 0, 0.0);
+                if (shown + 1 >= n) alpha(kTocLogos, 2, 0.0);
+                alpha(kTocLogos, 3, 0.0);
+            }
+            kit.walk(cx, kTocLogos, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        }
+
+        const bool turning = v.turning(L, v.lens.names_turn);
+        const int64_t panel_c = v.list_enter ? std::max<int64_t>(L - v.list_from, 0) : v.lens.panel_in;
+        kit.play_seq(cx, kTocPanel, kSeqPanelIn, panel_c, false, true);
+        if (turning) kit.play_seq(cx, kTocPanel, v.dir > 0 ? kSeqNameNext : kSeqNamePrev, L - v.turn, false, true);
+
+        double arrows = 0.0;
+        if (list_open && on_list && !leaving && n > 0) {
+            const modesel::MotionSeq& sq = kit.seqs_.at(kSeqArrows);
+            arrows = sq.value(2, kPropAlpha, std::max<int64_t>(L - v.arrows, 0) % (static_cast<int64_t>(sq.length) + 1), 1.0);
+        }
+        alpha(kTocPanel, kArrows, arrows);
+        if (n < 3) {
+            if (cur <= 0) alpha(kTocPanel, kArrowLeft, 0.0);
+            if (cur >= n - 1) alpha(kTocPanel, kArrowRight, 0.0);
+        }
+        const int sid_cur = v.sponsor_at_list(cur);
+        const bool is_con = v.is_choose_group() || v.display_contracted(sid_cur);
+        cx.frame_ov[{kTocPanel, kStamp}] = is_con ? 0u : 1u;
+        cx.frame_ov[{kTocPanel, kBadge}] = is_con ? 6u : 7u;
+        kit.walk(cx, kTocPanel, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        if (list_open) {
+            TestRunArt::Boxes boxes;
+            TestRunArt::collect_boxes(kit, kTocPanel, -1, 0.0, 0.0, boxes);
+            Parts::put_box(kit, cx, kTocPanel, 4, InfoText::message(kit, kMsgOf, {v.contract_count, TieUp::kMaxContracts}, 3), boxes);
+            Parts::put_box(kit, cx, kTocPanel, 5, InfoText::message(kit, kMsgCountLabel, {}, 1), boxes);
+            Parts::put_box(kit, cx, kTocPanel, 6, InfoText::message(kit, kMsgFeeLabel, {}, 1), boxes);
+            if (n > 0) {
+                const int shown = v.shown_index(L, v.lens.names_turn);
+                const int sid = v.sponsor_at_list(shown);
+                if (sid >= 0) Parts::put_box(kit, cx, kTocPanel, 7, InfoText::money(kit, sponsors_.money(sid), 3, 4), boxes);
+                const size_t from = cx.out->size();
+                const auto name = [&](uint32_t part, int idx) {
+                    const int nid = v.sponsor_at_list(idx);
+                    if (nid < 0) return;
+                    const auto it = boxes.find(part);
+                    if (it == boxes.end()) return;
+                    const home::HomeArt::Box b = kit.box(kTocPanel, part);
+                    const auto& node = cx.ov[{kTocPanel, part}];
+                    const double moved = node.count(kPropX) != 0 ? node.at(kPropX) - b.x : 0.0;
+                    InfoText::put(kit, cx, kTocPanel, part, it->second.first - b.x + moved, it->second.second - b.y,
+                                  InfoText::message(kit, kMsgName + static_cast<uint32_t>(nid)), InfoText::font_of(kit, kTocPanel, part));
+                };
+                name(2, shown);
+                if (turning) name(3, shown + v.dir);
+                if (const auto it2 = boxes.find(2); it2 != boxes.end()) {
+                    const home::HomeArt::Box b2 = kit.box(kTocPanel, 2);
+                    InfoText::cut(*cx.out, from, it2->second.first, it2->second.first + b2.w, true);
+                }
+            }
+        }
+    }
+
+    // 3. Result pages (states 8, 9, 0xA, 0xE) + sponsor logo package 19458 (0x11D).
+    const bool closing_page = v.page_out >= 0;
+    const int64_t page_c = std::max<int64_t>(L - (closing_page ? v.page_out : v.page_from), 0);
+    const bool page_texts = !closing_page && page_c >= v.page_in_len(v.state);
+
+    if (v.state == State::kSuccess || v.state == State::kFailure || v.state == State::kNotMade) {
+        const uint32_t pk = v.state == State::kSuccess ? kTocSuccess
+                            : v.state == State::kFailure ? kTocFailure : kTocNotMade;
+        const int seq_in = v.state == State::kSuccess ? kSeqSuccessIn
+                           : v.state == State::kFailure ? kSeqFailureIn : kSeqNotMadeIn;
+        const int seq_out = v.state == State::kSuccess ? kSeqSuccessOut
+                            : v.state == State::kFailure ? kSeqFailureOut : kSeqNotMadeOut;
+        kit.play_seq(cx, pk, closing_page ? seq_out : seq_in, page_c, false, true);
+        if (v.state == State::kSuccess && !closing_page) {
+            kit.play_seq(cx, kTocSuccess, kSeqSuccessLoop, page_c, true, true);
+        }
+        kit.walk(cx, pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        // 0x11D = 19458: draw only part 0 (kSuccess), 1 (kFailure), or 2 (kNotMade).
+        kit.play_seq(cx, kTocResLogo, closing_page ? kSeqLogoOut : kSeqLogoIn, page_c, false, true);
+        const uint32_t show_part = v.state == State::kSuccess ? 0u : v.state == State::kFailure ? 1u : 2u;
+        for (uint32_t p = 0; p < 3; ++p) {
+            if (p == show_part) cx.frame_ov[{kTocResLogo, p}] = static_cast<uint32_t>(std::max(v.result_sponsor, 0));
+            else alpha(kTocResLogo, p, 0.0);
+        }
+        kit.walk(cx, kTocResLogo, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+
+        if (page_texts) {
+            TestRunArt::Boxes boxes;
+            TestRunArt::collect_boxes(kit, pk, -1, 0.0, 0.0, boxes);
+            if (v.state == State::kSuccess) {
+                Parts::draw_centered_text(kit, cx, kTocSuccess, 0x17, Parts::name_msg(kit, kMsgSuccess, v.result_sponsor));
+                Parts::put_box(kit, cx, kTocSuccess, 0x16, InfoText::message(kit, kMsgFeeLabel, {}, 1), boxes);
+                if (v.result_sponsor >= 0 && v.result_sponsor < TieUp::kMaxKnown) {
+                    Parts::put_box(kit, cx, kTocSuccess, 0x15, InfoText::money(kit, sponsors_.money(v.result_sponsor), 3, 4), boxes);
+                }
+            } else if (v.state == State::kFailure) {
+                Parts::draw_centered_text(kit, cx, kTocFailure, 0x14, Parts::name_msg(kit, kMsgFailure, v.result_sponsor));
+            } else {
+                Parts::draw_centered_text(kit, cx, kTocNotMade, 0x11, Parts::name_msg(kit, kMsgNotMade, v.result_sponsor));
+            }
+        }
+    } else if (v.state == State::kFull) {
+        kit.play_seq(cx, kTocFull, closing_page ? kSeqFullOut : kSeqFullIn, page_c, false, true);
+        const modesel::MotionSeq& sq = kit.seqs_.at(0);
+        const double light = sq.value(0, kPropAlpha, std::max<int64_t>(L - v.blink_from, 0) % (static_cast<int64_t>(sq.length) + 1), 1.0);
+        for (int i = 0; i < 2; ++i) alpha(kTocFull, kFullLight + static_cast<uint32_t>(i), page_texts && v.ask == i ? light : 0.0);
+        kit.walk(cx, kTocFull, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (page_texts) {
+            TestRunArt::Boxes boxes;
+            TestRunArt::collect_boxes(kit, kTocFull, -1, 0.0, 0.0, boxes);
+            Parts::draw_centered_text(kit, cx, kTocFull, 0x21, InfoText::message(kit, kMsgFull));
+            Parts::put_box(kit, cx, kTocFull, 0x22, InfoText::message(kit, kMsgYes), boxes);
+            Parts::put_box(kit, cx, kTocFull, 0x23, InfoText::message(kit, kMsgNo), boxes);
+        }
+    }
+
+    // 4. Day header (19301) and help bar (19241), as home_news.cpp.
+    kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.cp_text(cx);
+    kit.help_panel(cx);
+    cx.ov[{kTocHelp, 0u}][kPropBank] = 2.0;   // SHORT CUT MENU greyed
+    kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+
+    uint32_t help_msg = kMsgHelpEmpty;
+    if (v.state == State::kList) {
+        const int sid = v.sponsor_at_list(v.cursor);
+        help_msg = v.display_contracted(sid) ? kMsgHelpCancel : kMsgHelpTry;
+    } else if (v.is_choose_group()) {
+        help_msg = kMsgHelpChoose;
+    }
+    if (help_msg != kMsgHelpEmpty) {
+        double pen = 24.0;
+        for (uint32_t code : kit.msg(help_msg)) {
+            kit.emit_glyph(cx, kit.cell_texture(1, code, 0), pen, 393.0, 128);
+            pen += code < 130 ? 11 : 22;
+        }
+    }
+
+    // 5. Popups above everything (below fades).
+    if (v.state == State::kNone) {
+        Parts::popup_notice(kit, cx, v.dlg_from, v.dlg_out, v.lens.notice_in, InfoText::message(kit, kMsgNone));
+    } else if (v.state == State::kRefused) {
+        Parts::popup_notice(kit, cx, v.dlg_from, v.dlg_out, v.lens.notice_in, InfoText::message(kit, kMsgRefused));
+    } else if (v.state == State::kAskEnd || v.state == State::kAskReplace) {
+        const int sid = v.sponsor_at_list(v.active_cursor());
+        Parts::popup_yes_no(kit, cx, v.dlg_from, v.dlg_out, v.lens.ask_in, v.ask, v.blink_from, Parts::name_msg(kit, kMsgAskEnd, sid));
+    } else if (v.state == State::kEnded || v.state == State::kReplaced) {
+        const int sid = v.sponsor_at_list(v.active_cursor());
+        Parts::popup_notice(kit, cx, v.dlg_from, v.dlg_out, v.lens.notice_in, Parts::name_msg(kit, kMsgEnded, sid));
+    }
+
+    // 6. Fade overlays: 20 labels in on first page after open / open_result, 40 labels out before HOME / kBattle.
+    if (v.leave_at >= 0) {
+        const int64_t k = std::clamp<int64_t>(L - v.leave_at, 0, TieUp::kFadeOut);
+        kit.emit_black(cx, static_cast<int>(128 * k / TieUp::kFadeOut));
+    } else if (v.battle_out >= 0) {
+        const int64_t k = std::clamp<int64_t>(L - v.battle_out, 0, TieUp::kFadeOut);
+        kit.emit_black(cx, static_cast<int>(128 * k / TieUp::kFadeOut));
+    } else if (v.fade_in_from >= 0) {
+        const int64_t c = L - v.fade_in_from;
+        if (c >= 0 && c < TieUp::kFadeIn) {
+            kit.emit_black(cx, static_cast<int>(128 * (TieUp::kFadeIn - c) / TieUp::kFadeIn));
+        }
+    }
+}
+
+}  // namespace tieup

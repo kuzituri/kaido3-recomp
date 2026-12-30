@@ -116,6 +116,10 @@ namespace nameentry {
 class NameEntryArt;
 }
 
+namespace tieup {
+class TieUpArt;
+}
+
 namespace home {
 
 // Timing (home.md 8.6 / 8.7): the first HOME draw label is the label of the CONTINUE press + 55 (both captures).
@@ -159,6 +163,7 @@ class HomeArt {
     friend class evpopup::EventPopupArt;
     friend class homenews::NewsArt;
     friend class nameentry::NameEntryArt;
+    friend class tieup::TieUpArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.
     bool load(Renderer& r, const IFileSource& game, std::shared_ptr<const saveio::SaveData> save, std::string& err);

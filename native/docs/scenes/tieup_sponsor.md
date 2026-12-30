@@ -1,6 +1,6 @@
 # TIE-UP SPONSOR (screen 0x2B, day HOME icon 3)
 
-Status: being studied, nothing built yet. FACT = read in the code, SEEN = picture of PCSX2_ref.
+Status: the list, the questions and the result pages are built (`scenes/tieup_sponsor.cpp`; 42 - 49 dB, both rows, one blink phase 35.6); the battle page and the race are not (OK gives the refused cue). FACT = read in the code, SEEN = picture of PCSX2_ref.
 
 - Ctor FUN_002FCCC0, vtable 0x3E2C30: build 2FC6B0, enter 2FC670 / 2F9380, redraw and input 2FC5E0, 2F90E0, 2FB700, 2FB220, 2FAD90, leave 23EDF0 (roles to be confirmed).
 - UI instances (list 0x3C5EA0[0x2B]): 0x25..0x27, 0xF1..0xF7, 0x117..0x122, 0x21, 0x143 and the common set.
@@ -117,3 +117,5 @@ Battle page (states 5, 6, 7; FACT: FUN_002F93F0):
 - Packages (FACT: table of the instances at 0x3C3BE0, 12 bytes each, TOC first): 0x117 = 19449 backdrop, 0x118 = 19450 panel, 0x119 = 19451 logos, 0x11A = 19456, 0x11B = 19452, 0x11C = 19453,
   0x11D = 19458, 0x11E = 19454, 0x11F = 19455, 0x120 = 19457, 0x121 = 19459, 0x122 = 19460, 0x25 = 19425, 0x26 = 19426, 0x27 = 19484, 0xF1..0xF7 = 19429..19435, 0x21 = 19715.
   SPONSOR INFO already draws 19449 and 19451.
+- SEEN: the backdrop 19449 stands at the end of its entry (dots) behind all pages; its entry plays again with that of the list after every result page, also for 0xB. The help line is there from the
+  first label of the entry. Texts of the result pages are centred in their box, 22 lines apart. The light of YES / NO in 0x122 = parts 6, 7 (group 2); the loop 0x14F of SUCCESS runs from the first label.

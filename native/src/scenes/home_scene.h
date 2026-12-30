@@ -17,6 +17,7 @@
 #include "scenes/home_state.h"
 #include "scenes/scene.h"
 #include "scenes/shop_state.h"
+#include "scenes/tieup_sponsor.h"
 
 namespace home {
 
@@ -40,14 +41,16 @@ public:
     void draw_gs(GsBatch& gs, uint64_t frame);
 
     void cars_changed() { art_.cars_changed(); }   // drop cached car data after the owned cars are reordered
+    // Start TIE-UP SPONSOR directly on a result page (kind: 0 success, 1 failure, 2 full).
+    void open_sponsor_result(int64_t first_label, int kind, int sponsor);
 
     bool input_open(int64_t L) const { return started_ && !news_.active() && L >= first_ + kInputUnlockC + 1; }
     int64_t first() const { return first_; }
     // First label of the screen that OK opens (OK label + 53), or -1 while no OK-fade is running.
-    // MYSTERIOUS SHOP and GO NIGHT TIME / TODAY'S RESULT are run inside HomeScene.
+    // MYSTERIOUS SHOP, TIE-UP SPONSOR and GO NIGHT TIME / TODAY'S RESULT are run inside HomeScene.
     int64_t next_label() const {
         if (end_game_.leave_at >= 0) return end_game_.exit_label();
-        return (tl_.shop() || tl_.day_switch()) ? -1 : tl_.next_label();
+        return (tl_.shop() || tl_.tie_up() || tl_.day_switch()) ? -1 : tl_.next_label();
     }
     int64_t day_switch_label() const {
         if (day_result_open_) return result_.exit_label();
@@ -76,6 +79,8 @@ private:
     bool unlock_logged_ = false;
     bool shop_open_ = false;
     bool shop_returning_ = false;
+    bool tieup_open_ = false;
+    bool tieup_returning_ = false;
     bool day_result_open_ = false;
     bool day_result_returning_ = false;
     HomeTimeline tl_;  // cursor / art / blink / OK-fade timeline (home_state.h)
@@ -94,6 +99,8 @@ private:
     shop::Shop shop_;
     shop::ShopLog shop_log_;
     shop::SeqLens shop_lens_;
+    tieup::TieUp tieup_;
+    tieup::TieUpLog tieup_log_;
     int64_t first_ = 0;
     uint64_t clock_ = 0;
     GpuTexture fb_;   // 640x448 frame target of the label draws

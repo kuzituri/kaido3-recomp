@@ -19,11 +19,13 @@ constexpr int kCueNews = 0x15;   // FUN_0020CFD0(7)
 bool HomeScene::load(Renderer& r, std::string& err) {
     if (!art_.load(r, *game_, save_, err)) return false;
     if (!shop::ShopArt::load(art_, *game_, err)) return false;
+    if (!tieup::TieUpArt::load(art_, *game_, err)) return false;
     if (!dayres::DayResultArt::load(art_, *game_, err)) return false;
     if (!evpopup::EventPopupArt::load(art_, *game_, err)) return false;
     if (!homenews::NewsArt::load(art_, *game_, err)) return false;
     r_ = &r;
     shop::ShopArt::fill_lengths(art_, shop_lens_);
+    tieup::TieUpArt::fill_lengths(art_, tieup_.lens);
     dayres::DayResultArt::fill_lengths(art_, result_lens_);
     evpopup::EventPopupArt::fill_lengths(art_, ev_lens_);
     end_game_.reset(shop_lens_.ask_in, shop_lens_.ask_out);
@@ -80,6 +82,17 @@ void HomeScene::start(int64_t first_label, int cursor, bool news) {
     if (log_) log_info("home: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
+void HomeScene::open_sponsor_result(int64_t first_label, int kind, int sponsor) {
+    started_ = true;
+    tieup_open_ = true;
+    tieup_returning_ = false;
+    tieup_.open_result(first_label, save_ ? *save_ : saveio::SaveData::zeroed(), kind, sponsor);
+    tieup_log_ = {};
+    tieup_log_.keep(first_label - 1, tieup_);
+    if (log_) log_info("home: TIE-UP SPONSOR result kind=%d sponsor=%d (first draw label %lld)", kind, sponsor,
+                       static_cast<long long>(first_label));
+}
+
 void HomeScene::tick() {
     if (!started_) return;
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
@@ -132,6 +145,26 @@ void HomeScene::tick() {
             shop_returning_ = true;
             start(ex, 1);   // return to HOME with cursor on icon 1 (MYSTERIOUS SHOP)
             if (log_) log_info("home: shop exit -> HOME tick=%llu (label %lld)", static_cast<unsigned long long>(clock_),
+                               static_cast<long long>(ex));
+        }
+        return;
+    }
+    if (tieup_open_) {
+        using Event = tieup::TieUp::Event;
+        tieup_.update(L, save_.get());
+        const Event e = tieup_.tick(L, pad().triggered, save_.get());
+        tieup_log_.keep(L, tieup_);
+        if (e == Event::kMove) audio::sound().cue(audio::kCueMove);
+        else if (e == Event::kBlocked) audio::sound().cue(audio::kCueBlocked);
+        else if (e == Event::kOk) audio::sound().cue(audio::kCueOk);
+        else if (e == Event::kCancel) audio::sound().cue(audio::kCueCancel);
+        const int64_t ex = tieup_.exit_label();
+        if (ex >= 0 && L >= ex) {
+            if (tieup_.written > 0) cars_changed();
+            tieup_open_ = false;
+            tieup_returning_ = true;
+            start(ex, 3);   // return to day HOME with cursor on icon 3 (TIE-UP SPONSOR)
+            if (log_) log_info("home: tie-up exit -> HOME tick=%llu (label %lld)", static_cast<unsigned long long>(clock_),
                                static_cast<long long>(ex));
         }
         return;
@@ -222,12 +255,6 @@ void HomeScene::tick() {
                                static_cast<unsigned long long>(clock_), static_cast<long long>(L));
             break;
         }
-        if (b.cmd == HomeTimeline::Cmd::kOk && tl_.day_blocked() && input_open(L) && !tl_.fading()) {
-            audio::sound().cue(audio::kCueBlocked);
-            if (log_) log_info("home: day item %d blocked (not built) tick=%llu (label %lld)", tl_.cursor(),
-                               static_cast<unsigned long long>(clock_), static_cast<long long>(L));
-            break;
-        }
         const int before = tl_.cursor();
         const bool changed = tl_.press(L, b.cmd);
         if (changed) audio::sound().cue(b.cmd == HomeTimeline::Cmd::kOk ? audio::kCueOk : b.cmd == HomeTimeline::Cmd::kCancel ? audio::kCueCancel : audio::kCueMove);
@@ -269,6 +296,18 @@ void HomeScene::tick() {
                                static_cast<unsigned long long>(clock_), static_cast<long long>(sl));
         }
     }
+    if (tl_.tie_up()) {
+        const int64_t sl = tl_.next_label();
+        if (sl >= 0 && L >= sl) {
+            tieup_open_ = true;
+            tieup_returning_ = false;
+            tieup_.open(sl, save_ ? *save_ : saveio::SaveData::zeroed(), 0);
+            tieup_log_ = {};
+            tieup_log_.keep(sl - 1, tieup_);
+            if (log_) log_info("home: TIE-UP SPONSOR open tick=%llu (first draw label %lld)",
+                               static_cast<unsigned long long>(clock_), static_cast<long long>(sl));
+        }
+    }
 }
 
 void HomeScene::draw_gs(GsBatch& gs, uint64_t frame) {
@@ -288,12 +327,17 @@ void HomeScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 shop::ShopArt::draw(art_, L, shop_log_.at(L), shop_lens_, fb_, list);
             } else {
                 if (shop_returning_ && L >= first_) shop_returning_ = false;
-                if (news_.active()) {
-                    for (const GsDraw& d : list) emit_draw(d, gs);
-                    list.clear();
-                    news_art_.draw(art_, gs, fb_, L, news_);
+                if ((tieup_open_ && L >= tieup_.first) || (tieup_returning_ && L < first_)) {
+                    tieup::TieUpArt::draw(art_, L, tieup_log_.at(L), fb_, list);
                 } else {
-                    art_.label_draws(L, first_, tl_.state(L), fb_, list, &end_game_log_.at(L), &ev_log_.at(L), &ev_lens_);
+                    if (tieup_returning_ && L >= first_) tieup_returning_ = false;
+                    if (news_.active()) {
+                        for (const GsDraw& d : list) emit_draw(d, gs);
+                        list.clear();
+                        news_art_.draw(art_, gs, fb_, L, news_);
+                    } else {
+                        art_.label_draws(L, first_, tl_.state(L), fb_, list, &end_game_log_.at(L), &ev_log_.at(L), &ev_lens_);
+                    }
                 }
             }
         }

@@ -52,11 +52,11 @@ public:
     bool no_car() const { return no_car_; }
     uint32_t enable_mask() const;
     int64_t fade_label() const { return fade_; }                                     // -1 = no fade
-    int64_t next_label() const { return fade_ >= 0 ? fade_ + (theater() ? theater_at() : option() ? option_at() : shop() ? shop_at() : day_shop() ? day_shop_at() : go_pass() ? go_pass_at() : day_switch() ? night_at() : garage_at()) : -1; }   // first label of the item's screen, -1 = no fade
+    int64_t next_label() const { return fade_ >= 0 ? fade_ + (theater() ? theater_at() : option() ? option_at() : shop() ? shop_at() : tie_up() ? shop_at() : day_shop() ? day_shop_at() : go_pass() ? go_pass_at() : day_switch() ? night_at() : garage_at()) : -1; }   // first label of the item's screen, -1 = no fade
     bool shop() const { return night_ && cursor() == 1; }                              // MYSTERIOUS SHOP (night only)
     bool day_shop() const { return !night_ && cursor() == 1; }                         // SHOP menu (day only, screen 0x27)
     bool go_pass() const { return night_ && cursor() == 2; }                           // GO PASS (night only, screen 0x0B)
-    bool day_blocked() const { return !night_ && cursor() == 3; }                      // TIE-UP SPONSOR (not built)
+    bool tie_up() const { return !night_ && cursor() == 3; }                           // TIE-UP SPONSOR (day only, screen 0x2B)
     bool day_result() const { return night_ && cursor() == 4; }                        // GO DAY TIME -> TODAY'S RESULT
     bool day_switch() const { return !night_ && cursor() == 4; }                       // GO NIGHT TIME -> night HOME
     bool theater() const { return n8_ && cursor() == 6; }                              // KAIDO THEATER
