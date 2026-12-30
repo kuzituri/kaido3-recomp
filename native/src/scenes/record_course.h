@@ -35,8 +35,8 @@ struct Course {
     int64_t move = -1;            // label of the last change of the course
     int row = 0, dir = 0, weather = 0, night = 0;
     int ghost = 2;                // 0 load ghost data, 1 the last run, 2 NOT INDICATION
-    int last[3] = {-1, -1, -1};   // course, direction and weather of the last run
-    bool ghost_on(int i) const { return i == 0 ? saved_ghosts : last[0] == course && last[1] == dir && last[2] == weather; }
+    int last[4] = {-1, -1, -1, -1};   // course, direction, weather and night of the last run (FUN_002CC0A0)
+    bool ghost_on(int i) const { return i == 0 ? saved_ghosts : last[0] == course && last[1] == dir && last[2] == weather && last[3] == night; }
     bool saved_ghosts = true;
     Left left = Left::kNo;
     int64_t leave = -1;

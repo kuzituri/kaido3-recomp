@@ -128,7 +128,7 @@ public:
     void set_record_result();   // what the result page shows
     game::RecordRun record_run() const;
     void store_record();        // the finished run goes into the save, in memory only
-    std::array<int, 3> last_race() const { return last_race_; }   // course, direction and weather of last_run_, -1 = none
+    std::array<int, 4> last_race() const { return last_race_; }   // course, direction, weather and night of last_run_, -1 = none
     int64_t record_race_exit() const { return record_race_exit_; }
     int sponsor_result_kind() const { return sponsor_result_kind_; }
     int sponsor_result_sponsor() const { return sponsor_result_sponsor_; }
@@ -387,7 +387,7 @@ private:
     bool record_race_ = false;     // practice_race_ is that of RECORD CHALLENGE
     int64_t record_race_exit_ = -1;
     RecordRace record_request_;
-    std::array<int, 3> last_race_{-1, -1, -1};
+    std::array<int, 4> last_race_{-1, -1, -1, -1};
     replayio::Race last_run_;      // the last finished TIME ATTACK: "JUST BEFORE DATA"
     bool practice_race_ = false;   // the race is that of PRACTICE (practice_ holds its request)
     bool category_race_ = false;

@@ -701,7 +701,7 @@ void GarageScene::store_record() {
         for (int64_t s : run.sections) record_request_.best_ms += s;
     }
     last_run_ = file_;
-    last_race_ = {record_request_.course, record_request_.dir, record_request_.weather};
+    last_race_ = {record_request_.course, record_request_.dir, record_request_.weather, record_request_.night};
     if (log_) log_info("record: place %d, RP +%d", place + 1, points);
 }
 
@@ -1141,7 +1141,8 @@ void GarageScene::record_step(int64_t n, const PadFrame& in, bool ended) {
     } else {
         const auto level = [](float x) { return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(x * 255.0f)), 0, 255)); };
         s.throttle = level(st.throttle);
-        s.brake = n < 210 ? 255 : level(st.brake);
+        // The car holds its brake up to GO; the file has the pedal from GO on (SEEN: 210 in four files of the original).
+        s.brake = n < 210 ? 255 : n == 210 && game::drive_input(in, drive_setup_).brake <= 0.0f ? 0 : level(st.brake);
         s.handbrake = level(st.handbrake);
     }
     s.steer = replayio::steer_byte(st.steer_pad);

@@ -168,4 +168,5 @@ LONG COURSE and the circuits are bought with RP in RECORD POINT EXCHANGE. Not th
 
 ## 14. Racing against a ghost
 - JUST BEFORE DATA (icon 1 of the ghost page): the last finished run of the session, as a second car on our start place, driven by the controls of its replay (`BattleSetup::ghost_steps`). It touches nothing and is drawn as the ghost of a rival.
-- Guesses: it can be chosen for the same course, direction and weather only; RETRY takes the newest run; no ghost in the REPLAY of the race. The saved ghosts (icon 0, page 0x23) are not ported yet.
+- It can be chosen for the same course, direction, weather and time of day as the last race only (FUN_002CC0A0).
+- Guesses: after RETIRE the run before stays the last one; RETRY takes the newest run; no ghost in the REPLAY of the race. The saved ghosts (icon 0, page 0x23) are not ported yet.
