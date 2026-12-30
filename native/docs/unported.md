@@ -8,10 +8,10 @@
 
 ## B. 大きいもの（A のあと。順番はユーザーが決める）
 
-- 本物のレース（HOME → GO PASS、0x0B）: パーキング → SP BATTLE → 結果 → パーキングは一周できる（`scenes/parking.md`、`scenes/battle_hud.md`、`scenes/rival_drive.md`）。SP / CA / TA / FL / LF の対戦、PRACTICE、TIRE EXCHANGE、勝敗でパーツや車が動くところも実装済み（`scenes/go_pass.md`、`scenes/practice.md`）。CA / TA の相手のゴーストも実装済み（ディスクの記録）。勝ったあとの獲得の画面（パーツ、車、賞品、仲間）も実装済み（`scenes/go_pass.md` 6.5）。コースの初訪問、ボス戦の前、ボスに勝ったあとのムービーも実装済み（6.6）。残りは CATEGORY RACE の一部（下の行）、リプレイ
+- 本物のレース（HOME → GO PASS、0x0B）: パーキング → SP BATTLE → 結果 → パーキングは一周できる（`scenes/parking.md`、`scenes/battle_hud.md`、`scenes/rival_drive.md`）。SP / CA / TA / FL / LF の対戦、PRACTICE、TIRE EXCHANGE、勝敗でパーツや車が動くところも実装済み（`scenes/go_pass.md`、`scenes/practice.md`）。CA / TA の相手のゴーストも実装済み（ディスクの記録）。勝ったあとの獲得の画面（パーツ、車、賞品、仲間）も実装済み（`scenes/go_pass.md` 6.5）。コースの初訪問、ボス戦の前、ボスに勝ったあとのムービーも実装済み（6.6）。残りは CATEGORY RACE の一部（下の行）。リプレイの再生と保存も実装済み（`scenes/replay.md`）
 - KAIDO THEATER の RIVAL BATTLE（0x24、レース）
-- モード選択の RECORD CHALLENGE、RECORD TOUR、REPLAY THEATER、VS BATTLE
-- 社外のホイールとマフラー、ハンドル型コントローラー
+- モード選択の RECORD CHALLENGE、RECORD TOUR、VS BATTLE（REPLAY THEATER は実装済み。`scenes/replay.md`）
+- ハンドル型コントローラー（社外のホイールとマフラーは実装済み: 1b75114、29d10a2）
 
 ## C. 持ち物や設定が変わるもの（元のゲームと同じく、変更はメモリー上に持つ）
 
@@ -38,6 +38,6 @@ libmc の書き込みの関数を呼ぶのは FUN_0014D3C0 だけで、そこへ
 - 画面 0x01（FUN_00369180）。書き込みになるのは依頼が 1 のとき: OPTION（0x16）の SAVE、HOME（0x0C / 0x0D）の END GAME でセーブの質問に YES、
   画面 0x1B と 0x1E（モード選択の別のモード）の終了でセーブの質問に YES。
 - レースのあとのリプレイの保存（FUN_001D8770）。セーブとは別のファイル（RCQ、RTA、RCA、REC、T、C）に書く。
-画面 0x01 は実装済み（2026-12-26。`<ゲームのフォルダー>/mc0` に書き、直前のセーブを `mc0_backup/<日時>/` に残す）。リプレイの保存は未実装。NEW GAME にはセーブを書く道がない。
+画面 0x01 は実装済み（2026-12-26。`<ゲームのフォルダー>/mc0` に書き、直前のセーブを `mc0_backup/<日時>/` に残す）。リプレイの保存も実装済み（RCQ だけ。`scenes/replay.md`）。NEW GAME にはセーブを書く道がない。
 
-- CATEGORY RACE（`scenes/category_race.md` 10 章）: NORMAL と ADVANCE（CA / TA / TAC）、GYMKHANA（`scenes/gymkhana.md` 7 章）、スポンサーボーナスは移植済み。MASTER（FL / LF）も移植済み（元のゲームとの見比べはまだ）。残り: GYMKHANA の COURSE DATA、PADDOCK（元のゲームでも選べるようにならない）、C-Lv が上がったときの画面、リプレイ。
+- CATEGORY RACE（`scenes/category_race.md` 10 章）: NORMAL と ADVANCE（CA / TA / TAC）、GYMKHANA（`scenes/gymkhana.md` 7 章）、スポンサーボーナスは移植済み。MASTER（FL / LF）も移植済み（元のゲームとの見比べはまだ）。GYMKHANA の COURSE DATA と C-Lv が上がったときの画面も移植済み。レースのあとのリプレイの保存は元のゲームにもない。残り: PADDOCK（元のゲームでも選べるようにならない）。

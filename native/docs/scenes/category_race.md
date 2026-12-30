@@ -187,7 +187,7 @@ C-Lv = number of thresholds (table 0x3D7DF4) <= `sys+0xD0B4`, max 20:
   SPONSOR BONUS (0x3A0, 0x367), TOTAL PRIZE (0x3A6), C-EXP (0x368, format 0x3BA) = `desc+0xF7C` for 1ST else 0.
 - SEEN (CA, timed out): course; NORMAL RACE (orange bar); event name; CA ATTACK; DOWNHILL / FINE / DAYTIME; "OUT OF RANK..." (banner frame 1 of 19225,
   go_pass.md 6.4); PRIZE 1,000CP; SPONSOR BONUS 0CP; TOTAL PRIZE 1,000CP; C-EXP 0pts.
-- Popup: CONTINUE and replay only, no RETRY (SEEN). Part numbers and sequences of the page: **OPEN** (package object 8 of the race screen).
+- Popup: CONTINUE and replay only, no RETRY and no REPLAY SAVE (SEEN; row 0 of the item table 0x3D5BC0 = items 0 and 2, a battle has row 2 = 0, 2, 3). Part numbers and sequences of the page: **OPEN** (package object 8 of the race screen).
 - After CONTINUE (FUN_00210BB0 case 1): FUN_0022C2F0, then screen 2 on the same event, state 0 (SEEN; CP +1,000).
 - **The day is not used up**: nothing in the award writes `sys+0xD10` / `+0xD14`; the time goes on (FUN_00239940) only when a type-5 film event is
   queued, which category races do not queue (FACT + SEEN).
