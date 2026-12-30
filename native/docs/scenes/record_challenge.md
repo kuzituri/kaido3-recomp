@@ -84,3 +84,17 @@ On the question over an owned car the game draws the help bar twice (its shadow 
 CANCEL on the first page leads back to CAR CATEGORY (SEEN rc6).
 Port: `DayShop::open_record`, hosted by `GarageScene::start_record_cars`. Measured (rc5, rc6, both fields): 35.2 to 50 dB, one frame while the question opens 33.7. Not compared: the list of R1 (drawn
 with the header of HOME, a guess), colours other than the first, other makers.
+
+## 6. Screen 0x1D, course and ghost (CODE, SEEN rc4; not ported)
+
+Constructor FUN_00340AD0, vtable 0x3E2F00: packages FUN_00343D50 (list 0x3C5950: 19311 to 19315, CA / replay pages 19379 to 19381), animation FUN_003430A0, input FUN_00344040, draw FUN_00343C60,
+out FUN_00342D30 / FUN_00342A40. Kind `+0x1E9`, course icon `+0x1EA`, row of the options `+0x1F4`, night `+0x1F7`, ghosts `+0x1F9` (the pale icon).
+
+| state | page | sequences |
+|---|---|---|
+| 0 | course | backdrop 0x18, 0x19, loop 0x1A; page 0x14 in, 0x15, arrows group 8 0x2B; map 0x1B, loop 0x1C; change of the course on part 0x13: 0x16 / 0x17. Word part 9, frame 0xC (TA) / 8 (CA) |
+| 1 | start position, weather, time | 0x1D in, 0x1E, plate of the row (part 0x3B + row) 0x1F; icons groups 0x1C (2), 0x1D (4), 0x1E (2); weather icon part 0xD frame 0x19 rain / 0x1A snow, part 0xE 0x1C storm / 0x1B snowstorm; course name part 0x47 = frame of the course |
+| 2 | ghost | 0x20 in, 0x21; icons group 0xF |
+| 3, 4 | GYMKHANA: course and options | 0x66 to 0x70 |
+
+The film behind is that of the course preview of TEST RUN (night film only where the course has one, FUN_0022A380).
