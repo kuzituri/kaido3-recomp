@@ -679,7 +679,10 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active, bool world_do
     const F t_eng = engine_torque();
 
     F ratio = 0.0f;   // negative in reverse (0x0016A220)
-    if (st_.gear > 0) ratio = F(spec_.gear_ratios[st_.gear]) * F(spec_.final_drive);
+    if (spec_.gear_count == 1) {
+        if (st_.gear != 0) ratio = F(st_.cvt_ratio) * F(spec_.final_drive);
+        if (st_.gear < 0) ratio = -ratio;
+    } else if (st_.gear > 0) ratio = F(spec_.gear_ratios[st_.gear]) * F(spec_.final_drive);
     else if (st_.gear < 0) ratio = -(F(spec_.gear_ratios[0]) * F(spec_.final_drive));
     const F k_clutch = (st_.gear != 0) ? (F(st_.clutch) * F(st_.clutch)) : F(0.0f);
     const F i_e = F(spec_.engine_inertia) + F(spec_.flywheel_inertia);
@@ -1212,6 +1215,29 @@ void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
     st_.shifted = false;
     const auto close_clutch = [&] { st_.clutch = ee::fmin(F(st_.clutch) + step, one).v; };
 
+    const bool automatic = in.automatic || spec_.gear_count == 1;   // FUN_0016CF00
+    if (spec_.gear_count == 1) {   // CVT: the ratio moves between those of the entries 1 (low) and 8 (high) of the table
+        const F low = spec_.gear_ratios[1], high = spec_.gear_ratios[8], w = st_.w_mean_prev;
+        if (st_.gear < 1) {
+            st_.cvt_ratio = low.v;
+        } else {
+            F want = low;   // full throttle: low, released: high
+            if (st_.throttle != 0.0f || !(st_.rpm < 2500.0f)) want = low + (one - F(st_.throttle)) * (high - low);
+            F target = want < high ? high : low < want ? low : want;
+            if (one < w) {   // the ratio that keeps the engine at 86 % of the redline
+                const F keep = (F(0.86f) * (F(kRpmToRad) * F(spec_.redline_rpm))) / (w * F(spec_.final_drive));
+                if (keep <= want && !(keep < high)) target = keep;
+            }
+            const F idle = F(kRpmToRad) * (F(spec_.idle_frac) * F(spec_.max_rpm));
+            const F turn = w * F(spec_.final_drive);
+            // Below twice the idle speed the game takes the result of a comparison (1) as the ratio.
+            if (!((F(2.0f) * idle) / (turn < F(0.0f) ? -turn : turn) <= target)) target = one;
+            const F rate = 1.0034717f, now = st_.cvt_ratio;
+            const F lo = now / rate, hi = now * rate;
+            st_.cvt_ratio = (target < lo ? lo : hi < target ? hi : target).v;
+        }
+    }
+
     const bool rev = st_.rev_throttle != 0.0f;
     if (rev && st_.gear == -1 && st_.clutch == 1.0f) return;   // driving backwards
     if (st_.gear == 0 && st_.throttle > 0.0f && st_.brake > 0.0f) {   // N with throttle and brake: the clutch stays open
@@ -1247,7 +1273,7 @@ void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
 
     // Automatic shifts use the clutch state from before this frame's close step.
     bool up = false, down = false;
-    if (in.automatic && st_.gear > 0 && !in.shift_hold && st_.clutch == 1.0f) {
+    if (automatic && st_.gear > 0 && !in.shift_hold && st_.clutch == 1.0f) {
         const int w0 = spec_.drive_layout == 1 ? 2 : 0;
         const int w1 = spec_.drive_layout == 0 ? 2 : 4;
         const int count = w1 - w0;
@@ -1267,7 +1293,7 @@ void CarPhysics::gearbox(const CarInput& in, ee::F v_fwd) {
     }
 
     // Braking in 2nd or higher at low revs opens the clutch (in AT only while a shift button is held).
-    if (st_.brake != 0.0f && st_.gear >= 2 && frac <= F(2.0f) * F(spec_.idle_frac) && (!in.automatic || in.shift_hold)) st_.clutch = 0.0f;
+    if (st_.brake != 0.0f && st_.gear >= 2 && frac <= F(2.0f) * F(spec_.idle_frac) && (!automatic || in.shift_hold)) st_.clutch = 0.0f;
     else close_clutch();
 
     const auto shift = [&](int gear) {

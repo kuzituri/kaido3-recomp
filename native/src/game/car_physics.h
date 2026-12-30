@@ -195,6 +195,7 @@ struct CarPhysicsState {
     // Drivetrain & engine
     int gear = 0;               // phys+0x8DC: -1=R, 0=N, 1..6
     int old_gear = 0;           // phys+0x8E0
+    float cvt_ratio = 0.0f;     // phys+0x900: present ratio of a car with one gear (CVT), without the final drive
     float clutch = 0.0f;        // phys+0x8E8 (0..1)
     float shift_timer = 0.0f;   // phys+0x8EC (s)
     float shift_inv = 3.3333333f; // 1 / launch clutch time (spec+0x684)

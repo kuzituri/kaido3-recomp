@@ -320,3 +320,14 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
   interpolation (FUN_00186F50), also with a shift of 0; points below 0.01 become 0.
 * **Other courses**: from the normal start, course 9 agrees within 1 mm and course 1 within 1 cm after 370 frames (2.6 s of full throttle).
   A start moved by a patch differs in the last bits and drifts by 6 cm in the same time.
+
+## Cars with one gear: CVT (CODE FUN_00167C90, FUN_0016CF00, FUN_00167230)
+
+A gear count of 1 (spec+0x4F4) means a CVT; such a car always shifts as an automatic. Every frame, before the clutch logic, the ratio C+0x900 (without the final drive) is set:
+
+- N and reverse: entry 1 of the ratio table (low). Forward: want = low + (1 - throttle) x (entry 8 - low); released below 2500 rpm: low.
+- With a mean wheel speed w above 1 rad/s: keep = 0.86 x redline / (w x final drive); when it lies between entry 8 and want, it is the target, otherwise want is.
+- When 2 x idle / (w x final drive) is above the target, the target is 1 (the game stores the result of the comparison).
+- The ratio moves to the target by at most the factor 1.0034717 per frame.
+
+Compared with PCSX2_ref (COLT SPORT-X VERSION, same throttle, 9 moments up to 460 frames after the start): engine and wheel speeds within about 0.5 % where the frames line up.
