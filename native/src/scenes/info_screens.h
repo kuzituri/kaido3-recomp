@@ -16,7 +16,7 @@
 #include "ui/gs_draw.h"
 
 namespace record {
-struct RecordArt;
+class RecordArt;
 }
 
 namespace garage {
@@ -61,7 +61,7 @@ struct InfoView {
 };
 
 class InfoArt {
-    friend struct record::RecordArt;
+    friend class record::RecordArt;
 public:
     bool load(const IFileSource& game, std::string& err) { return table_.load(game, err) && rivals_.load(game, err) && sponsors_.load(game, err); }
     const RivalTable& rivals() const { return rivals_; }

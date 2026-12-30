@@ -46,7 +46,7 @@ class BattleHud;
 }
 
 namespace record {
-struct RecordArt;
+class RecordArt;
 }
 namespace theater {
 class TheaterArt;
@@ -146,7 +146,7 @@ class HomeArt {
     friend class garage::InfoText;
     friend class race::RaceHud;      // race HUD (race_hud.h) too
     friend class race::BattleHud;    // battle HUD (battle_hud.h) too
-    friend struct record::RecordArt;
+    friend class record::RecordArt;
     friend class theater::TheaterArt;
     friend class theater::ReplayTheaterArt;
     friend class option::OptionArt;

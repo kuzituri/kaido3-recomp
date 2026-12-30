@@ -19,15 +19,24 @@ void Record::turn(int64_t L, Page to) {
 
 void Record::update(int64_t L) {
     // A question opens over the menu, which stays.
-    const bool over = page == Page::kMenu && (next == Page::kLeave || next == Page::kSave);
+    const bool over = (page == Page::kMenu && next == Page::kLeave) || (page == Page::kConfirm && next == Page::kNotice);
     const int64_t wait = over ? kGap - 1 : length_out();
     if (out < 0 || L <= out + wait) return;
     const Page before = page;
     page_from = out + wait + 1;
     out = -1;
     page = next;
-    still = page == Page::kMenu && before != Page::kSub;
-    if (page == Page::kSub && before == Page::kMenu) sub = 0;
+    still = (page == Page::kMenu && before != Page::kSub) || (page == Page::kConfirm && before == Page::kNotice);
+    if (page == Page::kConfirm && before == Page::kSub) {
+        confirm_from = page_from;
+        go = 0;
+    }
+    if (page == Page::kCategory) category_was = category;
+    if (page == Page::kSub && before == Page::kMenu) {
+        sub = course = dir = weather = night = category = 0;
+        ghost = 2;
+        car = -1;
+    }
     if (page == Page::kSave) ask = 0;
     if (page == Page::kLeave) ask = 1;
     blink = page_from + length_in() + 1;
@@ -37,16 +46,22 @@ Record::Event Record::tick(int64_t L, uint16_t edges) {
     if (!steady(L) || leave >= 0) return Event::kNone;
     const auto pressed = [&](uint16_t b) { return (edges & b) != 0; };
     const bool ok = pressed(pad::kCross) || pressed(pad::kCircle), cancel = pressed(pad::kTriangle) || pressed(pad::kSquare);
-    const bool aside = page == Page::kMenu;
+    const bool aside = page == Page::kMenu || page == Page::kConfirm || page == Page::kCategory;
     const int step = pressed(aside ? pad::kRight : pad::kDown) ? 1 : pressed(aside ? pad::kLeft : pad::kUp) ? -1 : 0;
-    int& cursor = page == Page::kMenu ? item : page == Page::kSub ? sub : ask;
-    const int n = page == Page::kMenu ? kItems : 2;
+    if (page == Page::kNotice) {   // any of the two buttons
+        if (!ok && !cancel) return Event::kNone;
+        turn(L, Page::kConfirm);
+        return ok ? Event::kOk : Event::kCancel;
+    }
+    int& cursor = page == Page::kMenu ? item : page == Page::kSub ? sub : page == Page::kConfirm ? go : page == Page::kCategory ? category : ask;
+    const int n = page == Page::kMenu ? kItems : page == Page::kConfirm || page == Page::kCategory ? 3 : 2;
     if (cancel) {
         if (page == Page::kMenu || page == Page::kLeave) {   // only the cursor goes to EXIT, or to NO
             cursor = n - 1;
             blink = L;
         } else {
-            turn(L, page == Page::kSub ? Page::kMenu : Page::kLeave);
+            if (page == Page::kCategory) category = category_was;
+            turn(L, page == Page::kSub ? Page::kMenu : page == Page::kConfirm ? Page::kSub : page == Page::kCategory ? Page::kConfirm : Page::kLeave);
         }
         return Event::kCancel;
     }
@@ -64,7 +79,16 @@ Record::Event Record::tick(int64_t L, uint16_t edges) {
                 return Event::kBlocked;   // not ported yet
             }
             return Event::kOk;
-        case Page::kSub: return Event::kBlocked;   // not ported yet
+        case Page::kSub:
+            if (item != kTime || sub != 0) return Event::kBlocked;   // not ported yet
+            turn(L, Page::kConfirm);
+            return Event::kOk;
+        case Page::kConfirm:
+            if (go == 1 || (go == 0 && car >= 0)) return Event::kBlocked;   // not ported yet
+            turn(L, go == 0 ? Page::kNotice : Page::kCategory);
+            return Event::kOk;
+        case Page::kCategory:
+        case Page::kNotice: return Event::kBlocked;   // not ported yet
         case Page::kLeave: turn(L, ask == 0 ? Page::kSave : Page::kMenu); return Event::kOk;
         case Page::kSave:
             leave = L;

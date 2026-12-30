@@ -1,6 +1,6 @@
 # RECORD CHALLENGE (mode select, icon 1): screen 0x1E
 
-CODE = read in the game's code, SEEN = seen in PCSX2_ref. Ported: the menu, the sub menu ATTACK PREPARATION / RANKING, OPTION and EXIT
+CODE = read in the game's code, SEEN = seen in PCSX2_ref. Ported: the menu, the sub menu ATTACK PREPARATION / RANKING, OPTION, EXIT, the confirmation of TIME ATTACK with its notice, CAR CATEGORY
 (`record_state.cpp`, `record_art.cpp`, `record_scene.cpp`); everything else gives the "blocked" sound.
 
 ## 1. Object and states (CODE)
@@ -55,3 +55,10 @@ Without a car 0x371, 17 0x36F. BEST: 0 msg 0xA50 (CA 0xA43), 1 the record of the
 Text 11 of 19492: 0xA4D + item. Highlighted rows: COURSE / GHOST parts 0x33 to 0x37, car 0x38 to 0x3B. Icons: parts 0xE + i. RP: text 10 of 19491. Help 0xA48 + kind, 0xA4B, 0xA4C.
 Notice without a car: msg 0xA55. The word TIME ATTACK at the top is part 9 of 19491, frame 0x10 (CA 9, GYMKHANA 0xE); title part 0 of 19493, frame 0 / 1 / 2.
 A new visit from the menu starts with course 0, position 0, weather 0, day, no ghost, no car, category 0, AT / MT of `sys+0x21D40`.
+
+The record of the course: `sys+0xD4C4` + 0x89AC + course * 0x630 + position * 0x318 + category * 0x108 (course 20: 0x11D3C, no course term), empty when u16 `+0x30` is 0; time FUN_003478F0:
+list of penalties at `+0xD4`, their number `+0x28` in it, the time itself `+0x2C`; a time is minutes * 2 (bit 0 the sign), then thousandths * 64 + seconds.
+Measured (rc2, rc5, both fields, at rest and with the notice): 41 to 52 dB. CANCEL of CAR CATEGORY brings the old category back (CODE FUN_002C6750). The way back from here to the menu was seen only in the
+port.
+SEEN rc5: CAR SELECT is category, maker, car, colour, question SHIFT ASSIST (much like the NEW CAR DEALER), then the confirmation with the cursor on CAR SELECT.
+SEEN rc4: COURSE / GHOST is course with map and preview, then position, weather and time as in TEST RUN, then GHOST with three icons, the middle one pale without a ghost.
