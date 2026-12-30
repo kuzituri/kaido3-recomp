@@ -102,6 +102,10 @@ namespace dayres {
 class DayResultArt;
 }
 
+namespace homenews {
+class NewsArt;
+}
+
 namespace evpopup {
 struct EventPopup;
 struct SeqLens;
@@ -153,6 +157,7 @@ class HomeArt {
     friend class plateedit::PlateArt;
     friend class dayres::DayResultArt;
     friend class evpopup::EventPopupArt;
+    friend class homenews::NewsArt;
     friend class nameentry::NameEntryArt;
 public:
     // Loads all packages and fonts. The icon variant (19673 or 19328) and the save values come from `save`.

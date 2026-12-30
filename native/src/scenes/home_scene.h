@@ -12,6 +12,7 @@
 #include "render/renderer.h"
 #include "scenes/day_result.h"
 #include "scenes/event_popup.h"
+#include "scenes/home_news.h"
 #include "scenes/home_art.h"
 #include "scenes/home_state.h"
 #include "scenes/scene.h"
@@ -32,14 +33,15 @@ public:
     // Clock of the tick being run (the input clock: the pad tick). Called before tick().
     void set_clock(uint64_t t) { clock_ = t; }
     // First HOME draw label (CONTINUE select label + first_delay_from_select()). Set once, when HOME takes the screen.
-    void start(int64_t first_label, int cursor = 0);
+    // `news` = the day begins (after TODAY'S RESULT): its news come before the menu.
+    void start(int64_t first_label, int cursor = 0, bool news = false);
     // Requests the first-car popup (event popup index 1: 0xA05..0xA08) on the next start() of day HOME.
     // GS draws of the frame `frame`: shows the label frame - kDisplayLag + kLabelOfTick (the select screen's clock).
     void draw_gs(GsBatch& gs, uint64_t frame);
 
     void cars_changed() { art_.cars_changed(); }   // drop cached car data after the owned cars are reordered
 
-    bool input_open(int64_t L) const { return started_ && L >= first_ + kInputUnlockC + 1; }
+    bool input_open(int64_t L) const { return started_ && !news_.active() && L >= first_ + kInputUnlockC + 1; }
     int64_t first() const { return first_; }
     // First label of the screen that OK opens (OK label + 53), or -1 while no OK-fade is running.
     // MYSTERIOUS SHOP and GO NIGHT TIME / TODAY'S RESULT are run inside HomeScene.
@@ -82,6 +84,10 @@ private:
     evpopup::EventPopup ev_popup_;
     evpopup::EventPopupLog ev_log_;
     evpopup::SeqLens ev_lens_;
+    bool open_news(int64_t first_label);
+    homenews::News news_;
+    homenews::NewsArt news_art_;
+    Renderer* r_ = nullptr;
     dayres::DayResult result_;
     dayres::DayResultLog result_log_;
     dayres::SeqLens result_lens_;

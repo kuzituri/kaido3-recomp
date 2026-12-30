@@ -14,11 +14,15 @@
 
 namespace home {
 
+constexpr int kCueNews = 0x15;   // FUN_0020CFD0(7)
+
 bool HomeScene::load(Renderer& r, std::string& err) {
     if (!art_.load(r, *game_, save_, err)) return false;
     if (!shop::ShopArt::load(art_, *game_, err)) return false;
     if (!dayres::DayResultArt::load(art_, *game_, err)) return false;
     if (!evpopup::EventPopupArt::load(art_, *game_, err)) return false;
+    if (!homenews::NewsArt::load(art_, *game_, err)) return false;
+    r_ = &r;
     shop::ShopArt::fill_lengths(art_, shop_lens_);
     dayres::DayResultArt::fill_lengths(art_, result_lens_);
     evpopup::EventPopupArt::fill_lengths(art_, ev_lens_);
@@ -37,11 +41,22 @@ void HomeScene::ensure_rng(int64_t L) {
 }
 
 void HomeScene::unload(Renderer& r) {
+    news_art_.close(r);
     art_.unload(r);
     r.release_texture(fb_);
 }
 
-void HomeScene::start(int64_t first_label, int cursor) {
+bool HomeScene::open_news(int64_t first_label) {
+    ensure_rng(first_label);
+    if (!save_ || !r_ || !homenews::NewsArt::next(*save_, rng_, news_)) return false;
+    news_.from = first_label;
+    news_art_.open(*r_, *game_, *save_, news_);
+    audio::sound().cue(kCueNews);
+    if (log_) log_info("home: news type %d kind %d slot %d (label %lld)", news_.type, news_.kind, news_.slot, static_cast<long long>(first_label));
+    return true;
+}
+
+void HomeScene::start(int64_t first_label, int cursor, bool news) {
     started_ = true;
     unlock_logged_ = false;
     first_ = first_label;
@@ -60,6 +75,8 @@ void HomeScene::start(int64_t first_label, int cursor) {
     }
     ev_log_ = {};
     ev_log_.keep(first_label - 1, ev_popup_);
+    news_ = {};
+    if (news && !night) open_news(first_label);
     if (log_) log_info("home: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
@@ -78,9 +95,25 @@ void HomeScene::tick() {
             if (save_) game::advance_day(*save_, rng_, *game_);
             day_result_open_ = false;
             day_result_returning_ = true;
-            start(ex, 0);  // day HOME starts with cursor on GARAGE
+            start(ex, 0, true);  // day HOME starts with cursor on GARAGE
             if (log_) log_info("home: TODAY'S RESULT -> day HOME tick=%llu (label %lld)",
                                static_cast<unsigned long long>(clock_), static_cast<long long>(ex));
+        }
+        return;
+    }
+    if (news_.active()) {
+        if (news_.leave_at < 0) {
+            if ((pad().triggered & (pad::kCross | pad::kCircle)) != 0 && L >= news_.from) {
+                news_.leave_at = L;
+                audio::sound().cue(audio::kCueOk);
+            }
+        } else if (L >= news_.exit_label() + modesel::kDisplayLag) {   // when the last label of the page is on the screen
+            const int64_t ex = news_.exit_label();
+            homenews::NewsArt::remove(*save_, news_);
+            if (!open_news(ex)) {
+                news_art_.close(*r_);
+                start(ex, 0);
+            }
         }
         return;
     }
@@ -255,7 +288,13 @@ void HomeScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 shop::ShopArt::draw(art_, L, shop_log_.at(L), shop_lens_, fb_, list);
             } else {
                 if (shop_returning_ && L >= first_) shop_returning_ = false;
-                art_.label_draws(L, first_, tl_.state(L), fb_, list, &end_game_log_.at(L), &ev_log_.at(L), &ev_lens_);
+                if (news_.active()) {
+                    for (const GsDraw& d : list) emit_draw(d, gs);
+                    list.clear();
+                    news_art_.draw(art_, gs, fb_, L, news_);
+                } else {
+                    art_.label_draws(L, first_, tl_.state(L), fb_, list, &end_game_log_.at(L), &ev_log_.at(L), &ev_lens_);
+                }
             }
         }
     }

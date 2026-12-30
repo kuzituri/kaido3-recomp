@@ -9,6 +9,7 @@
 #include "game/day_internal.h"
 #include "game/new_game.h"
 #include "game/part_change.h"
+#include "game/ps2_ee.h"
 
 namespace game {
 namespace {
@@ -203,7 +204,8 @@ int32_t used_price(const UsedListing& listing, const DealerData& data) {
         const float clamped = std::min(mileage, 100.0f);
         const int idx = std::clamp(static_cast<int>(clamped) / 5, 0, 20);
         const float f = tbl[static_cast<size_t>(idx)];
-        v = static_cast<int32_t>(static_cast<float>(base) - static_cast<float>(base) * f);
+        const ee::F price(static_cast<float>(base));   // each step rounded as the original does
+        v = static_cast<int32_t>((price - price * ee::F(f)).v);
     }
     if ((listing.kind & 1) == 0) v += installed_parts_value_scaled(listing.record.data(), data, part_factor);
     return v;

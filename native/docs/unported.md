@@ -18,7 +18,7 @@
 ゲームがメモリーカードに書くのは次の場面だけ（2026-12-24 にコードで確認、下の「セーブの書き込み」）。ほかのメニューはメモリー上の
 セーブデータ（sys）を変えるだけなので、保存先を決めなくても作れる。アプリを閉じると変更は消える。作る順:
 
-1. HOME の GO DAY TIME: 画面（TODAY'S RESULT、昼の HOME、GO NIGHT TIME）は実装済み。日付が進むときのデータの変化も実装済み（`docs/scenes/day_advance.md`）。残りは昼の HOME のニュースの画面（種類 6 と 7）
+1. HOME の GO DAY TIME: 画面（TODAY'S RESULT、昼の HOME、GO NIGHT TIME）は実装済み。日付が進むときのデータの変化も実装済み（`docs/scenes/day_advance.md`）。昼の HOME のニュースの画面（種類 6 と 7）も実装済み
 2. OPTION と GAME OPTION: 画面は実装済み（`docs/scenes/option.md`）。設定はレースにも反映済み（`docs/scenes/race_options.md`）。LOAD と SAVE も実装済み（`docs/scenes/save_system_data.md`。ハンドルの調整は対象外）
 3. TUNE UP の SETTING と ROM SETTING は実装済み（`docs/scenes/setting.md`、`docs/scenes/rom_setting.md`）
 4. TUNE UP の PARTS LIBRARY（0x17、EQUIPMENT、SCRAP PARTS、TAKE OFF PARTS）: 実装済み（`docs/scenes/parts_library.md`）

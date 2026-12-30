@@ -163,6 +163,7 @@ add_executable(kaido_native
     src/scenes/tuning_dealer_art.cpp
     src/scenes/day_result.cpp
     src/scenes/event_popup.cpp
+    src/scenes/home_news.cpp
     src/scenes/name_entry.cpp
     src/scenes/plate_state.cpp
     src/scenes/plate_art.cpp

@@ -233,6 +233,27 @@ Opened on arrival from 0x0D/-1 if a type-6 event (sub 0..7: used-car listing) or
 | 6 | listing `sys+0x3C28` slot `scr+0x52C`; layout by sub kind (cases 1/3/5, 2, 4, 7), price digits, car name | OPEN: message ids not listed |
 | 7 | car record FUN_0031F8C0, price at +0x38 | 0x27C/0x286 + n, 0xF0D/0xEEF + n |
 
+Native: `scenes/home_news.cpp`. Layout [code: FUN_00240500; SEEN: sub 1, 2, 7 of type 6 and both of type 7, 36 - 43 dB, both rows]. No sequences: the pages stand still.
+
+| Event | Packages drawn | Values |
+|---|---|---|
+| 6, sub 1, 3, 5, 4 | 0x58, 0x5B, 0x5E, then the 3D car | price = FUN_0032D090(record, kind, flag): sub 1 and 5 (2, 0), sub 3 (3, 0), sub 4 (2, 1) |
+| 6, sub 7 | 0x59, 0x5C, 0x5F, then the 3D car | price (2, 0) |
+| 6, sub 2 | 0x5A, 0x5D, 0x60, then the 3D car | price (3, 1) |
+| 7, sub 2 | 0x61, 0x62, 0x63, 0x64, 0x68 | texts in 0x62; picture n = slot in 0x64, 0x63, 0x68 (part 0) |
+| 7, sub 1 | 0x65, 0x62, 0x66, 0x67, 0x69 | texts in 0x62; picture FUN_00240410(slot) in 0x66, 0x69 (part 0) |
+
+- Type 6, middle package (0x5B, 0x5C, 0x5D): command 0xB = price digits, one part per digit: digit i < 6 is price / 10^(count - i - 4) % 10, picture digit + 4, hidden while
+  the quotient is 0; parts from 6 on always picture 4 (zero). Command 9 only for a price of 1000 or more. Texts: 0xD = FUN_0031A010(car), 0xE = FUN_0031A040(car),
+  0xF = FUN_0031A030(car) as a number (4). Last package: part 0 picture scr+0x530, part 1 picture scr+0x534 + 5 (the two random numbers).
+- Type 7, package 0x62: 0 = message slot + 0x27C (sub 2) or + 0x286 (sub 1); 1 = slot + 0xF0D or + 0xEEF; 3 = FUN_00319F10(record +0x14); 4 = price +0x38;
+  5 and 6 by record +0x52: 0 both 0x371; 1 name FUN_00319BA0(+0x50) and 0x371; 2 0x371 and FUN_00318D20(+0x50); 3 0x371 and car FUN_0031A040(+0x50).
+- SEEN: fade in 20 frames, OK fades out in 40, then the next page or the menu fades in at once. The words of the seller are a group turned by -8 degrees. The elements overlap by
+  layer: plate 15, photo (0x68 / 0x69) 13, frame 12, badge 11, title 9. The 3D car is the day GARAGE view (room 1, turntable from 0 when the car is loaded; until then the ring with
+  the KAIDO logo, about 56 frames; the native version loads before the page and has no ring).
+- The events are looked for by type and sub only (first match), sub 0..7, then 0..2; the slot is word 3.
+- Nothing is drawn when the event is no longer in the queue (FUN_00353110).
+
 OK: remove the shown event, next type 6 then type 7 (state toggles 3<->4), else state 0.
 
 ## 5. What the port lacks
@@ -253,4 +274,4 @@ Both directions change the clock in RAM only (no card write); the user allowed G
 | Day HOME cursor states | RIGHT through the icons | help lines, mask |
 | Day -> night | cursor on GO NIGHT TIME, OK | |
 
-OPEN: news message ids; FUN_00243A40 layout details; the post-race caller 0x210BB0.
+OPEN: FUN_00243A40 layout details; the post-race caller 0x210BB0.

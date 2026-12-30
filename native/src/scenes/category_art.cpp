@@ -144,7 +144,9 @@ InfoText::Glyphs time_glyphs(const home::HomeArt& kit, uint32_t frames, int bank
     return InfoText::message(kit, kMsgTime, {mins, secs, ms}, bank);
 }
 
-InfoText::Glyphs item_name_glyphs(const home::HomeArt& kit, const game::PartList* parts, int item_type, int item_id) {
+}  // namespace
+
+InfoText::Glyphs CategoryArt::item_name(const home::HomeArt& kit, const game::PartList* parts, int item_type, int item_id) {
     if (item_id < 0) return InfoText::message(kit, kMsgDashes);
     if (item_type == 1) return InfoText::message(kit, kMsgPrizeName + static_cast<uint32_t>(item_id));
     if (item_type == 2) {
@@ -160,8 +162,6 @@ InfoText::Glyphs item_name_glyphs(const home::HomeArt& kit, const game::PartList
     }
     return InfoText::message(kit, kMsgDashes);
 }
-
-}  // namespace
 
 void CategoryArt::put_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid,
              const TestRunArt::Boxes& boxes, uint32_t part, const InfoText::Glyphs& g,
@@ -402,12 +402,12 @@ void CategoryArt::draw_event_base(const home::HomeArt& kit, home::HomeArt::Ctx& 
         // C-EXP, PRIZE, PARTS / CAR values (p4, p5, p6).
         put_box(kit, cx, kTocData, boxes, 4u, InfoText::message(kit, kMsgPts, {0, static_cast<int>(ev->c_exp), kBlue}));
         if (!cleared && ev->item_type == 1) {
-            put_box(kit, cx, kTocData, boxes, 5u, item_name_glyphs(kit, parts, ev->item_type, ev->item_id));
+            put_box(kit, cx, kTocData, boxes, 5u, item_name(kit, parts, ev->item_type, ev->item_id));
         } else {
             put_box(kit, cx, kTocData, boxes, 5u, InfoText::message(kit, kMsgDashes));
         }
         if (!cleared && (ev->item_type == 2 || ev->item_type == 3)) {
-            put_box(kit, cx, kTocData, boxes, 6u, item_name_glyphs(kit, parts, ev->item_type, ev->item_id));
+            put_box(kit, cx, kTocData, boxes, 6u, item_name(kit, parts, ev->item_type, ev->item_id));
         } else {
             put_box(kit, cx, kTocData, boxes, 6u, InfoText::message(kit, kMsgDashes));
         }
@@ -527,12 +527,12 @@ void CategoryArt::draw_category_help(const home::HomeArt& kit, home::HomeArt::Ct
     if (is_ca) put_box(kit, cx, kTocHelpData, boxes, 66u, time_glyphs(kit, ev->ca_limit_frames));
     put_box(kit, cx, kTocHelpData, boxes, 9u, InfoText::message(kit, kMsgPts, {0, static_cast<int>(ev->c_exp), kBlue}));
     if (!cleared && ev->item_type == 1) {
-        put_box(kit, cx, kTocHelpData, boxes, 10u, item_name_glyphs(kit, parts, ev->item_type, ev->item_id));
+        put_box(kit, cx, kTocHelpData, boxes, 10u, item_name(kit, parts, ev->item_type, ev->item_id));
     } else {
         put_box(kit, cx, kTocHelpData, boxes, 10u, InfoText::message(kit, kMsgDashes));
     }
     if (!cleared && (ev->item_type == 2 || ev->item_type == 3)) {
-        put_box(kit, cx, kTocHelpData, boxes, 11u, item_name_glyphs(kit, parts, ev->item_type, ev->item_id));
+        put_box(kit, cx, kTocHelpData, boxes, 11u, item_name(kit, parts, ev->item_type, ev->item_id));
     } else {
         put_box(kit, cx, kTocHelpData, boxes, 11u, InfoText::message(kit, kMsgDashes));
     }

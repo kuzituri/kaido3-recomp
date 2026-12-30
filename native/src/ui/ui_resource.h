@@ -33,6 +33,7 @@ struct UiSprite {
 struct UiGroup {
     uint32_t id = 0;
     float x = 0, y = 0, sx = 1, sy = 1, alpha = 1;
+    float rot = 0;            // +0x38 turn in degrees (only the news of HOME use it)
 };
 
 // comps row: {group id, first part, number of parts, w, h}.

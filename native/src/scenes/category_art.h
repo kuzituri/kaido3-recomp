@@ -29,6 +29,9 @@ public:
                      const GpuTexture& fb, std::vector<GsDraw>& out,
                      const game::GymkhanaTable* gym = nullptr);
 
+    // Name of a prize (item type 1 prize, 2 part, 3 car, else none).
+    static InfoText::Glyphs item_name(const home::HomeArt& kit, const game::PartList* parts, int item_type, int item_id);
+
 private:
     static void put_box(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, const TestRunArt::Boxes& boxes, uint32_t part,
                         const InfoText::Glyphs& g, InfoText::Font font = InfoText::Font::kSmall, bool use_box_font = true);

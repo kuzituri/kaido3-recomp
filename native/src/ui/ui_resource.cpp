@@ -103,6 +103,7 @@ bool UiPackage::parse(std::vector<uint8_t> bytes, std::string& err) {
         g.y = f32(d, p + 12);
         g.sx = f32(d, p + 0x30);
         g.sy = f32(d, p + 0x34);
+        g.rot = f32(d, p + 0x38);
         g.alpha = f32(d, p + 0x3C);
     }
     o += kGroupSize * n_t1;
