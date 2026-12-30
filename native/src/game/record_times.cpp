@@ -157,7 +157,11 @@ RecordTarget record_target(const IFileSource& game, int course, int dir) {
     const size_t at = static_cast<size_t>(course) * 24;
     if (!toc.load(game, err) || !toc.read_entry(game, kTocTargets, raw, err) || raw.size() < at + 24) return {};
     const auto word = [&](size_t o) { return static_cast<int64_t>(raw[o] | raw[o + 1] << 8 | raw[o + 2] << 16) | static_cast<int64_t>(raw[o + 3]) << 24; };
-    return {static_cast<int>(word(at + 4)), word(at + 8 + 4 * static_cast<size_t>(dir)) * 1000 / 60};
+    RecordTarget out;
+    for (size_t i = 0; i < 6; ++i) out.row[i] = static_cast<uint32_t>(word(at + 4 * i));
+    out.points = static_cast<int>(word(at + 4));
+    out.ms = word(at + 8 + 4 * static_cast<size_t>(dir)) * 1000 / 60;
+    return out;
 }
 
 }  // namespace game

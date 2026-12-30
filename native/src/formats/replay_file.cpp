@@ -330,7 +330,7 @@ bool build(const IFileSource& game, const Race& race, std::vector<uint8_t>& out,
     put8(p, 0xEE5, race.practice ? 0 : 4);
     put32(p, 0xEE8, static_cast<uint32_t>(race.days));
     put32(p, 0xEEC, static_cast<uint32_t>(race.cp_k));
-    if (!race.practice) {
+    if (!race.practice && !race.record) {
         put32(p, 0xED4, pack_time(race.limit_ms));
         put32(p, 0xED8, static_cast<uint32_t>(race.target_points));
         put32(p, 0xEF0, static_cast<uint32_t>(race.rival_id));
@@ -338,6 +338,27 @@ bool build(const IFileSource& game, const Race& race, std::vector<uint8_t>& out,
         put32(p, 0xEF8, race.mark);
         putf(p, 0xEFC, race.speed_factor);
         if (race.kind == 0) put32(p, 0xF3C, 12000);   // SP of our car at the start: the replay of an SP battle ends at GO without it
+    }
+    if (race.record) {   // TIME ATTACK of RECORD CHALLENGE, as the original writes it
+        put16(p, 8, race.dir != 0 ? 0u : 9u);   // the whole course, by its entries
+        put16(p, 0xA, race.dir != 0 ? 9u : 0u);
+        for (uint32_t o : {0x78u, 0x7Cu, 0x80u, 0x8Cu}) put32(p, kResult + o, 0);
+        const size_t n = std::min<size_t>(race.sections.size(), 10);
+        for (size_t i = 0; i < 10; ++i) put32(p, kResult + 4 + 4 * i, i < n ? pack_time(race.sections[i]) : 0);
+        put32(p, kResult + 0x2C, static_cast<uint32_t>(n));
+        put32(p, kResult + 0x30, pack_time(race.loss_ms));
+        put32(p, kResult + 0x34, static_cast<uint32_t>(race.hits));
+        put32(p, kResult + 0x88, static_cast<uint32_t>(race.hits));
+        put32(p, 0xEB8, static_cast<uint32_t>(race.points));
+        put8(p, kCondition + 1, 2);
+        put8(p, 0xEE4, 0);
+        put8(p, 0xEE5, 4);
+        put32(p, 0xEE8, 1);
+        put32(p, 0xEEC, 0);
+        put32(p, 0xEFC, 0);
+        put8(p, 0xF8C, static_cast<uint32_t>(race.category));
+        put8(p, 0xF8D, 2);   // no ghost
+        for (size_t i = 0; i < 6; ++i) put32(p, 0xF90 + 4 * i, race.targets[i]);
     }
     put_steps(p, race.steps);
     for (size_t i = 0; i < 5; ++i) put32(p, kCameras + 4 * i, race.cameras[i]);

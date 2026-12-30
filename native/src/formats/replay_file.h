@@ -37,6 +37,11 @@ struct Race {
     uint32_t kind = 0;          // of the race: 0 SP, 1 CA, 2 TA, ..
     bool practice = false;
     uint8_t race_type = 2;      // byte 0xEE4: 2 battle, 4 practice
+    bool record = false;        // RECORD CHALLENGE, TIME ATTACK: 0xEE4 = 0 and the fields below
+    int category = 0, hits = 0, points = 0;
+    int64_t loss_ms = 0;
+    std::vector<int64_t> sections;
+    uint32_t targets[6] = {};   // the row of the course in BUILD.TOC 3138
     int gym_level = 0;          // 0xF40
     int rival_id = 0;
     uint32_t ability = 0, mark = 0;
@@ -66,6 +71,7 @@ struct Preview {
     int year = 0, month = 0, day = 0;
     int64_t time_ms = 0;
     bool practice() const { return race_type == 4; }
+    bool record() const { return race_type == 0; }
 };
 
 struct Slot {

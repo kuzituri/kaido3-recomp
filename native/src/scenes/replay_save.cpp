@@ -17,9 +17,9 @@ namespace {
 constexpr int kLines = 10;
 constexpr int kCheckWait = 30, kWriteWait = 120, kWriteShort = 40;   // frames in PCSX2_ref (SEEN sv4, sv3)
 
-constexpr uint32_t kTocBack = 19214, kTocList = 19274, kTocInfo = 19275, kTocCard = 19669, kTocHeader = 19301, kTocHelp = 19241;
+constexpr uint32_t kTocBack = 19214, kTocList = 19274, kTocConquest = 19275, kTocRecordInfo = 19276, kTocCard = 19669, kTocRecord = 19216, kTocHeader = 19301, kTocHelp = 19241;
 constexpr int kSeqBlink = 0x29, kSeqArrows = 0x2A, kSeqListIn = 0x40, kSeqListOut = 0x41, kSeqDown = 0x42, kSeqUp = 0x43, kSeqInfoIn = 0x44,
-              kSeqInfoOut = 0x45;
+              kSeqInfoOut = 0x45, kSeqRecordIn = 0x46, kSeqRecordOut = 0x47;
 constexpr int kPropY = 3, kPropSy = 13, kPropAlpha = 15, kPropBank = 23;
 constexpr uint32_t kThumb = 0, kArrowUp = 5, kArrowDown = 6, kFirstText = 7, kFirstLight = 18, kRowTexts = 39, kLights = 40, kPlates = 41,
                    kArrows = 43, kRows = 44;
@@ -180,18 +180,31 @@ void ReplaySave::update(int64_t L, const PadFrame& in) {
 }
 
 // ------------------------------------------------------------------ pictures
-void BattleHud::draw_replay_save(const home::HomeArt& kit, int64_t L, const ReplaySave& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
+void BattleHud::draw_replay_save(const home::HomeArt& kit, int64_t L, const ReplaySave& v, const GpuTexture& fb, std::vector<GsDraw>& out,
+                                 const BattleResult* record) const {
     if (!loaded_) return;
     home::HomeArt::Ctx cx;
     cx.fb = &fb;
     cx.out = &out;
     cx.L = L;
     cx.night = kit.save().night();
-    kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    // RECORD CHALLENGE: backdrop 19216 with the title and the RP, without the car and its bar.
+    cx.ov[{kTocRecord, 13}][kPropAlpha] = 0.0;
+    if (record != nullptr) kit.walk(cx, kTocRecord, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    else kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (v.panel()) draw_replay_panel(kit, cx, v);
     else draw_replay_list(kit, cx, v);
-    kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    kit.cp_text(cx);
+    if (record != nullptr) {
+        garage::TestRunArt::Boxes boxes;
+        garage::TestRunArt::collect_boxes(kit, kTocRecord, -1, 0.0, 0.0, boxes);
+        const auto it = boxes.find(8);
+        const home::HomeArt::Box b = kit.box(kTocRecord, 8);
+        draw_text_box(kit, cx, kTocRecord, 8, it != boxes.end() ? it->second.first - b.x : 0.0, it != boxes.end() ? it->second.second - b.y : 0.0,
+                      format_msg(kit, 0x6A8, {}, {record->record_info().points}), 0);
+    } else {
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+    }
 
     kit.help_panel(cx);
     cx.ov[{kTocHelp, 0}][kPropBank] = 1.0;
@@ -328,31 +341,34 @@ void BattleHud::draw_replay_list(const home::HomeArt& kit, home::HomeArt::Ctx& c
     const replayio::Slot* s = v.entry(l.cursor);
     const bool known = s == nullptr || s->state == replayio::Slot::State::kValid;
     const replayio::Preview& r = s != nullptr ? s->preview : v.own;
-    play_seq(kit, cx, kTocInfo, leaving ? kSeqInfoOut : kSeqInfoIn, t, false);
-    show(kTocInfo, 43, false);
-    show(kTocInfo, 46, known);
-    cx.frame_ov[{kTocInfo, 21}] = r.drive_class == 4 ? (r.car_id == 0xB6 ? 4u : 3u) : static_cast<uint32_t>(r.drive_class) + 5u;
-    cx.frame_ov[{kTocInfo, 22}] = r.turbo ? 10u : 9u;
-    kit.walk(cx, kTocInfo, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    const bool record = known && r.record();
+    const uint32_t info_toc = record ? kTocRecordInfo : kTocConquest;
+    play_seq(kit, cx, info_toc, leaving ? (record ? kSeqRecordOut : kSeqInfoOut) : record ? kSeqRecordIn : kSeqInfoIn, t, false);
+    show(info_toc, record ? 40 : 43, false);
+    show(info_toc, record ? 43 : 46, known);
+    const uint32_t badge = record ? 18 : 21;
+    cx.frame_ov[{info_toc, badge}] = r.drive_class == 4 ? (r.car_id == 0xB6 ? 4u : 3u) : static_cast<uint32_t>(r.drive_class) + 5u;
+    cx.frame_ov[{info_toc, badge + 1}] = r.turbo ? 10u : 9u;
+    kit.walk(cx, info_toc, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (!texts || !known) return;
 
     garage::TestRunArt::Boxes boxes;
-    garage::TestRunArt::collect_boxes(kit, kTocInfo, -1, 0.0, 0.0, boxes);
+    garage::TestRunArt::collect_boxes(kit, info_toc, -1, 0.0, 0.0, boxes);
     const auto origin = [&](uint32_t part, double& gx, double& gy) {
         const auto it = boxes.find(part);
-        const home::HomeArt::Box b = kit.box(kTocInfo, part);
+        const home::HomeArt::Box b = kit.box(info_toc, part);
         gx = it != boxes.end() ? it->second.first - b.x : 0.0;
         gy = it != boxes.end() ? it->second.second - b.y : 0.0;
     };
     const auto put = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank = 0, size_t tail = 0, int tail_bank = 0) {
         double gx, gy;
         origin(part, gx, gy);
-        draw_text_box(kit, cx, kTocInfo, part, gx, gy, codes, bank, -1, tail, tail_bank);
+        draw_text_box(kit, cx, info_toc, part, gx, gy, codes, bank, -1, tail, tail_bank);
     };
     const auto narrow = [&](uint32_t part, uint32_t mid, int bank) {
         double gx, gy;
         origin(part, gx, gy);
-        garage::InfoText::put(kit, cx, kTocInfo, part, gx, gy, garage::InfoText::message(kit, mid, {}, bank), garage::InfoText::kNarrow);
+        garage::InfoText::put(kit, cx, info_toc, part, gx, gy, garage::InfoText::message(kit, mid, {}, bank), garage::InfoText::kNarrow);
     };
     const auto car = static_cast<uint32_t>(std::max(r.car_id, 0));
     narrow(3, static_cast<uint32_t>(r.maker), 0);
@@ -364,6 +380,13 @@ void BattleHud::draw_replay_list(const home::HomeArt& kit, home::HomeArt::Ctx& c
     put(9, plain_msg(kit, r.course == 8 ? 0x371u : r.dir != 0 ? 0x334u : 0x333u));
     put(10, plain_msg(kit, weather_msg(r.weather)));
     put(11, plain_msg(kit, r.night != 0 ? 0x340u : 0x33Fu));
+    if (r.record()) {
+        const auto ms = std::max<int64_t>(r.time_ms, 0);
+        put(12, format_msg(kit, kMsgTwo, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x3A5)}), 4);
+        put(13, format_msg(kit, 0x3B5, {}, {static_cast<int>(ms / 60000), static_cast<int>(ms / 1000 % 60), static_cast<int>(ms % 1000)}));
+        put(41, format_msg(kit, kMsgTwo, {plain_msg(kit, 0x69F), plain_msg(kit, 0x3A3)}));
+        return;
+    }
     put(12, plain_msg(kit, kMsgDays), 4);
     put(13, format_msg(kit, kMsgNumber, {}, {std::min(r.days, 999)}));
     uint32_t kind = kind_msg(r.kind);

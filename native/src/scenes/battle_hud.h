@@ -165,7 +165,8 @@ public:
     void draw_banner(const home::HomeArt& kit, int64_t c, Banner which, const GpuTexture& fb, std::vector<GsDraw>& out) const;
 
     // The pages of REPLAY SAVE (replay_save.cpp).
-    void draw_replay_save(const home::HomeArt& kit, int64_t L, const ReplaySave& v, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_replay_save(const home::HomeArt& kit, int64_t L, const ReplaySave& v, const GpuTexture& fb, std::vector<GsDraw>& out,
+                          const BattleResult* record = nullptr) const;   // record: the look of RECORD CHALLENGE
 
 private:
     struct MapTri {

@@ -1172,6 +1172,20 @@ void GarageScene::open_replay_save(int64_t L) {
         file_.days = save.days();
         file_.cp_k = save.cp_k();
         for (int i = 0; i < 2; ++i) file_.nick[i] = static_cast<uint8_t>(save.nick_word(i));
+        if (record_race_) {
+            const game::RecordRun run = record_run();
+            file_.record = true;
+            file_.practice = false;
+            file_.kind = 2;
+            file_.nick[0] = file_.nick[1] = 0;
+            file_.category = run.category;
+            file_.hits = run.hits;
+            file_.points = battle_result_.record_info().points;
+            file_.loss_ms = run.loss_ms;
+            file_.sections = run.sections;
+            const game::RecordTarget target = game::record_target(*game_, run.course, run.dir);
+            std::copy(target.row, target.row + 6, file_.targets);
+        }
         const std::time_t now = std::time(nullptr);
         if (const std::tm* t = std::localtime(&now)) {
             const int v[6] = {std::min(t->tm_sec, 59), t->tm_min, t->tm_hour, t->tm_mday, t->tm_mon + 1, t->tm_year - 100};
@@ -4201,8 +4215,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                 bs.sel = sel;
                 battle_on_ = battle_.init(*game_, bs, ci, course_col_.loaded() ? &course_col_ : nullptr, ep);
                 phys_ready_ = battle_on_;
-                if (record_race_ && !replay_) file_ = replayio::Race{};   // its replays cannot be written yet
-                else if (battle_on_ && !replay_ && !category_race_) start_file(sel, bs, solo);
+                if (battle_on_ && !replay_ && !category_race_) start_file(sel, bs, solo);
                 if (battle_on_) {
                     course_.set_hub_drop(battle_.car(0).spec().hub_drop());
                     race_hud_state_.tire_frac = 0.0;
@@ -4331,7 +4344,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             clear.clear = true;
             clear.target = &fb_;
             page.push_back(clear);
-            battle_hud_.draw_replay_save(art_.kit(), static_cast<int64_t>(clock_) - 1 + modesel::kLabelOfTick, replay_save_, fb_, page);
+            battle_hud_.draw_replay_save(art_.kit(), static_cast<int64_t>(clock_) - 1 + modesel::kLabelOfTick, replay_save_, fb_, page, record_race_ ? &battle_result_ : nullptr);
             for (const GsDraw& d : page) emit_draw(d, gs);
         } else if (Lr >= race_first_) {
             // The course (sky, 41 sections, hills) from the start camera, composited like the GARAGE 3D layer, then the black fade-in.

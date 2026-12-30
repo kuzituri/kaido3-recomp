@@ -152,3 +152,9 @@ With the numbers of rcf the port gives the same 20 characters; the bar is 52.6 d
 
 A mask of the courses at save + 0xD4E8 (0xD4C4 + 0x24; the nine words before it are the cars). At the start the courses whose price in BUILD.TOC 3138 is 0 are open (0 to 9);
 LONG COURSE and the circuits are bought with RP in RECORD POINT EXCHANGE. Not the mask of GO PASS (0x49C4). With the reference save the page goes round HAKONE to ASO, 10 courses.
+
+## 12. REPLAY SAVE of TIME ATTACK
+- Same pages as the save of a battle (replay.md, "Saving"), with backdrop 19216 (title and RP, no car and no bar) and the information panel 19276 (sequences 0x46 in, 0x47 out; part 40 hidden, 43 shown, badges 18 and 19). Title part 41 = 0x69F + 0x3A3 ("RECORD CHALLENGE TA"), part 12 = TOTAL TIME, part 13 = the time with the losses.
+- Race block of the file: 8 / 0xA = the resolved entries (downhill 9 and 0; uphill 0 and 9 is from the course table, not seen), result + 4.. = the time of each section, + 0x2C = their number, + 0x30 = loss time, + 0x34 and + 0x88 = hits, + 0x78, 0x7C, 0x80, 0x8C = 0; 0xEB8 = RP won, 0xED0 = 2, 0xED1 = 2, 0xEE4 = 0, 0xEE5 = 4, 0xEE8 = 1, 0xF8C = car category, 0xF8D = 2 (seen without a ghost), 0xF90.. = the six words of the course in BUILD.TOC 3138.
+- Checked on HAKONE downhill against the record the original holds in memory on the save page: only the values that depend on the run and the date differ. Neither file was loaded in the other program.
+- Pictures: confirm page 46.0 / 45.0 dB, list page 46.5 / 47.2 dB without the digits of the time (the two runs have different times), 34.3 / 34.5 dB with them. Page changes not measured.

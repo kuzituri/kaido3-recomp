@@ -22,7 +22,7 @@ constexpr int kSeqWarnGap = 0x1A;
 constexpr uint32_t kTocBanner = 19212;
 constexpr uint32_t kTocResBg = 19214;
 constexpr uint32_t kTocPopup = 19221, kTocPopupSolo = 19220;
-constexpr uint32_t kTocReplayList = 19274, kTocReplayInfo = 19275, kTocCard = 19669;   // REPLAY SAVE
+constexpr uint32_t kTocReplayList = 19274, kTocReplayInfo = 19275, kTocReplayRecord = 19276, kTocCard = 19669;   // REPLAY SAVE
 constexpr uint32_t kTocRecordBg = 19216, kTocRecordRes = 19233, kTocPopupRecord = 19222;   // RECORD CHALLENGE
 constexpr uint32_t kTocTotal = 19228;   // PRACTICE and the bar of the total
 constexpr uint32_t kTocCategoryRes = 19227; // category race result panel
@@ -145,7 +145,7 @@ bool load_pkg_if_needed(const BuildToc& toc, const IFileSource& game, std::map<u
 
 // ------------------------------------------------------------------ BattleResult
 bool BattleResult::icon_on(int i) const {
-    if (record_on_) return i == 0 || i == 4 || (i == 1 && !retired_);   // the files of the replay and the ghost are not ported
+    if (record_on_) return i == 0 || i == 4 || ((i == 1 || i == 2) && !retired_);   // the file of the ghost is not ported
     const bool replay = i == 1;
     const bool save = !category_ && i == 2;
     if (retired_ && (replay || save)) return false;
@@ -288,7 +288,7 @@ bool BattleHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, i
     if (!r.create_render_target(160, 208, map_rt_, err, true)) return false;
     course_name_toc_ = course_name_toc(course);
     for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocGapPanel, kTocBanner, kTocResBg,
-                        kTocPopup, kTocPopupSolo, kTocRecordBg, kTocRecordRes, kTocPopupRecord, kTocReplayList, kTocReplayInfo, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
+                        kTocPopup, kTocPopupSolo, kTocRecordBg, kTocRecordRes, kTocPopupRecord, kTocReplayList, kTocReplayInfo, kTocReplayRecord, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
         if (!load_pkg_if_needed(toc, game, kit.pk_, id, err)) return false;
     }
     if (course_name_toc_ != 0 && !load_pkg_if_needed(toc, game, kit.pk_, course_name_toc_, err)) {

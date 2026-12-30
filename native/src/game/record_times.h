@@ -17,6 +17,7 @@ struct RecordRun {
 };
 
 struct RecordTarget {
+    uint32_t row[6] = {};  // as on the disc
     int points = 0;        // RP for a run below the target
     int64_t ms = 0;        // 0 = none
 };
