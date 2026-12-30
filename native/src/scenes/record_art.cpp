@@ -121,16 +121,22 @@ void RecordArt::draw(const home::HomeArt& kit, int64_t L, const Record& v, const
     if (gone > 0) kit.emit_black(cx, static_cast<int>(128 * gone / kFadeOut));
 }
 
-bool RecordArt::best_time(const saveio::SaveData& save, const Record& v, int& minutes, int& seconds, int& thousandths) {
+bool RecordArt::best_time(const saveio::SaveData& save, const Record& v, int& minutes, int& seconds, int& thousandths, std::vector<int64_t>* parts) {
     const int at = kTimeRecords + v.course * 0x630 + v.dir * 0x318 + v.category * 0x108;
     const auto u16 = [&](int a) { return save.u8(a) | save.u8(a + 1) << 8; };
     // A time: minutes * 2 (bit 0 = the sign), then thousandths * 64 + seconds.
     const auto time = [&](int a) { return (u16(a) >> 1) * 60000 + (u16(a + 2) & 0x3F) * 1000 + (u16(a + 2) >> 6); };
     minutes = 99, seconds = 59, thousandths = 999;
+    if (parts) parts->clear();
     if (!save.usable() || u16(at + 0x30) == 0) return false;
     const int list = at + 0xD4;   // the penalties, their number, the time
     int total = time(list + 0x2C);
-    for (uint32_t i = 0; i < std::min<uint32_t>(save.u32(list + 0x28), 10); ++i) total += time(list + 4 * static_cast<int>(i));
+    if (parts) parts->push_back(total);
+    for (uint32_t i = 0; i < std::min<uint32_t>(save.u32(list + 0x28), 10); ++i) {
+        const int t = time(list + 4 * static_cast<int>(i));
+        if (parts) parts->push_back(t);
+        total += t;
+    }
     minutes = total / 60000;
     seconds = total / 1000 % 60;
     thousandths = total % 1000;

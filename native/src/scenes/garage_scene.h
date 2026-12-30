@@ -118,9 +118,12 @@ public:
     struct RecordRace {
         int course = 0, dir = 0, weather = 0, night = 0;   // icons of the pages
         int64_t best_ms = -1;
+        std::vector<int64_t> best_parts;   // LOSS TIME, then the sections of the record; empty = none
+        int category = 0;
         RecordCar car;
     };
     void start_record_race(int64_t first_label, const RecordRace& race);
+    void set_record_result();   // what the result page shows
     int64_t record_race_exit() const { return record_race_exit_; }
     int sponsor_result_kind() const { return sponsor_result_kind_; }
     int sponsor_result_sponsor() const { return sponsor_result_sponsor_; }

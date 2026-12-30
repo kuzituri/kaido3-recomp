@@ -647,6 +647,23 @@ void GarageScene::set_category_result(int rnk) {
     category_result_set_ = true;
 }
 
+void GarageScene::set_record_result() {
+    if (record_request_.course >= kGoPassLongCount) return;   // the circuits have a page by laps, not ported
+    const game::BattleSpState& sp = battle_.sp();
+    race::BattleResult::RecordInfo v;
+    v.car_kind = static_cast<uint32_t>(record_request_.category);
+    v.maker = static_cast<uint32_t>(record_request_.car.maker);
+    v.model = static_cast<uint32_t>(record_request_.car.model);
+    v.sections = sp.sections;
+    if (!record_request_.best_parts.empty()) {
+        v.best_loss_ms = record_request_.best_parts[0];
+        v.best.assign(record_request_.best_parts.begin() + 1, record_request_.best_parts.end());
+    }
+    v.loss_ms = sp.loss_ms;
+    v.hits = sp.hits;
+    battle_result_.set_record(v);
+}
+
 void GarageScene::tick_race(int64_t L, const PadFrame& in) {
     if (retired_result_) {   // RETIRE has a result page too; a battle is lost by it
         ++held_ticks_;
@@ -673,6 +690,7 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
             else if (again_) retry_practice(L);
             else if (category_race_ || parking_battle_ || sponsor_race_ || theater_race_ || practice_race_) {
                 if (category_race_) set_category_result(6);
+                if (record_race_) set_record_result();
                 battle_result_.open_retired();
                 retired_result_ = true;
                 retire_at_ = -1;
@@ -719,6 +737,7 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
             const int rnk = game::category_rank(category_race_ev_, won, false, points, time_frames);
             set_category_result(rnk);
         }
+        if (record_race_ && !battle_result_.record()) set_record_result();
         battle_result_.update(in, true, battle_.sp().player_won);
         if (battle_result_.done()) {
             if (battle_result_.item() == 2) start_replay(L);

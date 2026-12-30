@@ -134,6 +134,12 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     // the piece before the goal point, so the goal counts one point early there.
     goal_dist_ = rev ? std::fabs(road_.length_to(std::min(goal_idx_ + 1, road_.total() - 1)) - road_.length_to(line_idx_)) : race_length_;
 
+    splits_.clear();
+    for (const auto& s : ci.splits) {
+        const int idx = road_.global_index(s[0], s[1]);
+        splits_.push_back({idx, std::fabs(road_.length_to(rev ? std::min(idx + 1, road_.total() - 1) : idx) - road_.length_to(line_idx_))});
+    }
+
     // Gap battles stand on the centre line, 4 indices (10 m) apart: FL (3) has the player in front, LF (4) the rival.
     const bool gap_start = !solo_ && (setup.battle_kind == 3 || setup.battle_kind == 4);
     const auto slots_back = [&](int i) { return setup.battle_kind == 3 ? 4 * i : setup.battle_kind == 4 ? 4 * (1 - i) : 2 * (1 - i); };
@@ -448,6 +454,14 @@ void Battle::tick_loss() {
     if (loss_wait_ > 0 && --loss_wait_ == 0) take_loss();
 }
 
+// Counted in road points and always with the fraction as it is, also against the point order.
+int64_t Battle::line_ms(int idx) const {
+    const float steps = std::fabs(static_cast<float>(views_[0].course_idx - solo_idx_)), to_line = std::fabs(static_cast<float>(idx - solo_idx_));
+    const float whole = views_[0].course_frac + steps - solo_frac_;
+    const float part = whole != 0.0f ? (to_line - solo_frac_) / whole : 1.0f;
+    return static_cast<int64_t>(static_cast<float>(sp_.clock_ticks * 1000 / 60) - (1.0f - part) * 0.016666668f * 1000.0f);
+}
+
 // FUN_001B6EB0: half a second for each step of the lost speed.
 void Battle::take_loss() {
     static constexpr float kSteps[7] = {1.0f, 5.0f, 10.0f, 15.0f, 20.0f, 30.0f, 40.0f};
@@ -525,12 +539,14 @@ void Battle::update_sp_rules(bool go) {
             return;
         }
         const float d = views_[0].dist;
+        const auto section = [&](int64_t ms) {
+            for (int64_t s : sp_.sections) ms -= s;
+            sp_.sections.push_back(ms);
+        };
+        if (sp_.sections.size() < splits_.size() && d >= splits_[sp_.sections.size()].dist) section(line_ms(splits_[sp_.sections.size()].idx));
         if (d >= goal_dist_) {
-            // Counted in road points and always with the fraction as it is, also against the point order.
-            const float steps = std::fabs(static_cast<float>(views_[0].course_idx - solo_idx_)), to_goal = std::fabs(static_cast<float>(goal_idx_ - solo_idx_));
-            const float whole = views_[0].course_frac + steps - solo_frac_;
-            const float part = whole != 0.0f ? (to_goal - solo_frac_) / whole : 1.0f;
-            sp_.goal_ms = static_cast<int64_t>(static_cast<float>(sp_.clock_ticks * 1000 / 60) - (1.0f - part) * 0.016666668f * 1000.0f);
+            sp_.goal_ms = line_ms(goal_idx_);
+            section(sp_.goal_ms);
             if (loss_wait_ > 0) take_loss();
             sp_.ended = true;
             (target_points_ < 0 || ca_.total() >= target_points_ ? sp_.player_won : sp_.rival_won) = true;   // FUN_001B8350

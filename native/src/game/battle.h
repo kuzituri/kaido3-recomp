@@ -56,6 +56,7 @@ struct BattleSpState {
     int64_t goal_ms = -1;           // solo: the time of the goal line, between two ticks (FUN_001B6B30)
     int64_t loss_ms = 0;            // RECORD CHALLENGE: LOSS TIME and HIT
     int hits = 0;
+    std::vector<int64_t> sections;  // solo: the time of every section so far, without LOSS TIME
     bool contact_dmg[2] = {false, false};   // true if contact damage reduced SP this frame (battle_hud.md 1.1)
     bool ended = false;
     bool player_won = false;
@@ -135,6 +136,12 @@ private:
     int line_idx_ = 0;   // the start line: entry race+8
     float race_length_ = 0.0f;
     float goal_dist_ = 0.0f;   // where the goal counts (see init)
+    struct Split {
+        int idx = 0;
+        float dist = 0.0f;
+    };
+    std::vector<Split> splits_;
+    int64_t line_ms(int idx) const;   // the time at which the car passed a road point in this tick (FUN_001B6B30)
     int solo_idx_ = 0;           // road point and fraction in the tick before (+0x18C4, +0x18CC)
     float solo_frac_ = 0.0f;
     float last_pos_[2][3] = {};

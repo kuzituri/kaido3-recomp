@@ -436,6 +436,8 @@ void MainScene::flow_tick(uint64_t t) {
                     race.weather = a.weather;
                     race.night = a.night;
                     race.best_ms = record_->best_ms();
+                    race.best_parts = record_->best_parts();
+                    race.category = a.category;
                     race.car = {true, a.shift_assist, a.car, a.maker, a.drive, a.car_rec};
                     garage_->start_record_race(ex, race);
                 } else {

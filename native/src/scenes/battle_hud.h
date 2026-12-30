@@ -85,6 +85,17 @@ public:
     void set_category_info(const CategoryInfo& info) { cat_ = info; }
     const CategoryInfo& category_info() const { return cat_; }
 
+    // TIME ATTACK of RECORD CHALLENGE on a long course: a page of its own and a popup with five icons.
+    struct RecordInfo {
+        uint32_t car_kind = 0, maker = 0, model = 0;   // car_kind: 0 NORMAL, 1 PLAYER'S, 2 CUSTOM CAR
+        std::vector<int64_t> sections, best;           // best: the sections of the record, empty = none
+        int64_t loss_ms = 0, best_loss_ms = 0;
+        int hits = 0;
+    };
+    void set_record(const RecordInfo& info) { record_on_ = true, record_ = info; }
+    bool record() const { return record_on_; }
+    const RecordInfo& record_info() const { return record_; }
+
     State state() const { return state_; }
     bool banner_active() const { return state_ == State::kBanner; }
     bool result_active() const {
@@ -104,7 +115,7 @@ public:
     int popup_cursor() const { return popup_cursor_; }
     bool solo() const { return solo_; }
     bool category() const { return category_; }
-    int item() const { return category_ ? (popup_cursor_ == 0 ? 0 : 2) : solo_ ? popup_cursor_ + 1 : popup_cursor_ == 0 ? 0 : popup_cursor_ + 1; }   // 0 CONTINUE, 1 RETRY, 2 REPLAY, 3 REPLAY SAVE, 4 EXIT
+    int item() const { return record_on_ ? kRecordItems[popup_cursor_] : category_ ? (popup_cursor_ == 0 ? 0 : 2) : solo_ ? popup_cursor_ + 1 : popup_cursor_ == 0 ? 0 : popup_cursor_ + 1; }   // 0 CONTINUE, 1 RETRY, 2 REPLAY, 3 REPLAY SAVE, 4 EXIT
     int fade_a128() const;
     void open_retired();   // the page right after the race went dark, without a banner
     bool retired() const { return retired_; }   // REPLAY and REPLAY SAVE are dark
@@ -124,6 +135,9 @@ private:
     bool no_save_ = false;
     bool category_ = false;            // category race: CONTINUE and REPLAY only (no RETRY)
     CategoryInfo cat_{};
+    static constexpr int kRecordItems[5] = {1, 2, 3, 5, 4};   // 5 = save the ghost
+    bool record_on_ = false;
+    RecordInfo record_;
 };
 
 class BattleHud {
@@ -161,6 +175,8 @@ private:
     void draw_sp_panel(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_sg_bar(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_map(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_page_fade(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb, std::vector<GsDraw>& out) const;
+    void draw_record_result(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const BattleHudState& st, const BattleResult& res) const;
     void draw_result(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
                      const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_popup(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb, std::vector<GsDraw>& out) const;

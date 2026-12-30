@@ -12,7 +12,8 @@ class RecordArt {
 public:
     static bool load(home::HomeArt& kit, const IFileSource& game, std::string& err);
     static void course(const home::HomeArt& kit, int64_t L, const Course& v, const GpuTexture& fb, const GsDraw* film, std::vector<GsDraw>& out);   // screen 0x1D
-    static bool best_time(const saveio::SaveData& save, const Record& v, int& minutes, int& seconds, int& thousandths);
+    static bool best_time(const saveio::SaveData& save, const Record& v, int& minutes, int& seconds, int& thousandths,
+                          std::vector<int64_t>* parts = nullptr);
     static void draw(const home::HomeArt& kit, int64_t L, const Record& v, const GpuTexture& fb, std::vector<GsDraw>& out);
 
 private:

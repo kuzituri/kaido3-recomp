@@ -48,6 +48,7 @@ struct CourseInfo {
     std::vector<CourseClass> classes;
     int start_section = 0, start_point = 0;   // start slot on the course line
     int goal_section = 0, goal_point = 0;     // entry of the GOAL gate
+    std::vector<std::array<int, 2>> splits;   // the entries between start and goal of a long course: {section, point}
     std::vector<uint32_t> gates;              // models of the START and the GOAL gate (none on the test course)
     std::vector<std::array<int, 4>> caps;     // CA ATTACK: {section, point} of the first and of the last road piece of each cap
     uint32_t hides = 0;                       // walls and hills that hide sections behind them
@@ -136,6 +137,11 @@ inline bool load_course_info(const IFileSource& game, const CourseSelect& sel, C
         return false;
     out.goal_section = static_cast<int>(sec);
     out.goal_point = static_cast<int>(pt);
+    for (uint32_t i = 1; last == 9u && sel.start_entry < 0 && sel.goal_entry < 0 && i < last; ++i) {   // FUN_001B7F80
+        const uint32_t at = goals + 16u * (sel.dir ? i : last - i);
+        if (!word(at, sec) || !word(at + 4u, pt)) return false;
+        out.splits.push_back({static_cast<int>(sec), static_cast<int>(pt)});
+    }
     uint32_t caps = 0;
     if (!word(lists + 0x20u, n) || !word(lists + 0x24u, caps)) return false;
     for (uint32_t i = 0; i < std::min(n, 256u); ++i) {   // {number, section, point, section, point}

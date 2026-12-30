@@ -109,6 +109,13 @@ void RecordScene::draw_gs(GsBatch& gs, uint64_t frame) {
     gs.add_triangle(out_, &fb_, GsBlend::kNormal, t2);
 }
 
+std::vector<int64_t> RecordScene::best_parts() const {
+    int m = 0, s = 0, ms = 0;
+    std::vector<int64_t> parts;
+    RecordArt::best_time(kit_->save(), now_, m, s, ms, &parts);
+    return parts;
+}
+
 int64_t RecordScene::best_ms() const {
     int m = 0, s = 0, ms = 0;
     return RecordArt::best_time(kit_->save(), now_, m, s, ms) ? (m * 60LL + s) * 1000 + ms : -1;
