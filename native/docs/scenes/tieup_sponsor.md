@@ -83,3 +83,35 @@ Default help message `scr+0x210` = 0x32E. A stack of (state, value) at `scr+0x3C
 - Badge of the list: red "under contract" with TIE-UP CANCEL, or gold "not under contract" with TRY SPONSOR TEST. The count goes to 15/16 only when the list is entered again.
 - HELP over the battle page (R1 held, then TRIANGLE); question of the shift assist starts on NO (from `sys+0x21D40`); behind both the car keeps turning.
 - CANCEL in the list goes back to the day HOME with the cursor on TIE-UP SPONSOR.
+
+## Texts and pictures (FACT: redraw FUN_002FA0A0 states 0..4, FUN_002F9A20 states 0xB..0xD, FUN_002FA900 states 8..0xA and 0xE)
+
+Name of sponsor i = message FUN_00319FD0(i). `n` = known sponsors (states 0..4) or 16 (states 0xB..0xD, list `scr+0x248`).
+
+| Where | Content |
+|---|---|
+| 0x118 text parts 2 / 3 | name of the sponsor shown by the turn / under the cursor |
+| 0x118 text 4 | 0xF23 with (contracts, 16), right aligned (3); 5 = 0xF21, 6 = 0xF22 centred; 7 = fee, word +4 of the record (in 1,000 CP), format 3 |
+| 0x118 part 0x15 | arrows, seq 0x2B restarted at a move; hidden when the state is not 0 / 0xB or is just starting |
+| 0x118 part 0x1A, part 9 | picture 0 and 6 under contract (always in 0xB..0xD), 1 and 7 not under contract |
+| 0x119 parts 0, 1, 2 | logo (picture = sponsor) of cursor - 1, cursor, cursor + 1, modulo n; part 3 = cursor - 2 or + 2 while turning left / right |
+| n < 3 | no wrap: part 0 (and 0x118 part 1, arrow) hidden at the first, part 2 (and 0x118 part 0) hidden at the last, part 3 hidden |
+| Help line | 0xF2F not under contract, 0xF30 under contract, 0xF31 in 0xB..0xD, `scr+0x210` (0x32E = empty) in 2..4 |
+| Popup inst 6 | states 4, 0xD: name + 0xF27; state 2: 0xF33. Question inst 7, states 3, 0xC: name + 0xF26, cursor `scr+0x1F2` |
+| 0x11E (SUCCESS) | text 0x17 = name + 0xF28; 0x16 = 0xF22; 0x15 = fee, format 3 centred |
+| 0x121 (not made) | text 0x11 = name + 0xF2A |
+| 0x122 (16 contracts) | parts 0x21 / 0x22 / 0x23 = 0xF25 / 0x2C7 (YES) / 0x2C8 (NO) |
+| 0x11F (FAILURE) | text 0x14 = name + 0xF29 |
+| Popup inst 6, state 1 | 0xF24 (no sponsor known) |
+
+Redraw by state: 0, 2, 3, 4 FUN_002FA0A0; 1, 8, 9, 0xA, 0xE FUN_002FA900; 5, 6, 7 FUN_002F93F0; 0xB, 0xC, 0xD FUN_002F9A20.
+
+Battle page (states 5, 6, 7; FACT: FUN_002F93F0):
+
+- 0x11B: text 8 = 0xF2B / 0xF2C (name of the icon under the cursor), icons = choice object 0xB. Help line 0xF2D / 0xF2E in state 5, else 0x32E.
+- 0x11C: text 7 = course name in Latin letters (FUN_00319F10(record +0x48)), for kind 7 course 0x14; text 8 = direction FUN_00319EE0(goal s16 +0x2E >= start s16 +0x2C), for kind 7 message 0x371 (colour bank 3).
+  Text 4 = target: kinds 7, 5, 2 the word +0x18 as a time; kind 6 the sum of the points of the course gates (table 0x3C7070, 0x24 per entry, index = word +0x18); kind 1 the word +0x20 as a number; others none.
+- Line of the car at the top right: FUN_00222AF0(`scr+0x3DC`, 1, 0x30E), the same line as on HOME.
+- 0x120 HELP: text 0x12 = 0xF32 with the name of the kind (FUN_00319D00(kind)), text 0x13 = `scr+0x208`. Question of state 6: inst 7, 0x343, cursor starts on 1 - `scr+0x1F1`.
+- 3D: object 2 of the environment set to 4, 3 to 1, 4 to 0, 1 = the car setup (FUN_0020F230), 5 to 0 (start of the turntable) when it is loaded.
+- Packages: instance 0x117 + k = TOC 19488 + k (0x123 = 19500 is known; to be confirmed by the pictures).
