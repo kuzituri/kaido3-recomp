@@ -114,4 +114,6 @@ Battle page (states 5, 6, 7; FACT: FUN_002F93F0):
 - Line of the car at the top right: FUN_00222AF0(`scr+0x3DC`, 1, 0x30E), the same line as on HOME.
 - 0x120 HELP: text 0x12 = 0xF32 with the name of the kind (FUN_00319D00(kind)), text 0x13 = `scr+0x208`. Question of state 6: inst 7, 0x343, cursor starts on 1 - `scr+0x1F1`.
 - 3D: object 2 of the environment set to 4, 3 to 1, 4 to 0, 1 = the car setup (FUN_0020F230), 5 to 0 (start of the turntable) when it is loaded.
-- Packages: instance 0x117 + k = TOC 19488 + k (0x123 = 19500 is known; to be confirmed by the pictures).
+- Packages (FACT: table of the instances at 0x3C3BE0, 12 bytes each, TOC first): 0x117 = 19449 backdrop, 0x118 = 19450 panel, 0x119 = 19451 logos, 0x11A = 19456, 0x11B = 19452, 0x11C = 19453,
+  0x11D = 19458, 0x11E = 19454, 0x11F = 19455, 0x120 = 19457, 0x121 = 19459, 0x122 = 19460, 0x25 = 19425, 0x26 = 19426, 0x27 = 19484, 0xF1..0xF7 = 19429..19435, 0x21 = 19715.
+  SPONSOR INFO already draws 19449 and 19451.
