@@ -100,7 +100,7 @@ out FUN_00342D30 / FUN_00342A40. Kind `+0x1E9`, course icon `+0x1EA`, row of the
 The film behind is that of the course preview of TEST RUN (night film only where the course has one, FUN_0022A380).
 
 Ported in `record_course.cpp` (hosted by `record_scene.cpp`). OK on the ghost page keeps the choice and goes back to the confirmation, CANCEL on the course page drops it. The icon of
-the saved ghosts (page 0x23) gives the "blocked" sound. Help of the ghost page: 0x3C7 load, 0x3C8 last run, 0x3C9 none.
+the saved ghosts opens page 0x23 (15). Help of the ghost page: 0x3C7 load, 0x3C8 last run, 0x3C9 none.
 
 Compared with rc4 (HAKONE, no change of a value): even rows 43 to 52 dB at rest and 35 or more in the fades. Odd rows: 2D parts 44 to 52 dB with native rows 2r, the film 51 dB with
 native rows 2r + 1 (it has no field phase of its own). Single frames while a page changes are lower: 3340 26 dB, 5500 29 dB, because the film and the page are one or two labels apart.
@@ -169,7 +169,19 @@ LONG COURSE and the circuits are bought with RP in RECORD POINT EXCHANGE. Not th
 ## 14. Racing against a ghost
 - JUST BEFORE DATA (icon 1 of the ghost page): the last finished run of the session, as a second car on our start place, driven by the controls of its replay (`BattleSetup::ghost_steps`). It touches nothing and is drawn as the ghost of a rival.
 - It can be chosen for the same course, direction, weather and time of day as the last race only (FUN_002CC0A0).
-- Guesses: after RETIRE the run before stays the last one; RETRY takes the newest run; no ghost in the REPLAY of the race. The saved ghosts (icon 0, page 0x23) are not ported yet.
+- Guesses: after RETIRE the run before stays the last one; RETRY takes the newest run; no ghost in the REPLAY of the race.
 - Checked with rgv (HAKONE; inputs timed so that the accelerator goes down in the same step of both runs): distance of the two cars 0.94 / 2.64 m at 2.75 / 4.75 s, PCSX2_ref 0.95 / 2.63 m. The ghost repeats the run it was recorded from exactly.
 - Pictures: before GO 36.2 / 36.4 dB; driving 18 to 31 dB (**below 35, not accepted**): the press of the accelerator cannot be put on the very same frame, the views are up to one frame of travel apart; by eye the same.
 - With a ghost the race block has two cars and 0xF8D = 1 (the row of the ghost page). The replay file of such a race is written here with one car and 0xF8D = 2: what the original writes is not known.
+
+## 15. The saved ghosts, LOAD GHOST DATA (screen 0x23 from the ghost page; SEEN rgl, rgy, rgc)
+
+The pages of REPLAY THEATER (`replay_theater_state.h`, `open_ghosts`) without its menu: check of the card, list, question (opens on NO), loading, done. Differences:
+- backdrop 19491 with RP as on the confirmation; title picture 24; name 0x435 in the texts, 0x380 in the list; the race panel is that of RECORD CHALLENGE TA (19668).
+- Only the files of the chosen course, direction and weather are listed (their name, 13).
+- OK after the loading goes to the confirmation with LOAD GHOST DATA; CANCEL in the list goes back to the ghost page, whose icons take the cursor about 60 frames later (the backdrop comes in again).
+- The page closes while the picture fades out. The confirmation fades in after every other screen (20 frames).
+- Guesses: no ghost of this course (text 0x43C, OK goes back to the ghost page) and a damaged file were not seen in PCSX2_ref.
+
+Compared (HAKONE, one ghost): check, list, question, loading, done 41 to 52 dB in both fields, the confirmation after it 43 dB or more. **Below 35:** the ghost page after CANCEL while the film
+comes in, 25 to 33 dB: the film starts some frames earlier or later from run to run. The race against a loaded ghost was run in the port only (same code as 14).

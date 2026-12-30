@@ -76,6 +76,8 @@ void RecordArt::draw(const home::HomeArt& kit, int64_t L, const Record& v, const
                                             : v.go == 1 ? kMsgHelpCourse : kMsgHelpCar);
         kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
         if (v.page == Page::kNotice) garage::InfoArt::popup_ok(kit, cx, v.page_from, out_now ? v.out : -1, kMsgNoCar);
+        const int64_t c = L - v.first + 1;   // back from another screen
+        if (c < kFadeInLen - 1) kit.emit_black(cx, static_cast<int>(128 * (kFadeInLen - c) / kFadeInLen));
         if (gone > 0) kit.emit_black(cx, static_cast<int>(128 * gone / kFadeOut));
         return;
     }

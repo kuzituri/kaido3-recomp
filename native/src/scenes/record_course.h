@@ -23,7 +23,8 @@ struct Course {
     void reopen_ghost(int64_t from);   // the page of the saved ghosts was cancelled
     void update(int64_t L);
     Event tick(int64_t L, uint16_t edges);
-    bool steady(int64_t L) const { return left == Left::kNo && out < 0 && L > page_from + kIn[static_cast<int>(page)] && (step == 0 || L >= move + kMoveLen); }
+    bool steady(int64_t L) const { return left == Left::kNo && out < 0 && L > page_from + length_in() && (step == 0 || L >= move + kMoveLen); }
+    int64_t length_in() const { return page == Page::kGhost && reopened ? 60 : kIn[static_cast<int>(page)]; }   // reopened: with the backdrop (FIT)
     bool circuit() const { return course >= kLong; }   // neither weather nor night
     int64_t exit_label() const { return left != Left::kNo ? leave + kFadeOut + load_waits::frames(left == Left::kGhosts ? 32 : 35, 1) : -1; }
 
@@ -40,6 +41,7 @@ struct Course {
     bool ghost_on(int i) const { return i == 0 || (last[0] == course && last[1] == dir && last[2] == weather && last[3] == night); }
     Left left = Left::kNo;
     int64_t leave = -1;
+    bool reopened = false;        // on the ghost page, by reopen_ghost
     int film_wait = 18;           // frames up to the film (FIT)
 
 private:

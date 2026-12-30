@@ -17,6 +17,7 @@ void Course::open(int64_t from, uint32_t courses) {
     step = row = 0;
     left = Left::kNo;
     film_wait = 18;
+    reopened = false;
     mask = courses & 0x7FFFFu;
     if (mask == 0) mask = 1;
     if ((mask >> course & 1) == 0)
@@ -29,7 +30,8 @@ void Course::reopen_ghost(int64_t from) {
     open(from, mask);
     page = next = Page::kGhost;
     film_wait = 1;
-    blink = page_from + kIn[2] + 1;
+    reopened = true;
+    blink = page_from + length_in() + 1;
 }
 
 void Course::turn(int64_t L, Page to) {
@@ -42,6 +44,7 @@ void Course::update(int64_t L) {
     page_from = out + kOut[static_cast<int>(page)] + kGap;
     out = -1;
     page = next;
+    reopened = false;
     step = 0;
     if (page == Page::kOption) row = 0;
     if (page == Page::kGhost && ghost < 2 && !ghost_on(ghost)) ghost = 2;
@@ -137,7 +140,7 @@ void RecordArt::course(const home::HomeArt& kit, int64_t L, const Course& v, con
         const modesel::MotionSeq& sq = kit.seqs_.at(seq);
         return sq.value(obj, kPropAlpha, std::max<int64_t>(L - v.blink, 0) % (static_cast<int64_t>(sq.length) + 1), 1.0);
     };
-    const bool out_now = v.out >= 0 && L > v.out, open = L > v.page_from + Course::kIn[static_cast<int>(v.page)] && v.out < 0 && (v.leave < 0 || L <= v.leave);
+    const bool out_now = v.out >= 0 && L > v.out, open = L > v.page_from + v.length_in() && v.out < 0 && (v.leave < 0 || L <= v.leave);
     const bool shown = open || v.leave >= 0;
     const int64_t t = out_now ? std::max<int64_t>(L - v.out - 2, 0) : L - v.page_from + 1;
     const uint32_t course = static_cast<uint32_t>(v.course);
