@@ -448,7 +448,7 @@ void CarPhysics::reset(const float slot[3], const float ahead[3], const float be
     std::memcpy(st_.cam_q, st_.quat, sizeof st_.cam_q);
 }
 
-void CarPhysics::step(const CarInput& raw_in, bool control_active) {
+void CarPhysics::step(const CarInput& raw_in, bool control_active, bool world_done) {
     // Before GO the car stands in N with the brake held: the throttle revs the engine and the steering works, the gearbox does not.
     CarInput in = raw_in;
     if (control_active) st_.started = true;
@@ -457,17 +457,17 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active) {
     // A computer driver writes its input just before the car step of the same frame (FUN_001BB250, SEEN pr8: the input of a frame follows
     // from the state one frame before); the pad works one frame later.
     if (in.from_driver) {
-        pad_filter(in, !control_active);
+        pad_filter(in, false);   // before GO only the car of the pad stands on the brake
         st_.steer_pad = in.steer;
     }
 
     // World step (FUN_00158960: shape update, FUN_00157340 sweep query, FUN_001574B0 response). The game runs it on the pose the previous
     // car step left, so a frame that reaches a wall is drawn (and shown by the speedometer) before the impulse changes it.
     const float inv_mass = 1.0f / spec_.total_mass;
-    st_.wall_hit_count = 0;
-    if (col_ && col_->loaded()) {
-        wall_step(inv_mass);
-        st_.speed_ms = ee::length(ee::load3(st_.vel)).v;
+    if (!world_done) {
+        world_begin();
+        world_walls();
+        world_end();
     }
 
     // 1. Frame start (FUN_0016CF00): hub points (FUN_0016CB70) and ground query / road frame (FUN_0016C750), before the suspension, the gearbox
@@ -1091,30 +1091,56 @@ Obb CarPhysics::box_pose() const {
         b.ax[k] = rot.r[k];
         const F d = ee::dot(rot.r[k], b.corner0);        // the six planes of the box, from which the query takes its half extents
         b.h[k] = F(0.5f) * (d + (F(2.0f) * h[k] - d));
+        b.plane[k] = d;
+        b.plane[k + 3] = F(2.0f) * h[k] - d;
     }
+    for (int i = 0; i < 8; ++i) b.corners[i] = ee::mul_point(rot, org, {(i & 1) != 0 ? lo.x : hi.x, (i & 2) != 0 ? lo.y : hi.y, (i & 4) != 0 ? lo.z : hi.z});
     return b;
 }
 
 // World step: wall and cone contacts of the box swept from the previous frame's pose (FUN_00157340) and their response (FUN_001574B0).
-void CarPhysics::wall_step(F inv_mass) {
-    Obb cur = box_pose();
-    if (!st_.box_valid) st_.box_prev = cur;
+void CarPhysics::world_begin() {
+    st_.wall_hit_count = 0;
+    if (!col_ || !col_->loaded()) return;
+    st_.box_now = box_pose();
+    if (!st_.box_valid) st_.box_prev = st_.box_now;
     st_.box_valid = true;
+}
+
+void CarPhysics::world_end() {
+    if (!col_ || !col_->loaded()) return;
+    st_.box_prev = st_.box_now;
+    st_.speed_ms = ee::length(ee::load3(st_.vel)).v;
+}
+
+void CarPhysics::push_box(const ee::V3& dp) {
+    set_centre(ee::add(ee::load3f(st_.pos), dp));
+    st_.box_now.c = ee::add(st_.box_now.c, dp);
+    st_.box_now.corner0 = ee::add(st_.box_now.corner0, dp);
+    for (V3& p : st_.box_now.corners) p = ee::add(p, dp);
+    for (int k = 0; k < 3; ++k) {
+        const F d = ee::dot(st_.box_now.ax[k], dp);
+        st_.box_now.plane[k] = st_.box_now.plane[k] + d;
+        st_.box_now.plane[k + 3] = st_.box_now.plane[k + 3] - d;
+    }
+    st_.world_push = ee::add(st_.world_push, dp);
+}
+
+void CarPhysics::set_centre(const ee::V3& pos) {
+    st_.pos[0] = pos.x.v; st_.pos[1] = pos.y.v; st_.pos[2] = pos.z.v;
+    st_.placed = false;
+}
+
+void CarPhysics::world_walls() {
+    if (!col_ || !col_->loaded()) return;
+    const F inv_mass = 1.0f / spec_.total_mass;
     std::vector<WallContact> raw, contacts;
-    col_->query_walls(cur, st_.box_prev, st_.wheel_strip, raw);
+    col_->query_walls(st_.box_now, st_.box_prev, st_.wheel_strip, raw);
     const WallContact* deepest = merge_wall_contacts(raw, contacts);
 
-    V3 pos = ee::load3f(st_.pos);
-    if (deepest) {   // push the car out of the wall
-        const V3 d = ee::scale(deepest->normal, deepest->depth);
-        pos = ee::add(pos, d);
-        st_.pos[0] = pos.x.v; st_.pos[1] = pos.y.v; st_.pos[2] = pos.z.v;
-        cur.c = ee::add(cur.c, d);
-        cur.corner0 = ee::add(cur.corner0, d);
-        st_.placed = false;
-    }
-    st_.box_prev = cur;
+    if (deepest) push_box(ee::scale(deepest->normal, deepest->depth));   // out of the wall
     if (contacts.empty()) return;
+    const V3 pos = ee::load3f(st_.pos);
 
     const F zero = 0.0f, one = 1.0f;
     const M3 inv_i = ee::world_inv_inertia(ee::load9(st_.rot), ee::load3(spec_.body_inv_inertia));
@@ -1124,7 +1150,7 @@ void CarPhysics::wall_step(F inv_mass) {
     for (const WallContact& c : contacts) {
         const V3& n = c.normal;
         const V3 r = ee::sub({c.point.x, c.cone ? c.point.y : pos.y, c.point.z}, pos);
-        const F mu = c.cone ? grip : grip + F(0.5f);
+        const F mu = c.cone || rival_ ? grip : grip + F(0.5f);
         const auto point_vel = [&] { return ee::add(vel, ee::cross(omega, r)); };
         const auto eff_mass = [&](const V3& dir) {   // FUN_0016E540
             const V3 t = ee::cross(ee::mul(inv_i, ee::cross(r, dir)), r);
@@ -1424,12 +1450,6 @@ void CarPhysics::turn_engine(ee::F dw) {
     st_.omega_e = (to_rad * rpm).v;
 }
 
-void CarPhysics::apply_contact_push(const ee::V3& dp) {
-    const V3 pos = ee::add(ee::load3f(st_.pos), dp);
-    st_.pos[0] = pos.x.v; st_.pos[1] = pos.y.v; st_.pos[2] = pos.z.v;
-    st_.placed = false;
-}
-
 void CarPhysics::apply_contact_impulse(const ee::V3& dP, const ee::V3& dL) {
     const F inv_mass = 1.0f / spec_.total_mass;
     const M3 inv_i = ee::world_inv_inertia(ee::load9(st_.rot), ee::load3(spec_.body_inv_inertia));
@@ -1470,6 +1490,7 @@ void CarPhysics::pad_filter(const CarInput& in, bool force_brake) {
     st_.brake = in.no_ramp ? in.brake : static_cast<float>(cvt_w((brk_sum / 4.0f) * 255.0f)) / 255.0f;
     st_.handbrake = in.no_ramp ? in.handbrake : static_cast<float>(cvt_w(in.handbrake * 255.0f)) / 255.0f;
     st_.rev_throttle = in.reverse ? ee::fmin(F(st_.rev_throttle) + F(spec_.rev_ramp) * F(kDt), 1.0f).v : 0.0f;
+    if (in.from_driver) return;   // the hold on the brake belongs to the pad: the rival waits for GO without a brake (SEEN)
     if (force_brake) st_.idle_frames = 60;
     else if (in.throttle > 0.0f || in.reverse || !(st_.speed_ms * 3.6f < 3.0f)) st_.idle_frames = 0;
     else st_.idle_frames = std::min(st_.idle_frames + 1, 60);

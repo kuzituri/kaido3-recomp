@@ -87,7 +87,7 @@ public:
     bool active() const { return ready_ && !sp_.ended; }
 
 private:
-    void contact_step();
+    void world_step(bool pair);
     float pair_impulse_ = 0.0f;   // of the contact between the cars in this frame, without the restitution
     void update_slipstream();
     void update_car_view(int i);

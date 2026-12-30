@@ -126,7 +126,7 @@ struct AiCarView {
     float engine_brake_scale = 1.0f;    // +0x12C4 (spec+0x614)
     float total_mass = 1200.0f;         // +0x44
     uint32_t layout = 1;                // DB+0x76 (0 FWD .. 4 4WD)
-    float wheel_slip_x[4] = {};         // +0x2B4, +0x424, +0x594, +0x704
+    float wheel_slip_y[4] = {};         // +0x2B4, +0x424, +0x594, +0x704: sideways slip
     float wheel_load[4] = {};           // +0x2C4 + 0x170 * i
     bool wheel_grounded[4] = {true, true, true, true};
     float wheel_contact_pos[4][3] = {}; // wheel+0x250

@@ -82,3 +82,6 @@ Folder and file `BISLPM-66022-RCQ.00` to `.19`, with `icon.00` and `icon.sys` li
 
 ## Not ported
 - REPLAY SAVE after a category race; replays of GYMKHANA, of category races and of RECORD TOUR ("loading failed").
+
+- Replay of a rival race, HAKONE at night, second half (after the cars collide): 23 - 26 dB (was 21 - 23) at 8100, 8300, 8600; the picture looks the same, the cars stand up to about 1 m
+  further along because a last-bit difference grows with every contact (rival_drive.md 7.2). Before the collision 36 - 42 dB, except 7200 odd rows (30.0) and 7600 (30.5).

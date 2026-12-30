@@ -14,11 +14,7 @@ struct Local {
 };
 
 // Corner i of a box: bit 0 = -x, bit 1 = -y, bit 2 = -z.
-V3 corner(const Obb& o, int i) {
-    V3 p = o.c;
-    for (int k = 0; k < 3; ++k) p = ee::add(p, ee::scale(o.ax[k], (i >> k & 1) != 0 ? -o.h[k] : o.h[k]));
-    return p;
-}
+const V3& corner(const Obb& o, int i) { return o.corners[i]; }
 
 // A point in the frame of a box whose faces lie at -1 and 1.
 Local to_box(const Obb& o, const V3& p) {
@@ -75,7 +71,7 @@ void sweep_corners(const Obb& a_prev, const Obb& a, const Obb& b_prev, const Obb
         const V3 n = face(b, hit), at = corner(a, i);
         out.point = at;
         out.normal = out.push = ee::scale(n, sign);
-        out.depth = b.h[hit % 3].v - ee::dot(ee::sub(at, b.c), n).v;
+        out.depth = -(ee::dot(n, at) - b.plane[hit]).v;
     }
 }
 

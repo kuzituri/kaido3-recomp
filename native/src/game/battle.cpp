@@ -149,6 +149,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
             road_.line(0, slot_idx, centre);
             road_.lane_shift(lane, slot_idx, shift);
             cars_[i].reset(centre, ahead, behind, right, left, shift);
+            cars_[i].set_rival(i == 1 && !solo_);
         }
 
         views_[i] = AiCarView{};
@@ -213,48 +214,46 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     return true;
 }
 
-// Section 7.2: car-to-car contact step and response on last frame's poses.
-void Battle::contact_step() {
-    cars_[0].state_mut().contact_bits = 0;
-    cars_[1].state_mut().contact_bits = 0;
+// World step of two cars (FUN_00158960, rival_drive.md 7.2): up to two rounds of the pair, the walls of both, then the impulse of the pair.
+void Battle::world_step(bool pair) {
     pair_impulse_ = 0.0f;
 
     // FUN_0015C830 and FUN_0015C500: the rival is the first body of the pair.
     CarPhysics* const car[2] = {&cars_[1], &cars_[0]};
-    Obb now[2], before[2];
-    V3 pos[2], pushed[2] = {}, impulse[2] = {}, spin[2] = {};
+    V3 impulse[2] = {}, spin[2] = {};
     M3 inertia[2];
-    F share[2];   // of the push
+    F mass[2], inv_mass[2];
     int contacts = 0;
     for (int i = 0; i < 2; ++i) {
+        car[i]->world_begin();
         const CarPhysicsState& s = car[i]->state();
-        now[i] = car[i]->box_pose();
-        before[i] = s.box_valid ? s.box_prev : now[i];
-        pos[i] = ee::load3f(s.pos);
         inertia[i] = ee::world_inv_inertia(ee::load9(s.rot), ee::load3(car[i]->spec().body_inv_inertia));
-        share[i] = F(car[i ^ 1]->spec().total_mass) / (F(cars_[0].spec().total_mass) + F(cars_[1].spec().total_mass));
+        mass[i] = F(car[i]->spec().total_mass);
+        inv_mass[i] = F(1.0f) / mass[i];
     }
-    const F inv_mass = F(1.0f) / F(cars_[0].spec().total_mass) + F(1.0f) / F(cars_[1].spec().total_mass);
+    const F per_mass = F(1.0f) / (mass[0] + mass[1]);
+    const auto now = [&](int i) -> const Obb& { return car[i]->state().box_now; };
+    const auto before = [&](int i) -> const Obb& { return car[i]->state().box_prev; };
     const auto respond = [&](const BoxContact& c) {
         const V3 push = ee::scale(c.push, F(c.depth) + F(0.01f));
         V3 r[2], v[2], turn[2];
         for (int i = 0; i < 2; ++i) {
-            const V3 d = ee::scale(push, i == 0 ? share[i] : -share[i]);
-            pushed[i] = ee::add(pushed[i], d);
-            pos[i] = ee::add(pos[i], d);
-            now[i].c = ee::add(now[i].c, d);
-            now[i].corner0 = ee::add(now[i].corner0, d);
+            const F share = per_mass * mass[i ^ 1];
+            car[i]->push_box(ee::scale(push, i == 0 ? share : -share));
+        }
+        for (int i = 0; i < 2; ++i) {
             const CarPhysicsState& s = car[i]->state();
-            r[i] = ee::sub(c.point, pos[i]);
+            r[i] = ee::sub(c.point, ee::load3f(s.pos));
             v[i] = ee::add(ee::load3(s.vel), ee::cross(ee::load3(s.omega), r[i]));
             turn[i] = ee::cross(ee::mul(inertia[i], ee::cross(r[i], c.normal)), r[i]);
         }
-        const F closing = -ee::dot(ee::sub(v[0], v[1]), c.normal);
-        float j = 0.0f;
-        if (closing > F(0.0f)) j = (closing / (inv_mass + ee::dot(c.normal, ee::add(turn[0], turn[1])))).v;
-        pair_impulse_ = j;
+        const F closing = -ee::dot(ee::sub(v[0], v[1]), c.normal);   // FUN_0016E310
+        F j = 0.0f;
+        if (closing > F(0.0f)) j = closing * (F(1.0f) / (inv_mass[0] + ee::dot(ee::add(turn[0], turn[1]), c.normal) + inv_mass[1]));
+        pair_impulse_ = j.v;
         for (int i = 0; i < 2; ++i) {
-            const V3 J = ee::scale(c.normal, F(i == 0 ? 1.1f : -1.1f) * F(j));   // restitution 0.1, no friction
+            V3 J = ee::scale(c.normal, j * F(1.1f));   // restitution 0.1, no friction
+            if (i == 1) J = ee::scale(J, F(-1.0f));
             spin[i] = ee::add(spin[i], ee::cross(r[i], J));
             // Of several contacts the largest impulse counts, axis by axis; their turning moments are averaged.
             if (std::fabs(J.x.v) > std::fabs(impulse[i].x.v)) impulse[i].x = J.x;
@@ -263,35 +262,45 @@ void Battle::contact_step() {
         }
         ++contacts;
     };
-
-    if (!boxes_kept_apart(before[0], now[0], before[1], now[1])) {
+    const auto test_pair = [&] {   // FUN_0015C830
+        if (boxes_kept_apart(before(0), now(0), before(1), now(1))) return false;
         BoxContact c;
-        bool apart = false;
-        for (int n = 0; n < 10 && !apart && swept_box_contact(before[0], now[0], before[1], now[1], c); ++n) {
+        const int had = contacts;
+        for (int n = 0; n < 10 && swept_box_contact(before(0), now(0), before(1), now(1), c); ++n) {
             respond(c);
-            apart = !boxes_overlap(now[0], now[1]);
+            if (!boxes_overlap(now(0), now(1))) return true;
         }
-        if (!apart) {
-            V3 dir = ee::sub(before[0].c, before[1].c);
-            dir.y = dir.y * F(0.0625f);
-            const F len2 = ee::dot(dir, dir);
-            dir = len2 < F(0.01f) ? V3{1.0f, 0.0f, 0.0f} : ee::scale(dir, F(1.0f) / ee::vu_sqrt(len2));
-            for (int n = 0; n < 3 && !apart && deep_box_contact(now[0], now[1], dir, c); ++n) {
-                respond(c);
-                apart = !boxes_overlap(now[0], now[1]);
-            }
+        V3 dir = ee::sub(before(0).c, before(1).c);
+        dir.y = dir.y * F(0.0625f);
+        const F len2 = ee::dot(dir, dir);
+        dir = len2 < F(0.01f) ? V3{1.0f, 0.0f, 0.0f} : ee::scale(dir, F(1.0f) / ee::vu_sqrt(len2));
+        for (int n = 0; n < 3 && deep_box_contact(now(0), now(1), dir, c); ++n) {
+            respond(c);
+            if (!boxes_overlap(now(0), now(1))) return true;
         }
-    }
-    if (contacts > 0) {
+        return contacts != had;
+    };
+
+    // FUN_001586A0: a round with a contact also takes the walls; the cars go back and are moved by the weighted sum of the pushes,
+    // their boxes stay where the pushes left them.
+    for (int round = 0; pair && round < 2; ++round) {
+        const V3 start[2] = {ee::load3f(car[0]->state().pos), ee::load3f(car[1]->state().pos)};
+        for (CarPhysics* c : car) c->state_mut().world_push = {};
+        if (!test_pair()) break;
+        for (CarPhysics* c : car) c->world_walls();
         for (int i = 0; i < 2; ++i) {
-            car[i]->state_mut().contact_bits |= 1u;
-            pushed[i].y = pushed[i].y * F(0.25f);                                  // body +0xC0: weights of the push
-            car[i]->apply_contact_push(pushed[i]);
-            car[i]->apply_contact_impulse(impulse[i], ee::scale(spin[i], F(0.2f) / F(static_cast<float>(contacts))));   // body +0xD0
+            V3 d = car[i]->state().world_push;
+            d.y = d.y * F(0.25f);   // body +0xC0: weights of the push
+            car[i]->set_centre(ee::add(start[i], d));
         }
     }
-    if (cars_[0].state().wall_hit_count > 0) cars_[0].state_mut().contact_bits |= 2u;
-    if (cars_[1].state().wall_hit_count > 0) cars_[1].state_mut().contact_bits |= 2u;
+    for (CarPhysics* c : car) c->world_walls();
+    for (int i = 0; i < 2; ++i) {
+        CarPhysicsState& s = car[i]->state_mut();
+        s.contact_bits = static_cast<uint8_t>((contacts > 0 ? 1u : 0u) | (s.wall_hit_count > 0 ? 2u : 0u));
+        if (contacts > 0) car[i]->apply_contact_impulse(impulse[i], ee::scale(ee::scale(spin[i], F(1.0f) / F(static_cast<float>(contacts))), F(0.2f)));   // body +0xD0
+        car[i]->world_end();
+    }
 }
 
 // Section 7.3: slipstream (FUN_0013E090, before physics of the frame).
@@ -310,8 +319,8 @@ void Battle::update_slipstream() {
             const F d = ee::length(D);
             const F a = ee::dot(D, vo);
             if (a.v > 0.0f && d.v > 1e-4f) {
-                const F num = F(0.2f) * a * a * ee::dot(vs, vo);
-                const F den = d * d * d * lo * ls * lo;
+                const F num = ee::dot(vs, vo) * (F(0.2f) * a * a);   // the order of the factors decides the last bit
+                const F den = (d * (d * d) * lo) * (ls * lo);
                 if (den.v > 1e-6f) mult = clampf((F(1.0f) - num / den).v, 0.0f, 1.0f);
             }
         }
@@ -399,7 +408,7 @@ void Battle::update_car_view(int i) {
     v.total_mass = sp.total_mass;
     v.layout = sp.drive_layout;
     for (int w = 0; w < 4; ++w) {
-        v.wheel_slip_x[w] = st.wheel_slip_x[w];
+        v.wheel_slip_y[w] = -st.wheel_slip_y[w];
         v.wheel_load[w] = st.wheel_load[w];
         v.wheel_grip_ratio[w] = sp.surface_mu[w / 2][st.wheel_kind[w] < 9 ? st.wheel_kind[w] : 1];
         v.wheel_grounded[w] = (st.wheel_load[w] > 0.0f);
@@ -560,8 +569,8 @@ void Battle::update_sp_rules(bool go) {
 void Battle::step(const CarInput& player_in, bool go) {
     if (!ready_) return;
 
-    // 1. Contact step on last frame's poses.
-    if (!solo_) contact_step();
+    // 1. World step on last frame's poses.
+    if (!solo_) world_step(true);
 
     // 2. Slipstream multipliers (car+0x96C).
     if (!solo_) update_slipstream();
@@ -573,7 +582,7 @@ void Battle::step(const CarInput& player_in, bool go) {
         p0.automatic = player_in.automatic;   // the gears go down as the wheels stop (SEEN pr5)
         p0.no_ramp = true;
     }
-    cars_[0].step(p0, go);
+    cars_[0].step(p0, go, !solo_);
 
     if (solo_) {
         if (ghost_.loaded()) {
@@ -590,7 +599,7 @@ void Battle::step(const CarInput& player_in, bool go) {
     }
 
     // 4. Physics car 1 (rival, using last AI output; AT gearbox, analog steering type 2).
-    cars_[1].step(last_ai_.input, go);
+    cars_[1].step(last_ai_.input, go, true);
 
     // 5. Update derived AI car views (section 2.3).
     update_car_view(0);

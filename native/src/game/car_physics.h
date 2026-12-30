@@ -240,7 +240,8 @@ struct CarPhysicsState {
     float road_normal[3] = {0.0f, 1.0f, 0.0f};
 
     // Wall collision state (shape of the previous world step, contacts of the last step)
-    Obb box_prev;
+    Obb box_prev, box_now;
+    ee::V3 world_push;      // body+0x120: sum of the pushes of this round
     bool box_valid = false;
     float box_b80 = 0.0f;   // collision-body +0x80 = -min over the wheels of wheel+0x1B0 at the start of the step (FUN_0016CF00); sets the box bottom
     WallHit wall_hits[4];
@@ -282,7 +283,16 @@ public:
 
     // Advances physics by one 1/60 s frame (10 substeps of 1/600 s).
     // Before GO (control_active == false) the car stands in N with the brake held; the throttle and the steering work.
-    void step(const CarInput& in, bool control_active);
+    // world_done: the caller has run the world step of this frame (a race of two cars), otherwise it is part of the step.
+    void step(const CarInput& in, bool control_active, bool world_done = false);
+
+    // The car of a rival rubs less along the walls (body+0x10C, set from bit 1 of the car record +0x6A0).
+    void set_rival(bool on) { rival_ = on; }
+
+    // World step (FUN_00158960) in parts: the collision box of the frame, the walls, the end.
+    void world_begin();
+    void world_walls();
+    void world_end();
 
     const CarSpec& spec() const { return spec_; }
     float front_share_now() const { return front_share_now_; }   // phys+0x7D4: torque share of the front axle in the last step
@@ -290,13 +300,15 @@ public:
     CarPhysicsState& state_mut() { return st_; }
     ee::V3 body_origin() const;
     Obb box_pose() const;
-    void apply_contact_push(const ee::V3& dp);
+    void push_box(const ee::V3& dp);                // moves the car and its box, the push is added to world_push (FUN_00157DD0)
+    void set_centre(const ee::V3& pos);             // moves the car without its box (FUN_0016F390)
     void apply_contact_impulse(const ee::V3& dP, const ee::V3& dL);
     void reset_camera_filter();   // the camera behind the car starts anew from the pose of the car
 
 private:
     CarSpec spec_;
     CarPhysicsState st_;
+    bool rival_ = false;
     const CourseCollision* col_ = nullptr;
     float front_share_now_ = 0.0f;
     void update_camera_filter();
@@ -312,7 +324,6 @@ private:
     void steer_geometry(bool lock_max);
     static void clamp_spin(ee::V3& L, ee::V3& om);
     void pad_filter(const CarInput& in, bool force_brake);
-    void wall_step(ee::F inv_mass);
 };
 
 }  // namespace game

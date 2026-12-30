@@ -16,7 +16,7 @@ FUN_0013E090: slipstream car+0x96C for every car (7.3), then for i in 0..n-1: FU
 driver update FUN_001BB820 (per driver, not inside 13E090) -> FUN_001BB250 writes the input struct
 ```
 The AI sees the state after the last physics step. Driver update before the physics of the same frame: SEEN (pr8: the input of frame s follows
-from the state s - 1; with it the rival starts at the same time as in PCSX2_ref and is 0.45 m instead of 1.14 m off after the first corner). Its order against the world step: OPEN.
+from the state s - 1; with it the rival starts at the same time as in PCSX2_ref and is 0.45 m instead of 1.14 m off after the first corner). The world step comes first, then the slipstream, then the cars (SEEN, bit exact).
 FUN_001BB250 (FACT): zero the input {f32 throttle, brake, steer, aux; u16 buttons; u8 type}. Only for driver state
 (byte drv+0x1510) 8, 6 or 5; a human (flags&2) reads the pad, an AI (flags&4) calls:
 | state | function | meaning |
@@ -229,6 +229,9 @@ pass():                                       # o = opponent, T = target of 3.5 
   A+0x70 = A+0x74 = 0;  T = d2 < d1 ? S1 : S2;  return side+1
 ```
 (Every hit() other than the timer's gets S2, also where S1 is taken: as decompiled.)
+hit(P) [SEEN, bit exact]: way = (P - own +0x1810) * 100, not normalised; true if one of the segments front corner +0x17C0 -> + way, front corner +0x17B0 -> + way,
+own +0x1810 -> P meets (x, z) one of the 4 sides of the outline of the opponent.
+
 **Edge probe** (FUN_001C77F0), if (info+0 != 4 or p.drift) and (gap > 5 or cars == 1 or p.drift):
 ```
 two segments from corners +0x17B0 and +0x17C0, length speed/3.6 m along +0x1830; intersect with edge lines 1 and 2
@@ -417,6 +420,16 @@ The car box is the same as for walls (race_driving_stage2.md 6.2). The player is
   normal = the face it leaves through, push along the vector. Without such a corner: the pair of crossing edges with the least depth (FUN_0015E900), point = middle of B's edge.
 - SEEN: the rival held still beside the road and our car steered into its side (6 contacts in 8 frames): point, normal and depth of the native code are the recorded
   ones (depth within 0.2 mm), the speeds after the first contact within 0.1 m/s.
+
+SEEN (2026-12-30, HAKONE night, two cars, bits of position, speed, steering, throttle and rpm): both cars are equal to the original up to the first contact and
+through its first 10 frames; in the next 80 frames with some 25 more contacts between the cars and with the walls they stay within 1 cm. What it took:
+- a round with a contact takes the walls too; the cars go back to where they stood and get the weighted sum of the pushes, while the boxes stay pushed;
+- the impulse of the pair comes after the walls, on both cars at once, also when a wall was hit in the same frame;
+- corners are the transformed corners of the box and the depth is measured to its stored planes (not from centre and half sizes);
+- the car of a rival (record +0x6A0 bit 1, copied to body+0x10C) rubs along a wall with 0.75 instead of 1.25;
+- before GO only the car of the pad stands on the brake, that of the rival has brake 0;
+- steering gain A+0x94 follows the sideways slip (+0x2B4, +0x424), not the slip along the wheel.
+OPEN: a last-bit difference of the spin after a frame with 3 contacts; it grows to about 1 m some 400 frames later.
 
 ### 7.3 Slipstream (FUN_0013E090, before the physics of the frame)  [asm]
 For car s and the other car o, if |v_s| != 0 (rb+0xA0, GUESS = speed magnitude):

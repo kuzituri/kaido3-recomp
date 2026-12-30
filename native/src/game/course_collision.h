@@ -25,6 +25,8 @@ struct Obb {
     ee::V3 ax[3];
     ee::F h[3];
     ee::V3 corner0;
+    ee::V3 corners[8];   // bit 0 = -x, bit 1 = -y, bit 2 = -z; corners[0] = corner0 (boxes of cars only)
+    ee::F plane[6];      // of the faces +x, +y, +z, -x, -y, -z: normal . point (boxes of cars only)
 };
 
 // Contact between the car box and a wall edge quad (FUN_00194D00) or a GYMKHANA cone (FUN_001945C0).

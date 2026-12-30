@@ -306,8 +306,9 @@ float RivalAi::angle_to(const AiCarView& self, const float target[3]) {
     const float w = self.yaw_rate_deg;
     const float wp = self.yaw_rate_prev_deg;
     const float pred = wrap180((F(self.travel_deg) + F(t) * (F(w) * F(60.0f) + (F(0.5f) * F(t) * (F(w) - F(wp))) * F(60.0f))).v);
-    const float bearing = ee::atan2(F(dz), F(dx)).v * kRadToDeg;
-    return wrap180(bearing - pred);
+    if (d == 0.0f) return 0.0f;
+    const F bearing = ee::atan2(F(dz) / F(d), F(dx) / F(d)) * F(kRadToDeg);
+    return wrap180((bearing - F(pred)).v);
 }
 
 // cone(X, Y) (rival_drive.md 3.4): true if X is ahead of Y in a cone up to 50 m.
@@ -325,23 +326,29 @@ bool RivalAi::cone_ahead(const AiCarView& x, const AiCarView& y) {
     return ang < max_ang;
 }
 
-// FUN_001C5D20 (rival_drive.md 3.7): GUESS - 2D segment from self.pos to point hits opp's corner AABB/circle.
+// FUN_001C5D20 (rival_drive.md 3.7): does the way to the point meet the outline of the opponent? Three lines: from both front corners
+// along the way from the car to the point (a hundred times as long), and from the middle of the car to the point itself.
 bool RivalAi::hit_opp(const float point[3], const AiCarView& self, const AiCarView& opp) {
-    float minx = 1e30f, maxx = -1e30f, minz = 1e30f, maxz = -1e30f;
-    for (int i = 0; i < 4; ++i) {
-        minx = std::min(minx, opp.corners[i][0]);
-        maxx = std::max(maxx, opp.corners[i][0]);
-        minz = std::min(minz, opp.corners[i][2]);
-        maxz = std::max(maxz, opp.corners[i][2]);
+    struct Pt { F x, z; };
+    const auto at = [](const float* p) { return Pt{F(p[0]), F(p[2])}; };
+    const auto lo = [](F a, F b) { return b <= a ? b : a; };
+    const auto hi = [](F a, F b) { return a <= b ? b : a; };
+    const auto meets = [&](const Pt& p, const Pt& q, const Pt& a, const Pt& b) {
+        const F x0 = lo(p.x, q.x), x1 = hi(p.x, q.x), z0 = lo(p.z, q.z), z1 = hi(p.z, q.z);
+        if ((a.x < x0 && b.x < x0) || (a.z < z0 && b.z < z0) || (a.x > x1 && b.x > x1) || (a.z > z1 && b.z > z1)) return false;
+        const auto side = [](const Pt& u, const Pt& v, const Pt& w) { return (u.x - v.x) * (w.z - u.z) + (u.z - v.z) * (u.x - w.x); };
+        return side(p, q, a) * side(p, q, b) <= F(0.0f) && side(a, b, p) * side(a, b, q) <= F(0.0f);
+    };
+    const ee::V3 way = ee::scale(ee::sub(ee::load3(point), ee::load3(self.pos)), F(100.0f));
+    const Pt from[3] = {at(self.corners[1]), at(self.corners[0]), at(self.pos)};
+    const Pt to[3] = {{from[0].x + way.x, from[0].z + way.z}, {from[1].x + way.x, from[1].z + way.z}, at(point)};
+    const Pt around[4] = {at(opp.corners[0]), at(opp.corners[1]), at(opp.corners[3]), at(opp.corners[2])};
+    for (int e = 0; e < 4; ++e) {
+        for (int l = 0; l < 3; ++l) {
+            if (meets(from[l], to[l], around[e], around[(e + 1) & 3])) return true;
+        }
     }
-    const float ax = self.pos[0], az = self.pos[2];
-    const float bx = point[0], bz = point[2];
-    float t = 0.0f;
-    if (bx >= minx && bx <= maxx && bz >= minz && bz <= maxz) return true;
-    return seg_intersect_xz(ax, az, bx, bz, minx, minz, maxx, minz, t) ||
-           seg_intersect_xz(ax, az, bx, bz, maxx, minz, maxx, maxz, t) ||
-           seg_intersect_xz(ax, az, bx, bz, maxx, maxz, minx, maxz, t) ||
-           seg_intersect_xz(ax, az, bx, bz, minx, maxz, minx, minz, t);
+    return false;
 }
 
 // Section 1: pack to pad bytes and decode back (FUN_001BD620).
@@ -401,10 +408,10 @@ void RivalAi::update_state5(const AiCarView& self, Work& out) {
             if (r < kRevDrops[idx]) a_.flags &= ~1u;
         }
     } else if (ab & 4u) {
-        if (r > 0.901f) thr = a_.throttle - 0.05f;
-        else if (r > 0.9005f) thr = a_.throttle - 0.005f;
+        if (r > 0.901f) thr = (F(a_.throttle) - F(0.05f)).v;
+        else if (r > 0.9005f) thr = (F(a_.throttle) - F(0.005f)).v;
         else if (r >= 0.89f) thr = a_.throttle;
-        else if (r >= 0.88f) thr = a_.throttle + 0.005f;
+        else if (r >= 0.88f) thr = (F(a_.throttle) + F(0.005f)).v;
         else thr = 0.7f;
     } else {
         const int old = a_.countdown_timer;
@@ -617,7 +624,7 @@ RivalAi::Prep RivalAi::prepare(const AiCarView& self, const GlobalCourseLine& ro
     }
     p.layout = self.layout;
     if (self.speed_kmh > 10.0f) {
-        p.front_slip = (F(self.wheel_slip_x[0]) + F(self.wheel_slip_x[1])).v * 0.5f;
+        p.front_slip = ((F(self.wheel_slip_y[0]) + F(self.wheel_slip_y[1])) * F(0.5f)).v;
     }
     p.drift = a_.drift_enable ? 1 : 0;
     if (a_.ability & 8u) p.drift = 0;
@@ -775,12 +782,12 @@ void RivalAi::follower(const AiCarView& self, const AiCarView& opp, const Global
 
     // Steering gain A+0x94 (section 3.5).
     if (p.front_slip != 0.0f && a_.line_mode == 2) {
-        a_.steer_gain += (std::fabs(p.front_slip) > 0.3f) ? -0.1f : 0.1f;
+        a_.steer_gain = (F(a_.steer_gain) + F(std::fabs(p.front_slip) > 0.3f ? -0.1f : 0.1f)).v;
     } else {
         a_.steer_gain = 0.4f;
     }
     a_.steer_gain = clampf(a_.steer_gain, 0.1f, 2.0f);
-    out.steer = (self.max_steer_deg > 1e-4f) ? (F(a_.steer_gain) * F(steer_ang) / F(self.max_steer_deg)).v : 0.0f;
+    out.steer = (self.max_steer_deg > 1e-4f) ? (F(a_.steer_gain) * (F(steer_ang) / F(self.max_steer_deg))).v : 0.0f;
 
     // Edge probe (FUN_001C77F0, section 3.7).
     float bias = 0.0f;
@@ -935,7 +942,7 @@ void RivalAi::speed_and_pedals(const AiCarView& self, const AiCarView& opp, cons
             if (must) {   // brake hard first, then only as much as the slowing needs
                 p.target_speed = Vc;
                 if (a_.brake == 0.0f) out.brake = 0.5f;
-                else if ((self.speed_kmh - Vc) > (self.prev_speed_kmh - self.speed_kmh) * tr) out.brake = a_.brake + (1.0f / 6.0f);
+                else if ((self.speed_kmh - Vc) > (self.prev_speed_kmh - self.speed_kmh) * tr) out.brake = (F(a_.brake) + F((1.0f / 6.0f))).v;
                 early_return = true;
             } else {
                 limit = 1000.0f;
@@ -961,14 +968,14 @@ void RivalAi::speed_and_pedals(const AiCarView& self, const AiCarView& opp, cons
             a_.pass_side = 0;
             out.throttle = 0.0f;
         } else if (self.speed_kmh > limit + 1.0f) {
-            out.throttle = a_.throttle - 0.1f;
-            out.brake = a_.brake + 0.1f;
+            out.throttle = (F(a_.throttle) - F(0.1f)).v;
+            out.brake = (F(a_.brake) + F(0.1f)).v;
         } else if (self.speed_kmh > limit * 0.95f) {
             out.throttle = cruise;
-            out.brake = a_.brake - 0.1f;
+            out.brake = (F(a_.brake) - F(0.1f)).v;
         } else {
-            out.throttle = a_.throttle + 0.1f;
-            out.brake = a_.brake - 0.1f;
+            out.throttle = (F(a_.throttle) + F(0.1f)).v;
+            out.brake = (F(a_.brake) - F(0.1f)).v;
         }
         out.throttle = clampf(out.throttle, 0.0f, 1.0f);
         out.brake = clampf(out.brake, 0.0f, 1.0f);
