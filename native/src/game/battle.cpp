@@ -54,6 +54,11 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
                   const CourseCollision* col, std::string& err) {
     ready_ = false;
     solo_ = setup.solo;
+    versus_ = setup.versus;
+    versus_goal_both_ = setup.versus_goal_both;
+    versus_sp_ = setup.versus_sp;
+    no_contact_ = setup.no_contact;
+    for (int i = 0; i < 2; ++i) at_goal_[i] = false, goal_frames_[i] = 0;
     solo_damage_ = setup.solo && setup.solo_damage;
     loss_time_ = setup.solo && setup.loss_time;
     loss_wait_ = 0;
@@ -117,7 +122,12 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
     rival_rec[0xC4] = 3;   // its own part levels: 1.04 road grip for rival 1 in PCSX2
     const auto s8 = [&](size_t o) { return static_cast<int8_t>(rival_rec[o]); };
     const CarTune rival_tune{s8(0x58), s8(0x59), s8(0x5A), s8(0x5B), s8(0x68), s8(0x69), s8(0x1B), rival_rec.data(), true};
-    if (!ghost_steps_.empty()) {
+    if (versus_) {
+        const uint8_t* g = setup.rival_record.data();
+        const auto own = [&](size_t o) { return static_cast<int8_t>(g[o]); };
+        const CarTune tune{own(0x58), own(0x59), own(0x5A), own(0x5B), own(0x68), own(0x69), own(0x1B), g};
+        if (!cars_[1].load_spec(game, setup.rival_car_id, tune, setup.sel.course, setup.sel.weather, err)) return false;
+    } else if (!ghost_steps_.empty()) {
         const uint8_t* g = setup.ghost_record.data();
         const auto own = [&](size_t o) { return static_cast<int8_t>(g[o]); };
         const CarTune tune{own(0x58), own(0x59), own(0x5A), own(0x5B), own(0x68), own(0x69), own(0x1B), g};
@@ -150,7 +160,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
 
     // Gap battles stand on the centre line, 4 indices (10 m) apart: FL (3) has the player in front, LF (4) the rival.
     const bool gap_start = !solo_ && (setup.battle_kind == 3 || setup.battle_kind == 4);
-    const auto slots_back = [&](int i) { return setup.battle_kind == 3 ? 4 * i : setup.battle_kind == 4 ? 4 * (1 - i) : 2 * (1 - i); };
+    const auto slots_back = [&](int i) { return setup.versus ? 0 : setup.battle_kind == 3 ? 4 * i : setup.battle_kind == 4 ? 4 * (1 - i) : 2 * (1 - i); };
     for (int i = 0; i < (solo_ && !has_ghost() ? 1 : 2); ++i) {
         const int slot_idx = std::clamp(solo_ ? start_idx_ : start_idx_ - dir * slots_back(i), 1, std::max(1, road_.total() - 2));
         const int lane = gap_start || solo_ ? 0 : rev ? (i == 0 ? 8 : 7) : (i == 0 ? 7 : 8);
@@ -168,7 +178,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
             road_.line(0, slot_idx, centre);
             road_.lane_shift(lane, slot_idx, shift);
             cars_[i].reset(centre, ahead, behind, right, left, shift);
-            cars_[i].set_rival(i == 1 && !solo_);
+            cars_[i].set_rival(i == 1 && !solo_ && !versus_);
         }
 
         views_[i] = AiCarView{};
@@ -192,6 +202,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
         std::vector<std::pair<int, int>> caps;
         for (const auto& c : ci.caps) caps.emplace_back(road_.global_index(c[0], c[1]), road_.global_index(c[2], c[3]));
         ca_.init(caps, line_idx_, goal_idx_);
+        ca2_.init(caps, line_idx_, goal_idx_);
         log_info("practice: %d caps of %d", ca_.rest(), static_cast<int>(caps.size()));
     }
     if (gymkhana_) {
@@ -630,14 +641,14 @@ void Battle::update_sp_rules(bool go) {
 }
 
 // Frame order (rival_drive.md section 1), kept in one place so it can be reordered if needed.
-void Battle::step(const CarInput& player_in, bool go) {
+void Battle::step(const CarInput& player_in, bool go, const CarInput* second) {
     if (!ready_) return;
 
     // 1. World step on last frame's poses.
-    if (!solo_) world_step(true);
+    if (!solo_) world_step(!no_contact_);
 
     // 2. Slipstream multipliers (car+0x96C).
-    if (!solo_) update_slipstream();
+    if (!solo_ && !no_contact_) update_slipstream();
 
     // 3. Physics car 0 (player). After end, car brakes itself (go_pass.md 5.2).
     CarInput p0 = player_in;
@@ -645,6 +656,25 @@ void Battle::step(const CarInput& player_in, bool go) {
         p0 = stop_ai_.update(8, views_[0], views_[1], road_, ai_line_, info_).input;   // both brakes, steers along the road (FUN_001C30F0)
         p0.automatic = player_in.automatic;   // the gears go down as the wheels stop (SEEN pr5)
         p0.no_ramp = true;
+    }
+    if (versus_) {
+        CarInput in[2] = {player_in, second ? *second : CarInput{}};
+        if (sp_.ended) ++end_frames_;
+        for (int i = 0; i < 2; ++i) {   // a car at its goal brakes by itself, as in the other battles
+            if (at_goal_[i]) ++goal_frames_[i];
+            if (end_frames_ <= 1 && goal_frames_[i] <= 1) continue;
+            const bool automatic = in[i].automatic;
+            in[i] = (i == 0 ? stop_ai_ : stop_ai2_).update(8, views_[i], views_[1 - i], road_, ai_line_, info_).input;
+            in[i].automatic = automatic;
+            in[i].no_ramp = true;
+        }
+        cars_[0].step(in[0], go, true);
+        cars_[1].step(in[1], go, true);
+        update_car_view(0);
+        update_car_view(1);
+        if (go && !sp_.ended && !versus_sp_) update_versus_rules();
+        else update_sp_rules(go);
+        return;
     }
     cars_[0].step(p0, go, !solo_);
 
@@ -686,6 +716,25 @@ void Battle::step(const CarInput& player_in, bool go) {
 
     // 7. SP rules (freezes clock and SP once ended).
     update_sp_rules(go);
+}
+
+// SPEED KING and CA KING (vs_battle.md 6.3).
+void Battle::update_versus_rules() {
+    sp_.contact_dmg[0] = sp_.contact_dmg[1] = false;
+    sp_.clock_ticks += 1;
+    for (int i = 0; i < 2; ++i) {
+        if (caps_ && !at_goal_[i]) (i == 0 ? ca_ : ca2_).tick(cars_[i], views_[i].course_idx, views_[i].slip_rad, cars_[i].state().wall_hit_count > 0);
+        if (views_[i].dist >= goal_dist_) at_goal_[i] = true;
+    }
+    if (versus_goal_both_ ? !(at_goal_[0] && at_goal_[1]) : !(at_goal_[0] || at_goal_[1])) return;
+    sp_.ended = true;
+    if (versus_goal_both_) {   // the same points: nobody has won
+        sp_.player_won = ca_.total() > ca2_.total();
+        sp_.rival_won = ca_.total() < ca2_.total();
+    } else {
+        sp_.player_won = at_goal_[0];
+        sp_.rival_won = !at_goal_[0];
+    }
 }
 
 }  // namespace game

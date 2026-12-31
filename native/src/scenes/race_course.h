@@ -65,6 +65,8 @@ class RaceCourse {
 public:
     bool load(Renderer& r, const IFileSource& game, const game::CourseSelect& sel, std::string& err, uint32_t car_id = 247, uint8_t cam_opt = 2,
               bool spectators = false);
+    // Before load: a half of VS BATTLE has a fog window of its own (group 2: 100 m on most courses) and neither sky nor hills.
+    void set_split(bool on) { split_ = on; }
     void unload(Renderer& r);
     const RaceCones& cones() const { return cones_; }
     void set_gate_arrow(bool show, const float pos[3], float yaw_deg);
@@ -225,6 +227,7 @@ private:
     float mirror_far_ = 0.0f;                   // draw distance
     float env_draw_ = 0.0f;
     float draw_ = 0.0f;   // draw distance of the view                     // that of the reflection map
+    bool split_ = false;
     float mirror_fog_[5] = {};                  // like env_fog_
     float mirror_back_[3] = {};
     void update_mirror(const RaceCamera& cam, const double up[3]);

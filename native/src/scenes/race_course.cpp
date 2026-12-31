@@ -778,6 +778,12 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 return FogWin{lef(g + 0x0C), std::max(1.1f * lef(g), lef(g + 0x10)), lef(g)};
             };
             fog_course = window(0);
+            if (split_) {
+                fog_course = window(2);
+                colour(2 * 0x14 + 0x04, fog_col, 1.0f);
+                colour(2 * 0x14, background, 1.0f / 255.0f);
+                show_hills = false;
+            }
             draw_distance_ = fog_course.draw;
             fog_hill = window(1);
             // The reflection map has a draw distance and a fog of its own, group 4 (often black: only what is near shows on the car).
@@ -823,7 +829,7 @@ bool RaceCourse::load(Renderer& r, const IFileSource& game, const game::CourseSe
                 for (const VBatch& b : decode_chain(c2, chains[oi].first, chains[oi].second)) bld.add(b, rule_key(2, id));
             }
         };
-        if (show_sky) add_sky(sky_runs, 1);
+        if (show_sky && !split_) add_sky(sky_runs, 1);
         if (show_sky) add_sky(rv_sky_runs, 8);   // most courses have a small sky of its own for the reflection map (FUN_0018D370: the same switch)
     }
     bld.runs = &course_runs;
@@ -2016,7 +2022,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
         glow = headlight_glow(own, at, ahead, other_head_, from);
     }
     set_car_light(g, shade, glow, from);
-    if (view.seat()) env_pass_.draws.clear();   // the car is not seen
+    if (view.seat() && !split_) env_pass_.draws.clear();   // the car is not seen; in VS BATTLE the other one uses the map
     else update_env(cam);
 
     garage::Garage3D::RaceView v;

@@ -1,0 +1,142 @@
+#pragma once
+// The race of VS BATTLE (native/docs/scenes/vs_battle.md 6): two players on one course, player 1 in the upper half of the picture, player 2 in the
+// lower one. Every half is the picture of a one-player race cut to its middle, so each player has a course renderer and a pair of cars of their own.
+#include <array>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "game/battle.h"
+#include "game/ca_points.h"
+#include "game/corner_arrows.h"
+#include "game/drive_input.h"
+#include "game/driver_view.h"
+#include "game/race_pause.h"
+#include "game/race_skid.h"
+#include "game/race_smoke.h"
+#include "game/race_vibration.h"
+#include "scenes/battle_hud.h"
+#include "scenes/garage3d.h"
+#include "scenes/home_art.h"
+#include "scenes/mode_select_art.h"
+#include "scenes/race_course.h"
+#include "scenes/race_hud.h"
+#include "scenes/scene.h"
+
+namespace versus {
+
+// One of the two cars as chosen on the pages before.
+struct RaceCar {
+    std::vector<uint8_t> record;   // 0xD8 bytes
+    uint32_t car_id = 0;
+    bool automatic = true;
+};
+
+struct RaceRequest {
+    game::CourseSelect sel;
+    int list = 0;          // the course in the order of the menus
+    int mode = 0;          // Rules::kSpeed, kCa, kSp
+    bool collide = true;
+    std::array<RaceCar, 2> cars;
+};
+
+class VersusRace : public Scene {
+public:
+    VersusRace(bool log, const IFileSource& game, home::HomeArt& kit) : log_(log), game_(&game), kit_(&kit) {}
+    bool load(Renderer& r, std::string& err) override;
+    void unload(Renderer& r) override;
+    void start(int64_t first_label, const RaceRequest& rq, const saveio::SaveData& save);
+    void close();                       // everything of the race goes
+    void tick() override;
+    void draw(SpriteBatch& batch) override { (void)batch; }
+    using Scene::draw_gs;
+    void draw_gs(GsBatch& gs, uint64_t frame);
+    void set_clock(uint64_t t) { clock_ = t; }
+    bool again() const { return result_.item() == 1; }   // RETRY
+    int64_t exit_label() const { return exit_; }   // -1 = the race goes on
+    uint8_t vibration() const override { return vibration_[0]; }
+    uint8_t vibration2() const override { return vibration_[1]; }
+
+private:
+    struct Player {
+        game::RaceSmoke smoke;
+        game::RaceFlame flame;
+        game::RaceSkidMarks skids;
+        game::CornerArrows arrows;
+        game::WrongWay wrong_way;
+        game::RaceVibration vibration;
+        game::DriveSetup setup;
+        game::DriverView view;
+        garage::Garage3D::CarLamps lamps;
+        game::CaView ca;
+        double tach_deg = -114.0;
+        bool up_prev = false, down_prev = false, hold_prev = false;
+        float brake = 0.0f;
+    };
+    // What a half shows of one tick.
+    struct Half {
+        game::CarPhysicsState st;
+        game::ViewState view;
+        garage::Garage3D::CarLamps lamps;
+        std::vector<game::SmokeParticle> smoke;
+        game::RaceFlame::Particles flame;
+        std::array<game::CornerArrow, 2> arrows;
+        double tach_deg = 0.0;
+        int wrong_way = -1;
+        int points = 0, section = 0;
+        double sp = 1.0;
+        float dist = 0.0f;
+    };
+    struct Snap {
+        int64_t tick = 0, n = 0;
+        std::array<Half, 2> half;
+        game::PauseView pause;
+        race::BattleResult result;
+        bool dark = false;     // after RETIRE
+        int64_t clock_ticks = 0;
+        int64_t end = -1;      // ticks since the end of the race
+    };
+    game::CarInput input_of(int i, const PadFrame& in);
+    void step(int64_t n);
+    void step_effects(int i);
+    void push(int64_t n);
+    const Snap* snap_at(int64_t tick) const;
+    void draw_half(int i, const Snap& s, GsBatch& gs, int64_t display_tick);
+    void draw_hud(const Snap& s, std::vector<GsDraw>& out) const;
+    void draw_top(const Snap& s, std::vector<GsDraw>& out) const;
+    void draw_countdown(int64_t n, std::vector<GsDraw>& out) const;
+    void draw_arrows(int i, const Half& h, std::vector<GsDraw>& out) const;
+    void play(home::HomeArt::Ctx& cx, uint32_t pkid, int seq, int64_t c) const;
+    void emit(const std::vector<GsDraw>& list, GsBatch& gs) const;
+
+    bool log_;
+    uint64_t clock_ = 0;
+    const IFileSource* game_;
+    home::HomeArt* kit_;
+    Renderer* r_ = nullptr;
+    GpuTexture fb_, view_, out_;       // view_: the whole picture of one player
+    std::map<int, modesel::MotionSeq> seqs_;
+    GpuTexture dial_[2];               // rev counters of the two cars
+    GpuTexture name_;                  // of the course
+    RaceRequest rq_;
+    race::RaceCourse course_[2];
+    garage::Garage3D own_[2], other_[2];
+    bool cars_ok_ = false, ready_ = false;
+    game::CourseCollision col_;
+    game::Battle battle_;
+    Player player_[2];
+    race::RaceHud hud_;                // only for the menu of the START button
+    game::RacePause pause_;
+    race::BattleHud battle_hud_;       // only for the result page
+    race::BattleHudState page_;
+    race::BattleResult result_;
+    bool vibrate_ = true;
+    uint8_t vibration_[2] = {0, 0};
+    std::deque<Snap> hist_;
+    int64_t first_ = 0, held_ = 0, exit_ = -1, end_ = -1;
+    bool retired_ = false;
+};
+
+}  // namespace versus

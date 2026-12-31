@@ -134,6 +134,7 @@ add_executable(kaido_native
     src/scenes/tour_state.cpp
     src/scenes/record_art.cpp
     src/scenes/record_scene.cpp
+    src/scenes/vs_race.cpp
     src/scenes/vs_scene.cpp
     src/scenes/theater_state.cpp
     src/scenes/theater_art.cpp

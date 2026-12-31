@@ -109,6 +109,14 @@ public:
         std::vector<game::TourEntry> order;    // of the stage
         std::vector<game::TourTotal> totals;   // with this stage
     };
+    // VS BATTLE: a page that names the winner and a popup with three icons.
+    struct VersusInfo {
+        int winner = 0;          // 1, 2; 3 = nobody
+        uint32_t mode_msg = 0;
+    };
+    void set_versus(const VersusInfo& info) { versus_on_ = true, versus_ = info; }
+    bool versus() const { return versus_on_; }
+    const VersusInfo& versus_info() const { return versus_; }
     void set_tour(const TourInfo& info);
     bool tour() const { return tour_on_; }
     const TourInfo& tour_info() const { return tour_; }
@@ -137,7 +145,7 @@ public:
     int popup_cursor() const { return popup_cursor_; }
     bool solo() const { return solo_; }
     bool category() const { return category_; }
-    int item() const { return tour_on_ ? kTourItems[popup_cursor_] : record_on_ ? kRecordItems[popup_cursor_] : category_ ? (popup_cursor_ == 0 ? 0 : 2) : solo_ ? popup_cursor_ + 1 : popup_cursor_ == 0 ? 0 : popup_cursor_ + 1; }   // 0 CONTINUE, 1 RETRY, 2 REPLAY, 3 REPLAY SAVE, 4 EXIT
+    int item() const { return versus_on_ ? kVersusItems[popup_cursor_] : tour_on_ ? kTourItems[popup_cursor_] : record_on_ ? kRecordItems[popup_cursor_] : category_ ? (popup_cursor_ == 0 ? 0 : 2) : solo_ ? popup_cursor_ + 1 : popup_cursor_ == 0 ? 0 : popup_cursor_ + 1; }   // 0 CONTINUE, 1 RETRY, 2 REPLAY, 3 REPLAY SAVE, 4 EXIT
     int fade_a128() const;
     void open_retired();   // the page right after the race went dark, without a banner
     bool retired() const { return retired_; }   // REPLAY and REPLAY SAVE are dark
@@ -161,6 +169,9 @@ private:
     bool record_on_ = false;
     static constexpr int kTourItems[3] = {2, 3, 6};   // 6 = NEXT STAGE
     bool tour_on_ = false;
+    static constexpr int kVersusItems[3] = {1, 2, 4};
+    bool versus_on_ = false;
+    VersusInfo versus_;
     TourInfo tour_;
     TourPage tour_page_ = TourPage::kPlayer, tour_next_ = TourPage::kPlayer;
     int tour_top_ = 0;

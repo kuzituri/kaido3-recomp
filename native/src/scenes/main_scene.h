@@ -15,6 +15,7 @@
 #include "scenes/home_scene.h"
 #include "scenes/mode_select_scene.h"
 #include "scenes/vs_scene.h"
+#include "scenes/vs_race.h"
 #include "scenes/movie_scene.h"
 #include "scenes/name_entry.h"
 #include "scenes/option_scene.h"
@@ -49,6 +50,7 @@ public:
     void draw_gs(GsBatch& gs) override;
     bool movie(MoviePass& out) const override;
     uint8_t vibration() const override;
+    uint8_t vibration2() const override;
     void report() const override { movie_.report(); }
 
 private:
@@ -99,7 +101,10 @@ private:
     std::unique_ptr<option::OptionScene> option_;
     std::unique_ptr<record::RecordScene> record_;
     std::unique_ptr<versus::VersusScene> versus_;
+    std::unique_ptr<versus::VersusRace> versus_race_;
     std::array<garage::GarageScene::RecordCar, 2> versus_cars_;
+    std::array<int, 2> versus_sources_{};
+    void start_versus_race(int64_t first_label);
     std::unique_ptr<nameentry::NameEntryScene> name_entry_;
     garage::FilmPlayer ng_film_;
     Renderer* renderer_ = nullptr;

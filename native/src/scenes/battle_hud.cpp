@@ -26,6 +26,8 @@ constexpr uint32_t kTocPopup = 19221, kTocPopupSolo = 19220;
 constexpr uint32_t kTocReplayList = 19274, kTocReplayInfo = 19275, kTocReplayRecord = 19276, kTocCard = 19669;   // REPLAY SAVE
 constexpr uint32_t kTocRecordBg = 19216, kTocRecordRes = 19233, kTocRecordShort = 19271, kTocPopupRecord = 19222;   // RECORD CHALLENGE
 constexpr uint32_t kTocTourBg = 19217, kTocPopupTour = 19223;   // RECORD TOUR
+constexpr uint32_t kTocVersusBg = 19218, kTocVersusRes = 19238, kTocPopupVersus = 19224;   // VS BATTLE
+constexpr int kSeqPopupVersusIn = 0x3E, kSeqPopupVersusOut = 0x3F;
 constexpr int kSeqPopupTourIn = 0x3C, kSeqPopupTourOut = 0x3D;
 constexpr int kTourGap = 4;            // between two pages of RECORD TOUR
 constexpr uint32_t kTocTotal = 19228;   // PRACTICE and the bar of the total
@@ -150,6 +152,7 @@ bool load_pkg_if_needed(const BuildToc& toc, const IFileSource& game, std::map<u
 
 // ------------------------------------------------------------------ BattleResult
 bool BattleResult::icon_on(int i) const {
+    if (versus_on_) return i != 1;   // REPLAY is not ported for this mode
     if (tour_on_) return i == 2 || (i == 0 && !retired_ && !tour_.retired);   // REPLAY SAVE is not ported for this mode
     if (record_on_) return i == 0 || i == 4 || !retired_;
     const bool replay = i == 1;
@@ -286,7 +289,7 @@ void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
     case State::kPopupInput:
         if (left || right) {
             // Around the ends, the pale icons are left out (SEEN rb3).
-            const int n = tour_on_ ? 3 : record_on_ ? 5 : category_ ? 2 : solo_ ? 4 : 3;
+            const int n = tour_on_ || versus_on_ ? 3 : record_on_ ? 5 : category_ ? 2 : solo_ ? 4 : 3;
             int to = popup_cursor_;
             do to = (to + (right ? 1 : n - 1)) % n;
             while (to != popup_cursor_ && !icon_on(to));
@@ -336,7 +339,7 @@ bool BattleHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, i
     if (!r.create_render_target(160, 208, map_rt_, err, true)) return false;
     course_name_toc_ = course_name_toc(course);
     for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocGapPanel, kTocBanner, kTocResBg,
-                        kTocPopup, kTocPopupSolo, kTocRecordBg, kTocRecordRes, kTocRecordShort, kTocPopupRecord, kTocTourBg, kTocPopupTour, 19234u, 19235u, 19236u, 19237u, 19279u, kTocReplayList, kTocReplayInfo, kTocReplayRecord, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
+                        kTocPopup, kTocPopupSolo, kTocRecordBg, kTocRecordRes, kTocRecordShort, kTocPopupRecord, kTocTourBg, kTocPopupTour, kTocVersusBg, kTocVersusRes, kTocPopupVersus, 19234u, 19235u, 19236u, 19237u, 19279u, kTocReplayList, kTocReplayInfo, kTocReplayRecord, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
         if (!load_pkg_if_needed(toc, game, kit.pk_, id, err)) return false;
     }
     if (course_name_toc_ != 0 && !load_pkg_if_needed(toc, game, kit.pk_, course_name_toc_, err)) {
@@ -910,10 +913,21 @@ void BattleHud::draw_overlay(const home::HomeArt& kit, const BattleHudState& st,
                              const GpuTexture& fb, std::vector<GsDraw>& out) const {
     if (!loaded_) return;
     if (res.banner_active()) {
-        if (!res.replay()) draw_banner(kit, res.counter(), Banner::kConclude, fb, out);
+        if (!res.replay() && !res.versus()) draw_banner(kit, res.counter(), Banner::kConclude, fb, out);
     } else if (res.result_active()) {
         draw_result(kit, st, res, fb, out);
         if (res.popup_active()) draw_popup(kit, res, fb, out);
+        if (res.versus()) {
+            if (res.popup_active()) {   // the title lies over the shade
+                home::HomeArt::Ctx cx;
+                cx.fb = &fb;
+                cx.out = &out;
+                for (uint32_t p : {0u, 1u, 2u, 3u, 5u, 8u}) cx.ov[{kTocVersusBg, p}][kPropAlpha] = 0.0;
+                kit.walk(cx, kTocVersusBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+            }
+            draw_page_fade(kit, res, fb, out);
+            return;
+        }
         if (res.tour()) {
             if (res.popup_active()) {   // the title lies over the shade
                 home::HomeArt::Ctx cx;
@@ -1087,8 +1101,9 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
         return;
     }
 
+    const uint32_t page = res.versus() ? kTocVersusRes : kTocResult;
     // Backdrop (19214).
-    kit.walk(cx, kTocResBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.walk(cx, res.versus() ? kTocVersusBg : kTocResBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
     // Course-name pack (go_pass.md 6.4).
     if (course_name_toc_ != 0 && kit.pk_.count(course_name_toc_) != 0) {
@@ -1096,6 +1111,11 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
         kit.walk(cx, course_name_toc_, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     }
 
+    if (res.versus()) {
+        const int winner = res.versus_info().winner;
+        cx.frame_ov[{page, 14}] = static_cast<uint32_t>(3 + std::clamp(winner, 1, 3));
+        if (winner == 1 || winner == 2) play_seq(kit, cx, page, kSeqWinBlink, res.win_blink_c(), true);
+    } else
     // Result panel (19225): WIN (4) / LOSE (3) + win blink seq 0x2C; category uses 0 RANKING / 1 OUT OF RANK / 2 RETIRE.
     if (res.category()) {
         const int rnk = res.category_info().rank;
@@ -1105,19 +1125,21 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
         if (st.solo) cx.ov[{kTocResult, 14}][kPropAlpha] = 0.0;
         else if (res.player_won()) play_seq(kit, cx, kTocResult, kSeqWinBlink, res.win_blink_c(), true);
     }
-    kit.walk(cx, kTocResult, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.walk(cx, page, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     {
         garage::TestRunArt::Boxes boxes;
-        garage::TestRunArt::collect_boxes(kit, kTocResult, -1, 0.0, 0.0, boxes);
+        garage::TestRunArt::collect_boxes(kit, page, -1, 0.0, 0.0, boxes);
         const auto put = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank = 0) {
             const auto it = boxes.find(part);
-            const home::HomeArt::Box b = kit.box(kTocResult, part);
+            const home::HomeArt::Box b = kit.box(page, part);
             const double gx = (it != boxes.end()) ? (it->second.first - b.x) : 0.0;
             const double gy = (it != boxes.end()) ? (it->second.second - b.y) : 0.0;
-            draw_text_box(kit, cx, kTocResult, part, gx, gy, codes, bank);
+            draw_text_box(kit, cx, page, part, gx, gy, codes, bank);
         };
         // "SP BATTLE" in dark blue (bank 4, same as page titles); course conditions stay black (bank 0).
-        if (res.category()) {
+        if (res.versus()) {
+            put(10, format_msg(kit, 0x35F, {plain_msg(kit, res.versus_info().mode_msg), plain_msg(kit, 0x388)}), 4);
+        } else if (res.category()) {
             const int k = res.category_info().kind;
             const uint32_t mode_w = battle_kind_msg(k);
             put(10, format_msg(kit, 0x35F, {plain_msg(kit, mode_w), plain_msg(kit, (k == 3 || k == 4) ? 0x363u : 0x361u)}), 4);
@@ -1132,6 +1154,13 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
         put(11, plain_msg(kit, dir_msg));
         put(12, plain_msg(kit, weather_msg(st.weather)));
         put(13, plain_msg(kit, st.night != 0 ? 0x340u : 0x33Fu));
+    }
+    if (res.versus()) {
+        kit.help_panel(cx, home::HomeArt::HelpBar::kClosed);
+        cx.ov[{kTocHelp, 0}][kPropBank] = 1.0;
+        cx.ov[{kTocHelp, 2}][kPropBank] = 1.0;
+        kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+        return;
     }
 
     if (res.category()) {
@@ -1224,11 +1253,11 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
     cx.out = &out;
     const bool four = res.solo() && !res.category() && !res.tour();
     const bool five = res.record() && !res.tour();
-    const uint32_t pkid = res.tour() ? kTocPopupTour : five ? kTocPopupRecord : four ? kTocPopupSolo : kTocPopup;
+    const uint32_t pkid = res.versus() ? kTocPopupVersus : res.tour() ? kTocPopupTour : five ? kTocPopupRecord : four ? kTocPopupSolo : kTocPopup;
     const uint32_t items = five ? 5 : four ? 4 : 3, label_part = five ? 24 : four ? 14 : 11;
     const uint32_t icon0 = five ? 0 : 2;
-    const int seq_in = res.tour() ? kSeqPopupTourIn : five ? kSeqPopupRecordIn : four ? kSeqPopupSoloIn : kSeqPopupIn;
-    const int seq_out = res.tour() ? kSeqPopupTourOut : five ? kSeqPopupRecordOut : four ? kSeqPopupSoloOut : kSeqPopupOut;
+    const int seq_in = res.versus() ? kSeqPopupVersusIn : res.tour() ? kSeqPopupTourIn : five ? kSeqPopupRecordIn : four ? kSeqPopupSoloIn : kSeqPopupIn;
+    const int seq_out = res.versus() ? kSeqPopupVersusOut : res.tour() ? kSeqPopupTourOut : five ? kSeqPopupRecordOut : four ? kSeqPopupSoloOut : kSeqPopupOut;
 
     if (res.state() == BattleResult::State::kPopupIntro) {
         play_seq(kit, cx, pkid, seq_in, std::min<int64_t>(res.counter(), kPopupInLen), false);
@@ -1256,11 +1285,11 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
     if (five) {
         for (uint32_t i = 0; i < items; ++i)
             if (!res.icon_on(static_cast<int>(i))) cx.ov[{pkid, i}][kPropAlpha] = 0.3;
-    } else if (res.tour()) {
+    } else if (res.tour() || res.versus()) {
         for (uint32_t i = 0; i < items; ++i)
             if (!res.icon_on(static_cast<int>(i))) cx.ov[{pkid, icon0 + i}][kPropAlpha] = 0.3;
     } else if (res.no_save()) cx.ov[{pkid, 4u}][kPropAlpha] = 0.3;
-    if (res.retired() && !five && !res.tour()) {
+    if (res.retired() && !five && !res.tour() && !res.versus()) {
         cx.ov[{pkid, 3u}][kPropAlpha] = 0.3;
         if (!res.category()) cx.ov[{pkid, 4u}][kPropAlpha] = 0.3;
     }

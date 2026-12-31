@@ -44,6 +44,11 @@ struct BattleSetup {
     int target_points = -1;      // kind 1: points needed at the goal (rival+0x20, easier +0x24)
     std::vector<int> cap_marks;  // kind 6: points asked for in each cap; a cap left with less is the end
     bool easier = false;         // a rival who won before
+    // VS BATTLE: car 1 is that of player 2 (rival_record, rival_car_id), without a driver of its own.
+    bool versus = false;
+    bool versus_goal_both = false;   // CA KING: the end comes when both are at the goal, the points count
+    bool versus_sp = false;          // SP KING: the rules of an SP battle
+    bool no_contact = false;         // the cars go through each other
     bool ghost = false;          // kinds 1 and 2: show the recorded run of the rival
     // RECORD CHALLENGE: a run of our own as ghost, a second car on our start place driven by the controls of its replay.
     std::vector<uint8_t> ghost_record;
@@ -74,7 +79,7 @@ public:
     bool ready() const { return ready_; }
 
     // Advances one 1/60 s frame. Order of steps is kept together here (rival_drive.md section 1).
-    void step(const CarInput& player_in, bool go);
+    void step(const CarInput& player_in, bool go, const CarInput* second = nullptr);   // second: VS BATTLE, player 2
 
     const CarPhysics& car(int i) const { return cars_[i]; }
     CarPhysics& car_mut(int i) { return cars_[i]; }
@@ -89,6 +94,7 @@ public:
     bool has_ghost() const { return ghost_.loaded() || !ghost_steps_.empty(); }   // the rival is a recorded run: nothing touches it
     bool rival_brakes() const { return solo_ ? ghost_in_.brake > 0.0f || ghost_in_.handbrake > 0.0f : last_ai_.input.brake > 0.0f; }
     const CaPoints& ca() const { return ca_; }
+    const CaPoints& ca2() const { return ca2_; }   // VS BATTLE: of player 2
     bool gymkhana() const { return gymkhana_; }
     const GymkhanaRun& gym() const { return gym_; }
     int32_t gym_points() const { return gym_points_; }
@@ -102,6 +108,7 @@ private:
     void update_slipstream();
     void update_car_view(int i);
     void update_sp_rules(bool go);
+    void update_versus_rules();
     static float car_power_proxy(const CarSpec& spec);
 
     bool ready_ = false;
@@ -121,7 +128,11 @@ private:
     std::vector<int> cap_marks_;
     size_t caps_left_ = 0;   // caps left behind
     bool caps_ = false;
-    CaPoints ca_;
+    CaPoints ca_, ca2_;
+    bool versus_ = false, versus_goal_both_ = false, versus_sp_ = false, no_contact_ = false;
+    bool at_goal_[2] = {};       // CA KING
+    int goal_frames_[2] = {};
+    RivalAi stop_ai2_;
     GhostRun ghost_;
     CarInput ghost_in_;
     int ghost_frame_ = 0;

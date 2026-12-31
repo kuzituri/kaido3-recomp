@@ -29,13 +29,13 @@ constexpr uint32_t kTocGymTa = 19202;          // GYMKHANA TA panel
 constexpr uint32_t kTocLabelTime = 19292;   // the same with PLAYER'S TIME
 constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
-constexpr uint32_t kTocWrongWay = 19192, kTocPause = 19243, kTocPauseSix = 19244;
+constexpr uint32_t kTocWrongWay = 19192, kTocPause = 19243, kTocPauseSix = 19244, kTocPauseVersus = 19245;
 constexpr uint32_t kTocTachFace = 19111, kTocTachFaceLow = 19123;   // type 4..15; type 1..3
 constexpr uint32_t kTocBoostFace = 19101;
 constexpr uint32_t kTocSpeedFace = 19103;
 constexpr uint32_t kTocPlan = 19247, kTocPlanPictures = 19078, kTocGymRouteBase = 19079;
 constexpr int kSeqCountdown = 27;
-constexpr int kSeqWrongWay = 0x1C, kSeqPauseIn = 0x1F, kSeqPauseOut = 0x20, kSeqPauseSix = 3, kSeqSquareMusic = 0x21, kSeqSquareEffects = 0x24, kSeqMark = 0x29;
+constexpr int kSeqWrongWay = 0x1C, kSeqPauseIn = 0x1F, kSeqPauseOut = 0x20, kSeqPauseSix = 3, kSeqPauseVersus = 6, kSeqSquareMusic = 0x21, kSeqSquareEffects = 0x24, kSeqMark = 0x29;
 
 constexpr int kPropX = 2;
 constexpr int kPropY = 3;
@@ -95,7 +95,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocRecordTimes, kTocTourTimes, kTocNextCap, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocRecordTimes, kTocTourTimes, kTocNextCap, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPauseVersus, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -634,6 +634,36 @@ void RaceHud::draw_wrong_way(const home::HomeArt& kit, int age, const GpuTexture
 void RaceHud::draw_pause(const home::HomeArt& kit, const game::PauseView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
     if (!loaded_ || v.state == game::PauseView::kClosed) return;
     using Pause = game::RacePause;
+    if (v.menu == Pause::kVersus) {   // CONTINUE and EXIT
+        constexpr uint32_t kMark = 8, kText = 0, kTexts = 18;
+        home::HomeArt::Ctx cx;
+        cx.fb = &fb;
+        cx.out = &out;
+        const bool open = v.state == game::PauseView::kOpen;
+        const modesel::MotionSeq& sq = hud_seqs_.at((v.state == game::PauseView::kClosing ? kSeqPauseOut : kSeqPauseIn) + kSeqPauseVersus);
+        const int64_t c = open ? static_cast<int64_t>(sq.length) : std::clamp<int64_t>(v.c, 0, sq.length);
+        for (const modesel::MotionTrack& tr : sq.tracks) {
+            const int prop = static_cast<int>(tr.prop);
+            cx.ov[{kTocPauseVersus, tr.obj}][prop] = std::clamp(sq.value_bezier(tr.obj, tr.prop, c, kit.node_default(kTocPauseVersus, tr.obj, prop)), 0.0, 1.0);
+        }
+        const modesel::MotionSeq& mark = hud_seqs_.at(kSeqMark);
+        for (uint32_t i = 0; i < 2; ++i)
+            cx.ov[{kTocPauseVersus, kMark + i}][kPropAlpha] =
+                open && static_cast<int>(i) == v.row ? std::clamp(mark.value_bezier(0, kPropAlpha, v.row_c % (static_cast<int64_t>(mark.length) + 1), 1.0), 0.0, 1.0) : 0.0;
+        kit.walk(cx, kTocPauseVersus, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (!open) return;
+        const double gx = kit.node_default(kTocPauseVersus, kTexts, kPropX), gy = kit.node_default(kTocPauseVersus, kTexts, kPropY);
+        for (uint32_t i = 0; i < 2; ++i) {
+            home::HomeArt::Box b = kit.box(kTocPauseVersus, kText + i);
+            b.x += static_cast<int>(gx);
+            b.y += static_cast<int>(gy);
+            const std::vector<uint32_t> codes = kit.msg(i == 0 ? 0x36Cu : 0x37Du);
+            std::vector<int> advs;
+            for (uint32_t code : codes) advs.push_back(kit.adv(code));
+            kit.line(cx, codes, advs, b, 32, 16, 0, 2, 0);
+        }
+        return;
+    }
     const bool six = Pause::rows(v.menu) > Pause::kRows;   // with RETRY or AGAIN: the same picture with one row more
     const uint32_t scene = six ? kTocPauseSix : kTocPause;
     const uint32_t kMark0 = six ? 27 : 23, kChoiceMark0 = six ? 22 : 18, kMusicBar = six ? 63 : 58, kEffectsBar = six ? 65 : 60,

@@ -25,14 +25,14 @@ struct PauseView {
 class RacePause {
 public:
     enum Row { kContinue, kMusic, kEffects, kVibration, kRetire, kRows, kAgain = kRows };
-    enum Menu { kRace, kPractice, kReplay };   // table 0x3D5F80: the others have the row RETRY or AGAIN under CONTINUE
+    enum Menu { kRace, kPractice, kReplay, kVersus };   // table 0x3D5F80: the others have the row RETRY or AGAIN under CONTINUE
     enum class Event { kNone, kMoved, kBlocked, kChanged, kOk, kCancel, kStart, kRetired, kAgainChosen };
     struct Values { int music = 15, effects = 15; bool vibration = true; };
 
     static constexpr int64_t kOpenLen = 30, kCloseLen = 10;   // lengths of the motion sequences 0x1F and 0x20
 
-    static int rows(int menu) { return menu == kRace ? kRows : kRows + 1; }
-    static int row_kind(int menu, int row) { return menu == kRace || row == 0 ? row : row == 1 ? static_cast<int>(kAgain) : row - 1; }
+    static int rows(int menu) { return menu == kVersus ? 2 : menu == kRace ? kRows : kRows + 1; }
+    static int row_kind(int menu, int row) { return menu == kVersus ? (row == 0 ? kContinue : kRetire) : menu == kRace || row == 0 ? row : row == 1 ? static_cast<int>(kAgain) : row - 1; }
 
     void open(const Values& v, Menu menu = kRace) {
         v_ = PauseView{};

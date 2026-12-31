@@ -281,7 +281,9 @@ FUN_001EAC50 / FUN_001E8F40 with result type 9, page scene 19238, popup 19224 (F
 ## State of the port
 Menus (states 0 to 13) are ported: `vs_scene.{h,cpp}` (rules, question, kind of car), `record_course` with `versus` (course and conditions),
 `day_shop_*` with `versus` = 1 or 2 (makers, car, colour, shift assist). Still pictures 38 to 52 dB against PCSX2_ref, cancel paths included.
-The race and its result page are missing: after the car of player 2 the port goes back to the course page.
+The race is `vs_race.{h,cpp}` (rules in `game/battle.cpp` with `BattleSetup::versus`), its result page the `versus` part of `battle_hud`. Missing: REPLAY (its
+icon is pale), the words NOW LOADING, replays of a VS race. The second memory card is not read. Standing result page 46 to 52 dB; popup 30.7 dB because of the
+pale icon; road pictures 27 to 30 dB (edges and road texture, as in race_view.md 6). After a contact of the cars the run differs slightly from the original.
 
 Seen in PCSX2_ref:
 - The question about collisions opens on YES, its help bar is closed (no room for a text line).
@@ -290,3 +292,9 @@ Seen in PCSX2_ref:
 - The label of the kind of car appears about 19 frames later for player 2 than for player 1.
 - The race starts with the countdown and "SPEED KING STYLE READY" in both halves; when the other car reaches the goal, the word CONCLUDE stands in
   both halves, then fade out and the result page ("1P WIN!!" / "2P WIN!!" blinks) with the popup RETRY, REPLAY, EXIT. EXIT goes to the course page.
+- Both halves show the view from the driver's seat, not the camera behind the car (6.1 is wrong there); the cars stand side by side at the start.
+- A half has no sky and no hills: background, draw distance and fog are those of group 2 of the scene record (100 m on most courses). There is no vertical filter
+  as in a one-player race: each field is drawn on its own rows (field 0 is row 2r + 1 of the port, field 1 row 2r).
+- START of either pad opens a menu with CONTINUE and EXIT (19245). EXIT goes to the course page without a result page.
+- CA KING shows the large points of both players all the time, 0 outside the caps.
+- GUESS: both pads move in the menu, whoever opened it; Collision NO shows the other car half through.

@@ -47,6 +47,7 @@ class BattleHud;
 
 namespace versus {
 class VersusScene;
+class VersusRace;
 }
 namespace record {
 class RecordArt;
@@ -155,6 +156,7 @@ class HomeArt {
     friend class race::BattleHud;    // battle HUD (battle_hud.h) too
     friend class record::RecordArt;
     friend class versus::VersusScene;
+    friend class versus::VersusRace;
     friend class tour::TourArt;
     friend class tour::EndingArt;
     friend class theater::TheaterArt;
