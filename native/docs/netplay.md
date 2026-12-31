@@ -56,4 +56,4 @@ Measured on one PC with the session alone (both sides, 12 s each, before = own i
 | the same, pauses 150 ms | 2.0 ticks | 0 | 7.6 % | 0 % | 132 ms | none |
 | 40 ms, jitter 15, loss 3 % | 5.5 ticks | 0 | 1.0 % | 0 % | 18 ms | none |
 
-In whole races (3 ms with pauses of 80 ms, and 40 ms) the other car was at most 1 cm off its guess from one tick to the next; all steps of a tick took 1 to 2 ms on average.
+In whole races (3 ms with pauses of 80 ms, and 40 ms; SP with some 400 ticks of contact damage too) the other car was at most 3 cm off its guess from one tick to the next; all steps of a tick took 1 to 2 ms on average.

@@ -185,7 +185,7 @@ private:
     int64_t guessed_n_ = -1;            // the newest tick shown, and where the other car was in it
     std::array<float, 3> guessed_at_{};
     float off_max_ = 0.0f;              // how far the guess was off (for the log)
-    int off_count_[3] = {};             // over 5 cm, 20 cm, 1 m
+    int touches_ = 0, off_count_[3] = {};             // over 5 cm, 20 cm, 1 m
     bool to_present_ = false, camera_reset_ = false, heard_ = false;
     bool stepped_ = false;   // a step of this race was run
     bool retired_ = false;

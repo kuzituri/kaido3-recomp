@@ -140,6 +140,8 @@ void VersusRace::begin(int64_t first_label) {
     if (rq_.local >= 0 && !replay_) label_ = first_label;
     held_ = known_n_ = 0;
     guessed_n_ = -1;
+    touches_ = off_count_[0] = off_count_[1] = off_count_[2] = 0;
+    off_max_ = 0.0f;
     kept_.on = to_present_ = camera_reset_ = heard_ = false;
     last_ = Step{};
     stepped_ = false;
@@ -395,7 +397,7 @@ void VersusRace::run() {
         end_ = L;
         page_.ended = true;
         result_.set_versus({battle_.sp().player_won ? 1 : battle_.sp().rival_won ? 2 : 3, mode_msg(rq_.mode)});
-        if (log_ && rq_.local >= 0) log_info("versus: other car off its guess: worst %.2f m, over 5 cm %d, 20 cm %d, 1 m %d times", off_max_, off_count_[0], off_count_[1], off_count_[2]);
+        if (log_ && rq_.local >= 0) log_info("versus: other car off its guess: worst %.2f m, over 5 cm %d, 20 cm %d, 1 m %d times; %d ticks with contact (SP)", off_max_, off_count_[0], off_count_[1], off_count_[2], touches_);
         if (log_) log_info("versus: end tick=%llu winner=%d time=%lld points=%d/%d sp=%d/%d", static_cast<unsigned long long>(clock_),
                            battle_.sp().player_won ? 1 : battle_.sp().rival_won ? 2 : 3, static_cast<long long>(battle_.sp().clock_ticks), battle_.ca().total(),
                            battle_.ca2().total(), battle_.sp().sp[0], battle_.sp().sp[1]);
@@ -437,6 +439,7 @@ void VersusRace::simulate(int64_t n, const PadFrame pads[2], bool guess) {
     }
     if (replay_) ++replay_at_;
     battle_.step(in[0], s.go, &in[1]);
+    if (!guess && (battle_.sp_contact_hit(0) || battle_.sp_contact_hit(1))) ++touches_;
     if (n == guessed_n_ && rq_.local >= 0 && !replay_) {
         guessed_n_ = -1;
         const auto at = battle_.car(1 - rq_.local).body_origin();
