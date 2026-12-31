@@ -26,8 +26,8 @@ int64_t Tour::length_out() const {
 }
 
 int64_t Tour::exit_label() const {
-    if (leave < 0 || goal == Goal::kSetting || goal == Goal::kCourse) return -1;   // those come back here
-    return leave + kFadeOut + load_waits::frames(goal == Goal::kRace ? 368 : 14, 1);
+    if (leave < 0 || goal == Goal::kSetting || goal == Goal::kCourse || goal == Goal::kRace) return -1;   // those come back here
+    return leave + kFadeOut + load_waits::frames(14, 1);
 }
 
 void Tour::open_groups(int64_t from) {
@@ -145,7 +145,8 @@ Tour::Event Tour::tick(int64_t L, uint16_t edges) {
             return Event::kOk;
         case Page::kRanking: turn(L, Page::kMenu); return Event::kOk;
         case Page::kShift:
-            return Event::kBlocked;   // not ported yet
+            assist = ask == 0;
+            return go(Goal::kRace);
         case Page::kEnd: turn(L, ask == 0 ? Page::kSave : Page::kMenu); return Event::kOk;
         case Page::kSave: return go(ask == 0 ? Goal::kSave : Goal::kSelect);
         }

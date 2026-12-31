@@ -22,6 +22,7 @@ constexpr uint32_t kTocBattlePoints = 19195;   // CA battle: TOTAL POINT, CLEAR 
 constexpr uint32_t kTocBattleTimes = 19199;    // TA battle: car, CLEAR TIME, PLAYER'S TIME
 constexpr uint32_t kTocNextCap = 19196;        // test of kind 6: NEXT CAP CLEAR POINT, REST THE CAP (FUN_001F2880)
 constexpr uint32_t kTocSpTimes = 19200;        // race of kind 5: SP bar, CLEAR TIME, PLAYER'S TIME
+constexpr uint32_t kTocTourTimes = 19205;      // RECORD TOUR (FUN_001EFDE0)
 constexpr uint32_t kTocRecordTimes = 19204;    // TA of RECORD CHALLENGE (FUN_001F02B0)
 constexpr uint32_t kTocGymCa = 19201;          // GYMKHANA CA panel
 constexpr uint32_t kTocGymTa = 19202;          // GYMKHANA TA panel
@@ -94,7 +95,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocRecordTimes, kTocNextCap, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocRecordTimes, kTocTourTimes, kTocNextCap, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -291,6 +292,35 @@ void RaceHud::draw(const home::HomeArt& kit, const HudState& st, const GpuTextur
         cx.ov[{kTocSpTimes, 0}][kPropSx] = 68.0 * st.sp;
         cx.ov[{kTocSpTimes, 1}][kPropSx] = 68.0 * (st.sp + st.sp_trail);
         kit.walk(cx, kTocSpTimes, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    } else if (st.tour) {
+        constexpr int kRows = 4;
+        const auto clock = [&](uint32_t part, int64_t value, uint32_t digits) {
+            const int64_t t = std::clamp<int64_t>(value, 0, 99LL * 60000 + 59999);
+            const int64_t m = t / 60000, s = t / 1000 % 60, ms = t % 1000;
+            const int64_t d[7] = {m / 10, m % 10, s / 10, s % 10, ms / 100, ms / 10 % 10, ms % 10};
+            for (uint32_t i = 0; i < 7; ++i) cx.frame_ov[{kTocTourTimes, part + i}] = digits + static_cast<uint32_t>(d[i]);
+        };
+        clock(0, st.time_ms, 0);
+        clock(7, st.loss_ms, 0);
+        cx.ov[{kTocTourTimes, 0x53u}][kPropAlpha] = 0.0;   // the sign of a negative time
+        for (uint32_t i = 0, v = static_cast<uint32_t>(std::clamp(st.hits, 0, 999)); i < 3; ++i, v /= 10) cx.frame_ov[{kTocTourTimes, 0x10u - i}] = v % 10;
+        const int n = static_cast<int>(st.sections.size()), first = std::max(n - kRows, 0);
+        for (int i = 0; i < kRows; ++i) {   // from the bottom, the newest one on top; dashes for those to come
+            cx.frame_ov[{kTocTourTimes, 0x42u - static_cast<uint32_t>(i)}] = 0x22u + static_cast<uint32_t>(first + i);
+            const uint32_t at = 0x2Cu - static_cast<uint32_t>(i) * 7u;
+            if (first + i < n) clock(at, st.sections[static_cast<size_t>(first + i)], 0x0D);
+            else for (uint32_t p = 0; p < 7; ++p) cx.frame_ov[{kTocTourTimes, at + p}] = 0x17u;
+        }
+        cx.frame_ov[{kTocTourTimes, 0x52u}] = 28u + static_cast<uint32_t>(st.drive_icon);
+        kit.walk(cx, kTocTourTimes, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+        const auto name = [&](uint32_t part, const std::vector<uint32_t>& codes) {
+            std::vector<int> advs;
+            for (uint32_t c : codes) advs.push_back(c < 100 ? kPitchSmall : 24);
+            kit.line(cx, codes, advs, kit.box(kTocTourTimes, part), 24, 16, 0, kLabelFont, kLabelBank);
+        };
+        name(0x45, kit.msg(maker_id_));
+        name(0x46, kit.msg(0x142u + car_model_));
+        name(0x44, kit.msg(0x16u + car_model_));
     } else if (st.record) {
         const auto clock = [&](uint32_t part, int64_t value) {
             const int64_t t = std::clamp<int64_t>(value < 0 ? 99LL * 60000 + 59999 : value, 0, 99LL * 60000 + 59999);
@@ -710,6 +740,7 @@ void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, Words words, c
     cx.frame_ov[{kTocCountdown, 9}] = words == Words::kSponsor ? 25u : words == Words::kCategory ? 23u : words == Words::kBattle ? 17u : words == Words::kPractice ? 20u : words == Words::kAttack ? 27u : 30u;
     cx.frame_ov[{kTocCountdown, 10}] = words == Words::kSponsor ? 26u : words == Words::kCategory ? 24u : words == Words::kPractice ? 21u : 18u;
     cx.frame_ov[{kTocCountdown, 11}] = words == Words::kBattle ? 19u : 31u;
+    if (words == Words::kTour) cx.frame_ov[{kTocCountdown, 9}] = 33u, cx.frame_ov[{kTocCountdown, 10}] = 34u, cx.frame_ov[{kTocCountdown, 11}] = 22u;   // RECORD / TOUR / READY
     if (words == Words::kAttack) cx.frame_ov[{kTocCountdown, 11}] = caps ? 28u : 29u;   // ATTACK / FOR / CA STYLE or TA STYLE (SEEN: TA)
     if (words == Words::kPractice || words == Words::kSponsor) cx.frame_ov[{kTocCountdown, 11}] = 22u;   // READY (SEEN: test of a sponsor)
 

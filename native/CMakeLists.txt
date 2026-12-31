@@ -218,6 +218,7 @@ add_executable(kaido_native
     src/scenes/race_course.cpp
     src/scenes/race_hud.cpp
     src/scenes/battle_hud.cpp
+    src/scenes/tour_result.cpp
     src/scenes/replay_save.cpp
     src/scenes/race_scene.cpp
     src/scenes/env_layer_b.cpp

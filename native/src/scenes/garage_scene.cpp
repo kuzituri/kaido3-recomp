@@ -321,6 +321,7 @@ void GarageScene::start_record_race(int64_t first_label, const RecordRace& race)
     dev_battle_id_ = -1;
     parking_battle_ = sponsor_race_ = false;
     practice_race_ = record_race_ = true;
+    tour_race_ = false;
     record_race_exit_ = -1;
     record_request_ = race;
     practice_.course = race.course;
@@ -672,6 +673,10 @@ void GarageScene::set_category_result(int rnk) {
 }
 
 void GarageScene::set_record_result() {
+    if (tour_race_) {
+        set_tour_result();
+        return;
+    }
     const game::BattleSpState& sp = battle_.sp();
     race::BattleResult::RecordInfo v;
     v.circuit = record_request_.course > 10;   // 10 = LONG COURSE
@@ -794,7 +799,7 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
             const int rnk = game::category_rank(category_race_ev_, won, false, points, time_frames);
             set_category_result(rnk);
         }
-        if (record_race_ && !battle_result_.record()) set_record_result();
+        if (record_race_ && !battle_result_.record() && !battle_result_.tour()) set_record_result();
         battle_result_.update(in, true, battle_.sp().player_won);
         if (battle_result_.done()) {
             if (battle_result_.item() == 2) start_replay(L);
@@ -1280,6 +1285,10 @@ void GarageScene::leave_practice(int64_t L) {
     if (record_race_) {
         restore_car();
         record_race_ = false;
+        if (tour_race_) {
+            leave_tour_race(L);
+            return;
+        }
         record_race_exit_ = L + load_waits::frames(1, 1);
         return;
     }
@@ -1549,6 +1558,7 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
             }
             race_hud_state_.loss_ms = sp.loss_ms;
             race_hud_state_.hits = sp.hits;
+            if (tour_race_) race_hud_state_.sections = sp.sections;
             race_hud_state_.check = 0;
             if (record_race_ && !sp.ended && !sp.sections.empty()) {   // CHECK POINT n for 60 ticks
                 int64_t end_ms = 0;
@@ -4096,6 +4106,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     race_hud_state_ = race::HudState{};
     race_hud_state_.time_ms = alone ? 0 : -1;
     race_hud_state_.record = record_race_;
+    race_hud_state_.tour = tour_race_;
     race_hud_state_.best_ms = record_race_ ? record_request_.best_ms : -1;
     race_hud_state_.limit_ms = tape_on_ ? (alone && !solo ? tape_.limit_ms : -1)
                              : (cat_ca || gym_ca) ? static_cast<int64_t>(category_race_ev_.ca_limit_frames) * 1000 / 60
@@ -4471,6 +4482,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
                 using Words = race::RaceHud::Words;
                 const Words words = tape_on_ ? (tape_.race_type == 0 ? Words::kAttack : tape_.race_type != 2 ? Words::kPractice : Words::kBattle)
                                   : category_race_ && category_race_ev_.kind != 5 ? Words::kCategory
+                                  : tour_race_ ? Words::kTour
                                   : record_race_ ? Words::kAttack
                                   : practice_race_ ? Words::kPractice
                                   : sponsor_race_ ? Words::kSponsor

@@ -8,6 +8,7 @@
 #include <tuple>
 #include <vector>
 
+#include "game/record_tour.h"
 #include "game/battle.h"
 #include "input/pad_state.h"
 #include "render/renderer.h"
@@ -56,6 +57,7 @@ public:
         kDriving,
         kBanner,
         kResult,
+        kTurn,   // RECORD TOUR: to another page behind the black
         kPopupIntro,
         kPopupInput,
         kPopupOutro,
@@ -94,6 +96,24 @@ public:
         int hits = 0, points = 0;
         std::string password;                          // 20 characters, empty = dashes
     };
+    // RECORD TOUR: four pages one after the other and a popup with three icons.
+    enum class TourPage { kPlayer, kStage, kTotal, kPlace };
+    static constexpr int kTourRows = 6;   // of the tables
+    struct TourInfo {
+        int group = 0, stage = 0, place = 0, points = 0;
+        uint32_t maker = 0, model = 0;
+        std::vector<int64_t> sections, reference;
+        int64_t loss_ms = 0;
+        int hits = 0;
+        bool retired = false;
+        std::vector<game::TourEntry> order;    // of the stage
+        std::vector<game::TourTotal> totals;   // with this stage
+    };
+    void set_tour(const TourInfo& info);
+    bool tour() const { return tour_on_; }
+    const TourInfo& tour_info() const { return tour_; }
+    TourPage tour_page() const { return tour_page_; }
+    int tour_top() const { return tour_top_; }   // first row of the table
     void set_record(const RecordInfo& info) { record_on_ = true, record_ = info; }
     bool record() const { return record_on_; }
     const RecordInfo& record_info() const { return record_; }
@@ -101,7 +121,7 @@ public:
     State state() const { return state_; }
     bool banner_active() const { return state_ == State::kBanner; }
     bool result_active() const {
-        return state_ == State::kResult || state_ == State::kPopupIntro || state_ == State::kPopupInput ||
+        return state_ == State::kResult || state_ == State::kTurn || state_ == State::kPopupIntro || state_ == State::kPopupInput ||
                state_ == State::kPopupOutro || state_ == State::kFadeOut;
     }
     bool popup_active() const {
@@ -117,7 +137,7 @@ public:
     int popup_cursor() const { return popup_cursor_; }
     bool solo() const { return solo_; }
     bool category() const { return category_; }
-    int item() const { return record_on_ ? kRecordItems[popup_cursor_] : category_ ? (popup_cursor_ == 0 ? 0 : 2) : solo_ ? popup_cursor_ + 1 : popup_cursor_ == 0 ? 0 : popup_cursor_ + 1; }   // 0 CONTINUE, 1 RETRY, 2 REPLAY, 3 REPLAY SAVE, 4 EXIT
+    int item() const { return tour_on_ ? kTourItems[popup_cursor_] : record_on_ ? kRecordItems[popup_cursor_] : category_ ? (popup_cursor_ == 0 ? 0 : 2) : solo_ ? popup_cursor_ + 1 : popup_cursor_ == 0 ? 0 : popup_cursor_ + 1; }   // 0 CONTINUE, 1 RETRY, 2 REPLAY, 3 REPLAY SAVE, 4 EXIT
     int fade_a128() const;
     void open_retired();   // the page right after the race went dark, without a banner
     bool retired() const { return retired_; }   // REPLAY and REPLAY SAVE are dark
@@ -139,6 +159,12 @@ private:
     CategoryInfo cat_{};
     static constexpr int kRecordItems[5] = {1, 2, 3, 5, 4};   // 5 = save the ghost
     bool record_on_ = false;
+    static constexpr int kTourItems[3] = {2, 3, 6};   // 6 = NEXT STAGE
+    bool tour_on_ = false;
+    TourInfo tour_;
+    TourPage tour_page_ = TourPage::kPlayer, tour_next_ = TourPage::kPlayer;
+    int tour_top_ = 0;
+    void open_tour_page(TourPage page);
     RecordInfo record_;
 };
 
@@ -180,6 +206,8 @@ private:
     void draw_map(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_page_fade(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_record_result(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const BattleHudState& st, const BattleResult& res) const;
+    static uint32_t weather_name(int weather);   // message
+    void draw_tour_result(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const BattleHudState& st, const BattleResult& res) const;
     void draw_result(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
                      const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_popup(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb, std::vector<GsDraw>& out) const;

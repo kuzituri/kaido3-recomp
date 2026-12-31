@@ -61,6 +61,8 @@ struct HudState {
     int64_t check_ms = 0, check_diff = 0;
     bool check_best = false;       // there is a record to compare with
     int hits = 0;
+    bool tour = false;             // RECORD TOUR in place of it: no BEST TIME, but the last four sections
+    std::vector<int64_t> sections;
     int target_points = 0;     // battle of kind 1: CLEAR POINT
     int next_cap = -1;         // test of kind 6: NEXT CAP CLEAR POINT, -1 = none
     double sp = -1.0, sp_trail = 0.0;   // race of kind 5: the SP bar in place of the names (0..1), -1 = none
@@ -87,7 +89,7 @@ public:
     void draw_mirror_frame(const home::HomeArt& kit, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw(const home::HomeArt& kit, const HudState& st, const GpuTexture& fb, std::vector<GsDraw>& out, bool battle = false) const;
     // Race-start countdown overlay (package 19191, motion bank 19077 seq 27 at c_seq = n - 2).
-    enum class Words { kTestRun, kBattle, kPractice, kCategory, kAttack, kSponsor };   // the words beside the digits
+    enum class Words { kTestRun, kBattle, kPractice, kCategory, kAttack, kSponsor, kTour };   // the words beside the digits
     void draw_countdown(const home::HomeArt& kit, int64_t n, Words words, const GpuTexture& fb, std::vector<GsDraw>& out, bool caps = false) const;
 
     // The menu of the START button over everything else.

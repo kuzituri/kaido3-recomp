@@ -578,11 +578,16 @@ private:
     void open_tour_setting(int64_t L);
     void tick_tour_setting(int64_t L, const PadFrame& in);
     void back_to_tour(int64_t first);
+    void start_tour_race(int64_t L);
+    void set_tour_result();
+    void leave_tour_race(int64_t L);
     int tour_weather(int stage) const;
     tour::Ranking tour_ranking(const tour::Tour& v) const;
     void tick_tour(int64_t L, const PadFrame& in);
     void draw_tour(int64_t L, GsBatch& gs);
     bool tour_on_ = false;
+    bool tour_race_ = false;   // with record_race_: the race of a stage
+    game::TourStage tour_run_;
     bool tour_course_on_ = false, tour_setting_on_ = false;   // COURSE INFORMATION and SETTING over the page
     int64_t tour_end_ = -1;   // as record_cars_end_
     tour::Tour tour_;

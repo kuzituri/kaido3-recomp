@@ -128,9 +128,80 @@ void GarageScene::tick_tour_setting(int64_t L, const PadFrame& in) {
         audio::sound().cue(e == Event::kMove ? audio::kCueMove : e == Event::kBlocked ? audio::kCueBlocked : e == Event::kOk ? audio::kCueOk : audio::kCueCancel);
 }
 
+// GO RACE: the rivals run first (their times are made now), then the player.
+void GarageScene::start_tour_race(int64_t L) {
+    const int stage = tour_.stage, course = game::tour_course(stage);
+    tour_run_ = game::read_tour_stage(*save_, stage);
+    game::generate_rivals(tour_run_, tour_data_, stage, tour_.group, tour_rng_);
+    game::fit_tour_tyres(dealer_data_.parts, tour_car_.data(), course, tour_weather(stage));
+    restore_dealer_special();
+    tour_on_ = false;
+    tour_end_ = -1;
+
+    tape_left_ = false;
+    enter_ = L;
+    dev_battle_id_ = -1;
+    parking_battle_ = sponsor_race_ = false;
+    practice_race_ = record_race_ = tour_race_ = true;
+    record_race_exit_ = -1;
+    RecordRace race;
+    race.course = stage;   // the stages are in the order of the course lists
+    race.weather = tour_run_.weather;
+    race.category = 1;
+    race.car.model = tour_.car();
+    race.car.assist = tour_.assist;
+    record_request_ = race;
+    practice_.course = race.course;
+    practice_.kind = 2;
+    practice_.assist = tour_.assist ? 0 : 1;
+    borrow_car(tour_car_.data(), false);
+    start_race(L, L);
+    if (log_) log_info("tour: race of stage %d, group %d, car %d, weather %d (label %lld)", stage + 1, tour_.group, tour_.car(), tour_run_.weather, static_cast<long long>(L));
+}
+
+void GarageScene::set_tour_result() {
+    const game::BattleSpState& sp = battle_.sp();
+    const int stage = tour_.stage;
+    game::finish_stage(tour_run_, tour_data_, stage, sp.ended, sp.sections, sp.loss_ms, sp.hits);
+    race::BattleResult::TourInfo v;
+    v.group = tour_.group;
+    v.stage = stage;
+    v.place = tour_run_.place;
+    v.points = game::tour_points(tour_run_.place);
+    v.model = static_cast<uint32_t>(tour_.car());
+    v.maker = static_cast<uint32_t>(dayshop::DayShopArt::catalogue_stats(art_.kit(), tour_.car(), dealer_data_).maker_msg);
+    v.sections = tour_run_.sections;
+    v.reference.assign(tour_run_.reference.begin(), tour_run_.reference.begin() + tour_run_.reference_count);
+    v.loss_ms = tour_run_.loss_ms;
+    v.hits = tour_run_.hits;
+    v.retired = tour_run_.retired;
+    v.order = tour_run_.order;
+    v.totals = game::tour_totals(*save_, stage, &tour_run_);
+    battle_result_.set_tour(v);
+    if (log_) log_info("tour: stage %d place %d, %d points, retired %d", stage + 1, v.place + 1, v.points, v.retired ? 1 : 0);
+}
+
+// The run goes into the block of the save (in memory) and the menu of the next stage opens.
+void GarageScene::leave_tour_race(int64_t L) {
+    tour_race_ = false;
+    game::commit_stage(*save_, tour_data_, tour_run_, tour_rng_);
+    const int64_t first = L + load_waits::frames(60, 4);
+    tour_on_ = true;
+    tour_.stage = std::min(game::tour_stage(*save_), game::kTourStages - 1);
+    tour_.item = tour::Tour::kSetting;
+    tour_log_ = {};
+    back_to_tour(first);
+    audio::sound().music(audio::kSongTitle, 0, 16);
+}
+
 void GarageScene::tick_tour(int64_t L, const PadFrame& in) {
     using Event = tour::Tour::Event;
     using Page = tour::Tour::Page;
+    if (tour_.goal == tour::Tour::Goal::kRace && tour_.leave >= 0) {
+        tour_log_.keep(L, tour_);
+        if (L >= tour_.leave + 40) start_tour_race(L);
+        return;
+    }
     if (tour_.exit_label() >= 0 && L >= tour_.exit_label()) return;   // the owner calls leave_tour
     const int64_t first = tour_.first;
     const bool table = tour_.page == Page::kRanking;
@@ -206,7 +277,7 @@ void GarageScene::draw_tour(int64_t L, GsBatch& gs) {
         for (const GsDraw& d : page) emit_draw(d, gs);
         return;
     }
-    if ((tour_course_on_ || tour_setting_on_) && L >= tour_.leave + 40) {
+    if (L < tour_log_.at(L).first || ((tour_course_on_ || tour_setting_on_) && L >= tour_.leave + 40)) {
         gs.clear_target(fb_);
         return;
     }

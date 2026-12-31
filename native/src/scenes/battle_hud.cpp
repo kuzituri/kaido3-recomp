@@ -1,4 +1,5 @@
 #include "scenes/battle_hud.h"
+#include "scenes/load_waits.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,6 +25,9 @@ constexpr uint32_t kTocResBg = 19214;
 constexpr uint32_t kTocPopup = 19221, kTocPopupSolo = 19220;
 constexpr uint32_t kTocReplayList = 19274, kTocReplayInfo = 19275, kTocReplayRecord = 19276, kTocCard = 19669;   // REPLAY SAVE
 constexpr uint32_t kTocRecordBg = 19216, kTocRecordRes = 19233, kTocRecordShort = 19271, kTocPopupRecord = 19222;   // RECORD CHALLENGE
+constexpr uint32_t kTocTourBg = 19217, kTocPopupTour = 19223;   // RECORD TOUR
+constexpr int kSeqPopupTourIn = 0x3C, kSeqPopupTourOut = 0x3D;
+constexpr int kTourGap = 4;            // between two pages of RECORD TOUR
 constexpr uint32_t kTocTotal = 19228;   // PRACTICE and the bar of the total
 constexpr uint32_t kTocCategoryRes = 19227; // category race result panel
 constexpr uint32_t kTocResult = 19225;
@@ -146,6 +150,7 @@ bool load_pkg_if_needed(const BuildToc& toc, const IFileSource& game, std::map<u
 
 // ------------------------------------------------------------------ BattleResult
 bool BattleResult::icon_on(int i) const {
+    if (tour_on_) return i == 2 || (i == 0 && !retired_ && !tour_.retired);   // REPLAY SAVE is not ported for this mode
     if (record_on_) return i == 0 || i == 4 || !retired_;
     const bool replay = i == 1;
     const bool save = !category_ && i == 2;
@@ -167,6 +172,7 @@ int BattleResult::fade_a128() const {
         const int64_t n = std::min<int64_t>(c_ - fade_start, kBannerFadeLen);
         return static_cast<int>(std::min<int64_t>(128, n * 128 / 20));
     }
+    if (state_ == State::kTurn) return static_cast<int>(std::min<int64_t>(128, c_ * 128 / kPageFadeLen));
     if (state_ == State::kFadeOut) {
         return static_cast<int>(std::min<int64_t>(128, c_ * 128 / kLeaveFadeLen));
     }
@@ -188,6 +194,22 @@ void BattleResult::reopen() {
     c_ = 0;
     closing_ = false;
     fade_in_ = kPageFadeLen;
+}
+
+void BattleResult::set_tour(const TourInfo& info) {
+    tour_on_ = true;
+    tour_ = info;
+    open_tour_page(TourPage::kPlayer);
+}
+
+void BattleResult::open_tour_page(TourPage page) {
+    tour_page_ = page;
+    int at = 0;
+    if (page == TourPage::kStage)
+        while (at < static_cast<int>(tour_.order.size()) && tour_.order[static_cast<size_t>(at)].id != game::kTourPlayer) ++at;
+    if (page == TourPage::kTotal)
+        while (at < static_cast<int>(tour_.totals.size()) && tour_.totals[static_cast<size_t>(at)].id != game::kTourPlayer) ++at;
+    tour_top_ = std::max(at - kTourRows + 1, 0);   // GUESS: the player is the last row in sight
 }
 
 void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
@@ -219,10 +241,35 @@ void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
             win_blink_c_ = 0;
         }
         break;
+    case State::kTurn:
+        if (c_ >= kPageFadeLen + load_waits::frames(kTourGap, 1)) {
+            open_tour_page(tour_next_);
+            state_ = State::kResult;
+            c_ = win_blink_c_ = 0;
+            fade_in_ = kPageFadeLen;
+        }
+        break;
     case State::kResult:
+        if (tour_on_ && fade_in_ > 0) break;
+        if (tour_on_ && (ok ? tour_page_ != TourPage::kPlace : cancel && tour_page_ != TourPage::kPlayer)) {
+            audio::sound().cue(ok ? audio::kCueOk : audio::kCueCancel);
+            tour_next_ = static_cast<TourPage>(static_cast<int>(tour_page_) + (ok ? 1 : -1));
+            state_ = State::kTurn;
+            c_ = 0;
+            break;
+        }
+        if (tour_on_ && (tour_page_ == TourPage::kStage || tour_page_ == TourPage::kTotal)) {
+            const int rows = static_cast<int>(tour_page_ == TourPage::kStage ? tour_.order.size() : tour_.totals.size());
+            const int step = (edges & pad::kDown) != 0 ? 1 : (edges & pad::kUp) != 0 ? -1 : 0;
+            const int to = std::clamp(tour_top_ + step, 0, std::max(rows - kTourRows, 0));
+            if (to != tour_top_) {
+                tour_top_ = to;
+                audio::sound().cue(audio::kCueMove);
+            }
+        }
         if (ok) {
             audio::sound().cue(audio::kCueOk);
-            popup_cursor_ = 0;
+            popup_cursor_ = tour_on_ && !icon_on(0) ? 2 : 0;
             state_ = State::kPopupIntro;
             c_ = 0;
         } else if (cancel) {
@@ -239,7 +286,7 @@ void BattleResult::update(const PadFrame& in, bool ended, bool player_won) {
     case State::kPopupInput:
         if (left || right) {
             // Around the ends, the pale icons are left out (SEEN rb3).
-            const int n = record_on_ ? 5 : category_ ? 2 : solo_ ? 4 : 3;
+            const int n = tour_on_ ? 3 : record_on_ ? 5 : category_ ? 2 : solo_ ? 4 : 3;
             int to = popup_cursor_;
             do to = (to + (right ? 1 : n - 1)) % n;
             while (to != popup_cursor_ && !icon_on(to));
@@ -289,7 +336,7 @@ bool BattleHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, i
     if (!r.create_render_target(160, 208, map_rt_, err, true)) return false;
     course_name_toc_ = course_name_toc(course);
     for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocGapPanel, kTocBanner, kTocResBg,
-                        kTocPopup, kTocPopupSolo, kTocRecordBg, kTocRecordRes, kTocRecordShort, kTocPopupRecord, kTocReplayList, kTocReplayInfo, kTocReplayRecord, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
+                        kTocPopup, kTocPopupSolo, kTocRecordBg, kTocRecordRes, kTocRecordShort, kTocPopupRecord, kTocTourBg, kTocPopupTour, 19234u, 19235u, 19236u, 19237u, 19279u, kTocReplayList, kTocReplayInfo, kTocReplayRecord, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
         if (!load_pkg_if_needed(toc, game, kit.pk_, id, err)) return false;
     }
     if (course_name_toc_ != 0 && !load_pkg_if_needed(toc, game, kit.pk_, course_name_toc_, err)) {
@@ -407,6 +454,8 @@ std::vector<uint16_t> BattleHud::raw_msg(const home::HomeArt& kit, uint32_t mid)
     }
     return kit.raw_msg(mid);
 }
+
+uint32_t BattleHud::weather_name(int weather) { return weather_msg(weather); }
 
 std::vector<uint32_t> BattleHud::plain_msg(const home::HomeArt& kit, uint32_t mid) const {
     std::vector<uint32_t> out;
@@ -865,6 +914,17 @@ void BattleHud::draw_overlay(const home::HomeArt& kit, const BattleHudState& st,
     } else if (res.result_active()) {
         draw_result(kit, st, res, fb, out);
         if (res.popup_active()) draw_popup(kit, res, fb, out);
+        if (res.tour()) {
+            if (res.popup_active()) {   // the title lies over the shade
+                home::HomeArt::Ctx cx;
+                cx.fb = &fb;
+                cx.out = &out;
+                for (uint32_t p : {0u, 1u, 2u, 3u, 6u, 7u, 8u}) cx.ov[{kTocTourBg, p}][kPropAlpha] = 0.0;
+                kit.walk(cx, kTocTourBg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+            }
+            draw_page_fade(kit, res, fb, out);
+            return;
+        }
         if (res.record()) {   // its page has a header of its own; the title lies over the shade
             if (res.popup_active()) {
                 home::HomeArt::Ctx cx;
@@ -1010,6 +1070,14 @@ void BattleHud::draw_result(const home::HomeArt& kit, const BattleHudState& st, 
     cx.fb = &fb;
     cx.out = &out;
 
+    if (res.tour()) {
+        draw_tour_result(kit, cx, st, res);
+        kit.help_panel(cx, home::HomeArt::HelpBar::kClosed);
+        cx.ov[{kTocHelp, 0}][kPropBank] = 1.0;
+        if (res.tour_page() == BattleResult::TourPage::kPlayer) cx.ov[{kTocHelp, 2}][kPropBank] = 1.0;
+        kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+        return;
+    }
     if (res.record()) {
         draw_record_result(kit, cx, st, res);
         kit.help_panel(cx, home::HomeArt::HelpBar::kClosed);
@@ -1154,13 +1222,13 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
     home::HomeArt::Ctx cx;
     cx.fb = &fb;
     cx.out = &out;
-    const bool four = res.solo() && !res.category();
-    const bool five = res.record();
-    const uint32_t pkid = five ? kTocPopupRecord : four ? kTocPopupSolo : kTocPopup;
+    const bool four = res.solo() && !res.category() && !res.tour();
+    const bool five = res.record() && !res.tour();
+    const uint32_t pkid = res.tour() ? kTocPopupTour : five ? kTocPopupRecord : four ? kTocPopupSolo : kTocPopup;
     const uint32_t items = five ? 5 : four ? 4 : 3, label_part = five ? 24 : four ? 14 : 11;
     const uint32_t icon0 = five ? 0 : 2;
-    const int seq_in = five ? kSeqPopupRecordIn : four ? kSeqPopupSoloIn : kSeqPopupIn;
-    const int seq_out = five ? kSeqPopupRecordOut : four ? kSeqPopupSoloOut : kSeqPopupOut;
+    const int seq_in = res.tour() ? kSeqPopupTourIn : five ? kSeqPopupRecordIn : four ? kSeqPopupSoloIn : kSeqPopupIn;
+    const int seq_out = res.tour() ? kSeqPopupTourOut : five ? kSeqPopupRecordOut : four ? kSeqPopupSoloOut : kSeqPopupOut;
 
     if (res.state() == BattleResult::State::kPopupIntro) {
         play_seq(kit, cx, pkid, seq_in, std::min<int64_t>(res.counter(), kPopupInLen), false);
@@ -1188,8 +1256,11 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
     if (five) {
         for (uint32_t i = 0; i < items; ++i)
             if (!res.icon_on(static_cast<int>(i))) cx.ov[{pkid, i}][kPropAlpha] = 0.3;
+    } else if (res.tour()) {
+        for (uint32_t i = 0; i < items; ++i)
+            if (!res.icon_on(static_cast<int>(i))) cx.ov[{pkid, icon0 + i}][kPropAlpha] = 0.3;
     } else if (res.no_save()) cx.ov[{pkid, 4u}][kPropAlpha] = 0.3;
-    if (res.retired() && !five) {
+    if (res.retired() && !five && !res.tour()) {
         cx.ov[{pkid, 3u}][kPropAlpha] = 0.3;
         if (!res.category()) cx.ov[{pkid, 4u}][kPropAlpha] = 0.3;
     }
@@ -1198,7 +1269,8 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
     const int type = res.item();
     if (in_input || res.popup_stays()) {
         std::vector<uint32_t> label;
-        if (type == 0) label = plain_msg(kit, 0x36C);
+        if (type == 6) label = format_msg(kit, 0x35F, {plain_msg(kit, 0x390), plain_msg(kit, 0x3A1)});
+        else if (type == 0) label = plain_msg(kit, 0x36C);
         else if (type == 1) label = plain_msg(kit, 0x39B);
         else if (type == 4) label = plain_msg(kit, 0x37D);
         else if (type == 2) label = plain_msg(kit, 0x39A);
