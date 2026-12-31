@@ -77,3 +77,8 @@ cm and picture frame = count - 176. Put combined entries (`a-b:r2+cross`) before
 
 The place page at the end of RECORD TOUR (19691, 19692) is shown with the mean of two neighbouring rows in each field: field 0 = mean of rows 2r and 2r + 1, field 1 =
 mean of rows 2r - 1 and 2r. The port keeps the unfiltered picture. Compared with the same mean it has 40 to 50 dB in both fields (plain rows: 30 to 35 dB).
+
+## Pages with a course film behind them
+
+The film starts at a time that differs by a few frames from run to run of PCSX2_ref. Measure the lag of the film alone and of the page alone, then run the port with `--film-delay N` (N = difference,
+may be negative), so that both meet in one frame. The film has no field phase: compare field 1 with rows 2r + 1 of the port.

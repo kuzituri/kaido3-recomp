@@ -193,8 +193,8 @@ The pages of REPLAY THEATER (`replay_theater_state.h`, `open_ghosts`) without it
 - The page closes while the picture fades out. The confirmation fades in after every other screen (20 frames).
 - Guesses: no ghost of this course (text 0x43C, OK goes back to the ghost page) and a damaged file were not seen in PCSX2_ref.
 
-Compared (HAKONE, one ghost): check, list, question, loading, done 41 to 52 dB in both fields, the confirmation after it 43 dB or more. **Below 35:** the ghost page after CANCEL while the film
-comes in, 25 to 33 dB: the film starts some frames earlier or later from run to run. The race against a loaded ghost was run in the port only (same code as 14).
+Compared (HAKONE, one ghost): check, list, question, loading, done 41 to 52 dB in both fields, the confirmation after it 43 dB or more. The ghost page after CANCEL while the film
+comes in: the film starts some frames earlier or later from run to run; with `--film-delay -5` for this capture 36 to 52 dB (field 1 against rows 2r + 1). The race against a loaded ghost was run in the port only (same code as 14).
 
 ## 16. RECORD POINT EXCHANGE (sub menu states 16, 17; screen 0x20; SEEN xec, xer, xeb)
 
@@ -220,5 +220,6 @@ Screen 0x20: constructor FUN_00353520, vtable 0x3E3000, drawing FUN_00353B00 (co
 - Ported: courses `Course::open_exchange`, cars `DayShop::open_exchange`, in memory only. Not seen: the last course or car, the notices "all added", RP missing for a car, makers after a car that was
   not the first maker's (guess: the cursor starts at the first one).
 - Measured, cars (xeh, xei): makers 40 to 48 dB, car 37 to 39, question and notice 36 to 48; 23 to 34 dB while a window opens or closes (fields of a moving window) and one frame while the ring starts 29.4.
-- Compared (both fields): sub menu 35.1 to 52 dB, the left part (names, price, questions, notices) 44 to 54 dB. The film is a few frames off and has no field phase of its own: whole frames 23 to 38 dB
-  in the odd rows and while a window opens over a moving film. Change of the sub menu after the exit 34.7 and 35.2 dB at best in one frame (6700).
+- Compared (both fields): sub menu 35.1 to 52 dB, the left part (names, price, questions, notices) 44 to 54 dB. The film starts later than on the page of
+  TIME ATTACK (`film_wait` 41, FIT) and has no field phase of its own (field 1 against rows 2r + 1). With `--film-delay 6` for this capture (xec) whole frames have 35 to 53 dB; 26 to 34 dB is left in
+  single frames while a window opens or closes (3826, 3828, 4412 to 4422, 4426, 4428; the two at 3270 and 3280 34.6 and 34.9), because window and film are one or two labels apart. Change of the sub menu after the exit 34.7 and 35.2 dB at best in one frame (6700).

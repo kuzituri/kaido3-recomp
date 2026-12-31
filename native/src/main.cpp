@@ -535,6 +535,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     if (automated(app->opt)) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
 
     garage::CoursePreview::wait_for_pictures = app->opt.fixed_step;
+    load_waits::film_delay = app->opt.film_delay;
     load_waits::reference = app->opt.load_waits.empty() ? automated(app->opt) : app->opt.load_waits == "on";
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {

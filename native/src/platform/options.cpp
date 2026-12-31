@@ -43,6 +43,15 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
                 err = "--load-waits must be on or off, not '" + out.load_waits + "'";
                 return false;
             }
+        } else if (a == "--film-delay") {
+            std::string v;
+            if (!next(v)) return false;
+            char* end = nullptr;
+            out.film_delay = static_cast<int>(std::strtol(v.c_str(), &end, 10));
+            if (v.empty() || *end != '\0') {
+                err = "bad --film-delay value: " + v;
+                return false;
+            }
         } else if (a == "--stats") {
             out.stats = true;
         } else if (a == "--show-fps") {
@@ -192,7 +201,7 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
 
 const char* usage_text() {
     return "usage: kaido_native [--game <folder-or-iso>] [--frames N] [--capture-dir DIR]\n"
-           "                    [--fixed-step] [--load-waits on|off] [--stats] [--driver direct3d12|vulkan] [--prefer-low-power] [--scene boot|test]\n"
+           "                    [--fixed-step] [--load-waits on|off] [--film-delay N] [--stats] [--driver direct3d12|vulkan] [--prefer-low-power] [--scene boot|test]\n"
            "                    [--fullscreen] [--render-scale auto|1|2|3|4|5] [--aa none|fxaa|msaa|taa|ssaa]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"

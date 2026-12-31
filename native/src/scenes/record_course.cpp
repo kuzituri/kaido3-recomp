@@ -35,6 +35,7 @@ void Course::open_exchange(int64_t from, uint32_t courses, const std::array<int,
     course = 0;
     weather = night = dir = 0;
     open(from, courses);
+    film_wait = 41;   // FIT
     exchange = true;
     prices = cost;
     points = rp;

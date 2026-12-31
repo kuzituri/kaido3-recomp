@@ -16,6 +16,7 @@ struct Options {
     // --load-waits on|off: waits that stand for the disc loading of the original (scenes/load_waits.h). Default: on in runs with
     // --fixed-step or --input-script (comparisons), off otherwise.
     std::string load_waits;
+    int film_delay = 0;   // --film-delay N: start of the course preview films in comparison runs (scenes/load_waits.h)
     bool stats = false;       // print fps and tick rate once per second
     bool show_fps = false;    // --show-fps: FPS overlay on the window (F3 toggles it at run time)
     // --render-scale auto|1..5: pixels per pixel of the original in each direction (5 = 3200 x 2240, for 4K). 0 = auto (the window decides),
