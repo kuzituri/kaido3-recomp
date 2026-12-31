@@ -37,6 +37,7 @@ public:
     enum Font { kSmall, kBig, kLatin, kNarrow };
     static Font font_of(const home::HomeArt& kit, uint32_t pkid, uint32_t part);   // the font that a text box of a package asks for
     static int width(const home::HomeArt& kit, const Glyphs& g, Font font);
+    static const GpuTexture* cell(const home::HomeArt& kit, uint32_t glyph, Font font);   // its picture
     // Text box `part` of package pkid, whose group stands at (gx, gy).
     static void put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part, double gx, double gy,
                     const Glyphs& g, Font font = kSmall, int alpha = 128);

@@ -82,6 +82,11 @@ int InfoText::advance(const home::HomeArt& kit, uint32_t code, Font font) {
     return font == kLatin && code < kAtlasCells ? kit.adv(code) : kit.glyph_adv(code, font == kBig);
 }
 
+const GpuTexture* InfoText::cell(const home::HomeArt& kit, uint32_t glyph, Font font) {
+    const uint32_t code = glyph & 0xFFFF;
+    return kit.cell_texture(font == kBig ? kFontBig : font == kNarrow ? kFontNarrow : font == kLatin && code < kAtlasCells ? kFontAtlas : kFontSmall, code, static_cast<int>(glyph >> 16));
+}
+
 int InfoText::width(const home::HomeArt& kit, const Glyphs& g, Font font) {
     int w = 0;
     for (uint32_t c : g) w += advance(kit, c & 0xFFFF, font);
@@ -113,7 +118,7 @@ void InfoText::put(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk
         const bool outside = pen < 0.0;   // so is a line that is wider than its box
         for (uint32_t c : line) {
             const uint32_t code = c & 0xFFFF;
-            if (code != 0 && !outside) kit.emit_glyph(cx, kit.cell_texture(font == kBig ? kFontBig : font == kNarrow ? kFontNarrow : font == kLatin && code < kAtlasCells ? kFontAtlas : kFontSmall, code, static_cast<int>(c >> 16)), pen, y, alpha);
+            if (code != 0 && !outside) kit.emit_glyph(cx, cell(kit, c, font), pen, y, alpha);
             pen += advance(kit, code, font);
         }
         y += line_height;

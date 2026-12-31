@@ -51,6 +51,8 @@ bool MainScene::load(Renderer& r, std::string& err) {
     garage_->set_card(flow_.memcard, flow_.memcard_write, flow_.game_dir);
     home_ = std::make_unique<home::HomeScene>(flow_.log_events, *game_, save_, flow_.fixed_step);
     if (!home_->load(r, err)) return false;
+    net_out_ = r.output_target();
+    net_panel_.init(link_, &home_->kit());
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
     replays_ = std::make_unique<theater::ReplayTheaterScene>(flow_.log_events, *game_, home_->kit(), saveio::save_root(flow_.memcard, flow_.memcard_write, flow_.game_dir));
     record_ = std::make_unique<record::RecordScene>(flow_.log_events, *game_, home_->kit(), saveio::save_root(flow_.memcard, flow_.memcard_write, flow_.game_dir));
@@ -210,7 +212,22 @@ void MainScene::flow_tick(uint64_t t) {
 
     if (phase_ != Phase::kSkipFade && phase_ != Phase::kBlack) {
         if (phase_ == Phase::kSelect) {
-            select_->set_pad(p);
+            const bool asks = std::exchange(net_key_, false) || (p.triggered & pad::kStart) != 0;
+            PadFrame q = p;
+            if (link_ && home_) {
+                net_panel_.watch();
+                if (net_panel_.shown()) {
+                    PadFrame in = p;
+                    if (asks) in.triggered |= pad::kStart;
+                    net_panel_.tick(in);
+                    q.pressed = q.triggered = 0;
+                } else if (asks && select_->idle()) {
+                    audio::sound().cue(audio::kCueOk);
+                    net_panel_.open();
+                }
+                select_->set_net(link_->connected());
+            }
+            select_->set_pad(q);
             select_->set_second_pad(pad2(), second_pad());
             select_->set_tour_open(save_ && game::tour_open(*save_));
             select_->set_clock(t);
@@ -878,6 +895,13 @@ void MainScene::draw_gs(GsBatch& gs) {
     if (shown == Phase::kVersus) versus_->draw_gs(gs, frame);
     if (shown == Phase::kVersusRace) versus_race_->draw_gs(gs, frame);
     if (shown == Phase::kNameEntry) name_entry_->draw_gs(gs, frame);
+    if (!link_) return;
+    if (shown == Phase::kSelect && phase_ == Phase::kSelect && (net_panel_.shown() || select_->idle())) net_panel_.draw(gs, net_out_, select_->idle() && !net_panel_.shown());
+    if (shown == Phase::kNetWait) {
+        gs.clear_target(net_out_, 0, 0, 0, 1);
+        net_panel_.draw_wait(gs, net_out_, link_->host());
+    }
+    if (shown == Phase::kVersusRace && net_on_ && link_->stands(SDL_GetTicksNS())) net_panel_.draw_stand(gs, net_out_);
 }
 
 void MainScene::draw(SpriteBatch& batch) {
@@ -925,8 +949,7 @@ void MainScene::draw(SpriteBatch& batch) {
     case Phase::kVersusRace:
         break;  // drawn by draw_gs()
     case Phase::kNetWait:
-        modesel::draw_black_overlay(batch, white_, 128, Renderer::kTargetW, Renderer::kTargetH);
-        break;
+        break;  // drawn by draw_gs()
     case Phase::kNameEntry:
         break;  // name entry is drawn by draw_gs()
     case Phase::kNewGameFilm:

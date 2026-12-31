@@ -139,6 +139,8 @@ public:
     bool to_replays() const { return to_replays_; }
     bool to_record() const { return to_record_; }
     bool to_versus() const { return to_versus_; }
+    void set_net(bool connected) { net_ = connected; }     // two PCs are connected: VS has a picture of its own
+    bool idle() const { return option_press_ < 0 && sub_.state() == 0 && !state_.input_locked(); }
     void set_tour_open(bool open) { tour_open_ = open; }   // CONTINUE of RECORD TOUR
     void reopen(int64_t first_label, int cursor);
 
@@ -156,6 +158,7 @@ private:
     bool to_record_ = false;
     bool to_versus_ = false;
     bool tour_open_ = false;
+    bool net_ = false;
     GpuTexture fb_;   // 640x448 frame target of the label draws
     GpuTexture out_;  // the output frame
 };

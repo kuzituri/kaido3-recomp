@@ -4,12 +4,18 @@ Not part of the original game. Both players run the same program with the same g
 server; one public STUN server is asked for the address of the PC when a connection is made.
 
 ## Playing
-1. The host (player 1) presses **F8**. A connection code is on the clipboard: send it to the other player (chat, mail).
-2. The other player copies it and presses **F8** in the game. If the PCs do not find each other, that player sends back the reply code, which is
-   now on the clipboard there; the host copies it and presses **F8** again. Now both PCs send, which opens most firewalls and routers for IPv6.
-3. When the line `NET: CONNECTED` is shown, both choose VS BATTLE. The host chooses the course, the rules and a car, the guest only a car (NORMAL CAR or one of the own
-   save). The race starts when both are ready. Everybody sees the own car on the whole picture and drives with the pad and the buttons of player 1 of the own save.
-4. START opens the menu for both. After the race either player may press the buttons of the result page (RETRY, EXIT). F8 while connected offers to leave.
+Everything happens in a window over the mode select (`scenes/net_panel.h`), with the pad: **START** or F8 opens it.
+1. The host (player 1) chooses to be the host. A connection code is on the clipboard: send it to the other player (chat, mail).
+2. The other player copies it and chooses to read the code of the host. If the PCs do not find each other, that player sends back the reply code, which is
+   now on the clipboard there; the host copies it and chooses to read the reply. Now both PCs send, which opens most firewalls and routers for IPv6.
+3. While the PCs are connected the VS icon has a picture of its own and can be chosen with one pad. Both choose VS BATTLE. The host chooses the course, the rules and a car,
+   the guest only a car (NORMAL CAR or one of the own save). The race starts when both are ready. Everybody sees the own car on the whole picture and drives with the pad and
+   the buttons of player 1 of the own save.
+4. START in the race opens the menu for both. After the race either player may press the buttons of the result page (RETRY, REPLAY, EXIT). The window offers to leave the connection.
+   A lost connection leads back to the mode select, where the window says why.
+
+The window writes with the fonts of the game. A new character in its texts needs `python native/tools/net_glyphs.py` (and its cell in the rows there). The icon is drawn in
+`NetPanel::icon`, not taken from the game.
 
 Without codes: `--net-host` and `--net-join ADDRESS[:PORT]` (numeric address), `--net-port N` (default 27015, UDP).
 
@@ -17,7 +23,7 @@ What works: the same network, a VPN between the PCs, IPv6 on both sides, a forwa
 that keep the same outside port for every destination: there both codes are needed (step 2), so that both routers let the other one in. Routers that take another outside
 port for each destination (some mobile lines and offices) do not work without a VPN. A code contains addresses of the PC: give it only to the opponent.
 
-F8 asks `stun.cloudflare.com` (UDP 3478, RFC 8489) how the PC looks from outside and adds that address to the code. The server gets an empty question and sees the
+A new code asks `stun.cloudflare.com` (UDP 3478, RFC 8489) how the PC looks from outside and adds that address to the code. The server gets an empty question and sees the
 address of the PC, nothing about the game. While the game waits for the other player the question is repeated every 15 seconds (at most 15 minutes), because routers forget the way.
 Without an answer the code holds the addresses the PC itself knows. `--net-ask` tries it. `--net-host`, `--net-join` and `--net-local` ask nobody.
 
@@ -39,13 +45,11 @@ Without an answer the code holds the addresses the PC itself knows. `--net-ask` 
 - The first tick of a race must not see the pads of the tick that loaded it: they are the local ones (`MainScene::flow_tick`).
 - New physics code uses the `ee::` functions, not `std::sin` and friends of the C library: the result must be equal on both PCs. The C library is left only in the
   heading and travel directions (`battle.cpp`, `car_physics.cpp`).
-- While a message box is open a thread keeps the connection going (`VersusLink::box`); the players send each other the codes at that time.
 - Messages of the other PC are checked for length and range before use.
 
 ## Tests
 `--selftest-net`. `--net-fast N` runs the menus N times faster. Two copies on one PC: `--net-local --net-port N`, a bad line with `--net-trouble DELAY,JITTER,LOSS[,PAUSE]` (ms, ms, percent; PAUSE: every 1.5 to 3 s nothing gets through for so many ms, as on wireless networks), `--net-log` prints the hash after every tick.
-`--net-keys T,T` presses F8 at these ticks with the boxes in the log only: two copies on one PC share the clipboard, so this runs the way through the codes
-(without `--net-local`; start the second copy some seconds later).
+The way through the codes: two copies without `--net-local`, both with an input script that opens the window; they share the clipboard, so the second one has to come later.
 The log has a line `net: race:` with the times the clock stood still, how far the picture was ahead and what the steps cost, and with `--log-scene` how far the other car was off its guess.
 
 Measured on one PC with the session alone (both sides, 12 s each, before = own input delayed until both are there, 2 to 12 ticks):

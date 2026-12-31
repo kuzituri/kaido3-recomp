@@ -52,7 +52,6 @@ struct Options {
     std::string net_trouble;      // --net-trouble DELAY,JITTER,LOSS: ms, ms, percent of the packets sent
     bool net_log = false;         // --net-log: state of the race after every tick
     bool net_ask = false;              // --net-ask: is the address from outside known? (STUN), then quit
-    std::string net_keys;              // --net-keys T,T,..: F8 at these ticks, boxes only in the log (tests)
     int net_fast = 1;                  // --net-fast N: ticks of the menus per 1/60 s (tests)
     bool selftest_net = false;    // --selftest-net
     std::string input_script2;   // the second pad of scripted runs (empty: not connected)

@@ -15,6 +15,7 @@
 #include "scenes/garage_scene.h"
 #include "scenes/home_scene.h"
 #include "scenes/mode_select_scene.h"
+#include "scenes/net_panel.h"
 #include "scenes/vs_scene.h"
 #include "scenes/vs_race.h"
 #include "scenes/movie_scene.h"
@@ -54,6 +55,7 @@ public:
     uint8_t vibration2() const override;
     void report() const override { movie_.report(); }
     void set_link(net::VersusLink* link) { link_ = link; }   // VS BATTLE over the network (native/docs/netplay.md)
+    void net_key() { net_key_ = true; }      // F8: the window of the network play, as START in the mode select
 
 private:
     // kMovie: the attract movies play. kSkipFade: black fades in over the still running movie.
@@ -112,6 +114,9 @@ private:
     void net_tick(uint64_t t);
     net::CarChoice own_net_car(int who) const;
     net::VersusLink* link_ = nullptr;
+    versus::NetPanel net_panel_;
+    bool net_key_ = false;
+    GpuTexture net_out_;
     bool net_on_ = false;     // VS BATTLE was entered with a connection
     net::RaceChoice net_race_;
     std::array<net::CarChoice, 2> net_cars_;

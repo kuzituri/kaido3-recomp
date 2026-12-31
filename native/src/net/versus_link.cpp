@@ -10,14 +10,12 @@
 #include <math.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <iterator>
 #include <memory>
-#include <thread>
 
 #include "platform/log.h"
 
@@ -125,7 +123,8 @@ bool VersusLink::open(std::string& err) {
     peer_car_.reset();
     race_.reset();
     racing_ = was_connected_ = false;
-    lost_at_ = 0;
+    lost_at_ = code_from_ = 0;
+    only_near_ = false;
     told_ = {};
     s_.reset();
     s_.emplace();
@@ -135,27 +134,19 @@ bool VersusLink::open(std::string& err) {
     return false;
 }
 
-std::vector<Endpoint> VersusLink::addresses() {
-    std::vector<Endpoint> all = local_addresses(s_->port());
+bool VersusLink::ask(uint64_t now_ns) {
     Endpoint out, server;
-    if (setup_.local_only) return all;
-    if (!s_->outside(out) && stun_server(server)) {
-        const uint64_t begin = SDL_GetTicksNS();
-        s_->ask_outside(server, begin);
-        for (uint64_t now = begin; now - begin < 3 * kSecond / 2 && !s_->outside(out); now = SDL_GetTicksNS()) {
-            s_->poll(now);
-            SDL_Delay(5);
-        }
-    }
-    if (s_->outside(out) && std::find(all.begin(), all.end(), out) == all.end()) all.push_back(out);
-    return all;
+    if (setup_.local_only || s_->outside(out) || !stun_server(server)) return false;
+    s_->ask_outside(server, now_ns);
+    return true;
 }
 
 bool VersusLink::ask_outside() {
     std::string err;
     if (!start_host(random_session(), err)) return false;
-    addresses();
     Endpoint out;
+    ask(SDL_GetTicksNS());
+    for (const uint64_t end = SDL_GetTicksNS() + 3 * kSecond / 2; !s_->outside(out) && SDL_GetTicksNS() < end; SDL_Delay(5)) s_->poll(SDL_GetTicksNS());
     const bool ok = s_->outside(out);
     leave();
     return ok;
@@ -177,86 +168,75 @@ void VersusLink::leave() {
     if (s_) s_->leave();
     s_.reset();
     racing_ = false;
+    code_from_ = 0;
 }
 
-// A box stops the main loop. The connection goes on in a thread meanwhile: players send each other the codes with a box open.
-bool VersusLink::box(const std::string& text, const char* yes, bool error) {
-    std::atomic<bool> stop = false;
-    std::thread line;
-    if (s_) line = std::thread([&] {
-        while (!stop) {
-            s_->poll(SDL_GetTicksNS());
-            SDL_Delay(10);
-        }
-    });
-    int id = 0;
-    if (setup_.quiet) {
-        log_info("net: box: %s", text.c_str());
-        SDL_Delay(2000);
-        id = 1;
-    } else {
-        const SDL_MessageBoxButtonData buttons[] = {{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, yes ? "閉じる" : "OK"}, {0, 1, yes ? yes : ""}};
-        const SDL_MessageBoxData data{error ? SDL_MESSAGEBOX_ERROR : SDL_MESSAGEBOX_INFORMATION, SDL_GetKeyboardFocus(), "KAIDO native - ネット対戦", text.c_str(), yes ? 2 : 1, buttons, nullptr};
-        if (!SDL_ShowMessageBox(&data, &id)) id = 0;
+void VersusLink::give_code() {
+    if (!waiting()) return;
+    code_from_ = std::max<uint64_t>(SDL_GetTicksNS(), 1);
+    if (!ask(code_from_)) copy_code();
+}
+
+void VersusLink::copy_code() {
+    code_from_ = 0;
+    std::vector<Endpoint> all = local_addresses(s_->port());
+    Endpoint out;
+    only_near_ = !s_->outside(out);
+    if (!only_near_ && std::find(all.begin(), all.end(), out) == all.end()) all.push_back(out);
+    told_ = out;
+    SDL_SetClipboardText(encode({s_->session(), s_->host(), all}).c_str());
+    log_info("net: the code is on the clipboard%s", only_near_ ? ", without an address from outside" : "");
+}
+
+bool VersusLink::address_changed() const {
+    Endpoint now;
+    return waiting() && told_.port != 0 && s_->outside(now) && !(now == told_);
+}
+
+bool VersusLink::host_new() {
+    std::string err;
+    const uint64_t session = random_session();
+    if (!start_host(session, err)) {
+        log_error("net: %s", err.c_str());
+        return false;
     }
-    stop = true;
-    if (line.joinable()) line.join();
-    return id == 1;
+    hosted_.push_back(session);
+    give_code();
+    return true;
 }
 
-// Puts the own code on the clipboard. Returns what to add to the box.
-std::string VersusLink::give_code() {
-    SDL_SetClipboardText(encode({s_->session(), s_->host(), addresses()}).c_str());
-    told_ = {};
-    return s_->outside(told_) ? "" : "\n\n（外から見たアドレスは調べられませんでした。同じネットワーク、VPN、IPv6 ならつながります。）";
-}
-
-void VersusLink::key() {
-    if (connected()) {
-        if (box("相手とつながっています。切断しますか？", "切断する")) leave();
-        return;
-    }
+VersusLink::Read VersusLink::read_code() {
     std::string text, err;
     if (char* clip = SDL_GetClipboardText()) {
         text = clip;
         SDL_free(clip);
     }
     Code c;
-    bool found = decode(text, c);
-    const bool waiting = s_ && s_->state() == State::kWaiting;
-    const bool same = found && waiting && s_->session() == c.session;
-    if (found && c.host && std::find(hosted_.begin(), hosted_.end(), c.session) != hosted_.end()) found = false;   // the own code, still on the clipboard
-    if (same && !s_->host()) {   // the port must stay the one the other player was told
-        const std::string note = give_code();
-        box("接続を待っています。\n\n返事のコードをもう一度クリップボードに入れました。相手（ホスト）に送ってください。" + note);
-    } else if (same && !c.host) {
+    if (!decode(text, c)) return Read::kNoCode;
+    const bool same = waiting() && s_->session() == c.session;
+    if (c.host && std::find(hosted_.begin(), hosted_.end(), c.session) != hosted_.end()) return Read::kOwn;
+    if (same && s_->host() && !c.host) {
         s_->start(true, c.session, identity(), c.at);
-        box("相手の返事のコードを読みました。接続を待っています。");
-    } else if (found && c.host) {
-        if (!start_join(c.session, c.at, err)) {
-            box("通信を始められませんでした。\n" + err, nullptr, true);
-            return;
-        }
-        const std::string note = give_code();
-        box("相手（ホスト）のコードで接続を始めました。\n\nつながらないときは、クリップボードに入った返事のコードを相手に送ってください。\n相手がそれをコピーして F8 を押すと、つながりやすくなります。" + note);
-    } else {
-        if (found && !box("クリップボードにあるのは、終わった接続の返事のコードです。\n\n相手がホストのときは、相手の新しいコードをコピーしてから F8 を押してください。\n自分がホスト（1P）になることもできます。", "ホストになる")) return;
-        if (!waiting || !s_->host()) {
-            const uint64_t session = random_session();
-            if (!start_host(session, err)) {
-                box("通信を始められませんでした。\n" + err, nullptr, true);
-                return;
-            }
-            hosted_.push_back(session);
-        }
-        const std::string note = give_code();
-        box("あなたがホスト（1P）です。\n\n接続コードをクリップボードに入れました。チャットなどで相手に送ってください。\n相手はコードをコピーして、ゲームの画面で F8 を押します。\n\n相手から返事のコードが来たら、それをコピーして F8 を押してください。\n\nコードにはこの PC のアドレスが入っています。対戦する相手だけに送ってください。" + note);
+        return Read::kAnswered;
     }
+    if (same) return c.host ? Read::kJoined : Read::kOwn;   // the port must stay the one the other player was told
+    if (!c.host) return Read::kOld;
+    if (!start_join(c.session, c.at, err)) {
+        log_error("net: %s", err.c_str());
+        return Read::kError;
+    }
+    give_code();
+    return Read::kJoined;
 }
 
 void VersusLink::poll(uint64_t now_ns) {
     if (!s_) return;
     s_->poll(now_ns);
+    if (code_from_ != 0) {
+        Endpoint out;
+        if (!waiting()) code_from_ = 0;
+        else if (s_->outside(out) || now_ns > code_from_ + 3 * kSecond / 2) copy_code();
+    }
     if (connected() && !was_connected_) {
         was_connected_ = true;
         log_info("net: connected as %s", host() ? "host (player 1)" : "guest (player 2)");
@@ -280,33 +260,6 @@ void VersusLink::poll(uint64_t now_ns) {
         race_ends();
         log_info("net: connection ended, reason %d", static_cast<int>(s_->lost()));
     }
-}
-
-std::string VersusLink::status(uint64_t now_ns) const {
-    if (!s_) return "";
-    switch (s_->state()) {
-    case State::kWaiting:
-        if (Endpoint now; told_.port != 0 && s_->outside(now) && !(now == told_)) return "NET: THE ADDRESS HAS CHANGED. PRESS F8 AND SEND THE NEW CODE";
-        return s_->host() ? "NET: WAITING FOR THE OTHER PLAYER" : "NET: CONNECTING...";
-    case State::kConnected:
-        if (racing_) return waits_from_ != 0 && now_ns - waits_from_ > kSecond / 2 ? "NET: WAITING FOR THE OTHER PLAYER" : "";
-        {
-            char b[64];
-            std::snprintf(b, sizeof b, "NET: CONNECTED  %s  %.0f ms", s_->host() ? "HOST 1P" : "GUEST 2P", s_->rtt_ms());
-            return b;
-        }
-    case State::kLost:
-        if (now_ns - lost_at_ > 10 * kSecond) return "";
-        switch (s_->lost()) {
-        case Lost::kLeft: return "NET: THE OTHER PLAYER HAS LEFT";
-        case Lost::kOtherProgram: return "NET: THE OTHER PC HAS ANOTHER VERSION OF THE PROGRAM";
-        case Lost::kOtherData: return "NET: THE OTHER PC HAS OTHER GAME DATA";
-        case Lost::kDesync: return "NET: THE RACES OF THE TWO PCS DIFFER";
-        default: return "NET: CONNECTION LOST";
-        }
-    case State::kOff: break;
-    }
-    return "";
 }
 
 void VersusLink::send_car(const CarChoice& c) {

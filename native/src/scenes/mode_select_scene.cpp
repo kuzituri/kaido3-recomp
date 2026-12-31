@@ -215,6 +215,7 @@ void ModeSelectScene::draw_gs(GsBatch& gs, uint64_t frame) {
     list.push_back(clear);
     if (ctor_seen_) {
         const int64_t L = static_cast<int64_t>(frame) - kDisplayLag + kLabelOfTick;
+        art_.set_versus(state_.entry_enabled(kVersusEntry), net_);
         art_.label_draws(L, timeline_, sub_.view(L), fb_, list);
     }
     for (const GsDraw& d : list) emit_draw(d, gs);

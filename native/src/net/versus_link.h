@@ -1,6 +1,6 @@
 #pragma once
-// VS BATTLE between two PCs (native/docs/netplay.md): what the players tell each other around the race, and the key F8 with the
-// connection codes. The host is player 1 and chooses the course and the rules; every player chooses a car at the own PC.
+// VS BATTLE between two PCs (native/docs/netplay.md): what the players tell each other around the race, and the connection
+// codes (the window for them is scenes/net_panel.h). The host is player 1 and chooses the course and the rules; every player chooses a car at the own PC.
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -35,21 +35,31 @@ public:
         uint16_t port = kDefaultPort;
         bool local_only = false;   // 127.0.0.1 (tests)
         bool log_ticks = false;    // the state after every tick (tests)
-        bool quiet = false;        // boxes go to the log and are answered with yes (tests)
         Trouble trouble;
     };
     void init(const Setup& s) { setup_ = s; }
     bool start_host(uint64_t session, std::string& err);
     bool start_join(uint64_t session, const std::vector<Endpoint>& at, std::string& err);
     bool ask_outside();                // --net-ask: tries the STUN server only
-    void key();                        // F8: host, join or leave, by the text on the clipboard. Shows message boxes
+    // The connection codes, which the players send each other. A code is on the clipboard some time after host() or read_code(), when the address
+    // from outside is known (preparing()).
+    bool host_new();
+    enum class Read { kNoCode, kOwn, kOld, kJoined, kAnswered, kError };
+    Read read_code();                  // the clipboard: the code of a host makes this PC the guest, the reply of the guest helps the host
+    void give_code();                  // the own code again
+    bool preparing() const { return code_from_ != 0; }
+    bool only_near() const { return only_near_; }        // the address from outside is not known
+    bool address_changed() const;      // since the code was given away
     void poll(uint64_t now_ns);
     void leave();
 
     bool active() const { return s_ && s_->state() != State::kOff; }
     bool connected() const { return s_ && s_->state() == State::kConnected; }
     bool host() const { return s_ && s_->host(); }
-    std::string status(uint64_t now_ns) const;   // a line for the window, "" = none (ASCII)
+    bool waiting() const { return s_ && s_->state() == State::kWaiting; }
+    std::optional<Lost> lost() const { return s_ && s_->state() == State::kLost ? std::optional(s_->lost()) : std::nullopt; }
+    double rtt_ms() const { return s_ ? s_->rtt_ms() : 0.0; }
+    bool stands(uint64_t now_ns) const { return racing() && waits_from_ != 0 && now_ns - waits_from_ > 500'000'000; }   // the race waits for the other player
 
     void send_car(const CarChoice& c);                        // the guest is ready
     bool peer_ready() const { return peer_car_.has_value(); }
@@ -71,9 +81,8 @@ public:
 
 private:
     bool open(std::string& err);
-    std::vector<Endpoint> addresses();   // of this PC, and the one seen from outside (asks the STUN server, waits for up to 3 s)
-    bool box(const std::string& text, const char* yes = nullptr, bool error = false);   // true: the button `yes`
-    std::string give_code();
+    bool ask(uint64_t now_ns);           // the STUN server; false = no need, or no server
+    void copy_code();
     const Identity& identity();
     Setup setup_;
     std::optional<Session> s_;
@@ -88,7 +97,8 @@ private:
     bool was_connected_ = false;
     Endpoint told_;                     // address from outside in the code that was given away
     std::vector<uint64_t> hosted_;      // sessions of this PC: their codes may still be on the clipboard
-    uint64_t lost_at_ = 0, waits_from_ = 0;
+    uint64_t lost_at_ = 0, waits_from_ = 0, code_from_ = 0;
+    bool only_near_ = false;
 };
 
 }  // namespace net

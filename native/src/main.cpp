@@ -649,7 +649,6 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         ns.port = static_cast<uint16_t>(app->opt.net_port);
         ns.local_only = app->opt.net_local;
         ns.log_ticks = app->opt.net_log;
-        ns.quiet = !app->opt.net_keys.empty();
         std::sscanf(app->opt.net_trouble.c_str(), "%d,%d,%d,%d", &ns.trouble.delay_ms, &ns.trouble.jitter_ms, &ns.trouble.loss_percent, &ns.trouble.pause_ms);
         app->link.init(ns);
         scene->set_link(&app->link);
@@ -726,7 +725,6 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
             app->live.set_vibration(focus ? app->scene->vibration() : uint8_t{0});
             app->live.set_vibration_second(focus ? app->scene->vibration2() : uint8_t{0});
         }
-        if (!app->opt.net_keys.empty() && ("," + app->opt.net_keys + ",").find("," + std::to_string(app->ticks) + ",") != std::string::npos) app->link.key();
         ++app->ticks;
         ++app->stat_ticks;
     }
@@ -744,8 +742,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         char line2[64];
         std::snprintf(line2, sizeof line2, "%s  %dx%d%s  AA %s", app->renderer->api_name(), Renderer::kTargetW * scale, Renderer::kTargetH * scale,
                       app->renderer->render_scale_setting() == 0 ? " auto" : "", aa_name(app->renderer->anti_aliasing()));
-        const std::string net = app->link.status(now);
-        app->renderer->set_overlay(app->show_fps || !net.empty(), net.empty() ? line1 : net, app->show_fps ? line2 : "");
+        app->renderer->set_overlay(app->show_fps, line1, line2);
     }
 
     SpriteBatch batch;
@@ -808,7 +805,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
             toggle_fullscreen(app->window);
             return SDL_APP_CONTINUE;
         }
-        if (event->key.key == SDLK_F8 && app->main_scene) app->link.key();   // VS BATTLE over the network
+        if (event->key.key == SDLK_F8 && app->main_scene) app->main_scene->net_key();   // VS BATTLE over the network
         if (event->key.key == SDLK_F9) {   // none, FXAA, MSAA, TAA, SSAA
             const int next = (static_cast<int>(app->renderer->anti_aliasing()) + 1) % static_cast<int>(AntiAliasing::kCount);
             app->renderer->set_anti_aliasing(static_cast<AntiAliasing>(next));

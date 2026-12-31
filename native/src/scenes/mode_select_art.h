@@ -83,6 +83,9 @@ public:
     // `sv` is the sub menu phase of the same label (SubmenuState::view(L)); state1 == false draws the icon row only.
     void label_draws(int64_t L, const Timeline& tl, const SubView& sv, const GpuTexture& fb, std::vector<GsDraw>& out);
 
+    // The VS icon: usable (else grey), and with the picture of the network play.
+    void set_versus(bool usable, bool net) { vs_usable_ = usable, vs_net_ = net; }
+
 private:
     struct Ctx;
     const UiPackage& pkg(int pkid) const;
@@ -116,6 +119,8 @@ private:
     int atlas_w_ = 0, atlas_h_ = 0;
     uint32_t atlas_pal_[16] = {};     // CLUT bank 0 of the atlas
 
+    bool vs_usable_ = false, vs_net_ = false;
+    GpuTexture net_icon_;
     Renderer* r_ = nullptr;
     mutable std::map<std::tuple<int, uint32_t, int>, GpuTexture> pic_tex_;
     mutable std::map<uint32_t, GpuTexture> glyph_tex_;

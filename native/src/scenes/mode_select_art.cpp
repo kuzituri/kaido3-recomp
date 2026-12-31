@@ -1,4 +1,5 @@
 #include "scenes/mode_select_art.h"
+#include "scenes/net_panel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -233,6 +234,8 @@ bool decode_picture_rgba(const UiPackage& pk, const UiPicture& pic, int bank, st
 
 // ------------------------------------------------------------------ assets
 bool ModeSelectArt::load(Renderer& r, const IFileSource& game, std::string& err) {
+    const std::vector<uint8_t> icon = versus::NetPanel::icon();
+    if (!r.create_texture(versus::NetPanel::kIconSize, versus::NetPanel::kIconSize, icon.data(), net_icon_, err)) return false;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
     std::vector<uint8_t> data;
@@ -288,6 +291,7 @@ bool ModeSelectArt::load(Renderer& r, const IFileSource& game, std::string& err)
 void ModeSelectArt::unload(Renderer& r) {
     for (auto& e : pic_tex_) r.release_texture(e.second);
     for (auto& e : glyph_tex_) r.release_texture(e.second);
+    r.release_texture(net_icon_);
     pic_tex_.clear();
     glyph_tex_.clear();
     r_ = nullptr;
@@ -439,8 +443,8 @@ void ModeSelectArt::overrides(Ctx& cx) const {
     // help bar sprites (SELECT, CANCEL) drawn with CLUT bank 1
     cx.ov[{hp, 0}][kPropBank] = 1.0;
     cx.ov[{hp, 2}][kPropBank] = 1.0;
-    // VS icon greyed (alpha 0.3)
-    cx.ov[{ic, kVsObj}][kPropAlpha] = kVsAlpha;
+    // VS icon greyed (alpha 0.3) without a second player
+    if (!vs_usable_) cx.ov[{ic, kVsObj}][kPropAlpha] = kVsAlpha;
     if (cx.sub) submenu_overrides(cx);
 }
 
@@ -537,6 +541,11 @@ void ModeSelectArt::emit_sprite(Ctx& cx, int pkid, uint32_t p, const UiSprite& s
         if (ycut <= top) return;
         uv[3] = v0 + (v1 - v0) * (ycut - top) / h;
         h = ycut - top;
+    }
+    if (vs_net_ && net_icon_.w > 0 && pkid == static_cast<int>(kPkgIcons) && p == kVsObj) {
+        tex = &net_icon_;
+        uv[0] = uv[1] = 0;
+        uv[2] = net_icon_.w, uv[3] = net_icon_.h;
     }
     const bool field = sp.layer < kLayerFb0Min;
     const int rgba[4] = {static_cast<int>(sp.color & 0xFF), static_cast<int>((sp.color >> 8) & 0xFF),
