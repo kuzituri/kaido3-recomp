@@ -20,7 +20,7 @@ struct ReplayTheater {
     static constexpr int64_t kFadeOut = 40, kFadeInLen = 20;
 
     void open(int64_t L, int on_item);
-    void open_ghosts(int64_t L);                  // of RECORD CHALLENGE: no menu, starts with the check of the card
+    void open_ghosts(int64_t L, bool ca = false);                  // of RECORD CHALLENGE: no menu, starts with the check of the card
     void update(int64_t L);                       // turns the pages; before the input
     Event tick(int64_t L, uint16_t edges);
 

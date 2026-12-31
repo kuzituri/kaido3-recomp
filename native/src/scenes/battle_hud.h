@@ -89,6 +89,8 @@ public:
 
     // TIME ATTACK of RECORD CHALLENGE: a page of its own, another one for the circuits, and a popup with five icons.
     struct RecordInfo {
+        bool ca = false;                               // CA ATTACK: the sections are points
+        int64_t time_ms = 0;                           // CA ATTACK: the whole time
         bool circuit = false;                          // one time instead of nine sections
         uint32_t car_kind = 0, maker = 0, model = 0;   // car_kind: 0 NORMAL, 1 PLAYER'S, 2 CUSTOM CAR
         std::vector<int64_t> sections, best;           // best: the sections of the record, empty = none

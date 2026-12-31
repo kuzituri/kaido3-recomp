@@ -89,7 +89,7 @@ void ReplayTheaterArt::draw(const home::HomeArt& kit, int64_t L, const ReplayThe
     if (v.page != Page::kMenu) cx.ov[{kTocBack, kTitle}][kPropAlpha] = 0.0;
     else if (v.out >= 0) kit.play_seq(cx, kTocBack, kSeqTitleOut, L - v.out, false, true);
     else if (v.from != v.first) kit.play_seq(cx, kTocBack, kSeqTitleIn, L - v.from, false, true);
-    if (v.ghost) record::RecordArt::backdrop(kit, cx, v.first);
+    if (v.ghost) record::RecordArt::backdrop(kit, cx, v.first, v.item == ReplayTheater::kChallengeCa ? 1 : 0);
     else kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (v.page == Page::kMenu) menu(kit, cx, v);
     else if (v.page == Page::kList) list(kit, cx, v);

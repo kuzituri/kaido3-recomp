@@ -4,6 +4,7 @@
 
 #include "formats/toc.h"
 #include "game/course_table.h"
+#include "game/record_times.h"
 #include "scenes/info_screens.h"
 #include "scenes/info_text.h"
 #include "scenes/test_run_art.h"
@@ -33,6 +34,7 @@ constexpr int kBlue = 4;
 constexpr uint32_t kConfirmPoints = 10, kIconLabel = 11, kConfirmHighlights = 5, kRows = 90, kRowsCourse = 0x33, kRowsCar = 0x38, kRowsEnd = 0x3C;
 constexpr uint32_t kMsgNone = 0x371, kMsgNoDrive = 0x36F, kMsgCircuit = 0x370, kMsgHelpGo = 0xA48, kMsgHelpCourse = 0xA4B, kMsgHelpCar = 0xA4C, kMsgGo = 0xA4D, kMsgNoCar = 0xA55,
                    kMsgCategory = 0x35A, kMsgHelpCategory = 0x3CA, kMsgTime = 0x3B7;
+constexpr uint32_t kWord = 9, kWordCa = 9, kMsgBestCa = 0xA43, kMsgCaPoints = 0x3FD;
 constexpr int kTimeRecords = 0x15E70;   // 0x630 a course, 0x318 a direction, 0x108 a category
 
 }  // namespace
@@ -149,7 +151,8 @@ bool RecordArt::best_time(const saveio::SaveData& save, const Record& v, int& mi
 }
 
 // States 7 to 9 (record_challenge.md 4).
-void RecordArt::backdrop(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from) {
+void RecordArt::backdrop(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int kind) {
+    if (kind == 1) cx.frame_ov[{kTocConfirm, kWord}] = kWordCa;
     const int64_t since = cx.L - from + 1;
     kit.play_seq(cx, kTocConfirm, kSeqConfirmIn, since, false, true);
     kit.play_seq(cx, kTocConfirm, kSeqConfirmLoop, since - 1, true, true);
@@ -188,7 +191,9 @@ void RecordArt::confirmation(const home::HomeArt& kit, home::HomeArt::Ctx& cx, c
     };
     const saveio::SaveData& save = kit.save();
 
-    backdrop(kit, cx, v.confirm_from);
+    const bool ca = v.item == Record::kCa;
+    backdrop(kit, cx, v.confirm_from, ca ? 1 : 0);
+    if (ca) cx.frame_ov[{kTocTitle, 0}] = 1;
 
     if (v.page == Page::kCategory) {
         kit.play_seq(cx, kTocCategory, out ? kSeqCategoryOut : kSeqCategoryIn, t, false, true);
@@ -217,10 +222,16 @@ void RecordArt::confirmation(const home::HomeArt& kit, home::HomeArt::Ctx& cx, c
     TestRunArt::collect_boxes(kit, kTocTable, -1, 0.0, 0.0, boxes);
     const auto msg = [&](uint32_t part, uint32_t mid, int bank = 0) { put(kTocTable, part, InfoText::message(kit, mid, {}, bank)); };
     constexpr uint32_t kNames[][2] = {{0, 0xA50}, {2, 0xA3F}, {4, 0xA40}, {6, 0xA41}, {8, 0xA42}, {10, 0xA44}, {12, 0xA45}, {14, 0xA46}, {19, 0xA47}};
-    for (const auto& n : kNames) msg(n[0], n[1], kBlue);
-    int m = 0, s = 0, ms = 0;
-    best_time(save, v, m, s, ms);
-    put(kTocTable, 1, InfoText::message(kit, kMsgTime, {m, s, ms}, 1));
+    for (const auto& n : kNames) msg(n[0], ca && n[0] == 0 ? kMsgBestCa : n[1], kBlue);
+    if (ca) {
+        int64_t points = 0;
+        for (int64_t p : game::record_best_points(save, v.course, v.dir, v.category)) points += p;
+        put(kTocTable, 1, InfoText::message(kit, kMsgCaPoints, {1, static_cast<int>(points), 1}, 1));
+    } else {
+        int m = 0, s = 0, ms = 0;
+        best_time(save, v, m, s, ms);
+        put(kTocTable, 1, InfoText::message(kit, kMsgTime, {m, s, ms}, 1));
+    }
     constexpr uint32_t kWeather[] = {0x339, 0x33A, 0x33D, 0x33B, 0x33C, 0x33E};
     const int course = game::course_of_list(v.course);
     const bool circuit = v.course >= 11 && v.course <= 18;

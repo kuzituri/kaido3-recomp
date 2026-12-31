@@ -67,7 +67,9 @@ void RecordScene::tick_course(int64_t L) {
         course_.weather = now_.weather;
         course_.night = now_.night;
         course_.ghost = now_.ghost;
-        std::copy(last_run_.begin(), last_run_.end(), course_.last);
+        course_.kind = now_.item == Record::kCa ? 1 : 0;
+        if (last_kind_ == now_.item) std::copy(last_run_.begin(), last_run_.end(), course_.last);
+        else std::fill(std::begin(course_.last), std::end(course_.last), -1);
         const uint32_t open = kit_->save().usable() ? kit_->save().u32(0xD4E8) : 0x7FFFFu;
         if (now_.item == Record::kExchange) {
             std::array<int, 19> prices{};
@@ -103,7 +105,7 @@ void RecordScene::tick_course(int64_t L) {
         return;
     }
     if (course_.left == Course::Left::kGhosts) {
-        ghosts_.open_ghosts(ex);
+        ghosts_.open_ghosts(ex, now_.item == Record::kCa);
         ghosts_log_ = {};
         ghosts_log_.keep(ex - 1, ghosts_);
         on_ghosts_ = true;
@@ -121,14 +123,15 @@ void RecordScene::tick_ghosts(int64_t L) {
     if (ghosts_.wants_list() || ghosts_.wants_replay()) {
         replayio::Preview race;
         race.course = game::course_of_list(course_.course);
+        const replayio::Set set = now_.item == Record::kCa ? replayio::Set::kGhostCa : replayio::Set::kGhostTa;
         race.dir = course_.dir;
         race.weather = game::course_weather(race.course, course_.weather);
         if (ghosts_.wants_list()) {
-            ghosts_.set_list(replayio::list(root_, replayio::Set::kGhostTa, race));
+            ghosts_.set_list(replayio::list(root_, set, race));
             if (log_) log_info("ghosts: %zu of course %d", ghosts_.rows.size(), race.course);
         } else {
             std::string err;
-            const bool ok = replayio::load(root_, replayio::Set::kGhostTa, ghosts_.slot(), ghost_run_, err, race) && !ghost_run_.cars.empty();
+            const bool ok = replayio::load(root_, set, ghosts_.slot(), ghost_run_, err, race) && !ghost_run_.cars.empty();
             log_info("ghosts: number %d %s%s", ghosts_.slot() + 1, ok ? "loaded" : "not loaded: ", err.c_str());
             ghosts_.loaded(ok);
         }
@@ -204,6 +207,11 @@ void RecordScene::draw_gs(GsBatch& gs, uint64_t frame) {
 }
 
 std::vector<int64_t> RecordScene::best_parts() const {
+    if (now_.item == Record::kCa) {   // the first one is not used
+        std::vector<int64_t> points = game::record_best_points(kit_->save(), now_.course, now_.dir, now_.category);
+        if (!points.empty()) points.insert(points.begin(), 0);
+        return points;
+    }
     int m = 0, s = 0, ms = 0;
     std::vector<int64_t> parts;
     RecordArt::best_time(kit_->save(), now_, m, s, ms, &parts);

@@ -9,6 +9,8 @@ namespace game {
 namespace {
 
 constexpr int kTimeRecords = 0x15E70;   // 0x630 a course, 0x318 a direction, 0x108 a category
+constexpr int kPointRecords = 0xEC70;    // CA ATTACK: 0x600 a course, 0x300 a direction, 0x100 a category (FUN_00315330)
+constexpr int kBestCap = 0xEC6C;
 constexpr int kFree = 0x28, kUsed = 0x2C, kCount = 0x30, kEntries = 0x34, kBest = 0xD4;
 constexpr int kPlaces = 10;
 constexpr size_t kPointsAt = 0xEC68;
@@ -16,7 +18,10 @@ constexpr int kPointsMax = 999;
 constexpr uint32_t kTocTargets = 3138;   // 6 words a course: price, RP, TIME ATTACK (two directions, 1/60 s), CA ATTACK (two directions)
 constexpr int kNewBest = 5;
 
-int block_of(const RecordRun& r) { return kTimeRecords + r.course * 0x630 + r.dir * 0x318 + r.category * 0x108; }
+int block_of(const RecordRun& r) {
+    if (r.kind == 1) return kPointRecords + r.course * 0x600 + r.dir * 0x300 + r.category * 0x100;
+    return kTimeRecords + r.course * 0x630 + r.dir * 0x318 + r.category * 0x108;
+}
 
 int64_t sum_of(const RecordRun& r) {
     int64_t s = 0;
@@ -63,6 +68,10 @@ int record_rank(const saveio::SaveData& save, const RecordRun& run) {
     for (; n < count; ++n) {
         const int node = block + std::clamp<int>(save.s16(link_to(save, block, n)), 0, kPlaces - 1) * 4;
         const int entry = block + kEntries + std::clamp<int>(save.s16(node + 2), 0, kPlaces - 1) * 16;
+        if (run.kind == 1) {   // the most points first, FUN_003163B0
+            if (static_cast<int32_t>(save.u32(entry + 8)) < total) break;
+            continue;
+        }
         if (time_at(save, entry + 8) + time_at(save, entry + 12) > total) break;
     }
     return n;
@@ -71,7 +80,8 @@ int record_rank(const saveio::SaveData& save, const RecordRun& run) {
 int record_points(const saveio::SaveData& save, const RecordRun& run, const RecordTarget& target) {
     int rp = 1;
     if (record_rank(save, run) == 0) rp += kNewBest;
-    if (sum_of(run) < target.ms) rp += target.points;
+    if (run.kind == 1) rp += run.cap_records * 2;
+    if (run.kind == 1 ? sum_of(run) >= target.ca : sum_of(run) < target.ms) rp += target.points;
     if (run.hits == 0) rp += run.course <= 10 ? 15 : run.course <= 18 ? 5 : 1;
     return rp;
 }
@@ -79,13 +89,16 @@ int record_points(const saveio::SaveData& save, const RecordRun& run, const Reco
 int record_store(saveio::SaveData& save, const RecordRun& run, int points) {
     if (!save.usable()) return kPlaces;
     put16(save, static_cast<int>(kPointsAt), std::min(save.s16(kPointsAt) + points, kPointsMax));
+    if (run.kind == 1) put32(save, kBestCap, static_cast<uint32_t>(run.best_cap));
     const int place = record_rank(save, run), block = block_of(run);
     if (place == 0) {
         for (int i = 0; i < 10; ++i)
-            put32(save, block + kBest + 4 * i, i < static_cast<int>(run.sections.size()) ? packed(run.sections[i]) : 0);
+            put32(save, block + kBest + 4 * i, i < static_cast<int>(run.sections.size()) ? run.kind == 1 ? static_cast<uint32_t>(run.sections[i]) : packed(run.sections[i]) : 0);
         put32(save, block + kBest + 0x28, static_cast<uint32_t>(std::min<size_t>(run.sections.size(), 10)));
-        put32(save, block + kBest + 0x2C, packed(run.loss_ms));
-        put32(save, block + kBest + 0x30, static_cast<uint32_t>(run.hits));
+        if (run.kind != 1) {
+            put32(save, block + kBest + 0x2C, packed(run.loss_ms));
+            put32(save, block + kBest + 0x30, static_cast<uint32_t>(run.hits));
+        }
     }
     if (place >= kPlaces) return place;
     if (save.s16(block + kCount) == kPlaces) {   // the last one goes
@@ -107,20 +120,21 @@ int record_store(saveio::SaveData& save, const RecordRun& run, int points) {
     save.set_u8(entry + 2, static_cast<uint8_t>(run.weather));
     save.set_u8(entry + 3, static_cast<uint8_t>(run.night));
     put32(save, entry + 4, static_cast<uint32_t>(run.hits));
-    put32(save, entry + 8, packed(sum_of(run)));
-    put32(save, entry + 12, packed(run.loss_ms));
+    put32(save, entry + 8, run.kind == 1 ? static_cast<uint32_t>(sum_of(run)) : packed(sum_of(run)));
+    put32(save, entry + 12, packed(run.kind == 1 ? run.time_ms : run.loss_ms));
     return place;
 }
 
 std::string record_password(const RecordRun& run) {
-    const int64_t total = std::clamp<int64_t>(sum_of(run), 0, 99LL * 60000 + 59999);
+    const bool ca = run.kind == 1;
+    const int64_t total = std::clamp<int64_t>(ca ? run.time_ms : sum_of(run), 0, 99LL * 60000 + 59999);
     constexpr uint32_t kWeather[6] = {0, 2, 2, 1, 3, 3};   // FUN_0022A1A0
     uint32_t a[3];
-    // Bits 0-1 of the first word: 0 = TIME ATTACK; bits 11-31 (desc 0xDCC) were 0 in the run that was seen.
-    a[0] = static_cast<uint32_t>(run.night & 1) << 2 | static_cast<uint32_t>(course_of_list(run.course) & 31) << 3 | static_cast<uint32_t>(run.dir & 1) << 8 |
+    // Bits 0-1 of the first word: 0 = TIME ATTACK, 1 = CA ATTACK; bits 11-31 (desc 0xDCC) are the points (0 in TIME ATTACK).
+    a[0] = (ca ? 1u | static_cast<uint32_t>(sum_of(run) & 0x1FFFFF) << 11 : 0u) | static_cast<uint32_t>(run.night & 1) << 2 | static_cast<uint32_t>(course_of_list(run.course) & 31) << 3 | static_cast<uint32_t>(run.dir & 1) << 8 |
            kWeather[std::clamp(run.weather, 0, 5)] << 9;
     a[1] = static_cast<uint32_t>(total / 60000) | static_cast<uint32_t>(total / 1000 % 60) << 7 | static_cast<uint32_t>(total % 1000) << 13 | static_cast<uint32_t>(run.car) << 23;
-    a[2] = static_cast<uint32_t>(run.category & 3) | static_cast<uint32_t>(run.loss_ms / 500 & 0x3FFF) << 2;
+    a[2] = static_cast<uint32_t>(run.category & 3) | static_cast<uint32_t>((ca ? run.hits : run.loss_ms / 500) & 0x3FFF) << 2;
     // FUN_00385DB0: the complement of the sum of the big-endian halves goes into the last two bytes.
     uint32_t sum = 0;
     for (uint32_t w : a) sum += ((w & 0xFF) << 8 | (w >> 8 & 0xFF)) + ((w >> 16 & 0xFF) << 8 | w >> 24);
@@ -149,6 +163,18 @@ std::string record_password(const RecordRun& run) {
     }
     return out;
 }
+
+std::vector<int64_t> record_best_points(const saveio::SaveData& save, int course, int dir, int category) {
+    RecordRun r;
+    r.kind = 1, r.course = course, r.dir = dir, r.category = category;
+    const int block = block_of(r);
+    std::vector<int64_t> out;
+    if (!save.usable() || save.s16(block + kCount) == 0) return out;
+    for (uint32_t i = 0; i < std::min<uint32_t>(save.u32(block + kBest + 0x28), 10); ++i) out.push_back(static_cast<int32_t>(save.u32(block + kBest + 4 * static_cast<int>(i))));
+    return out;
+}
+
+int record_best_cap(const saveio::SaveData& save) { return save.usable() ? static_cast<int>(save.u32(kBestCap)) : 0; }
 
 void buy_course(saveio::SaveData& save, int course, int price) {
     put16(save, static_cast<int>(kPointsAt), save.s16(kPointsAt) - price);
@@ -180,6 +206,7 @@ RecordTarget record_target(const IFileSource& game, int course, int dir) {
     RecordTarget out;
     for (size_t i = 0; i < 6; ++i) out.row[i] = static_cast<uint32_t>(word(at + 4 * i));
     out.points = static_cast<int>(word(at + 4));
+    out.ca = static_cast<int>(word(at + 16 + 4 * static_cast<size_t>(dir)));
     out.ms = word(at + 8 + 4 * static_cast<size_t>(dir)) * 1000 / 60;
     return out;
 }

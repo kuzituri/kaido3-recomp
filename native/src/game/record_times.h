@@ -14,13 +14,17 @@ struct RecordRun {
     int course = 0, dir = 0, category = 0;   // course: as in the lists of the menus (10 = LONG COURSE, 11 to 18 = circuits)
     int car = 0, weather = 0, night = 0, hits = 0;
     int64_t loss_ms = 0;
-    std::vector<int64_t> sections;
+    std::vector<int64_t> sections;   // CA ATTACK: the points
+    int kind = 0;                    // 1 = CA ATTACK
+    int64_t time_ms = 0;             // CA ATTACK: the time of the goal
+    int best_cap = 0, cap_records = 0;   // CA ATTACK: the best cap ever, how often it was beaten in this race
 };
 
 struct RecordTarget {
     uint32_t row[6] = {};  // as on the disc
     int points = 0;        // RP for a run below the target
     int64_t ms = 0;        // 0 = none
+    int ca = 0;            // CA ATTACK: points
 };
 
 // Place in the list, 0 = the best; 10 = none.
@@ -31,6 +35,9 @@ int record_points(const saveio::SaveData& save, const RecordRun& run, const Reco
 int record_store(saveio::SaveData& save, const RecordRun& run, int points);
 // The 20 characters of a finished run. FUN_001B0010, FUN_00386920.
 std::string record_password(const RecordRun& run);
+// CA ATTACK: the points of the sections of the best run (empty = none), and the best cap ever.
+std::vector<int64_t> record_best_points(const saveio::SaveData& save, int course, int dir, int category);
+int record_best_cap(const saveio::SaveData& save);
 // RECORD POINT EXCHANGE: a course (index of the list) is paid and can be raced.
 void buy_course(saveio::SaveData& save, int course, int price);
 

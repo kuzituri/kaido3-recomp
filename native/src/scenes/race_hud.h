@@ -58,6 +58,7 @@ struct HudState {
     bool record = false;       // RECORD CHALLENGE, TA: BEST TIME, LOSS TIME, HIT
     int64_t best_ms = -1, loss_ms = 0;
     int check = 0;                 // CHECK POINT n that is shown, 0 = none
+    int best_points = 0;           // CA ATTACK: the points of the record; check_ms and check_diff are points
     int64_t check_ms = 0, check_diff = 0;
     bool check_best = false;       // there is a record to compare with
     int hits = 0;

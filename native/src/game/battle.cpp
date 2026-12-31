@@ -214,6 +214,7 @@ bool Battle::init(const IFileSource& game, const BattleSetup& setup, const Cours
         return true;
     }
     if (solo_) {
+        sp_.best_cap = setup.best_cap;
         ready_ = true;
         log_info("solo race: ready (course=%d dir=%d len=%.1fm, limit %lld ticks, %d points)", setup.sel.course, setup.sel.dir, race_length_, static_cast<long long>(limit_ticks_), target_points_);
         return true;
@@ -526,6 +527,10 @@ void Battle::update_sp_rules(bool go) {
             ca_.tick(cars_[0], views_[0].course_idx, views_[0].slip_rad, cars_[0].state().wall_hit_count > 0);
             if (ca_.rest() != rest) log_info("practice: cap %s at %lld, %d points, total %d, %d in a row", ca_.lost() ? "lost" : "done", static_cast<long long>(sp_.clock_ticks), ca_.lost() ? had : ca_.section(), ca_.total(), ca_.combo());
         }
+        if (caps_ && ca_.rest() != rest_before && !ca_.lost() && ca_.section() > sp_.best_cap) {   // FUN_001B7250
+            sp_.best_cap = ca_.section();
+            ++sp_.cap_records;
+        }
         if (caps_ && !cap_marks_.empty() && ca_.rest() != rest_before) {   // FUN_001B1900, flag 0x200
             if (ca_.section() < next_cap_mark()) {
                 sp_.ended = true;
@@ -562,6 +567,9 @@ void Battle::update_sp_rules(bool go) {
         const auto section = [&](int64_t ms) {
             for (int64_t s : sp_.sections) ms -= s;
             sp_.sections.push_back(ms);
+            int64_t points = caps_ ? ca_.total() : 0;
+            for (int64_t s : sp_.cap_sections) points -= s;
+            sp_.cap_sections.push_back(points);
         };
         if (sp_.sections.size() < splits_.size() && d >= splits_[sp_.sections.size()].dist) section(line_ms(splits_[sp_.sections.size()].idx));
         if (d >= goal_dist_) {

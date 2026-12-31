@@ -218,7 +218,7 @@ constexpr int kSeqBlink = 0, kSeqNamesIn = 0x14, kSeqNamesRight = 0x16, kSeqName
               kSeqBackLoop = 0x1C, kSeqOptionIn = 0x1D, kSeqOptionOut = 0x1E, kSeqPlate = 0x1F, kSeqGhostIn = 0x20, kSeqGhostOut = 0x21, kSeqArrows = 0x2B, kSeqNamesOut = 0x15;
 constexpr int kPropAlpha = 15, kPropBank = 23;
 constexpr int kNavy = 0x0B175E;
-constexpr uint32_t kBase = 20, kWord = 9, kWordTime = 0xC, kPoints = 10, kPlateObject = 77;
+constexpr uint32_t kBase = 20, kWord = 9, kWordTime = 0xC, kWordCa = 8, kPoints = 10, kPlateObject = 77;
 constexpr int kPointsAt = 0xEC68;
 constexpr uint32_t kMsgPoints = 0x326, kMsgHelpCourse = 0x3C0, kMsgHelpGhost = 0x3C7, kMsgGhost = 0x357;
 constexpr uint32_t kTocPrice = 19553, kWordExchange = 10, kMsgHelpExchange = 0xA63, kMsgPrice = 0xA79, kMsgPriceValue = 0x3FD, kMsgAsk = 0xA5E, kMsgAdded = 0xA5F, kMsgShort = 0xA60,
@@ -254,7 +254,7 @@ void RecordArt::course(const home::HomeArt& kit, int64_t L, const Course& v, con
     const uint32_t back = v.versus ? kTocVsBack : kTocBack, base_part = v.versus ? kVsBase : kBase;
     kit.play_seq(cx, back, v.versus ? kSeqVsBackIn : kSeqBackIn, L - v.backdrop_from + 1, false, true);
     kit.play_seq(cx, back, v.versus ? kSeqVsBackLoop : kSeqBackLoop, L - v.backdrop_from, true, true);
-    if (!v.versus) cx.frame_ov[{kTocBack, kWord}] = v.exchange ? kWordExchange : kWordTime;
+    if (!v.versus) cx.frame_ov[{kTocBack, kWord}] = v.exchange ? kWordExchange : v.kind == 1 ? kWordCa : kWordTime;
     else if (v.page == Page::kOption && !out_now) kit.play_seq(cx, back, kSeqVsTitleOut, 1000, false, true);
     else if (v.page == Page::kOption) kit.play_seq(cx, back, kSeqVsTitleIn, t, false, true);
     else if (out_now) kit.play_seq(cx, back, kSeqVsTitleOut, t, false, true);

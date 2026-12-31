@@ -25,6 +25,7 @@ constexpr uint32_t kTocNextCap = 19196;        // test of kind 6: NEXT CAP CLEAR
 constexpr uint32_t kTocSpTimes = 19200;        // race of kind 5: SP bar, CLEAR TIME, PLAYER'S TIME
 constexpr uint32_t kTocTourTimes = 19205;      // RECORD TOUR (FUN_001EFDE0)
 constexpr uint32_t kTocRecordTimes = 19204;    // TA of RECORD CHALLENGE (FUN_001F02B0)
+constexpr uint32_t kTocRecordPoints = 19203;   // CA of RECORD CHALLENGE (FUN_001F0F80)
 constexpr uint32_t kTocGymCa = 19201;          // GYMKHANA CA panel
 constexpr uint32_t kTocGymTa = 19202;          // GYMKHANA TA panel
 constexpr uint32_t kTocLabelTime = 19292;   // the same with PLAYER'S TIME
@@ -96,7 +97,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocRecordTimes, kTocTourTimes, kTocNextCap, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPauseVersus, kTocPauseVersusReplay, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocRecordTimes, kTocRecordPoints, kTocTourTimes, kTocNextCap, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPauseVersus, kTocPauseVersusReplay, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -462,6 +463,34 @@ void RaceHud::draw_points_panel(const home::HomeArt& kit, const HudState& st, co
         digits(kTocNextCap, 5, 6, st.next_cap, 3, false);
         digits(kTocNextCap, 8, 2, st.ca.rest, 14, true);
         kit.walk(cx, kTocNextCap, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+        return;
+    }
+    if (st.record) {
+        constexpr uint32_t pk = kTocRecordPoints;
+        digits(pk, 43, 6, st.ca.total, 0, false);
+        digits(pk, 23, 6, st.best_points, 0, false);
+        digits(pk, 37, 2, st.ca.rest, 12, true);
+        clock(pk, 26, st.time_ms, 12);
+        if (st.check > 0) {
+            cx.frame_ov[{pk, 13}] = 27u + static_cast<uint32_t>(st.check);
+            digits(pk, 5, 6, static_cast<int>(st.check_ms), 12, false);
+            if (st.check_best) {
+                const int64_t d = st.check_diff;
+                const double bank = d < 0 ? 1.0 : d > 0 ? 2.0 : 0.0;
+                cx.frame_ov[{pk, 12}] = d < 0 ? 22u : d > 0 ? 23u : 25u;
+                digits(pk, 11, 6, static_cast<int>(d < 0 ? -d : d), 12, false);
+                for (uint32_t p : {6u, 7u, 8u, 9u, 10u, 11u, 12u, 15u}) cx.ov[{pk, p}][kPropBank] = bank;
+                cx.ov[{pk, 16}][kPropX] = -128.0;
+                cx.ov[{pk, 14}][kPropX] = -32.0;
+            } else {
+                for (uint32_t p : {12u, 15u, 17u}) cx.ov[{pk, p}][kPropAlpha] = 0.0;
+                cx.ov[{pk, 16}][kPropX] = -48.0;
+                cx.ov[{pk, 14}][kPropX] = 48.0;
+            }
+        } else {
+            cx.ov[{pk, 44}][kPropAlpha] = 0.0;
+        }
+        kit.walk(cx, pk, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
         return;
     }
     if (battle) {

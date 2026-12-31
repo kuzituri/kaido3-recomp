@@ -34,6 +34,7 @@ struct BattleSetup {
     bool caps = false;           // CA ATTACK: points for sliding
     bool solo = false;           // our car alone, against the clock: PRACTICE and the battles of kinds 1 and 2
     bool solo_damage = false;    // TAC (category kind 5): SP 12000, wall damage x1.5, 0 = lost
+    int best_cap = 0;            // CA ATTACK of RECORD CHALLENGE: the best cap so far
     bool loss_time = false;      // TA of RECORD CHALLENGE: the walls cost time
     bool gymkhana = false;       // GYMKHANA (category kinds 7/8): gate crossing, no goal gate
     bool gymkhana_ca = false;    // GYMKHANA CA (kind 8): drift points every tick while not in reverse
@@ -66,6 +67,8 @@ struct BattleSpState {
     int64_t loss_ms = 0;            // RECORD CHALLENGE: LOSS TIME and HIT
     int hits = 0;
     std::vector<int64_t> sections;  // solo: the time of every section so far, without LOSS TIME
+    std::vector<int64_t> cap_sections;   // CA ATTACK of RECORD CHALLENGE: the points of every section
+    int best_cap = 0, cap_records = 0;   // the same: the most points of one cap, how often that was beaten
     bool contact_dmg[2] = {false, false};   // true if contact damage reduced SP this frame (battle_hud.md 1.1)
     bool ended = false;
     bool player_won = false;

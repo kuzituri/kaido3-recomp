@@ -46,6 +46,7 @@ struct Course {
     bool ghost_on(int i) const { return i == 0 || (last[0] == course && last[1] == dir && last[2] == weather && last[3] == night); }
     Left left = Left::kNo;
     int64_t leave = -1;
+    int kind = 0;            // 1 = CA ATTACK (the word at the top)
     bool exchange = false;
     bool versus = false;          // the course pages of VS BATTLE (vs_battle.md): no ghost
     std::array<int, 19> prices{};

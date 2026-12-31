@@ -122,7 +122,7 @@ public:
     tour::Tour::Goal tour_goal() const { return tour_ending_on_ ? tour::Tour::Goal::kSelect : tour_.goal; }
     bool tour_ended() const { return tour_ending_on_; }   // all stages are run
     void leave_tour(int64_t L);
-    void start_record_cars(int64_t first_label, int category, bool exchange = false, int versus = 0);   // versus: the player (1, 2) of VS BATTLE
+    void start_record_cars(int64_t first_label, int category, bool exchange = false, int versus = 0, int kind = 0);   // versus: the player (1, 2) of VS BATTLE
     int64_t record_cars_exit() const { return record_cars_on_ ? day_shop_.exit_label() : -1; }
     RecordCar leave_record_cars(int64_t L);
     // RECORD CHALLENGE, TIME ATTACK: the race itself (record_challenge.md 7).

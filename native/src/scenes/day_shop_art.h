@@ -72,7 +72,7 @@ public:
 
 private:
     static void help_bar(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t help, bool shortcut_greyed);
-    static void record_header(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool with_car, uint32_t help, bool exchange, int versus = 0);
+    static void record_header(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool with_car, uint32_t help, bool exchange, int versus = 0, int kind = 0);
     static void record_points(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part);
     static uint32_t maker_frame(int maker_id);
     static void draw_menu(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,

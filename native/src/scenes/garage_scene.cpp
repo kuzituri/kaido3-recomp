@@ -325,7 +325,7 @@ void GarageScene::start_record_race(int64_t first_label, const RecordRace& race)
     record_race_exit_ = -1;
     record_request_ = race;
     practice_.course = race.course;
-    practice_.kind = 2;
+    practice_.kind = race.kind == 1 ? 1 : 2;
     practice_.assist = race.car.assist ? 0 : 1;
     game::PartList parts;
     std::string err;
@@ -338,8 +338,8 @@ void GarageScene::start_record_race(int64_t first_label, const RecordRace& race)
     }
     borrow_car(record_request_.car.rec.data(), false);
     start_race(first_label, first_label);
-    if (log_) log_info("record: TIME ATTACK course=%d dir=%d weather=%d night=%d car=%d (first draw label %lld)",
-                       race.course, race.dir, race.weather, race.night, race.car.model, static_cast<long long>(first_label));
+    if (log_) log_info("record: %s ATTACK course=%d dir=%d weather=%d night=%d car=%d (first draw label %lld)",
+                       race.kind == 1 ? "CA" : "TIME", race.course, race.dir, race.weather, race.night, race.car.model, static_cast<long long>(first_label));
 }
 
 void GarageScene::start_rival_battle(int64_t first_label) {
@@ -683,7 +683,9 @@ void GarageScene::set_record_result() {
     v.car_kind = static_cast<uint32_t>(record_request_.category);
     v.maker = static_cast<uint32_t>(record_request_.car.maker);
     v.model = static_cast<uint32_t>(record_request_.car.model);
-    v.sections = sp.sections;
+    v.ca = record_request_.kind == 1;
+    v.time_ms = sp.goal_ms;
+    v.sections = v.ca ? sp.cap_sections : sp.sections;
     if (!record_request_.best_parts.empty()) {
         v.best_loss_ms = record_request_.best_parts[0];
         v.best.assign(record_request_.best_parts.begin() + 1, record_request_.best_parts.end());
@@ -705,8 +707,12 @@ game::RecordRun GarageScene::record_run() const {
     r.weather = game::course_weather(game::course_of_list(r.course), record_request_.weather);
     r.night = record_request_.night;
     r.hits = sp.hits;
-    r.loss_ms = sp.loss_ms;
-    r.sections = sp.sections;
+    r.kind = record_request_.kind;
+    r.loss_ms = r.kind == 1 ? 0 : sp.loss_ms;
+    r.sections = r.kind == 1 ? sp.cap_sections : sp.sections;
+    r.time_ms = sp.goal_ms;
+    r.best_cap = sp.best_cap;
+    r.cap_records = sp.cap_records;
     return r;
 }
 
@@ -1212,7 +1218,7 @@ void GarageScene::open_replay_save(int64_t L, bool ghost) {
             const game::RecordRun run = record_run();
             file_.record = true;
             file_.practice = false;
-            file_.kind = 2;
+            file_.kind = run.kind == 1 ? 1 : 2;
             file_.nick[0] = file_.nick[1] = 0;
             file_.category = run.category;
             file_.hits = run.hits;
@@ -1570,11 +1576,12 @@ void GarageScene::step_race(int64_t n, const PadFrame& in) {
                 for (int64_t s : sp.sections) end_ms += s;
                 const size_t n = sp.sections.size();
                 const auto& best = record_request_.best_parts;   // LOSS TIME comes first
+                const std::vector<int64_t>& done = record_request_.kind == 1 ? sp.cap_sections : sp.sections;
                 if (sp.clock_ticks - (end_ms * 60 + 999) / 1000 < 60) {
                     race_hud_state_.check = static_cast<int>(n);
-                    race_hud_state_.check_ms = sp.sections.back();
+                    race_hud_state_.check_ms = done.back();
                     race_hud_state_.check_best = n < best.size();
-                    race_hud_state_.check_diff = race_hud_state_.check_best ? sp.sections.back() - best[n] : 0;
+                    race_hud_state_.check_diff = race_hud_state_.check_best ? done.back() - best[n] : 0;
                 }
             }
             if (battle_.solo()) race_hud_state_.time_ms = sp.goal_ms >= 0 ? sp.goal_ms : sp.clock_ticks * 1000 / 60;
@@ -2533,7 +2540,7 @@ void GarageScene::start_day_shop(int64_t first_label) {
     if (log_) log_info("day_shop: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
-void GarageScene::start_record_cars(int64_t first_label, int category, bool exchange, int versus) {
+void GarageScene::start_record_cars(int64_t first_label, int category, bool exchange, int versus, int kind) {
     start_day_shop(first_label);
     dealer_silent_load_ = {};   // no car behind the first page
     dealer_ring_from_ = -1;
@@ -2541,6 +2548,7 @@ void GarageScene::start_record_cars(int64_t first_label, int category, bool exch
     if (exchange) day_shop_.open_exchange(first_label, save_.get(), dealer_data_, day_shop_lens_);
     else day_shop_.open_record(first_label, category, versus != 0 || (save_ && save_->usable() && save_->u8(0x21D40) != 0), save_.get(), dealer_data_, day_shop_lens_);
     day_shop_.versus = versus;
+    day_shop_.record_kind = kind;
     day_shop_log_ = {};
     day_shop_log_.keep(first_label - 1, day_shop_);
     if (category != 0 && !exchange) load_dealer_car(first_label, true, false, dayshop::car_load_first_wait());
@@ -4148,6 +4156,8 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                                   : (cat_ca || gym_ca) ? static_cast<int>(category_race_ev_.targets[0]) : params.points[easier];
     race_hud_state_.sp = cat_tac || test_tac ? 1.0 : -1.0;
     race_hud_state_.caps = tape_on_ ? (tape_.kind == 1) : category_race_ ? cat_ca : solo ? practice_.kind == 1 : params.battle_kind == 1 || test_cat;
+    if (record_race_ && record_request_.kind == 1)
+        for (size_t i = 1; i < record_request_.best_parts.size(); ++i) race_hud_state_.best_points += static_cast<int>(record_request_.best_parts[i]);
     race_hud_state_.gym_level = !tape_on_ && category_race_gym_ ? category_race_gym_level_ : sponsor_gym ? sponsor_gym_lv : -1;
     race_hud_state_.gym_ca = gym_ca;
     race_hud_state_.gym_next_gate = 0;
@@ -4261,6 +4271,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
                     bs.solo = true;
                     bs.caps = tape_on_ ? (tape_.kind == 1) : practice_.kind == 1;
                     bs.loss_time = record_race_;
+                    if (record_race_) bs.best_cap = game::record_best_cap(save);
                     const replayio::Race& ghost_run = record_request_.ghost == 0 ? saved_ghost_ : last_run_;
                     if (record_race_ && !replay_ && record_request_.ghost != 2 && !ghost_run.cars.empty()) {
                         const std::vector<uint8_t>& rec = ghost_run.cars[0].record;

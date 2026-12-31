@@ -16,11 +16,11 @@ void ReplayTheater::open(int64_t L, int on_item) {
     enter(L, Page::kMenu);
 }
 
-void ReplayTheater::open_ghosts(int64_t L) {
+void ReplayTheater::open_ghosts(int64_t L, bool ca) {
     *this = ReplayTheater{};
     ghost = true;
     first = L;
-    item = kChallengeTa;
+    item = ca ? kChallengeCa : kChallengeTa;
     enter(L, Page::kCheck);
 }
 

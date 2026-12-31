@@ -227,3 +227,19 @@ Screen 0x20: constructor FUN_00353520, vtable 0x3E3000, drawing FUN_00353B00 (co
   file, "Held car"). The ghost near the camera was left
   out (it is only cut at the near plane) and its shadow was half through (it is drawn on every row). Now 35 - 42 dB in 91 of 95 frames of the first 24 s. Below: 11000 (31.4, a banner
   over the road one row off), 11780 (34.5, the sliding turn arrows), 11960 (34.9), 12080 (34.8, LOSS TIME one step behind for a frame).
+
+## 17. CA ATTACK
+
+Second entry of the menu. SEEN = one run in PCSX2_ref (HAKONE downhill, fine, full throttle, no points); CODE = read only.
+
+- **Menu**: the pages of TIME ATTACK with the word CA ATTACK (19313 frame 8, 19317 0xD, 19319 4, 19491 9) and the title 19493 frame 1. BEST CA POINT is message 0xA43, the value 0x3FD ("0pts" without a record). SEEN.
+- **Records** (CODE FUN_00315330, FUN_00316070): save 0xEC70 + course * 0x600 + direction * 0x300 + category * 0x100. Same layout as the time lists, with points for the times of the sections and the time of the goal as the last word of an entry; no LOSS TIME and hits. Most points first, a new run goes after equal ones (FUN_003163B0).
+- **Best cap ever**: save 0xEC6C. Every cap that is passed with more points than it becomes the new one and counts (FUN_001B7250), without the bonus of a row.
+- **RP** (CODE FUN_001B2C00): 1, +2 for each new best cap, +5 for the first place, the points of the target row when the total reaches the CA target (words 4 and 5 of the row in TOC 3138), and the bonus for no contact as in TIME ATTACK. SEEN: +6 for a first run without points.
+- **Sections**: at the check points of TIME ATTACK; the value is the total so far minus the sections before (FUN_001B75D0).
+- **Contacts** cost no time. They are counted for the PASSWORD.
+- **PASSWORD** (FUN_001B0010): bits 0-1 of the first word are 1, bits 11-31 the points (GUESS: 0 in the run that was seen), the third word holds the contacts in place of LOSS TIME. SEEN: the port gives the same 20 characters for the same run.
+- **HUD** package 19203 (FUN_001F0F80): TOTAL POINT part 43, BEST POINT part 23, REST THE CAP 36/37, the clock from part 26, the panel of a check point part 44 (0xD the number, 5..0 the points, 11..6 the difference, 12 its sign).
+- **Result page** package 19232 (FUN_001E2D70): 0x4A..0x4D conditions, 0x4E.. SECTION n, 0x59.. points, 0x62.. differences, 0x6B TOTAL TIME, 0x6C and 0x6D TOTAL CA POINT. More than the record is written in bank 6, less in bank 3 (FUN_001E0EB0).
+
+Compared: confirmation 49.7 dB or more, driving mostly 35 to 42 dB over the whole 7'07"441 (two frames under banners 19 and 24), result page 46.4 dB or more, popup 33.8 to 34.3 (the blinking icon in another phase). Not compared: a run with points, the panel of a check point with a record, circuits (CODE FUN_001E2230 / FUN_001E27F0, package not found: the page of TIME ATTACK would not fit), ghosts, RETIRE.

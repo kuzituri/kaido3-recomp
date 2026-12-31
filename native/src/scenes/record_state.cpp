@@ -115,7 +115,7 @@ Record::Event Record::tick(int64_t L, uint16_t edges) {
                 goal = sub == 0 ? Goal::kCars : Goal::kCourse;
                 return Event::kOk;
             }
-            if (item != kTime || sub != 0) return Event::kBlocked;   // not ported yet
+            if ((item != kTime && item != kCa) || sub != 0) return Event::kBlocked;   // not ported yet
             turn(L, Page::kConfirm);
             return Event::kOk;
         case Page::kConfirm:

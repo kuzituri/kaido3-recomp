@@ -158,6 +158,7 @@ struct DayShop {
     bool record = false;
     int versus = 0;               // VS BATTLE: with record, the player (1, 2) who chooses
     bool exchange = false;
+    int record_kind = 0;          // 1 = CA ATTACK (the word at the top)
     int bought = -1, bought_rp = 0;
     int record_category = 0;      // 0 NORMAL CAR, 1 PLAYER'S CAR
     bool record_assist = false;   // the setting of OPTION: where the question opens
