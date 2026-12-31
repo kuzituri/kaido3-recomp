@@ -1080,7 +1080,7 @@ void Garage3D::race_reflection(const RaceView& v, std::vector<ModelDraw>& out) c
     }
 }
 
-void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
+void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out, std::vector<ModelDraw>* road) {
     if (!loaded_ || !car_ready_) return;
     modelxf::Mat4 proj{};
     proj.m[0][0] = v.fx;
@@ -1146,6 +1146,10 @@ void Garage3D::race_draws(const RaceView& v, std::vector<ModelDraw>& out) {
             local.m[3][0] = 2.0f * 0.9987492f;
             const float grey[4] = {0.3f, 0.3f, 0.3f, 0.4f * v.lamps.head};
             append_lamp_fx(pass, lamp_fx_, banks_, 5u, lamp_pics_[kPicPool], modelxf::mul(local, shadow_matrix(v.car, g, down)), view, pool_proj, grey);
+        }
+        if (road) {
+            road->insert(road->end(), pass.draws.begin(), pass.draws.end());
+            pass.draws.clear();
         }
 
         ModelDrawSpec u;

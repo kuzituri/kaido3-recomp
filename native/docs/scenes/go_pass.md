@@ -268,8 +268,8 @@ room for 512. Channels: 0 throttle, 1 brake, 2 handbrake, 3 steering (128 = midd
 frames, then 0x70 bytes per 10 frames: 3 floats body origin, 5 * 3 s16 displacement in mm (every 2 frames, the first is 0), 5 * 3 s16 (unknown),
 5 quaternions s16 / 32767. The clock of the record says GO at frame 210; it goes on past the goal until the car stands. The port steps the car with the
 recorded controls (wheels, revs, lamps) and then puts it on the recorded place; PCSX2_ref follows the record within 1.5 mm.
-Drawing (FACT, FUN_0013AE20, SCANMSK 3): shown when `sys+0x21D5C` is on, only on every second row, so the field copy makes it half through; left out
-when a corner of its box is in front of the near plane. The port takes the mean of the picture with and without the ghost.
+Drawing (FACT, FUN_0013AE20, SCANMSK 3): shown when `sys+0x21D5C` is on, only on every second row, so the field copy makes it half through;
+when a corner of its box is before the near plane its triangles are cut there (SEEN, it stays in sight). Its shadow is drawn on every row. The port takes the mean of the picture with and without the ghost.
 Start on the centre line at `E - 3*dir`. Only the player's car has rules (FUN_001B3E40, +0xEE4 = 2): goal, time limit desc+0xED4, CA also the
 points desc+0xED8. Order in a frame: time over the limit → lost, clock set to the limit; then the goal (FUN_001B8350).
 "Easier" values rival+0x1C / +0x24, and AI speed × 0.8 (0 → 1.0 first), apply to a rival never beaten whose bit in `sys+0xCA0` is set

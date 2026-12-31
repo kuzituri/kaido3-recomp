@@ -2119,7 +2119,9 @@ void RaceCourse::append_rival_car(garage::Garage3D& rival_g, const double pos[3]
     if (!loaded_ || !has_last_view_ || !rival_g.loaded()) return;
     garage::Garage3D::RaceView v = last_race_view_;
     if (ghost_box) {
-        // FUN_0013AE20: a ghost is left out as soon as a corner of its box is in front of the near plane.
+        // FUN_0013AE20 only cuts the triangles at the near plane when a corner of the box is before it (SEEN); nothing is left of a car
+        // that is behind it as a whole.
+        bool ahead = false;
         for (int c = 0; c < 8; ++c) {
             float depth = v.view.m[3][2];
             for (int i = 0; i < 3; ++i) {
@@ -2127,8 +2129,9 @@ void RaceCourse::append_rival_car(garage::Garage3D& rival_g, const double pos[3]
                 for (int k = 0; k < 3; ++k) at += ghost_box[(c >> k & 1) ? 3 + k : k] * rot[3 * k + i];
                 depth += static_cast<float>(at) * v.view.m[i][2];
             }
-            if (depth < v.near) return;
+            ahead = ahead || depth >= v.near;
         }
+        if (!ahead) return;
         std::string e;
         if (!ghost_under_.tex && r_ && !r_->create_render_target(Renderer::kTargetW, Renderer::kTargetH, ghost_under_, e)) return;
     }
@@ -2161,7 +2164,9 @@ void RaceCourse::append_rival_car(garage::Garage3D& rival_g, const double pos[3]
     float glow = 0.0f, from[3] = {1.0f, 0.0f, 0.0f};
     if (last_race_view_.lamps.head > 0.0f) glow = headlight_glow(v.car.m[3], last_race_view_.car.m[3], last_race_view_.car.m[0], last_race_view_.lamps.head, from);
     set_car_light(rival_g, shade, glow, from);
-    rival_g.race_draws(v, ghost_box ? ghost_pass_.draws : car_pass_.draws);
+    // The shadow of a ghost is drawn on every row, only the car itself is half through (SEEN).
+    if (ghost_box) rival_g.race_draws(v, ghost_pass_.draws, &car_pass_.draws);
+    else rival_g.race_draws(v, car_pass_.draws);
     if (mirror_pass_.draws.empty() || ghost_box) return;
     v.view = mirror_view_;
     v.fx = static_cast<float>(kMirrorFocal);

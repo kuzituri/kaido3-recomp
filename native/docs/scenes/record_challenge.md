@@ -224,4 +224,6 @@ Screen 0x20: constructor FUN_00353520, vtable 0x3E3000, drawing FUN_00353B00 (co
   TIME ATTACK (`film_wait` 41, FIT) and has no field phase of its own (field 1 against rows 2r + 1). With `--film-delay 6` for this capture (xec) whole frames have 35 to 53 dB; 26 to 34 dB is left in
   single frames while a window opens or closes (3826, 3828, 4412 to 4422, 4426, 4428; the two at 3270 and 3280 34.6 and 34.9), because window and film are one or two labels apart. Change of the sub menu after the exit 34.7 and 35.2 dB at best in one frame (6700).
 - Correction to section 14 (driving with a ghost, 18 - 31 dB): the cause was one missing step before GO (race_driving_stage2.md, "Steps before GO"). and one last bit in the held car (same
-  file, "Held car"). Now 35 - 42 dB in 87 of 95 frames of the first 24 s; below while the ghost is close to the camera (28.8 - 31).
+  file, "Held car"). The ghost near the camera was left
+  out (it is only cut at the near plane) and its shadow was half through (it is drawn on every row). Now 35 - 42 dB in 91 of 95 frames of the first 24 s. Below: 11000 (31.4, a banner
+  over the road one row off), 11780 (34.5, the sliding turn arrows), 11960 (34.9), 12080 (34.8, LOSS TIME one step behind for a frame).

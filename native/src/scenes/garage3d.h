@@ -115,7 +115,8 @@ public:
     // Builds the environment maps once (call before the pass that holds the race draws; no-op when already built).
     void ensure_env(GsBatch& gs);
     // The draws of the car (ground shadow, body, wheels) for the race view, appended to `out` (model program 0).
-    void race_draws(const RaceView& v, std::vector<ModelDraw>& out);
+    // `road`: receives what lies on the road (shadows, light of the headlights) instead of `out`.
+    void race_draws(const RaceView& v, std::vector<ModelDraw>& out, std::vector<ModelDraw>* road = nullptr);
     // The car mirrored in the road, all black (the coarsest model, without wheels): it keeps the light of the sun off the wet road.
     void race_reflection(const RaceView& v, std::vector<ModelDraw>& out) const;
     // Lights of the race car (VU1 data memory qw 5..11 of the car runs, race_start.md 14.3 / 15.1): the sun, nothing opposite to it, a weak
