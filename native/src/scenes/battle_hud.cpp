@@ -24,7 +24,7 @@ constexpr uint32_t kTocBanner = 19212;
 constexpr uint32_t kTocResBg = 19214;
 constexpr uint32_t kTocPopup = 19221, kTocPopupSolo = 19220;
 constexpr uint32_t kTocReplayList = 19274, kTocReplayInfo = 19275, kTocReplayRecord = 19276, kTocCard = 19669;   // REPLAY SAVE
-constexpr uint32_t kTocRecordBg = 19216, kTocRecordRes = 19233, kTocRecordShort = 19271, kTocRecordPoints = 19232, kTocPopupRecord = 19222;   // RECORD CHALLENGE
+constexpr uint32_t kTocRecordBg = 19216, kTocRecordRes = 19233, kTocRecordShort = 19271, kTocRecordPoints = 19232, kTocRecordPointsShort = 19270, kTocPopupRecord = 19222;   // RECORD CHALLENGE
 constexpr uint32_t kTocTourBg = 19217, kTocPopupTour = 19223;   // RECORD TOUR
 constexpr uint32_t kTocVersusBg = 19218, kTocVersusRes = 19238, kTocPopupVersus = 19224;   // VS BATTLE
 constexpr int kSeqPopupVersusIn = 0x3E, kSeqPopupVersusOut = 0x3F;
@@ -339,7 +339,7 @@ bool BattleHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, i
     if (!r.create_render_target(160, 208, map_rt_, err, true)) return false;
     course_name_toc_ = course_name_toc(course);
     for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocGapPanel, kTocBanner, kTocResBg,
-                        kTocPopup, kTocPopupSolo, kTocRecordBg, kTocRecordRes, kTocRecordShort, kTocRecordPoints, kTocPopupRecord, kTocTourBg, kTocPopupTour, kTocVersusBg, kTocVersusRes, kTocPopupVersus, 19234u, 19235u, 19236u, 19237u, 19279u, kTocReplayList, kTocReplayInfo, kTocReplayRecord, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
+                        kTocPopup, kTocPopupSolo, kTocRecordBg, kTocRecordRes, kTocRecordShort, kTocRecordPoints, kTocRecordPointsShort, kTocPopupRecord, kTocTourBg, kTocPopupTour, kTocVersusBg, kTocVersusRes, kTocPopupVersus, 19234u, 19235u, 19236u, 19237u, 19279u, kTocReplayList, kTocReplayInfo, kTocReplayRecord, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
         if (!load_pkg_if_needed(toc, game, kit.pk_, id, err)) return false;
     }
     if (course_name_toc_ != 0 && !load_pkg_if_needed(toc, game, kit.pk_, course_name_toc_, err)) {
@@ -1028,24 +1028,25 @@ void BattleHud::draw_record_result(const home::HomeArt& kit, home::HomeArt::Ctx&
     }
 
     boxes.clear();
-    if (v.ca) {   // FUN_001E2D70
-        constexpr uint32_t page = kTocRecordPoints;
+    if (v.ca) {   // FUN_001E2D70, circuits FUN_001E2230
+        const uint32_t page = v.circuit ? kTocRecordPointsShort : kTocRecordPoints;
+        const uint32_t top = v.circuit ? 0x14 : 0x4A, time_part = v.circuit ? 0x1B : 0x6B, sum_part = v.circuit ? 0x1A : 0x6C, diff_part_sum = v.circuit ? 0x1C : 0x6D;
         kit.walk(cx, page, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         garage::TestRunArt::collect_boxes(kit, page, -1, 0.0, 0.0, boxes);
         const auto text = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank = 0, int tail = -1) { put(page, boxes, part, codes, bank, tail); };
-        text(0x4A, format_msg(kit, 0x35F, {plain_msg(kit, 0x369), plain_msg(kit, 0x361)}), 4);
-        text(0x4B, plain_msg(kit, st.dir != 0 ? 0x334u : 0x333u));
-        text(0x4C, plain_msg(kit, weather_msg(st.weather)));
-        text(0x4D, plain_msg(kit, st.night != 0 ? 0x340u : 0x33Fu));
-        for (uint32_t i = 0; i < 9; ++i) text(0x4E + i, format_msg(kit, 0x3B4, {}, {static_cast<int>(i) + 1}), 1);
-        text(0x57, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x3A5)}), 1);
-        text(0x58, format_msg(kit, 0x360, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x369), plain_msg(kit, 0x395)}), 1);
+        text(top, format_msg(kit, 0x35F, {plain_msg(kit, 0x369), plain_msg(kit, 0x361)}), 4);
+        text(top + 1, plain_msg(kit, st.dir != 0 ? 0x334u : 0x333u));
+        text(top + 2, plain_msg(kit, weather_msg(st.weather)));
+        text(top + 3, plain_msg(kit, st.night != 0 ? 0x340u : 0x33Fu));
+        for (uint32_t i = 0; !v.circuit && i < 9; ++i) text(0x4E + i, format_msg(kit, 0x3B4, {}, {static_cast<int>(i) + 1}), 1);
+        text(v.circuit ? 0x18 : 0x57, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x3A5)}), 1);
+        text(v.circuit ? 0x19 : 0x58, format_msg(kit, 0x360, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x369), plain_msg(kit, 0x395)}), 1);
         const std::vector<uint32_t> dash = format_msg(kit, 0x373, {}, {0, 4});
         if (res.retired()) {
-            for (uint32_t i = 0; i < 9; ++i) text(0x59 + i, dash, 0, 4), text(0x62 + i, dash, 0, 4);
-            text(0x6B, plain_msg(kit, 0x374));
-            text(0x6C, plain_msg(kit, 0x69B));
-            text(0x6D, dash, 0, 4);
+            for (uint32_t i = 0; !v.circuit && i < 9; ++i) text(0x59 + i, dash, 0, 4), text(0x62 + i, dash, 0, 4);
+            text(time_part, plain_msg(kit, v.circuit ? 0x69B : 0x374));
+            text(sum_part, plain_msg(kit, 0x69B));
+            text(diff_part_sum, dash, 0, 4);
             return;
         }
         const auto both = [&](uint32_t part, uint32_t diff_part, int64_t points, int64_t best) {   // FUN_001E0EB0: more is blue, less red
@@ -1059,11 +1060,11 @@ void BattleHud::draw_record_result(const home::HomeArt& kit, home::HomeArt::Ctx&
         for (int64_t p : v.best) best_total += p;
         for (size_t i = 0; i < v.sections.size() && i < 9; ++i) {
             total += v.sections[i];
-            both(0x59 + static_cast<uint32_t>(i), 0x62 + static_cast<uint32_t>(i), v.sections[i], i < v.best.size() ? v.best[i] : 0);
+            if (!v.circuit) both(0x59 + static_cast<uint32_t>(i), 0x62 + static_cast<uint32_t>(i), v.sections[i], i < v.best.size() ? v.best[i] : 0);
         }
         const int64_t ms = std::clamp<int64_t>(v.time_ms, 0, 99LL * 60000 + 59999);
-        text(0x6B, format_msg(kit, 0x3B5, {}, {static_cast<int>(ms / 60000), static_cast<int>(ms / 1000 % 60), static_cast<int>(ms % 1000)}));
-        both(0x6C, 0x6D, total, best_total);
+        text(time_part, format_msg(kit, 0x3B5, {}, {static_cast<int>(ms / 60000), static_cast<int>(ms / 1000 % 60), static_cast<int>(ms % 1000)}));
+        both(sum_part, diff_part_sum, total, best_total);
         return;
     }
     const uint32_t page = v.circuit ? kTocRecordShort : kTocRecordRes;

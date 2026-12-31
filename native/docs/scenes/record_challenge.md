@@ -242,4 +242,8 @@ Second entry of the menu. SEEN = one run in PCSX2_ref (HAKONE downhill, fine, fu
 - **HUD** package 19203 (FUN_001F0F80): TOTAL POINT part 43, BEST POINT part 23, REST THE CAP 36/37, the clock from part 26, the panel of a check point part 44 (0xD the number, 5..0 the points, 11..6 the difference, 12 its sign).
 - **Result page** package 19232 (FUN_001E2D70): 0x4A..0x4D conditions, 0x4E.. SECTION n, 0x59.. points, 0x62.. differences, 0x6B TOTAL TIME, 0x6C and 0x6D TOTAL CA POINT. More than the record is written in bank 6, less in bank 3 (FUN_001E0EB0).
 
-Compared: confirmation 49.7 dB or more, driving mostly 35 to 42 dB over the whole 7'07"441 (two frames under banners 19 and 24), result page 46.4 dB or more, popup 33.8 to 34.3 (the blinking icon in another phase). Not compared: a run with points, the panel of a check point with a record, circuits (CODE FUN_001E2230 / FUN_001E27F0, package not found: the page of TIME ATTACK would not fit), ghosts, RETIRE.
+Compared: confirmation 49.7 dB or more, driving mostly 35 to 42 dB over the whole 7'07"441 (two frames under banners 19 and 24), result page 46.4 dB or more, popup 33.8 to 34.3 (the blinking icon in another phase). Not compared: a run with points, the panel of a check point with a record, ghosts, RETIRE.
+
+**Circuits** (page FUN_001E2230): package 19270 in place of 19232: 0x14..0x17 conditions, 0x18 and 0x1B TOTAL TIME, 0x19, 0x1A and 0x1C TOTAL CA POINT. SEEN cam (HAKONE NANAMAGARI, start moved close to the
+goal in both): 35.2 to 36.1 dB, with other digits in the time (5"041 there). Open: after the same first 0.8 s (36 to 39 dB) the car drifts sideways a little in one of the two; speed, gear and clock stay equal until 3"3,
+then only the car of the original touches the wall. The long course has no such difference in 7 minutes. Not known whether the changed start or the course is the cause.

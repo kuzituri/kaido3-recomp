@@ -478,7 +478,7 @@ void MainScene::flow_tick(uint64_t t) {
                     select_->reopen(ex, modesel::kRecordEntry);
                 } else if (record_->goal() == Goal::kCars) {
                     leave(Phase::kRecordCars, t);
-                    garage_->start_record_cars(ex, record_->attack().category, record_->attack().item == record::Record::kExchange);
+                    garage_->start_record_cars(ex, record_->attack().category, record_->attack().item == record::Record::kExchange, 0, record_->attack().item);
                 } else if (record_->goal() == Goal::kRace) {
                     leave(Phase::kRecordRace, t);
                     const record::Record& a = record_->attack();
