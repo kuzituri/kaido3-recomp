@@ -328,7 +328,7 @@ stage shows 12TH and msg 0xA9E "RETIRE".
 1. Popup item 6 to screen 0x22: the code sets the next screen at GO RACE when the stage index is above 9; the
    transition after the last race was not seen.
 2. Screen 0x22: exact use of pad bit 0x40 and the scrolling of the stage table.
-3. The tenth rival section: read outside the copied row, taken as zero.
+3. (Settled, SEEN in memory: the tenth rival section is 0 + random; list nodes are {next, entry} with -1 at the end, the heads are {node, -1}.)
 4. BGM of each screen, the countdown words and the result jingles were not traced.
 5. Packages 0x13 and 0x149; the sequences of the RANKING page (instances 0x14B / 0x14C) and of state 1/2.
 6. Replay file name and title used by REPLAY SAVE for this mode (tables 0x3C78A0 / 0x3C78E0, `record_challenge.md` section 12).
