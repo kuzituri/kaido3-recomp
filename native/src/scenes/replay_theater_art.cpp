@@ -266,7 +266,8 @@ void ReplayTheaterArt::race(const home::HomeArt& kit, home::HomeArt::Ctx& cx, co
     const uint32_t mode = kMsgMode + static_cast<uint32_t>(v.item);
     if (record) {
         const int64_t s = r.time_ms / 1000;
-        put(12, msg(kMsgTwo, {msg(kMsgTotal, {}, kBlue), msg(kMsgTime, {}, kBlue)}, kBlue));
+        const int ink = v.item == ReplayTheater::kTour ? 0 : kBlue;   // SEEN: black for RECORD TOUR
+        put(12, msg(kMsgTwo, {msg(kMsgTotal, {}, ink), msg(kMsgTime, {}, ink)}, ink));
         put(13, msg(kMsgClock, {static_cast<int>(s / 60), static_cast<int>(s % 60), static_cast<int>(r.time_ms % 1000)}));
         put(41, msg(mode));
         return;
