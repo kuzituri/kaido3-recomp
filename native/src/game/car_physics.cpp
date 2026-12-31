@@ -701,8 +701,11 @@ void CarPhysics::step(const CarInput& raw_in, bool control_active, bool world_do
         for (float& w : st_.wheel_omega) w = 0.0f;
         vel = {0.0f, vel.y, 0.0f};
         omega = V3{};
+        // FUN_0016F0B0 sets the momentum and derives the velocity from it, which can cost the last bit.
+        const V3 mom = ee::scale(vel, spec_.total_mass);
+        vel = ee::scale(mom, inv_mass);
         ee::store3(st_.vel, vel);
-        ee::store3(st_.lin_mom, ee::scale(vel, spec_.total_mass));
+        ee::store3(st_.lin_mom, mom);
         ee::store3(st_.omega, omega);
         ee::store3(st_.ang_mom, V3{});
     }

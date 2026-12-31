@@ -223,5 +223,5 @@ Screen 0x20: constructor FUN_00353520, vtable 0x3E3000, drawing FUN_00353B00 (co
 - Compared (both fields): sub menu 35.1 to 52 dB, the left part (names, price, questions, notices) 44 to 54 dB. The film starts later than on the page of
   TIME ATTACK (`film_wait` 41, FIT) and has no field phase of its own (field 1 against rows 2r + 1). With `--film-delay 6` for this capture (xec) whole frames have 35 to 53 dB; 26 to 34 dB is left in
   single frames while a window opens or closes (3826, 3828, 4412 to 4422, 4426, 4428; the two at 3270 and 3280 34.6 and 34.9), because window and film are one or two labels apart. Change of the sub menu after the exit 34.7 and 35.2 dB at best in one frame (6700).
-- Correction to section 14 (driving with a ghost, 18 - 31 dB): the cause was one missing step before GO (race_driving_stage2.md, "Steps before GO"). Since the fix 35 - 38 dB for the first
-  half second after GO, then falling to 25 dB within a second: a difference in the last bit grows while the wheels spin. A replay of the original (TIME ATTACK) still has its speeds.
+- Correction to section 14 (driving with a ghost, 18 - 31 dB): the cause was one missing step before GO (race_driving_stage2.md, "Steps before GO"). and one last bit in the held car (same
+  file, "Held car"). Now 35 - 42 dB in 87 of 95 frames of the first 24 s; below while the ghost is close to the camera (28.8 - 31).
