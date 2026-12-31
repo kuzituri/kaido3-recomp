@@ -23,7 +23,7 @@ constexpr uint32_t kTocBanner = 19212;
 constexpr uint32_t kTocResBg = 19214;
 constexpr uint32_t kTocPopup = 19221, kTocPopupSolo = 19220;
 constexpr uint32_t kTocReplayList = 19274, kTocReplayInfo = 19275, kTocReplayRecord = 19276, kTocCard = 19669;   // REPLAY SAVE
-constexpr uint32_t kTocRecordBg = 19216, kTocRecordRes = 19233, kTocPopupRecord = 19222;   // RECORD CHALLENGE
+constexpr uint32_t kTocRecordBg = 19216, kTocRecordRes = 19233, kTocRecordShort = 19271, kTocPopupRecord = 19222;   // RECORD CHALLENGE
 constexpr uint32_t kTocTotal = 19228;   // PRACTICE and the bar of the total
 constexpr uint32_t kTocCategoryRes = 19227; // category race result panel
 constexpr uint32_t kTocResult = 19225;
@@ -96,11 +96,12 @@ uint32_t course_name_toc(int course) {
 
 // Map line model TOC from table 0x3C7350[course] (battle_hud.md 2.2).
 uint32_t map_model_toc(int course) {
-    static constexpr uint32_t kTable[14] = {
+    static constexpr uint32_t kTable[] = {
         18970, 18966, 18976, 18990, 18962, 18964, 19000,
         18988, 0,     18972, 18994, 18974, 18980, 18996,
+        18982, 18968, 18998, 18986, 18984, 18978, 18992,
     };
-    return (course >= 0 && course < 14) ? kTable[course] : 0;
+    return (course >= 0 && course < static_cast<int>(std::size(kTable))) ? kTable[course] : 0;
 }
 
 uint32_t battle_kind_msg(int kind) {
@@ -288,7 +289,7 @@ bool BattleHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, i
     if (!r.create_render_target(160, 208, map_rt_, err, true)) return false;
     course_name_toc_ = course_name_toc(course);
     for (uint32_t id : {kTocHud, kTocMapScene, kTocSpPanel, kTocGapPanel, kTocBanner, kTocResBg,
-                        kTocPopup, kTocPopupSolo, kTocRecordBg, kTocRecordRes, kTocPopupRecord, kTocReplayList, kTocReplayInfo, kTocReplayRecord, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
+                        kTocPopup, kTocPopupSolo, kTocRecordBg, kTocRecordRes, kTocRecordShort, kTocPopupRecord, kTocReplayList, kTocReplayInfo, kTocReplayRecord, kTocCard, kTocTotal, kTocCategoryRes, kTocResult, kTocBattleTime}) {
         if (!load_pkg_if_needed(toc, game, kit.pk_, id, err)) return false;
     }
     if (course_name_toc_ != 0 && !load_pkg_if_needed(toc, game, kit.pk_, course_name_toc_, err)) {
@@ -953,27 +954,34 @@ void BattleHud::draw_record_result(const home::HomeArt& kit, home::HomeArt::Ctx&
     }
 
     boxes.clear();
-    kit.walk(cx, kTocRecordRes, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    garage::TestRunArt::collect_boxes(kit, kTocRecordRes, -1, 0.0, 0.0, boxes);
-    const auto text = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank = 0, int tail = -1) { put(kTocRecordRes, boxes, part, codes, bank, tail); };
+    const uint32_t page = v.circuit ? kTocRecordShort : kTocRecordRes;
+    kit.walk(cx, page, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    garage::TestRunArt::collect_boxes(kit, page, -1, 0.0, 0.0, boxes);
+    const auto text = [&](uint32_t part, const std::vector<uint32_t>& codes, int bank = 0, int tail = -1) { put(page, boxes, part, codes, bank, tail); };
     const auto time = [&](uint32_t msg, int64_t ms) {
         ms = std::clamp<int64_t>(ms, 0, 99LL * 60000 + 59999);
         return format_msg(kit, msg, {}, {static_cast<int>(ms / 60000), static_cast<int>(ms / 1000 % 60), static_cast<int>(ms % 1000)});
     };
-    text(0x4C, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A5), plain_msg(kit, 0x361)}), 4);
-    text(0x4D, plain_msg(kit, st.dir != 0 ? 0x334u : 0x333u));
-    text(0x4E, plain_msg(kit, weather_msg(st.weather)));
-    text(0x4F, plain_msg(kit, st.night != 0 ? 0x340u : 0x33Fu));
-    for (int i = 0; i < 9; ++i) text(0x50u + static_cast<uint32_t>(i), format_msg(kit, 0x3B4, {}, {i + 1}), 1);
-    text(0x5A, format_msg(kit, 0x35F, {plain_msg(kit, 0x38D), plain_msg(kit, 0x3A5)}), 1);
-    text(0x59, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x3A5)}), 1);
+    const uint32_t top = v.circuit ? 0x1A : 0x4C;
+    text(top, format_msg(kit, 0x35F, {plain_msg(kit, 0x3A5), plain_msg(kit, 0x361)}), 4);
+    text(top + 1, plain_msg(kit, st.dir != 0 ? 0x334u : 0x333u));
+    text(top + 2, plain_msg(kit, weather_msg(st.weather)));
+    text(top + 3, plain_msg(kit, st.night != 0 ? 0x340u : 0x33Fu));
+    // The parts of the lines LOSS TIME and TOTAL TIME: label, hits or total, loss or difference to the record.
+    const uint32_t loss_line[3] = {v.circuit ? 0x1Fu : 0x5Au, v.circuit ? 0x21u : 0x64u, v.circuit ? 0x24u : 0x6Fu};
+    const uint32_t total_line[3] = {v.circuit ? 0x20u : 0x59u, v.circuit ? 0x22u : 0x65u, v.circuit ? 0x25u : 0x70u};
+    if (v.circuit) text(0x1E, plain_msg(kit, 0x3A5), 1);
+    for (int i = 0; !v.circuit && i < 9; ++i) text(0x50u + static_cast<uint32_t>(i), format_msg(kit, 0x3B4, {}, {i + 1}), 1);
+    text(loss_line[0], format_msg(kit, 0x35F, {plain_msg(kit, 0x38D), plain_msg(kit, 0x3A5)}), 1);
+    text(total_line[0], format_msg(kit, 0x35F, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x3A5)}), 1);
     const std::vector<uint32_t> none = plain_msg(kit, 0x374);
     if (res.retired()) {
-        for (uint32_t i = 0; i < 9; ++i) text(0x5Bu + i, none), text(0x66u + i, none);
-        text(0x64, format_msg(kit, 0x372, {}, {0, 4}), 0, 4);
-        text(0x6F, none);
-        text(0x65, plain_msg(kit, 0x69B));
-        text(0x70, none);
+        if (v.circuit) text(0x23, none);
+        for (uint32_t i = 0; !v.circuit && i < 9; ++i) text(0x5Bu + i, none), text(0x66u + i, none);
+        text(loss_line[1], format_msg(kit, 0x372, {}, {0, 4}), 0, 4);
+        text(loss_line[2], none);
+        text(total_line[1], plain_msg(kit, 0x69B));
+        text(total_line[2], none);
         return;
     }
     // The time and what it is above (red) or below (blue) the record.
@@ -987,11 +995,12 @@ void BattleHud::draw_record_result(const home::HomeArt& kit, home::HomeArt::Ctx&
     for (int64_t s : v.best) best_total += s;
     for (size_t i = 0; i < v.sections.size() && i < 9; ++i) {
         total += v.sections[i];
-        both(0x5Bu + static_cast<uint32_t>(i), 0x66u + static_cast<uint32_t>(i), v.sections[i], i < v.best.size() ? v.best[i] : 0, !v.best.empty());
+        if (v.circuit) text(0x23, time(0x3B5, v.sections[i]));
+        else both(0x5Bu + static_cast<uint32_t>(i), 0x66u + static_cast<uint32_t>(i), v.sections[i], i < v.best.size() ? v.best[i] : 0, !v.best.empty());
     }
-    text(0x64, format_msg(kit, 0x3AC, {}, {0, std::min(v.hits, 999), 4}), 0, 4);
-    text(0x6F, time(0x3B6, v.loss_ms));
-    both(0x65, 0x70, total, best_total, !v.best.empty());
+    text(loss_line[1], format_msg(kit, 0x3AC, {}, {0, std::min(v.hits, 999), 4}), 0, 4);
+    text(loss_line[2], time(0x3B6, v.loss_ms));
+    both(total_line[1], total_line[2], total, best_total, !v.best.empty());
 }
 
 // Section 6.2: 19214 backdrop, common header 19301, course-name pack, 19225 result, 19229 battle time.

@@ -133,7 +133,12 @@ the ones in the memory of the game, and the first 80 frames of a race have the s
   Colours: slower than the record bank 3 with 0x3B6, faster bank 6 with 0x3B7, equal bank 0 with 0x3B8. Without a record the differences are dashes. TOTAL = sections + LOSS TIME.
 - 19222 popup: sequences 0x3A / 0x3B, icons 0 to 4, plates 5 to 9, 24 label, 25 the password of 20 characters (FUN_001B0010, FUN_00386920), dashes after RETIRE.
 
-Compared with rc8 (after RETIRE): page 47 to 48 dB, popup 39.4 dB. The page of a finished run was compared by eye (rcf: 302 hits, 12'31"424, RP +1; the port with the same input 309 hits, 12'40"741, RP +1). **Not ported**: saving the replay and the ghost, the page of the circuits (laps; that of PRACTICE is shown).
+Compared with rc8 (after RETIRE): page 47 to 48 dB, popup 39.4 dB. The page of a finished run was compared by eye (rcf: 302 hits, 12'31"424, RP +1; the port with the same input 309 hits, 12'40"741, RP +1). **Not ported**: saving the replay and the ghost.
+
+**Circuits** (page kind 9, CODE FUN_001E24D0; SEEN xkr): the course is raced once, so there is one time. Package 19271 in place of 19233: 0x1A to 0x1D conditions, 0x1E TIME, 0x1F LOSS TIME, 0x20 TOTAL TIME,
+0x23 time, 0x21 hits, 0x24 loss, 0x22 total, 0x25 difference to the record. Popup, RP and PASSWORD as above. Compared with HAKONE NANAMAGARI, 4"324 with one hit (start moved close to the goal by a changed
+checkpoint word, `KAIDO_DEV_START` in the port): page 46 to 47 dB, popup 47 dB, the PASSWORD of the same numbers is the same. The small map of the race has its line and arrow on the circuits too (table 0x3C7350,
+21 courses). A held throttle gives the same speed to 0.0001 m/s until the car touches the wall; from there the two runs differ.
 
 ## 9. RP and the new record of TIME ATTACK (CODE FUN_001B2C00, FUN_001B2570, FUN_00314D90, FUN_00316470)
 

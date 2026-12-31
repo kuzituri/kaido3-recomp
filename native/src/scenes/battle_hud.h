@@ -85,8 +85,9 @@ public:
     void set_category_info(const CategoryInfo& info) { cat_ = info; }
     const CategoryInfo& category_info() const { return cat_; }
 
-    // TIME ATTACK of RECORD CHALLENGE on a long course: a page of its own and a popup with five icons.
+    // TIME ATTACK of RECORD CHALLENGE: a page of its own, another one for the circuits, and a popup with five icons.
     struct RecordInfo {
+        bool circuit = false;                          // one time instead of nine sections
         uint32_t car_kind = 0, maker = 0, model = 0;   // car_kind: 0 NORMAL, 1 PLAYER'S, 2 CUSTOM CAR
         std::vector<int64_t> sections, best;           // best: the sections of the record, empty = none
         int64_t loss_ms = 0, best_loss_ms = 0;

@@ -665,9 +665,9 @@ void GarageScene::set_category_result(int rnk) {
 }
 
 void GarageScene::set_record_result() {
-    if (record_request_.course >= kGoPassLongCount) return;   // the circuits have a page by laps, not ported
     const game::BattleSpState& sp = battle_.sp();
     race::BattleResult::RecordInfo v;
+    v.circuit = record_request_.course > 10;   // 10 = LONG COURSE
     v.car_kind = static_cast<uint32_t>(record_request_.category);
     v.maker = static_cast<uint32_t>(record_request_.car.maker);
     v.model = static_cast<uint32_t>(record_request_.car.model);
