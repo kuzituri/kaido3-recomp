@@ -72,3 +72,8 @@ Vulkan: GARAGE 9 frames and TEST COURSE 10 frames (7 after the filter change), r
 ## Same driving in both (2026-12-22)
 Native `--input-script` time t (s) against pad counts, TEST COURSE: R2 and CROSS at 60 t + 164, left / right at 60 t + 163 (inclusive end). Then the car state agrees within a few
 cm and picture frame = count - 176. Put combined entries (`a-b:r2+cross`) before the long hold: the first matching table entry wins.
+
+## Pages with a vertical filter per field
+
+The place page at the end of RECORD TOUR (19691, 19692) is shown with the mean of two neighbouring rows in each field: field 0 = mean of rows 2r and 2r + 1, field 1 =
+mean of rows 2r - 1 and 2r. The port keeps the unfiltered picture. Compared with the same mean it has 40 to 50 dB in both fields (plain rows: 30 to 35 dB).
