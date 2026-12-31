@@ -384,6 +384,7 @@ bool NvrhiRenderer::create_layouts(std::string& err) {
 bool NvrhiRenderer::create_pipelines(std::string& err) {
     if (!make_sprite_pipeline(nvrhi::Format::RGBA8_UNORM, ps_.Get(), bl_2d_.Get(), pipe_offscreen_, err)) return false;
     if (!make_sprite_pipeline(dev_->swap_format(), ps_.Get(), bl_2d_.Get(), pipe_swap_, err)) return false;
+    if (!make_sprite_pipeline(dev_->swap_format(), ps_.Get(), bl_2d_.Get(), pipe_picture_, err, true)) return false;
     if (!make_sprite_pipeline(nvrhi::Format::RGBA8_UNORM, movie_ps_.Get(), bl_movie_.Get(), pipe_movie_, err)) return false;
     if (!make_post_pipeline(copy_ps_.Get(), nvrhi::Format::RGBA8_UNORM, false, 4, pipe_copy_) ||
         !make_post_pipeline(depth_ps_.Get(), nvrhi::Format::UNKNOWN, true, 1, pipe_depth_) ||
@@ -399,16 +400,16 @@ bool NvrhiRenderer::create_pipelines(std::string& err) {
 }
 
 bool NvrhiRenderer::make_sprite_pipeline(nvrhi::Format format, nvrhi::IShader* ps, nvrhi::IBindingLayout* layout,
-                                         nvrhi::GraphicsPipelineHandle& out, std::string& err) {
+                                         nvrhi::GraphicsPipelineHandle& out, std::string& err, bool opaque) {
     nvrhi::BlendState::RenderTarget rt;
-    rt.blendEnable = true;
+    rt.blendEnable = !opaque;
     rt.srcBlend = nvrhi::BlendFactor::SrcAlpha;
     rt.destBlend = nvrhi::BlendFactor::InvSrcAlpha;
     rt.blendOp = nvrhi::BlendOp::Add;
     rt.srcBlendAlpha = nvrhi::BlendFactor::One;
     rt.destBlendAlpha = nvrhi::BlendFactor::InvSrcAlpha;
     rt.blendOpAlpha = nvrhi::BlendOp::Add;
-    rt.colorWriteMask = nvrhi::ColorMask::All;
+    rt.colorWriteMask = opaque ? (nvrhi::ColorMask::Red | nvrhi::ColorMask::Green | nvrhi::ColorMask::Blue) : nvrhi::ColorMask::All;
 
     nvrhi::GraphicsPipelineDesc desc;
     desc.primType = nvrhi::PrimitiveType::TriangleList;
@@ -1133,7 +1134,7 @@ void NvrhiRenderer::draw_batch(const SpriteBatch& batch, nvrhi::IFramebuffer* fb
         if (!bs) continue;
 
         nvrhi::GraphicsState gs;
-        gs.pipeline = pipe;
+        gs.pipeline = pipe == pipe_swap_.Get() && t == target_ ? pipe_picture_.Get() : pipe;
         gs.framebuffer = fb;
         gs.viewport = vp;
         gs.bindings.push_back(bs);
@@ -1530,6 +1531,7 @@ void NvrhiRenderer::shutdown() {
 
     pipe_offscreen_ = nullptr;
     pipe_swap_ = nullptr;
+    pipe_picture_ = nullptr;
     pipe_movie_ = nullptr;
     for (auto& p : pipe_gs_) p = nullptr;
     for (auto& kind : pipe_model_)

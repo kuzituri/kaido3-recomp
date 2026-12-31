@@ -87,7 +87,7 @@ private:
     bool create_layouts(std::string& err);
     bool create_pipelines(std::string& err);
     bool make_sprite_pipeline(nvrhi::Format format, nvrhi::IShader* ps, nvrhi::IBindingLayout* layout,
-                              nvrhi::GraphicsPipelineHandle& out, std::string& err);
+                              nvrhi::GraphicsPipelineHandle& out, std::string& err, bool opaque = false);
     bool make_gs_pipeline(GsBlend blend, nvrhi::GraphicsPipelineHandle& out, std::string& err);
     nvrhi::IGraphicsPipeline* model_pipeline(const ModelDraw& d, int kind);
     enum PassKind { kPlainPass, kMsPass, kTaaPass, kPassKinds };
@@ -168,6 +168,7 @@ private:
     // Pipelines.
     nvrhi::GraphicsPipelineHandle pipe_offscreen_;
     nvrhi::GraphicsPipelineHandle pipe_swap_;
+    nvrhi::GraphicsPipelineHandle pipe_picture_;  // the picture onto the window: its alpha is left over from drawing it and does not count
     nvrhi::GraphicsPipelineHandle pipe_movie_;
     nvrhi::GraphicsPipelineHandle pipe_gs_[kGsBlendCount];
     nvrhi::GraphicsPipelineHandle pipe_model_[3][static_cast<int>(ModelBlend::kCount)][3][3][2];
