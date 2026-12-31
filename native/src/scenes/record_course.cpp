@@ -1,6 +1,7 @@
 // RECORD CHALLENGE, course and ghost: state and drawing (record_challenge.md 6).
 #include "scenes/record_course.h"
 
+#include "game/course_table.h"
 #include "input/pad_state.h"
 #include "scenes/info_screens.h"
 #include "scenes/info_text.h"
@@ -18,12 +19,63 @@ void Course::open(int64_t from, uint32_t courses) {
     left = Left::kNo;
     film_wait = 18;
     reopened = false;
+    exchange = false;
+    dialog = Dialog::kNone;
+    dialog_out = sold = shown_from = -1;
+    bought = -1;
     mask = courses & 0x7FFFFu;
     if (mask == 0) mask = 1;
     if ((mask >> course & 1) == 0)
         for (course = 0; (mask >> course & 1) == 0;) ++course;
     course_was = course;
     blink = page_from + kIn[0] + 1;
+}
+
+void Course::open_exchange(int64_t from, uint32_t courses, const std::array<int, 19>& cost, int rp) {
+    course = 0;
+    weather = night = dir = 0;
+    open(from, courses);
+    exchange = true;
+    prices = cost;
+    points = rp;
+}
+
+// The course is paid; the next one that is left comes to the front.
+void Course::take() {
+    bought = course;
+    points -= prices[static_cast<size_t>(course)];
+    mask &= ~(1u << course);
+    if (mask == 0) return;
+    do course = (course + 1) % kCourses;
+    while ((mask >> course & 1) == 0);
+    course_was = course;
+    step = 0;
+}
+
+Course::Event Course::tick_dialog(int64_t L, uint16_t edges) {
+    if (dialog_out >= 0 || L <= dialog_from + kDialogIn) return Event::kNone;
+    const auto pressed = [&](uint16_t b) { return (edges & b) != 0; };
+    const bool ok = pressed(pad::kCross) || pressed(pad::kCircle), cancel = pressed(pad::kTriangle) || pressed(pad::kSquare);
+    if (ok || cancel) {
+        if (dialog == Dialog::kDone) {   // the notice stays while the picture fades
+            if ((mask & (mask - 1)) == 0) {
+                left = Left::kCancel;
+                leave = L;
+                take();
+            } else {
+                sold = L;
+            }
+            return ok ? Event::kOk : Event::kCancel;
+        }
+        const bool yes = dialog == Dialog::kAsk && ok && ask == 0;
+        dialog_next = !yes ? Dialog::kNone : points < prices[static_cast<size_t>(course)] ? Dialog::kShort : Dialog::kDone;
+        dialog_out = L;
+        return ok && (dialog != Dialog::kAsk || yes) ? Event::kOk : Event::kCancel;
+    }
+    if (dialog != Dialog::kAsk || (!pressed(pad::kDown) && !pressed(pad::kUp))) return Event::kNone;
+    ask = 1 - ask;
+    blink = L;
+    return Event::kMove;
 }
 
 void Course::reopen_ghost(int64_t from) {
@@ -40,6 +92,22 @@ void Course::turn(int64_t L, Page to) {
 }
 
 void Course::update(int64_t L) {
+    if (sold >= 0) {
+        if (L < sold + kFadeOut) return;
+        shown_from = blink = sold + kFadeOut;
+        sold = -1;
+        dialog = Dialog::kNone;
+        take();
+        return;
+    }
+    if (dialog != Dialog::kNone) {
+        if (dialog_out < 0 || L <= dialog_out + kDialogOut || left != Left::kNo) return;
+        dialog_from = dialog_out + kDialogOut + 1;
+        dialog_out = -1;
+        dialog = dialog_next;
+        blink = dialog_from;
+        return;
+    }
     if (out < 0 || L <= out + kOut[static_cast<int>(page)] + kGap - 1) return;
     page_from = out + kOut[static_cast<int>(page)] + kGap;
     out = -1;
@@ -52,6 +120,7 @@ void Course::update(int64_t L) {
 }
 
 Course::Event Course::tick(int64_t L, uint16_t edges) {
+    if (dialog != Dialog::kNone && left == Left::kNo && sold < 0) return tick_dialog(L, edges);
     if (!steady(L)) return Event::kNone;
     const auto pressed = [&](uint16_t b) { return (edges & b) != 0; };
     const bool ok = pressed(pad::kCross) || pressed(pad::kCircle), cancel = pressed(pad::kTriangle) || pressed(pad::kSquare);
@@ -64,6 +133,14 @@ Course::Event Course::tick(int64_t L, uint16_t edges) {
             turn(L, page == Page::kGhost ? Page::kOption : Page::kCourse);
         }
         return Event::kCancel;
+    }
+    if (ok && exchange) {
+        dialog = Dialog::kAsk;
+        dialog_from = L + 1;
+        dialog_out = -1;
+        ask = 0;
+        blink = dialog_from + kDialogIn + 1;
+        return Event::kOk;
     }
     if (ok) {
         if (page == Page::kGhost) {
@@ -123,6 +200,9 @@ constexpr int kNavy = 0x0B175E;
 constexpr uint32_t kBase = 20, kWord = 9, kWordTime = 0xC, kPoints = 10, kPlateObject = 77;
 constexpr int kPointsAt = 0xEC68;
 constexpr uint32_t kMsgPoints = 0x326, kMsgHelpCourse = 0x3C0, kMsgHelpGhost = 0x3C7, kMsgGhost = 0x357;
+constexpr uint32_t kTocPrice = 19553, kWordExchange = 10, kMsgHelpExchange = 0xA63, kMsgPrice = 0xA79, kMsgPriceValue = 0x3FD, kMsgAsk = 0xA5E, kMsgAdded = 0xA5F, kMsgShort = 0xA60,
+                   kMsgCourseName = 0x2C9;
+constexpr double kPriceX = 96.0, kPriceY = 240.0;   // group 2 of 19553
 constexpr uint32_t kMsgHelp[3] = {0x3C1, 0x3C3, 0x3C4};
 }  // namespace
 
@@ -149,7 +229,7 @@ void RecordArt::course(const home::HomeArt& kit, int64_t L, const Course& v, con
     // Backdrop: base, film, plates.
     kit.play_seq(cx, kTocBack, kSeqBackIn, L - v.backdrop_from + 1, false, true);
     kit.play_seq(cx, kTocBack, kSeqBackLoop, L - v.backdrop_from, true, true);
-    cx.frame_ov[{kTocBack, kWord}] = kWordTime;
+    cx.frame_ov[{kTocBack, kWord}] = v.exchange ? kWordExchange : kWordTime;
     if (film != nullptr) {
         home::HomeArt::Ctx base = cx;
         for (uint32_t p = 8; p < kBase; ++p) base.ov[{kTocBack, p}][kPropAlpha] = 0.0;
@@ -159,10 +239,11 @@ void RecordArt::course(const home::HomeArt& kit, int64_t L, const Course& v, con
     }
     kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     const saveio::SaveData& save = kit.save();
-    const int points = save.usable() ? static_cast<int16_t>(save.u8(kPointsAt) | save.u8(kPointsAt + 1) << 8) : 0;
+    const int points = v.exchange ? v.points : save.usable() ? static_cast<int16_t>(save.u8(kPointsAt) | save.u8(kPointsAt + 1) << 8) : 0;
     InfoText::put(kit, cx, kTocBack, kPoints, 0.0, 0.0, InfoText::message(kit, kMsgPoints, {points}), InfoText::font_of(kit, kTocBack, kPoints));
 
-    uint32_t help = kMsgHelpCourse;
+    uint32_t help = v.exchange ? kMsgHelpExchange : kMsgHelpCourse;
+    const bool free = v.dialog == Course::Dialog::kNone;
     if (v.page == Page::kCourse) {
         kit.play_seq(cx, kTocNames, out_now ? kSeqNamesOut : kSeqNamesIn, t, false, true);
         const int64_t mc = v.step != 0 ? L - v.move : Course::kMoveLen;
@@ -174,17 +255,22 @@ void RecordArt::course(const home::HomeArt& kit, int64_t L, const Course& v, con
             cx.frame_ov[{kTocNames, 3 + 2 * i}] = base[i] + course;
             if (!moving) alpha(kTocNames, 3 + 2 * i, 0.0);
         }
-        if (v.circuit()) alpha(kTocNames, 11, 0.0);
+        if (old >= static_cast<uint32_t>(Course::kLong)) alpha(kTocNames, 6, 0.0);   // the circuits have no badge
+        if (v.circuit()) alpha(kTocNames, 7, 0.0);
         const modesel::MotionSeq& arrows = kit.seqs_.at(kSeqArrows);
         const bool many = (v.mask & (v.mask - 1)) != 0;
-        alpha(kTocNames, 8, shown && many ? arrows.value(2, kPropAlpha, std::max<int64_t>(L - v.page_from - Course::kIn[0], 0) % (static_cast<int64_t>(arrows.length) + 1), 1.0) : 0.0);
+        alpha(kTocNames, 8, shown && many && free && !moving ? arrows.value(2, kPropAlpha, std::max<int64_t>(L - std::max(v.page_from + Course::kIn[0], v.shown_from), 0) % (static_cast<int64_t>(arrows.length) + 1), 1.0) : 0.0);
         const int64_t mark = std::max(v.page_from + Course::kIn[0], v.step != 0 ? v.move + Course::kMoveLen : 0);
         kit.play_seq(cx, kTocMap, kSeqMapMark, std::max<int64_t>(L - mark, 0), true);
         kit.play_seq(cx, kTocMap, out_now ? kSeqMapOut : kSeqMapIn, t, false, true);
         for (uint32_t i = 0; i < static_cast<uint32_t>(Course::kCourses); ++i)
-            if (i != course || !shown || moving) alpha(kTocMap, i, 0.0);
+            if (i != course || !shown || moving || !free) alpha(kTocMap, i, 0.0);
         kit.walk(cx, kTocMap, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         kit.walk(cx, kTocNames, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        if (v.exchange && shown) {
+            InfoText::put(kit, cx, kTocPrice, 0, kPriceX, kPriceY, InfoText::message(kit, kMsgPrice, {}, 3), InfoText::font_of(kit, kTocPrice, 0));
+            InfoText::put(kit, cx, kTocPrice, 1, kPriceX, kPriceY, InfoText::message(kit, kMsgPriceValue, {0, v.prices[course], 4}), InfoText::font_of(kit, kTocPrice, 1));
+        }
     } else if (v.page == Page::kOption) {
         const bool snow = course == 8 || course == 9;
         help = kMsgHelp[v.row];
@@ -226,10 +312,19 @@ void RecordArt::course(const home::HomeArt& kit, int64_t L, const Course& v, con
         }
     }
     cx.ov[{kTocHelp, 0}][kPropBank] = 2.0;
-    garage::InfoArt::help_line(kit, cx, help);
+    if (v.dialog == Course::Dialog::kNone) garage::InfoArt::help_line(kit, cx, help);
+    else kit.help_panel(cx);
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    if (v.dialog != Course::Dialog::kNone && L >= v.dialog_from) {
+        const InfoText::Glyphs name = InfoText::message(kit, kMsgCourseName + static_cast<uint32_t>(game::course_of_list(v.course)));
+        if (v.dialog == Course::Dialog::kAsk) garage::InfoArt::popup_yes_no(kit, cx, v.dialog_from, v.dialog_out, v.ask, v.blink, kMsgAsk, {name});
+        else if (v.dialog == Course::Dialog::kDone) garage::InfoArt::popup_ok(kit, cx, v.dialog_from, v.dialog_out, kMsgAdded, {name});
+        else garage::InfoArt::popup_ok(kit, cx, v.dialog_from, v.dialog_out, kMsgShort);
+    }
+    const int64_t since = L - (v.shown_from >= 0 ? v.shown_from : v.first);
     if (gone > 0) kit.emit_black(cx, static_cast<int>(128 * gone / Course::kFadeOut));
-    else if (L - v.first < Course::kFadeIn) kit.emit_black(cx, static_cast<int>(128 * (Course::kFadeIn - (L - v.first)) / Course::kFadeIn));
+    else if (v.sold >= 0) kit.emit_black(cx, static_cast<int>(128 * std::clamp<int64_t>(L - v.sold, 0, Course::kFadeOut) / Course::kFadeOut));
+    else if (since < Course::kFadeIn) kit.emit_black(cx, static_cast<int>(128 * (Course::kFadeIn - since) / Course::kFadeIn));
 }
 
 }  // namespace record

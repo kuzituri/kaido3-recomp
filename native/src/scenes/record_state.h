@@ -12,7 +12,7 @@ namespace record {
 constexpr int64_t kFadeOut = 40, kFadeInLen = 20;
 
 struct Record {
-    enum class Page { kMenu, kSub, kLeave, kSave, kConfirm, kCategory, kNotice };   // states 0, 3 (14, 16), 1, 2, 7, 8, 9
+    enum class Page { kMenu, kSub, kLeave, kSave, kConfirm, kCategory, kNotice, kSold };   // states 0, 3 (14, 16), 1, 2, 7, 8, 9, 17 (nothing left to exchange)
     enum Item { kTime, kCa, kGymkhana, kFactory, kExchange, kOption, kExit, kItems };
     enum class Event { kNone, kMove, kBlocked, kOk, kCancel };
     enum class Goal { kNone, kSelect, kOption, kSave, kCars, kCourse, kRace };
@@ -22,12 +22,13 @@ struct Record {
 
     void open(int64_t from, int item);
     void back(int64_t from, bool cancelled);   // from the choice of the car or of the course
+    void after_exchange(int64_t from);         // the sub menu of RECORD POINT EXCHANGE
     void after_race(int64_t from);             // the sub menu, with the course and the car as they were
     void update(int64_t L);
     Event tick(int64_t L, uint16_t edges);
     bool steady(int64_t L) const { return out < 0 && L > page_from + length_in(); }
     bool asking() const { return page == Page::kLeave || page == Page::kSave; }
-    int64_t length_in() const { return page == Page::kMenu ? (still ? 0 : page_from == first + 1 ? kFirstIn : kMenuIn) : page == Page::kSub ? kSubIn : page == Page::kConfirm ? (still ? 0 : kConfirmIn) : page == Page::kCategory ? kCategoryIn : kAskIn; }
+    int64_t length_in() const { return page == Page::kMenu ? (still ? 0 : page_from == first + 1 ? kFirstIn : kMenuIn) : page == Page::kSub ? (still ? 0 : kSubIn) : page == Page::kConfirm ? (still ? 0 : kConfirmIn) : page == Page::kCategory ? kCategoryIn : kAskIn; }
     int64_t length_out() const { return page == Page::kMenu ? kMenuOut : page == Page::kSub ? kSubOut : page == Page::kConfirm || page == Page::kCategory ? kConfirmOut : kAskOut; }
 
     int64_t first = 0;
@@ -35,6 +36,7 @@ struct Record {
     int64_t page_from = 0, out = -1;
     bool still = false;        // the menu was there all the time, under a question
     int item = 0, sub = 0, ask = 1;
+    bool left_to_buy[2] = {false, true};   // cars, courses
     int64_t blink = 0;
 
     // The attack (record_challenge.md 4)

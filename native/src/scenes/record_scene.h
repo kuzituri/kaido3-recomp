@@ -30,6 +30,7 @@ public:
     void start(int64_t first_label, int item = 0);
     void back(int64_t first_label, bool cancelled);   // the attack goes on
     void after_race(int64_t first_label);
+    void set_save(std::shared_ptr<saveio::SaveData> save) { save_ = std::move(save); }   // RECORD POINT EXCHANGE changes it in memory
     Record& attack() { return now_; }
     void set_last_run(const std::array<int, 4>& race) { last_run_ = race; }   // can be raced again as a ghost
     const replayio::Race& ghost_run() const { return ghost_run_; }   // of LOAD GHOST DATA
@@ -50,6 +51,8 @@ private:
     CourseLog course_log_;
     void tick_ghosts(int64_t L);
     std::string root_;
+    std::shared_ptr<saveio::SaveData> save_;
+    void after_exchange(int64_t first_label);
     theater::ReplayTheater ghosts_;                          // screen 0x23
     theater::ReplayTheaterLog ghosts_log_;
     replayio::Race ghost_run_;

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "render/renderer.h"
+#include "scenes/info_text.h"
 #include "scenes/course_info.h"
 #include "scenes/garage_state.h"
 #include "scenes/home_art.h"
@@ -83,9 +84,10 @@ private:
     void sponsor(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const SponsorInfo& v, bool leaving) const;
     static void help_line(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t mid);   // panel at the bottom with its text
     static bool origin(const home::HomeArt& kit, uint32_t pkid, uint32_t part, int gid, double& x, double& y);
-    static void centered_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid);
-    static void popup_ok(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, uint32_t mid);
-    static void popup_yes_no(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, int ask, int64_t blink_from, uint32_t mid);
+    static void centered_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid, const std::vector<TextArg>& args = {});
+    static void popup_ok(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, uint32_t mid, const std::vector<TextArg>& args = {});
+    static void popup_yes_no(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, int ask, int64_t blink_from, uint32_t mid,
+                             const std::vector<TextArg>& args = {});
     static double kit_y(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pkid, uint32_t part);   // y of a part, moved or not
     CourseTable table_;
     RivalTable rivals_;

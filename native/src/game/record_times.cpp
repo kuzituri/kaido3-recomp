@@ -150,6 +150,11 @@ std::string record_password(const RecordRun& run) {
     return out;
 }
 
+void buy_course(saveio::SaveData& save, int course, int price) {
+    put16(save, static_cast<int>(kPointsAt), save.s16(kPointsAt) - price);
+    put32(save, 0xD4E8, save.u32(0xD4E8) | 1u << course);
+}
+
 RecordTarget record_target(const IFileSource& game, int course, int dir) {
     BuildToc toc;
     std::vector<uint8_t> raw;

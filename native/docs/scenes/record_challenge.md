@@ -185,3 +185,24 @@ The pages of REPLAY THEATER (`replay_theater_state.h`, `open_ghosts`) without it
 
 Compared (HAKONE, one ghost): check, list, question, loading, done 41 to 52 dB in both fields, the confirmation after it 43 dB or more. **Below 35:** the ghost page after CANCEL while the film
 comes in, 25 to 33 dB: the film starts some frames earlier or later from run to run. The race against a loaded ghost was run in the port only (same code as 14).
+
+## 16. RECORD POINT EXCHANGE (sub menu states 16, 17; screen 0x20; SEEN xec, xer, xeb)
+
+Sub menu: 19310 as in state 3 with msg 0xA56 EXCHANGE CAR, 0xA57 EXCHANGE COURSE, help 0xA58 + item. Nothing left to exchange: notice 0xA5A (cars), 0xA5B (courses).
+Screen 0x20: constructor FUN_00353520, vtable 0x3E3000, drawing FUN_00353B00 (courses) and FUN_00354120 (cars), animation FUN_00354960, OK FUN_00355660, CANCEL FUN_00355290.
+
+| state | page | parts |
+|---|---|---|
+| 0 | cars: maker | 0x37 = 19317 (0x24 in, 0x3B2), 0xC, 0xD |
+| 1 | cars: model | 0x39 = 19319, 0xE, 0xA, price 0x4E = 19554 |
+| 2, 3, 4 | cars: question 0xA5C, added 0xA5D, RP missing 0xA60 | instances 7, 6, 6 |
+| 5 | courses | 0x31, 0x32, 0x33 = 19311 to 19313 as on screen 0x1D, word part 9 frame 10; price 0x4D = 19553: text 0 msg 0xA79 (bank 3), text 1 msg 0x3FD (0, price, 4) |
+| 6, 7, 8 | courses: question 0xA5E, added 0xA5F, RP missing 0xA60 | 7, 6, 6 |
+
+- Courses: bits 0 to 18 that are not in the mask save + 0xD4E8; price = word 0 of BUILD.TOC 3138. Cars: those with a price >= 0 in the table `*0x500440 + 0x9C` (s32 a car, 0x108 cars) and not in
+  save + 0xD4C4 (9 words).
+- The question opens on YES, up and down go round. YES with too few RP: notice, then the page again. After "added" the picture goes black, RP and mask change, and the next course that is left is shown;
+  with none left the screen closes.
+- Ported: the courses (`Course::open_exchange`), in memory only. Guess: CANCEL on "added" acts as OK; the last course and the notice "all added" were not seen.
+- Compared (both fields): sub menu 35.1 to 52 dB, the left part (names, price, questions, notices) 44 to 54 dB. The film is a few frames off and has no field phase of its own: whole frames 23 to 38 dB
+  in the odd rows and while a window opens over a moving film. Change of the sub menu after the exit 34.7 and 35.2 dB at best in one frame (6700).

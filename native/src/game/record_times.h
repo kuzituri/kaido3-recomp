@@ -31,6 +31,9 @@ int record_store(saveio::SaveData& save, const RecordRun& run, int points);
 // The 20 characters of a finished run. FUN_001B0010, FUN_00386920.
 std::string record_password(const RecordRun& run);
 // Target of a course from the disc.
+// RECORD POINT EXCHANGE: a course (index of the list) is paid and can be raced.
+void buy_course(saveio::SaveData& save, int course, int price);
+
 RecordTarget record_target(const IFileSource& game, int course, int dir);
 
 }  // namespace game

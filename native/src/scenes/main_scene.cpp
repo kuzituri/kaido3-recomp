@@ -51,6 +51,7 @@ bool MainScene::load(Renderer& r, std::string& err) {
     theater_ = std::make_unique<theater::TheaterScene>(flow_.log_events, *game_, home_->kit());
     replays_ = std::make_unique<theater::ReplayTheaterScene>(flow_.log_events, *game_, home_->kit(), saveio::save_root(flow_.memcard, flow_.memcard_write, flow_.game_dir));
     record_ = std::make_unique<record::RecordScene>(flow_.log_events, *game_, home_->kit(), saveio::save_root(flow_.memcard, flow_.memcard_write, flow_.game_dir));
+    record_->set_save(save_);
     option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_, flow_.memcard, flow_.memcard_write, flow_.game_dir);
     name_entry_ = std::make_unique<nameentry::NameEntryScene>(flow_.log_events, *game_, home_->kit());
     if (!theater_->load(r, err) || !option_->load(r, err) || !record_->load(r, err) || !replays_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;

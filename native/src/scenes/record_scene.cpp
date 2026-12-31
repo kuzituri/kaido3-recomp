@@ -2,6 +2,7 @@
 
 #include "audio/sound_system.h"
 #include "game/course_table.h"
+#include "game/record_times.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
 #include "scenes/mode_select_scene.h"
@@ -46,10 +47,16 @@ void RecordScene::after_race(int64_t first_label) {
     log_of_.keep(first_label - 1, now_);
 }
 
+void RecordScene::after_exchange(int64_t first_label) {
+    now_.after_exchange(first_label);
+    log_of_ = {};
+    log_of_.keep(first_label - 1, now_);
+}
+
 void RecordScene::tick_course(int64_t L) {
     using Event = Course::Event;
     if (course_from_ < 0) {
-        const int64_t first = now_.leave + kFadeOut + load_waits::frames(course_seen_ ? 62 : 142, 1);   // FIT: the second visit loads less
+        const int64_t first = now_.leave + kFadeOut + load_waits::frames(now_.item == Record::kExchange ? 132 : course_seen_ ? 62 : 142, 1);   // FIT: the second visit loads less
         if (L < first) return;
         course_from_ = first;
         course_seen_ = true;
@@ -60,13 +67,25 @@ void RecordScene::tick_course(int64_t L) {
         course_.night = now_.night;
         course_.ghost = now_.ghost;
         std::copy(last_run_.begin(), last_run_.end(), course_.last);
-        course_.open(first, kit_->save().usable() ? kit_->save().u32(0xD4E8) : 0x7FFFFu);
+        const uint32_t open = kit_->save().usable() ? kit_->save().u32(0xD4E8) : 0x7FFFFu;
+        if (now_.item == Record::kExchange) {
+            std::array<int, 19> prices{};
+            for (int i = 0; i < 19; ++i) prices[static_cast<size_t>(i)] = static_cast<int>(game::record_target(*game_, i, 0).row[0]);
+            course_.open_exchange(first, ~open & 0x7FFFFu, prices, save_ ? save_->s16(0xEC68) : 0);
+        } else {
+            course_.open(first, open);
+        }
         course_log_ = {};
         course_log_.keep(first - 1, course_);
     }
     course_.update(L);
     const Event e = course_.tick(L, pad().triggered);
     course_log_.keep(L, course_);
+    if (course_.bought >= 0) {
+        if (save_ && save_->usable()) game::buy_course(*save_, course_.bought, course_.prices[static_cast<size_t>(course_.bought)]);
+        if (log_) log_info("record: course %d bought, RP %d", course_.bought, course_.points);
+        course_.bought = -1;
+    }
     if (e != Event::kNone) audio::sound().cue(e == Event::kMove ? audio::kCueMove : e == Event::kBlocked ? audio::kCueBlocked : e == Event::kOk ? audio::kCueOk : audio::kCueCancel);
     const int64_t ex = course_.exit_label();
     if (ex < 0 || L < ex) return;
@@ -78,6 +97,10 @@ void RecordScene::tick_course(int64_t L) {
         now_.ghost = course_.ghost;
     }
     course_end_ = ex;
+    if (course_.exchange) {
+        after_exchange(ex);
+        return;
+    }
     if (course_.left == Course::Left::kGhosts) {
         ghosts_.open_ghosts(ex);
         ghosts_log_ = {};
@@ -140,6 +163,8 @@ void RecordScene::tick() {
         return;
     }
     course_from_ = -1;
+    now_.left_to_buy[0] = true;
+    now_.left_to_buy[1] = !kit_->save().usable() || (~kit_->save().u32(0xD4E8) & 0x7FFFFu) != 0;
     now_.update(L);
     const Event e = now_.tick(L, pad().triggered);
     log_of_.keep(L, now_);

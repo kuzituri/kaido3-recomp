@@ -21,6 +21,7 @@ constexpr uint32_t kPoints = 17, kMenuLabel = 23, kMenuHighlights = 9, kSubHighl
 constexpr double kSubTextX = 56.0, kSubTextY = 269.0;   // group 18 of 19310
 constexpr uint32_t kMsgItem = 0xA27, kMsgHelp = 0xA2E, kMsgPrepare = 0xA35, kMsgRanking = 0x356, kMsgHelpPrepare = 0xA36, kMsgHelpRanking = 0xA39,
                    kMsgLeave = 0xA3A, kMsgSave = 0xA01, kMsgPoints = 0x326;
+constexpr uint32_t kMsgExchange = 0xA56, kMsgHelpExchange = 0xA58, kMsgSoldOut = 0xA5A;
 constexpr int kHelpX = 24, kHelpY = 393, kHelpFont = 1;
 constexpr int kPointsAt = 0xEC68;
 
@@ -39,7 +40,7 @@ constexpr int kTimeRecords = 0x15E70;   // 0x630 a course, 0x318 a direction, 0x
 bool RecordArt::load(home::HomeArt& kit, const IFileSource& game, std::string& err) {
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocBack, kTocMenu, kTocSub, kTocConfirm, kTocIcons, kTocTitle, kTocTable, kTocCategory, 19311u, 19312u, 19313u, 19314u, 19315u}) {
+    for (uint32_t id : {kTocBack, kTocMenu, kTocSub, kTocConfirm, kTocIcons, kTocTitle, kTocTable, kTocCategory, 19311u, 19312u, 19313u, 19314u, 19315u, 19553u}) {
         std::vector<uint8_t> data;
         if (!toc.read_entry(game, id, data, err) || !kit.pk_[id].parse(std::move(data), err)) {
             err = "RECORD CHALLENGE package " + std::to_string(id) + ": " + err;
@@ -65,7 +66,7 @@ void RecordArt::draw(const home::HomeArt& kit, int64_t L, const Record& v, const
         const modesel::MotionSeq& sq = kit.seqs_.at(kSeqBlink);
         return sq.value(0, kPropAlpha, std::max<int64_t>(L - v.blink, 0) % (static_cast<int64_t>(sq.length) + 1), 1.0);
     };
-    const bool sub = v.page == Page::kSub, out_now = v.out >= 0 && L > v.out;
+    const bool notice = v.page == Page::kSold, sub = v.page == Page::kSub || notice, out_now = v.out >= 0 && L > v.out;
     const bool open = L > v.page_from + v.length_in() && v.out < 0 && (v.leave < 0 || L <= v.leave);
     const int64_t in = L - v.page_from + 1;
 
@@ -100,23 +101,25 @@ void RecordArt::draw(const home::HomeArt& kit, int64_t L, const Record& v, const
     if (v.page != Page::kMenu || v.still || out_now || v.page_from > v.first + 1 || L > v.page_from + v.length_in())
         put(kTocMenu, kMenuLabel, InfoText::message(kit, kMsgItem + static_cast<uint32_t>(v.item)));
     if (sub) {
-        kit.play_seq(cx, kTocSub, out_now ? kSeqSubOut : kSeqSubIn, out_now ? L - v.out - 1 : in, false, true);
+        kit.play_seq(cx, kTocSub, out_now ? kSeqSubOut : kSeqSubIn, notice || (v.still && !out_now) || (out_now && v.next == Page::kSold) ? kOver : out_now ? L - v.out - 1 : in, false, true);
         for (uint32_t i = 0; i < 2; ++i) cx.ov[{kTocSub, kSubHighlights + i}][kPropAlpha] = open && static_cast<int>(i) == v.sub ? blink() : 0.0;
         kit.walk(cx, kTocSub, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-        if (open) {
-            put(kTocSub, 0, InfoText::message(kit, kMsgPrepare), kSubTextX, kSubTextY);
-            put(kTocSub, 1, InfoText::message(kit, kMsgRanking), kSubTextX, kSubTextY);
+        if (open || notice || v.leave >= 0) {
+            const bool exchange = v.item == Record::kExchange;
+            put(kTocSub, 0, InfoText::message(kit, exchange ? kMsgExchange : kMsgPrepare), kSubTextX, kSubTextY);
+            put(kTocSub, 1, InfoText::message(kit, exchange ? kMsgExchange + 1 : kMsgRanking), kSubTextX, kSubTextY);
         }
     }
     cx.ov[{kTocHelp, 0}][kPropBank] = 2.0;   // SELECT / SHORT CUT MENU is off
     kit.help_panel(cx);
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     int pen = kHelpX;
-    const uint32_t help = !sub ? kMsgHelp + static_cast<uint32_t>(v.item) : v.sub == 0 ? kMsgHelpPrepare + static_cast<uint32_t>(v.item) : kMsgHelpRanking;
+    const uint32_t help = !sub ? kMsgHelp + static_cast<uint32_t>(v.item) : v.item == Record::kExchange ? kMsgHelpExchange + static_cast<uint32_t>(v.sub) : v.sub == 0 ? kMsgHelpPrepare + static_cast<uint32_t>(v.item) : kMsgHelpRanking;
     for (uint32_t code : kit.msg(help)) {
         kit.emit_glyph(cx, kit.cell_texture(kHelpFont, code, 0), pen, kHelpY, 128);
         pen += code < 130 ? 11 : 22;
     }
+    if (notice) garage::InfoArt::popup_ok(kit, cx, v.page_from, out_now ? v.out : -1, kMsgSoldOut + static_cast<uint32_t>(v.sub));
     if (v.asking()) garage::InfoArt::popup_yes_no(kit, cx, v.page_from, out_now ? v.out : -1, v.ask, v.blink, v.page == Page::kLeave ? kMsgLeave : kMsgSave);
     const int64_t c = L - v.first + 1;
     if (c < kFadeInLen - 1) kit.emit_black(cx, static_cast<int>(128 * (kFadeInLen - c) / kFadeInLen));

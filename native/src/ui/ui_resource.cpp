@@ -130,8 +130,8 @@ bool UiPackage::parse(std::vector<uint8_t> bytes, std::string& err) {
             }
         }
         if (tim2 == std::string::npos) {
-            err = "UI package: no TIM2 stream";
-            return false;
+            pictures.clear();   // only text boxes (19553, 19554)
+            return true;
         }
     }
     const uint16_t n_pics = u16(d, tim2 + 6);

@@ -57,13 +57,13 @@ bool InfoArt::origin(const home::HomeArt& kit, uint32_t pkid, uint32_t part, int
     return false;
 }
 
-void InfoArt::centered_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid) {
+void InfoArt::centered_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part, uint32_t mid, const std::vector<TextArg>& args) {
     constexpr int kLine = 22;
     double x = 0.0, y = 0.0;
     origin(kit, pk, part, -1, x, y);
     const home::HomeArt::Box b = kit.box(pk, part);
     std::vector<InfoText::Glyphs> lines(1);
-    for (uint32_t c : InfoText::message(kit, mid)) {
+    for (uint32_t c : InfoText::message(kit, mid, args)) {
         if (c == InfoText::kBreak) lines.emplace_back();
         else lines.back().push_back(c);
     }
@@ -74,17 +74,18 @@ void InfoArt::centered_msg(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uin
     }
 }
 
-void InfoArt::popup_ok(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, uint32_t mid) {
+void InfoArt::popup_ok(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, uint32_t mid, const std::vector<TextArg>& args) {
     const bool closing = out >= 0;
     const int64_t c = cx.L - (closing ? out : from);
     const auto it = kit.seqs_.find(kSeqNoticeIn);
     const int64_t in_len = it != kit.seqs_.end() ? static_cast<int64_t>(it->second.length) : 17;
     kit.play_seq(cx, kTocNotice, closing ? kSeqNoticeOut : kSeqNoticeIn, c, false);
     kit.walk(cx, kTocNotice, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    if (!closing && c >= in_len) centered_msg(kit, cx, kTocNotice, kNoticeText, mid);
+    if (!closing && c >= in_len) centered_msg(kit, cx, kTocNotice, kNoticeText, mid, args);
 }
 
-void InfoArt::popup_yes_no(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, int ask, int64_t blink_from, uint32_t mid) {
+void InfoArt::popup_yes_no(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t from, int64_t out, int ask, int64_t blink_from, uint32_t mid,
+                           const std::vector<TextArg>& args) {
     const bool closing = out >= 0;
     const int64_t c = cx.L - (closing ? out : from);
     const auto it = kit.seqs_.find(kSeqAskIn);
@@ -102,7 +103,7 @@ void InfoArt::popup_yes_no(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int
     TestRunArt::collect_boxes(kit, kTocAsk, -1, 0.0, 0.0, boxes);
     TestRunArt::text_at(kit, cx, kTocAsk, boxes, 0, kMsgYes, InfoText::kLatin);
     TestRunArt::text_at(kit, cx, kTocAsk, boxes, 1, kMsgNo, InfoText::kLatin);
-    centered_msg(kit, cx, kTocAsk, kAskText, mid);
+    centered_msg(kit, cx, kTocAsk, kAskText, mid, args);
 }
 
 size_t InfoArt::draw(const home::HomeArt& kit, int64_t L, const InfoView& v, const GpuTexture& fb, std::vector<GsDraw>& out,
