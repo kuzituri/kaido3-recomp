@@ -35,6 +35,7 @@ extern "C" __declspec(dllimport) int __stdcall SetWindowPos(void *hwnd, void *in
 #include "input/input_script.h"
 #include "input/live_input.h"
 #include "input/pad_state.h"
+#include "net/versus_link.h"
 #include "scenes/course_preview.h"
 #include "scenes/dev_garage3d_scene.h"
 #include "scenes/env_layer_b.h"
@@ -78,6 +79,8 @@ struct App {
     PadTracker pad_tracker;    // pressed / triggered per tick
     InputScript script2;       // --input-script-2: the second pad
     PadTracker pad2_tracker;
+    net::VersusLink link;      // VS BATTLE over the network
+    MainScene* main_scene = nullptr;   // the scene, when it is the game itself
     uint16_t logged_mask = 0;  // --input-log: last mask printed
 };
 
@@ -436,6 +439,15 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         log_info("%s", usage_text());
         return SDL_APP_SUCCESS;
     }
+    if (app->opt.selftest_net) return net::run_selftest() ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+    if (app->opt.net_ask) {
+        net::VersusLink::Setup ns;
+        ns.port = static_cast<uint16_t>(app->opt.net_port);
+        app->link.init(ns);
+        const bool ok = app->link.ask_outside();
+        log_info("net: address from outside: %s", ok ? "known" : "no answer");
+        return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+    }
     field_phase_odd() = app->opt.field_phase_odd;
     race::road_filter() = app->opt.road_filter;
     if (app->opt.selftest_mode_select) {
@@ -628,7 +640,28 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         flow.dev_car = app->opt.dev_car;
         flow.dev_battle = app->opt.dev_battle;
         flow.fixed_step = app->opt.fixed_step;
-        app->scene = std::make_unique<MainScene>(*app->game, flow);
+        auto scene = std::make_unique<MainScene>(*app->game, flow);
+        net::VersusLink::Setup ns;
+        ns.game = app->game.get();
+        ns.program = argv[0];
+        if (const char* base = SDL_GetBasePath()) ns.program = std::string(base) + std::filesystem::path(argv[0]).filename().string();
+        if (std::error_code ec; !std::filesystem::exists(ns.program, ec)) ns.program += ".exe";   // started by its name without the ending
+        ns.port = static_cast<uint16_t>(app->opt.net_port);
+        ns.local_only = app->opt.net_local;
+        std::sscanf(app->opt.net_trouble.c_str(), "%d,%d,%d", &ns.trouble.delay_ms, &ns.trouble.jitter_ms, &ns.trouble.loss_percent);
+        app->link.init(ns);
+        scene->set_link(&app->link);
+        app->main_scene = scene.get();
+        app->scene = std::move(scene);
+        net::Endpoint at;
+        if (!app->opt.net_join.empty() && !net::parse_endpoint(app->opt.net_join, at)) {
+            log_error("net: --net-join needs a numeric address, not %s", app->opt.net_join.c_str());
+            return SDL_APP_FAILURE;
+        }
+        if ((app->opt.net_host && !app->link.start_host(app->opt.net_session, err)) || (!app->opt.net_join.empty() && !app->link.start_join(app->opt.net_session, {at}, err))) {
+            log_error("net: %s", err.c_str());
+            return SDL_APP_FAILURE;
+        }
     }
     if (app->game) {
         // Sound: live runs play it; fixed-step runs only with --audio. --no-audio always turns the device off.
@@ -664,11 +697,16 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     auto* app = static_cast<App*>(appstate);
 
     const uint64_t now = SDL_GetTicksNS();
-    const int due = app->clock.advance(now, app->opt.fixed_step);
+    app->link.poll(now);
+    int due = app->clock.advance(now, app->opt.fixed_step);
+    if (!app->link.racing()) due *= app->opt.net_fast;   // tests of the race: the way through the menus takes less time
     for (int i = 0; i < due; ++i) {
         // Pad state of this tick (tick index = app->ticks, the first tick is 0).
         const PadInput raw = app->opt.input_script_set ? app->script.at_tick(app->ticks + static_cast<uint64_t>(app->opt.input_vsync_offset)) : app->live.sample();
-        const PadFrame pad = app->pad_tracker.advance(app->ticks, raw);
+        PadFrame both[2];
+        const bool net_race = app->link.racing();
+        if (net_race && !app->link.frames(raw, now, app->ticks, both)) break;   // the pad of the other player is not there yet
+        const PadFrame pad = net_race ? both[0] : app->pad_tracker.advance(app->ticks, raw);
         if (app->opt.input_log && pad.pressed != app->logged_mask) {
             log_info("input: tick %llu t=%.4fs mask=0x%04x (%s)", static_cast<unsigned long long>(pad.tick),
                      static_cast<double>(pad.tick) / 60.0, pad.pressed, pad_mask_names(pad.pressed).c_str());
@@ -676,10 +714,16 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         }
         app->scene->set_pad(pad);
         const bool scripted = app->opt.input_script_set;
-        app->scene->set_second_pad(
+        if (net_race) app->scene->set_second_pad(both[1], true);
+        else app->scene->set_second_pad(
             app->pad2_tracker.advance(app->ticks, scripted ? app->script2.at_tick(app->ticks + static_cast<uint64_t>(app->opt.input_vsync_offset)) : app->live.sample_second()),
-            scripted ? !app->opt.input_script2.empty() : app->live.second_connected());
+            app->link.connected() || (scripted ? !app->opt.input_script2.empty() : app->live.second_connected()));
         app->scene->tick();
+        if (net_race && app->main_scene) {
+            const uint32_t h = app->main_scene->net_state_hash();
+            app->link.ticked(h);
+            if (app->opt.net_log) log_info("nethash %08x", h);
+        }
         audio::sound().tick();
         // Only for a person who plays: automated runs never touch the pad, and a window in the background does not get its input.
         if (!app->opt.fixed_step && !app->opt.input_script_set)
@@ -705,7 +749,8 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         char line2[64];
         std::snprintf(line2, sizeof line2, "%s  %dx%d%s  AA %s", app->renderer->api_name(), Renderer::kTargetW * scale, Renderer::kTargetH * scale,
                       app->renderer->render_scale_setting() == 0 ? " auto" : "", aa_name(app->renderer->anti_aliasing()));
-        app->renderer->set_overlay(app->show_fps, line1, line2);
+        const std::string net = app->link.status(now);
+        app->renderer->set_overlay(app->show_fps || !net.empty(), net.empty() ? line1 : net, app->show_fps ? line2 : "");
     }
 
     SpriteBatch batch;
@@ -768,6 +813,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
             toggle_fullscreen(app->window);
             return SDL_APP_CONTINUE;
         }
+        if (event->key.key == SDLK_F8 && app->main_scene) app->link.key();   // VS BATTLE over the network
         if (event->key.key == SDLK_F9) {   // none, FXAA, MSAA, TAA, SSAA
             const int next = (static_cast<int>(app->renderer->anti_aliasing()) + 1) % static_cast<int>(AntiAliasing::kCount);
             app->renderer->set_anti_aliasing(static_cast<AntiAliasing>(next));
@@ -791,6 +837,7 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
     if (!app) return;
     audio::sound().close();
     if (app->scene && app->opt.stats) app->scene->report();
+    app->link.leave();
     if (app->scene && app->renderer) app->scene->unload(*app->renderer);
     app->live.shutdown();
     if (app->renderer) app->renderer->shutdown();

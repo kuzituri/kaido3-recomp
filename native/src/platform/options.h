@@ -42,6 +42,18 @@ struct Options {
     // oracle's PS2X_INPUT_SCRIPT with PS2X_INPUT_SCRIPT_VSYNC=1, see native/docs/DESIGN.md section 16).
     bool input_script_set = false;
     std::string input_script;
+    // VS BATTLE over the network (native/docs/netplay.md): --net-host waits for the other PC, --net-join ADDRESS[:PORT] connects to it; without
+    // them F8 and the clipboard do it. --net-session N: number both sides give (default 1 with these options). Tests: --net-local, --net-trouble.
+    bool net_host = false;
+    std::string net_join;
+    uint64_t net_session = 1;
+    int net_port = 27015;         // --net-port N
+    bool net_local = false;       // --net-local: 127.0.0.1 only
+    std::string net_trouble;      // --net-trouble DELAY,JITTER,LOSS: ms, ms, percent of the packets sent
+    bool net_log = false;         // --net-log: state of the race after every tick
+    bool net_ask = false;              // --net-ask: is the address from outside known? (STUN), then quit
+    int net_fast = 1;                  // --net-fast N: ticks of the menus per 1/60 s (tests)
+    bool selftest_net = false;    // --selftest-net
     std::string input_script2;   // the second pad of scripted runs (empty: not connected)
     // --input-vsync-offset N: native tick t reads the script at oracle vsync t + N. The oracle's presented-frame index
     // runs N vsyncs behind its vsync counter (16 in the frames_modesel reference run, 13 in frames_opskip; it varies per

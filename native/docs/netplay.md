@@ -1,0 +1,40 @@
+# VS BATTLE between two PCs
+
+Not part of the original game. Both players run the same program with the same game data; the PCs talk directly over UDP. The race needs no
+server; one public STUN server is asked for the address of the PC when a connection is made.
+
+## Playing
+1. The host (player 1) presses **F8**. A connection code is on the clipboard: send it to the other player (chat, mail).
+2. The other player copies it and presses **F8** in the game. If the PCs do not find each other, that player sends back the reply code, which is
+   now on the clipboard there; the host copies it and presses **F8** again. Now both PCs send, which opens most firewalls and routers for IPv6.
+3. When the line `NET: CONNECTED` is shown, both choose VS BATTLE. The host chooses the course, the rules and a car, the guest only a car (NORMAL CAR or one of the own
+   save). The race starts when both are ready. Everybody sees the own car on the whole picture and drives with the pad and the buttons of player 1 of the own save.
+4. START opens the menu for both. After the race either player may press the buttons of the result page (RETRY, EXIT). F8 while connected offers to leave.
+
+Without codes: `--net-host` and `--net-join ADDRESS[:PORT]` (numeric address), `--net-port N` (default 27015, UDP).
+
+What works: the same network, a VPN between the PCs, IPv6 on both sides, a forwarded UDP port at the host (the guest then uses `--net-join`), and IPv4 behind routers
+that keep the same outside port for every destination: there both codes are needed (step 2), so that both routers let the other one in. Routers that take another outside
+port for each destination (some mobile lines and offices) do not work without a VPN. A code contains addresses of the PC: give it only to the opponent.
+
+F8 asks `stun.cloudflare.com` (UDP 3478, RFC 8489) how the PC looks from outside and adds that address to the code. The server gets an empty question and sees the
+address of the PC, nothing about the game. While the game waits for the other player the question is repeated every 15 seconds (at most 15 minutes), because routers forget the way.
+Without an answer the code holds the addresses the PC itself knows. `--net-ask` tries it. `--net-host`, `--net-join` and `--net-local` ask nobody.
+
+## How it works
+- **Lockstep.** Only pad inputs travel. A tick of the race runs when the inputs of both players for it are there, so both PCs calculate the same race. The own input is
+  used `delay` ticks late (2 to 12, from the round trip); that hides the way of the packets. When a packet is late the picture stands still for a moment.
+- The stream of inputs goes on over all races of a session (`net/session.h`): both sides have used up the same number of ticks when a race ends.
+- Only the race is common. The menus run apart, because they depend on the save and on loading times.
+- Host = car 0, guest = car 1 on both PCs. Everything that the physics uses comes from the messages (`net/versus_link.h`): choice of the race, car records, gearbox, key maps
+  and stick settings. Only the picture, the view, the dials, the sound and the vibration depend on the PC.
+- `MainScene::start_net_race` loads in the tick of the first label on both PCs, so the number of steps before GO is the same.
+- The connection starts only between equal programs (hash of the exe) and equal data (hash of `BUILD.TOC` and `SLPM_660.22`).
+- Every 30 ticks the PCs compare a hash of both cars, SP and points (`VersusRace::state_hash`). A difference ends the session.
+- `_set_FMA3_enable(0)` when a connection is wanted: the sin and cos of the C library would otherwise differ in the last bit between processors with and without FMA3.
+- The first tick of a race must not see the pads of the tick that loaded it: they are the local ones (`MainScene::flow_tick`).
+- Physics code uses the `ee::` functions, never `std::sin` and friends of the C library: the result must be equal on both PCs.
+- Messages of the other PC are checked for length and range before use.
+
+## Tests
+`--selftest-net`. `--net-fast N` runs the menus N times faster. Two copies on one PC: `--net-local --net-port N`, a bad line with `--net-trouble DELAY,JITTER,LOSS`, `--net-log` prints the hash after every tick.

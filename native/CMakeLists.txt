@@ -94,6 +94,9 @@ add_executable(kaido_native
     src/input/pad_state.cpp
     src/input/input_script.cpp
     src/input/live_input.cpp
+    src/net/session.cpp
+    src/net/session_selftest.cpp
+    src/net/versus_link.cpp
     src/game/car_physics.cpp
     src/game/rival_ai.cpp
     src/game/battle.cpp

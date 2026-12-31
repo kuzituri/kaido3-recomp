@@ -38,6 +38,7 @@ struct Rules {
     int mode = kSpeed, ask = 0, source = 0;
     int player = 0, next_player = 0;
     Goal goal = Goal::kNone;
+    bool guest = false;      // CANCEL leaves VS BATTLE
 
 private:
     void turn(int64_t L, Page to, int who);
@@ -72,6 +73,7 @@ public:
 
     void set_clock(uint64_t t) { clock_ = t; }
     void start(int64_t first_label);                   // from the mode select or after a race
+    void set_guest(bool on) { guest_ = on; }           // over the network: player 2 at this PC, chooses only a car, with the first pad
     void to_source(int64_t first_label, int player);   // CANCEL of a car, or the car of player 1 is chosen
     int player() const { return rules_.player; }
     int source() const { return rules_.source; }       // 0 NORMAL CAR, 1 the cars of the save
@@ -83,6 +85,7 @@ private:
     void show(int64_t L, const Rules& v, std::vector<GsDraw>& out) const;
 
     bool log_;
+    bool guest_ = false;
     const IFileSource* game_;
     home::HomeArt* kit_;
     Renderer* r_ = nullptr;

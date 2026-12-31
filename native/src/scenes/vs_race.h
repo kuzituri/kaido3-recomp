@@ -40,6 +40,10 @@ struct RaceRequest {
     int mode = 0;          // Rules::kSpeed, kCa, kSp
     bool collide = true;
     std::array<RaceCar, 2> cars;
+    // Over the network (native/docs/netplay.md): this PC shows only the car of player `local`, on the whole picture. Everything that
+    // the race depends on comes from here and not from the save, so that both PCs run the same race.
+    int local = -1;        // -1 = two players at this PC
+    std::array<game::DriveSetup, 2> setups;
 };
 
 class VersusRace : public Scene {
@@ -58,6 +62,9 @@ public:
     int64_t exit_label() const { return exit_; }   // -1 = the race goes on
     uint8_t vibration() const override { return vibration_[0]; }
     uint8_t vibration2() const override { return vibration_[1]; }
+    uint8_t local_vibration() const { return rq_.local < 0 ? uint8_t{0} : vibration_[rq_.local]; }
+    bool failed() const { return failed_; }   // the race could not be loaded
+    uint32_t state_hash() const;              // of all that decides how the race goes on
 
 private:
     struct Player {
@@ -97,7 +104,14 @@ private:
         bool dark = false;     // after RETIRE
         int64_t clock_ticks = 0;
         int64_t end = -1;      // ticks since the end of the race
+        race::HudState hud;    // over the network: the dials of a one-player race
+        race::BattleHudState bhud;
     };
+    bool drawn(int i) const { return rq_.local < 0 || rq_.local == i; }
+    int ear() const { return rq_.local < 0 ? 0 : rq_.local; }   // whose car is heard
+    void step_local_hud();
+    void draw_local(const Snap& s, GsBatch& gs, int64_t display_tick);
+    void add_cars(int i, const Snap& s, GsBatch& gs, int64_t display_tick);
     game::CarInput input_of(int i, const PadFrame& in);
     void step(int64_t n);
     void step_effects(int i);
@@ -131,6 +145,8 @@ private:
     game::RacePause pause_;
     race::BattleHud battle_hud_;       // only for the result page
     race::BattleHudState page_;
+    race::HudState local_hud_;
+    race::BattleHudState local_bhud_;
     race::BattleResult result_;
     bool vibrate_ = true;
     uint8_t vibration_[2] = {0, 0};
@@ -138,6 +154,7 @@ private:
     int64_t first_ = 0, held_ = 0, exit_ = -1, end_ = -1;
     bool stepped_ = false;   // a step of this race was run
     bool retired_ = false;
+    bool failed_ = false;
 };
 
 }  // namespace versus

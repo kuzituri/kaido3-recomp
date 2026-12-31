@@ -1,5 +1,6 @@
 #include "platform/options.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 bool parse_options(int argc, char** argv, Options& out, std::string& err) {
@@ -114,6 +115,35 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
         } else if (a == "--input-script") {
             if (!next(out.input_script)) return false;
             out.input_script_set = true;
+        } else if (a == "--net-host") {
+            out.net_host = true;
+        } else if (a == "--net-join") {
+            if (!next(out.net_join)) return false;
+        } else if (a == "--net-session" || a == "--net-port") {
+            std::string v;
+            if (!next(v)) return false;
+            char* end = nullptr;
+            const unsigned long long n = std::strtoull(v.c_str(), &end, 10);
+            if (v.empty() || *end != '\0' || n == 0 || (a == "--net-port" && n > 65535)) {
+                err = "bad " + a + " value: " + v;
+                return false;
+            }
+            if (a == "--net-port") out.net_port = static_cast<int>(n);
+            else out.net_session = n;
+        } else if (a == "--net-local") {
+            out.net_local = true;
+        } else if (a == "--net-trouble") {
+            if (!next(out.net_trouble)) return false;
+        } else if (a == "--net-fast") {
+            std::string v;
+            if (!next(v)) return false;
+            out.net_fast = std::clamp(std::atoi(v.c_str()), 1, 16);
+        } else if (a == "--net-ask") {
+            out.net_ask = true;
+        } else if (a == "--net-log") {
+            out.net_log = true;
+        } else if (a == "--selftest-net") {
+            out.selftest_net = true;
         } else if (a == "--input-script-2") {
             if (!next(out.input_script2)) return false;
         } else if (a == "--input-vsync-offset") {
@@ -205,6 +235,7 @@ const char* usage_text() {
            "                    [--fullscreen] [--render-scale auto|1|2|3|4|5] [--aa none|fxaa|msaa|taa|ssaa]\n"
            "                    [--audio | --no-audio] [--audio-dump FILE.wav]\n"
            "                    [--input-script SCRIPT] [--input-vsync-offset N] [--input-log]\n"
+           "                    [--net-host | --net-join ADDRESS[:PORT]] [--net-port N] [--net-ask] [--selftest-net]\n"
            "                    [--disable-mode-select] [--log-scene] [--selftest-mode-select]\n"
            "                    [--selftest-model TOC | --selftest-car [--car-id N]] [--memcard DIR [--memcard-write]] [--out FILE]\n"
            "                    [--selftest-save-write]\n"

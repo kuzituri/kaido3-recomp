@@ -159,6 +159,9 @@ void MainScene::reopen_replays(uint64_t t) {
 
 void MainScene::flow_tick(uint64_t t) {
     const PadFrame& p = pad();
+    const bool waited = phase_ == Phase::kNetWait;
+    if (net_on_) net_tick(t);
+    if (waited && phase_ == Phase::kVersusRace) return;   // the pads of this tick are not the common ones
     switch (phase_) {
     case Phase::kMovie: {
         // Level input with the game's skip flag: the first press starts the skip, later ones do nothing.
@@ -197,6 +200,7 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kVersus:
     case Phase::kVersusCars:
     case Phase::kVersusRace:
+    case Phase::kNetWait:
     case Phase::kNameEntry:
     case Phase::kNewGameFilm:
     case Phase::kNewGameBlack:
@@ -246,7 +250,11 @@ void MainScene::flow_tick(uint64_t t) {
                 if (flow_.log_events) log_info("flow: RECORD CHALLENGE tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ol));
             } else if (ol >= 0 && L >= ol && select_->to_versus()) {
                 leave(Phase::kVersus, t);
+                net_on_ = link_ && link_->connected();
+                const bool guest = net_on_ && !link_->host();
+                versus_->set_guest(guest);
                 versus_->start(ol);
+                if (guest) versus_->to_source(ol, 1);
                 if (flow_.log_events) log_info("flow: VS BATTLE tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ol));
             } else if (ol >= 0 && L >= ol) {
                 option_from_select_ = true;
@@ -519,6 +527,7 @@ void MainScene::flow_tick(uint64_t t) {
             const int64_t ex = versus_->exit_label();
             if (ex >= 0 && L >= ex) {
                 if (versus_->goal() == versus::VersusScene::Goal::kSelect) {
+                    net_on_ = false;
                     leave(Phase::kSelect, t);
                     select_->reopen(ex, modesel::kVersusEntry);
                 } else {
@@ -528,7 +537,7 @@ void MainScene::flow_tick(uint64_t t) {
             }
         } else if (phase_ == Phase::kVersusCars) {
             const int who = versus_->player();
-            garage_->set_pad(who == 0 ? p : pad2());
+            garage_->set_pad(who == 0 || net_on_ ? p : pad2());
             garage_->set_clock(t);
             garage_->tick();
             const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
@@ -539,7 +548,11 @@ void MainScene::flow_tick(uint64_t t) {
                     versus_cars_[static_cast<size_t>(who)] = c;
                     versus_sources_[static_cast<size_t>(who)] = versus_->source();
                 }
-                if (c.chosen && who == 1) {
+                if (c.chosen && net_on_) {
+                    leave(Phase::kNetWait, t);
+                    net_cars_[static_cast<size_t>(who)] = own_net_car(who);
+                    if (!link_->host()) link_->send_car(net_cars_[1]);
+                } else if (c.chosen && who == 1) {
                     leave(Phase::kVersusRace, t);
                     start_versus_race(ex + load_waits::frames(kVersusRaceWait, 1));
                 } else {
@@ -554,7 +567,18 @@ void MainScene::flow_tick(uint64_t t) {
             versus_race_->tick();
             const int64_t ex = versus_race_->exit_label();
             if (ex >= 0 && static_cast<int64_t>(t) + modesel::kLabelOfTick >= ex) {
-                if (versus_race_->again()) {
+                if (net_on_) {
+                    if (versus_race_->failed()) {
+                        link_->leave();   // the other PC cannot race alone; net_tick goes back to the menu
+                    } else if (versus_race_->again()) {
+                        start_net_race(ex);
+                    } else {
+                        link_->race_ends();
+                        leave(Phase::kVersus, t);
+                        versus_->start(ex);
+                        if (!link_->host()) versus_->to_source(ex, 1);
+                    }
+                } else if (versus_race_->again()) {
                     start_versus_race(ex + load_waits::frames(kVersusRaceWait, 1));
                 } else {
                     leave(Phase::kVersus, t);
@@ -693,6 +717,89 @@ void MainScene::flow_tick(uint64_t t) {
     }
 }
 
+net::CarChoice MainScene::own_net_car(int who) const {
+    const garage::GarageScene::RecordCar& c = versus_cars_[static_cast<size_t>(who)];
+    net::CarChoice n;
+    std::copy_n(c.rec.begin(), n.record.size(), n.record.begin());
+    n.maker = c.maker;
+    n.drive = c.drive;
+    n.stock = versus_sources_[static_cast<size_t>(who)] == 0;
+    n.automatic = c.assist;
+    n.setup.map = keymap::defaults(0);
+    if (save_ && save_->usable()) {   // everybody drives with the buttons of player 1 of the own save
+        n.setup.map = keymap::load(*save_, 0, 0);
+        n.setup.right_stick = save_->u32(0x21DC8) != 0;
+        n.setup.ramp = save_->u32(0x21DC4) != 0;
+    }
+    return n;
+}
+
+// Around the race: the host starts it when both cars are chosen. A lost connection leads back to the mode select.
+void MainScene::net_tick(uint64_t t) {
+    const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+    if (!link_->connected()) {
+        net_on_ = false;
+        if (phase_ == Phase::kVersusCars) garage_->leave_record_cars(L);
+        if (phase_ == Phase::kVersusRace) versus_race_->close();
+        audio::sound().music(audio::kSongTitle, 0, kMenuMusicDelay);
+        leave(Phase::kSelect, t);
+        select_->reopen(L + 1, modesel::kVersusEntry);
+        log_info("flow: VS BATTLE left, no connection tick=%llu", static_cast<unsigned long long>(t));
+        return;
+    }
+    if (phase_ != Phase::kNetWait) return;
+    if (link_->host()) {
+        if (link_->peer_ready()) {
+            const versus::Choice v = versus_->choice();
+            net_race_ = {v.course, v.dir, v.weather, v.night, v.mode, v.collide};
+            net_cars_[1] = link_->take_car();
+            link_->send_race(net_race_, net_cars_[0]);
+        } else {
+            if ((pad().triggered & (pad::kTriangle | pad::kSquare)) != 0) {
+                audio::sound().cue(audio::kCueCancel);
+                leave(Phase::kVersus, t);
+                versus_->to_source(L + 1, 0);
+            }
+            return;
+        }
+    } else if (!link_->take_race(net_race_, net_cars_[0])) {
+        return;
+    }
+    leave(Phase::kVersusRace, t);
+    start_net_race(L);
+}
+
+// Both PCs load the race in the tick of its first label, so that they count the same steps.
+void MainScene::start_net_race(int64_t first_label) {
+    versus::RaceRequest rq;
+    rq.sel.course = game::course_of_list(net_race_.course);
+    rq.sel.dir = net_race_.dir;
+    rq.sel.weather = game::course_weather(rq.sel.course, net_race_.weather);
+    rq.sel.night = net_race_.night;
+    rq.list = net_race_.course;
+    rq.mode = net_race_.mode;
+    rq.collide = net_race_.collide;
+    rq.local = link_->host() ? 0 : 1;
+    link_->race_begins();
+    game::PartList parts;
+    std::string err;
+    if (!parts.load(*game_, err)) {
+        log_error("versus: parts of the cars: %s", err.c_str());
+        link_->leave();
+        return;
+    }
+    for (size_t i = 0; i < 2; ++i) {
+        const net::CarChoice& c = net_cars_[i];
+        rq.cars[i].record.assign(c.record.begin(), c.record.end());
+        game::fit_record_car(parts, rq.cars[i].record.data(), net_race_.course, rq.sel.weather, c.stock, c.maker, c.drive);
+        rq.cars[i].car_id = static_cast<uint32_t>(c.record[8] | (c.record[9] << 8));
+        rq.cars[i].automatic = c.automatic;
+        rq.setups[i] = c.setup;
+    }
+    if (flow_.log_events) log_info("flow: race over the network, player %d, first label %lld", rq.local + 1, static_cast<long long>(first_label));
+    versus_race_->start(first_label, rq, home_->kit().save());
+}
+
 void MainScene::start_versus_race(int64_t first_label) {
     const versus::Choice v = versus_->choice();
     versus::RaceRequest rq;
@@ -717,10 +824,10 @@ void MainScene::start_versus_race(int64_t first_label) {
     versus_race_->start(first_label, rq, home_->kit().save());
 }
 
-uint8_t MainScene::vibration2() const { return phase_ == Phase::kVersusRace ? versus_race_->vibration2() : 0; }
+uint8_t MainScene::vibration2() const { return phase_ == Phase::kVersusRace && !net_on_ ? versus_race_->vibration2() : 0; }
 
 uint8_t MainScene::vibration() const {
-    if (phase_ == Phase::kVersusRace) return versus_race_->vibration();
+    if (phase_ == Phase::kVersusRace) return net_on_ ? versus_race_->local_vibration() : versus_race_->vibration();
     return (phase_ == Phase::kGarage || phase_ == Phase::kSponsorRace || phase_ == Phase::kRivalBattle) ? garage_->vibration() : 0;
 }
 
@@ -802,6 +909,9 @@ void MainScene::draw(SpriteBatch& batch) {
     case Phase::kVersusCars:
     case Phase::kVersusRace:
         break;  // drawn by draw_gs()
+    case Phase::kNetWait:
+        modesel::draw_black_overlay(batch, white_, 128, Renderer::kTargetW, Renderer::kTargetH);
+        break;
     case Phase::kNameEntry:
         break;  // name entry is drawn by draw_gs()
     case Phase::kNewGameFilm:

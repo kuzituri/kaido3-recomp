@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "net/versus_link.h"
 #include "render/sprite_batch.h"
 #include "scenes/boot_scene.h"
 #include "scenes/film_player.h"
@@ -52,6 +53,8 @@ public:
     uint8_t vibration() const override;
     uint8_t vibration2() const override;
     void report() const override { movie_.report(); }
+    void set_link(net::VersusLink* link) { link_ = link; }   // VS BATTLE over the network (native/docs/netplay.md)
+    uint32_t net_state_hash() const { return versus_race_ ? versus_race_->state_hash() : 0; }
 
 private:
     // kMovie: the attract movies play. kSkipFade: black fades in over the still running movie.
@@ -63,9 +66,10 @@ private:
     // kNameEntry: NEW GAME / ADVANCE NEW GAME name entry screen (screen 0x00).
     // kNewGameFilm: 02_CNQOP.PSS after YES on name entry; kNewGameBlack: black wait before day HOME.
     // kDayShop: day HOME SHOP menu (0x27) and NEW CAR DEALER (0x14), hosted by GarageScene.
+    // kNetWait: VS BATTLE over the network, the own car is chosen and the other player is not ready yet.
     // kGoPass: night HOME GO PASS (0x0B) and parking area (0x09), hosted by GarageScene.
     // kSponsorCourse / kSponsorRace: TIE-UP SPONSOR COURSE DATA and test race, hosted by GarageScene.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kSponsorCourse, kSponsorRace, kTheater, kRivalBattle, kReplays, kReplay, kOption, kRecord, kRecordCars, kRecordRace, kTour, kVersus, kVersusCars, kVersusRace, kNameEntry, kNewGameFilm, kNewGameBlack };
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kSponsorCourse, kSponsorRace, kTheater, kRivalBattle, kReplays, kReplay, kOption, kRecord, kRecordCars, kRecordRace, kTour, kVersus, kVersusCars, kVersusRace, kNetWait, kNameEntry, kNewGameFilm, kNewGameBlack };
 
     int home_song() const;    // music of HOME and GARAGE
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame
@@ -105,6 +109,13 @@ private:
     std::array<garage::GarageScene::RecordCar, 2> versus_cars_;
     std::array<int, 2> versus_sources_{};
     void start_versus_race(int64_t first_label);
+    void start_net_race(int64_t first_label);
+    void net_tick(uint64_t t);
+    net::CarChoice own_net_car(int who) const;
+    net::VersusLink* link_ = nullptr;
+    bool net_on_ = false;     // VS BATTLE was entered with a connection
+    net::RaceChoice net_race_;
+    std::array<net::CarChoice, 2> net_cars_;
     std::unique_ptr<nameentry::NameEntryScene> name_entry_;
     garage::FilmPlayer ng_film_;
     Renderer* renderer_ = nullptr;

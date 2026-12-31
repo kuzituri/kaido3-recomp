@@ -62,7 +62,7 @@ Rules::Event Rules::tick(int64_t L, uint16_t edges) {
     const auto pressed = [&](uint16_t b) { return (edges & b) != 0; };
     const bool ok = pressed(pad::kCross) || pressed(pad::kCircle), cancel = pressed(pad::kTriangle) || pressed(pad::kSquare);
     if (cancel) {
-        if (page == Page::kMode) {
+        if (page == Page::kMode || guest) {
             leave = L;
             goal = Goal::kCourse;
         } else if (page == Page::kAsk) {
@@ -130,6 +130,7 @@ void VersusScene::start(int64_t first_label) {
 
 void VersusScene::to_source(int64_t first_label, int player) {
     rules_.open(first_label, Rules::Page::kSource, player);
+    rules_.guest = guest_;
     if (player != 0) rules_.source = 0;
     rules_log_ = {};
     rules_log_.keep(first_label - 1, rules_);
@@ -143,12 +144,13 @@ Choice VersusScene::choice() const {
 VersusScene::Goal VersusScene::goal() const {
     if (rules_from_ < 0 && course_.left == record::Course::Left::kCancel) return Goal::kSelect;
     if (rules_from_ >= 0 && rules_.goal == Rules::Goal::kCars) return Goal::kCars;
+    if (rules_from_ >= 0 && rules_.goal == Rules::Goal::kCourse && rules_.guest) return Goal::kSelect;
     return Goal::kNone;
 }
 
 int64_t VersusScene::exit_label() const {
     switch (goal()) {
-    case Goal::kSelect: return course_.leave + record::Course::kFadeOut + load_waits::frames(kToSelect, 1);
+    case Goal::kSelect: return (rules_from_ >= 0 ? rules_.leave : course_.leave) + record::Course::kFadeOut + load_waits::frames(kToSelect, 1);
     case Goal::kCars: return rules_.leave + Rules::kFadeOut + load_waits::frames(kToCars, 1);
     case Goal::kNone: break;
     }
@@ -175,10 +177,10 @@ void VersusScene::tick() {
         }
     } else {
         rules_.update(L);
-        cue(static_cast<int>(rules_.tick(L, rules_.player == 0 ? pad().triggered : pad2().triggered)));
+        cue(static_cast<int>(rules_.tick(L, rules_.player == 0 || guest_ ? pad().triggered : pad2().triggered)));
         rules_log_.keep(L, rules_);
         const int64_t next = rules_.leave + Rules::kFadeOut + load_waits::frames(kToCourse, 1);
-        if (rules_.goal == Rules::Goal::kCourse && L >= next) {
+        if (rules_.goal == Rules::Goal::kCourse && !rules_.guest && L >= next) {
             course_.reopen_option(next);
             course_log_ = {};
             course_log_.keep(next - 1, course_);
