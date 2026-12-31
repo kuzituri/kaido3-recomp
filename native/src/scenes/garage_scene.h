@@ -133,6 +133,7 @@ public:
         int category = 0;
         RecordCar car;
         int ghost = 2;   // 0 a saved run, 1 the last run, 2 none
+        int kind = 0;    // 0 TIME ATTACK, 1 CA ATTACK
     };
     void start_record_race(int64_t first_label, const RecordRace& race);
     void set_record_result();   // what the result page shows
