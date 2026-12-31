@@ -34,6 +34,7 @@ public:
         std::string program;       // path of this exe
         uint16_t port = kDefaultPort;
         bool local_only = false;   // 127.0.0.1 (tests)
+        bool quiet = false;        // boxes go to the log and are answered with yes (tests)
         Trouble trouble;
     };
     void init(const Setup& s) { setup_ = s; }
@@ -65,6 +66,8 @@ public:
 private:
     bool open(std::string& err);
     std::vector<Endpoint> addresses();   // of this PC, and the one seen from outside (asks the STUN server, waits for up to 3 s)
+    bool box(const std::string& text, const char* yes = nullptr, bool error = false);   // true: the button `yes`
+    std::string give_code();
     const Identity& identity();
     Setup setup_;
     std::optional<Session> s_;
@@ -74,6 +77,8 @@ private:
     PadTracker trackers_[2];
     bool racing_ = false;
     bool was_connected_ = false;
+    Endpoint told_;                     // address from outside in the code that was given away
+    std::vector<uint64_t> hosted_;      // sessions of this PC: their codes may still be on the clipboard
     uint64_t lost_at_ = 0, waits_from_ = 0;
 };
 

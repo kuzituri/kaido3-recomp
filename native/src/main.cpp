@@ -648,6 +648,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         if (std::error_code ec; !std::filesystem::exists(ns.program, ec)) ns.program += ".exe";   // started by its name without the ending
         ns.port = static_cast<uint16_t>(app->opt.net_port);
         ns.local_only = app->opt.net_local;
+        ns.quiet = !app->opt.net_keys.empty();
         std::sscanf(app->opt.net_trouble.c_str(), "%d,%d,%d", &ns.trouble.delay_ms, &ns.trouble.jitter_ms, &ns.trouble.loss_percent);
         app->link.init(ns);
         scene->set_link(&app->link);
@@ -732,6 +733,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
             app->live.set_vibration(focus ? app->scene->vibration() : uint8_t{0});
             app->live.set_vibration_second(focus ? app->scene->vibration2() : uint8_t{0});
         }
+        if (!app->opt.net_keys.empty() && ("," + app->opt.net_keys + ",").find("," + std::to_string(app->ticks) + ",") != std::string::npos) app->link.key();
         ++app->ticks;
         ++app->stat_ticks;
     }

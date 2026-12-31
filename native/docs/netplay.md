@@ -33,8 +33,12 @@ Without an answer the code holds the addresses the PC itself knows. `--net-ask` 
 - Every 30 ticks the PCs compare a hash of both cars, SP and points (`VersusRace::state_hash`). A difference ends the session.
 - `_set_FMA3_enable(0)` when a connection is wanted: the sin and cos of the C library would otherwise differ in the last bit between processors with and without FMA3.
 - The first tick of a race must not see the pads of the tick that loaded it: they are the local ones (`MainScene::flow_tick`).
-- Physics code uses the `ee::` functions, never `std::sin` and friends of the C library: the result must be equal on both PCs.
+- New physics code uses the `ee::` functions, not `std::sin` and friends of the C library: the result must be equal on both PCs. The C library is left only in the
+  heading and travel directions (`battle.cpp`, `car_physics.cpp`).
+- While a message box is open a thread keeps the connection going (`VersusLink::box`); the players send each other the codes at that time.
 - Messages of the other PC are checked for length and range before use.
 
 ## Tests
 `--selftest-net`. `--net-fast N` runs the menus N times faster. Two copies on one PC: `--net-local --net-port N`, a bad line with `--net-trouble DELAY,JITTER,LOSS`, `--net-log` prints the hash after every tick.
+`--net-keys T,T` presses F8 at these ticks with the boxes in the log only: two copies on one PC share the clipboard, so this runs the way through the codes
+(without `--net-local`; start the second copy some seconds later).

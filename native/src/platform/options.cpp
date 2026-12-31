@@ -138,6 +138,8 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
             std::string v;
             if (!next(v)) return false;
             out.net_fast = std::clamp(std::atoi(v.c_str()), 1, 16);
+        } else if (a == "--net-keys") {
+            if (!next(out.net_keys)) return false;
         } else if (a == "--net-ask") {
             out.net_ask = true;
         } else if (a == "--net-log") {
