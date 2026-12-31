@@ -26,7 +26,7 @@ int64_t Tour::length_out() const {
 }
 
 int64_t Tour::exit_label() const {
-    if (leave < 0) return -1;
+    if (leave < 0 || goal == Goal::kSetting || goal == Goal::kCourse) return -1;   // those come back here
     return leave + kFadeOut + load_waits::frames(goal == Goal::kRace ? 368 : 14, 1);
 }
 
@@ -78,7 +78,7 @@ void Tour::enter(int64_t L, Page to) {
 
 void Tour::update(int64_t L) {
     if (fade >= 0) {
-        const int64_t at = fade + kFadeOut + load_waits::frames(4, 1);
+        const int64_t at = fade + kFadeOut + load_waits::frames(next == Page::kRanking ? 12 : 4, 1);
         if (L < at) return;
         fade = -1;
         first = at;
@@ -135,9 +135,9 @@ Tour::Event Tour::tick(int64_t L, uint16_t edges) {
             return Event::kNewTour;
         case Page::kMenu:
             switch (item) {
-            case kSetting:
-            case kResult:
-            case kCourse: return Event::kBlocked;   // not ported yet
+            case kSetting: return go(Goal::kSetting);
+            case kResult: turn(L, Page::kRanking); break;
+            case kCourse: return go(Goal::kCourse);
             case kRace: turn(L, Page::kShift); break;
             case kOption: return go(Goal::kOption);
             default: turn(L, Page::kEnd); break;

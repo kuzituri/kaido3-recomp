@@ -5,6 +5,7 @@
 
 #include "formats/toc.h"
 #include "scenes/info_text.h"
+#include "scenes/tour_art.h"
 
 namespace setting {
 namespace {
@@ -148,7 +149,8 @@ void SettingArt::put_glyphs(const home::HomeArt& kit, home::HomeArt::Ctx& cx, ui
     InfoText::put(kit, cx, pk, part, x, y + dy, glyphs, InfoText::font_of(kit, pk, part), alpha);
 }
 
-void SettingArt::draw(const home::HomeArt& kit, int64_t L, const Setting& v, const GpuTexture& fb, std::vector<GsDraw>& out) {
+void SettingArt::draw(const home::HomeArt& kit, int64_t L, const Setting& v, const GpuTexture& fb, std::vector<GsDraw>& out,
+                      int tour_stage, int tour_weather) {
     const int64_t gone = v.leave >= 0 ? std::max<int64_t>(L - v.leave, 0) : 0;
     if (L < v.first || gone >= kFadeOut) return;
 
@@ -216,8 +218,12 @@ void SettingArt::draw(const home::HomeArt& kit, int64_t L, const Setting& v, con
     }
 
     // Top status header (19301) and help bar (19241) as in other GARAGE sub-screens.
-    kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    kit.cp_text(cx);
+    if (tour_stage >= 0) {
+        tour::TourArt::stage_head(kit, cx, tour_stage, tour_weather);
+    } else {
+        kit.walk(cx, kTocHeader, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.cp_text(cx);
+    }
     cx.ov[{kTocHelp, 0}][kPropBank] = 2.0;   // SELECT / SHORT CUT MENU is off (grey)
     kit.help_panel(cx, help_steady ? home::HomeArt::HelpBar::kClosed : help_fading ? home::HomeArt::HelpBar::kTwoShadows : home::HomeArt::HelpBar::kOpen);
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);

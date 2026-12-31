@@ -538,7 +538,9 @@ void GarageScene::tick() {
         return;
     }
     if (tour_on_) {
-        tick_tour(L, in);
+        if (tour_course_on_) tick_course_data(L, in);
+        else if (tour_setting_on_) tick_tour_setting(L, in);
+        else tick_tour(L, in);
         return;
     }
     if (day_shop_on_) {
@@ -3704,6 +3706,12 @@ void GarageScene::tick_course_data(int64_t L, const PadFrame& in) {
             if (sponsor_course_on_) {
                 sponsor_course_exit_ = info_.end();
                 sponsor_course_on_ = false;
+                info_ = {};
+            } else if (tour_course_on_) {
+                const int64_t back = info_.leave + kCancelFade + load_waits::frames(30, 1);
+                if (L + 1 < back) return;
+                tour_course_on_ = false;
+                back_to_tour(back);
                 info_ = {};
             } else if (category_on_) category_.back_from_info(info_.end(), category_lens_);
             else if (practice_on_) practice_.back_from_info(info_.end(), practice_lens_);

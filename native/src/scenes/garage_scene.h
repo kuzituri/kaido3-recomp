@@ -62,6 +62,7 @@
 #include "scenes/replay_save.h"
 #include "scenes/setting_state.h"
 #include "scenes/test_run_state.h"
+#include "scenes/tour_art.h"
 #include "scenes/tour_state.h"
 #include "scenes/tune_up_state.h"
 
@@ -573,9 +574,16 @@ private:
     // RECORD TOUR (record_tour.cpp)
     void make_tour_car();
     void show_tour_car(int64_t L, int64_t wait);
+    void open_tour_course(int64_t L);
+    void open_tour_setting(int64_t L);
+    void tick_tour_setting(int64_t L, const PadFrame& in);
+    void back_to_tour(int64_t first);
+    int tour_weather(int stage) const;
+    tour::Ranking tour_ranking(const tour::Tour& v) const;
     void tick_tour(int64_t L, const PadFrame& in);
     void draw_tour(int64_t L, GsBatch& gs);
     bool tour_on_ = false;
+    bool tour_course_on_ = false, tour_setting_on_ = false;   // COURSE INFORMATION and SETTING over the page
     int64_t tour_end_ = -1;   // as record_cars_end_
     tour::Tour tour_;
     tour::TourLog tour_log_;

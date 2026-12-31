@@ -9,6 +9,7 @@
 #include "scenes/garage_scene.h"
 #include "render/model_xform.h"
 #include "scenes/day_shop_art.h"
+#include "scenes/setting_art.h"
 #include "scenes/tour_art.h"
 #include "ui/gs_draw.h"
 
@@ -65,14 +66,77 @@ void GarageScene::show_tour_car(int64_t L, int64_t wait) {
     tour_.car_ready = false;
 }
 
+int GarageScene::tour_weather(int stage) const {
+    if (!save_ || stage < 0 || stage >= game::kTourStages) return 0;
+    return game::tour_kind(game::tour_course(stage), game::read_tour_stage(*save_, stage).weather);
+}
+
+// The menu of the stage after another screen. The original reads the car again.
+void GarageScene::back_to_tour(int64_t first) {
+    if (save_) game::get_tour_car(*save_, tour_car_.data());
+    tour_.open_menu(first, tour_.item, tour_.stage);
+    show_tour_car(first, load_waits::frames(34));
+    tour_log_.keep(first - 1, tour_);
+}
+
+void GarageScene::open_tour_course(int64_t L) {
+    tour_course_on_ = true;
+    info_ = {};
+    info_.item = kCourseInfoItem;
+    info_.first = L + kCancelFade + load_waits::frames(34, 1);
+    info_.course.open_battle(info_.first, tour_.stage, 9, 0, false);   // always the whole course downhill
+    info_.keep(L);
+    info_pad_.reset();
+}
+
+// SETTING works on the car of the save: the car of the tour takes its place for the time of the page.
+void GarageScene::open_tour_setting(int64_t L) {
+    if (!save_ || save_->sys.size() < 0x3880 + game::kCarRecSize) return;
+    tour_setting_on_ = true;
+    std::copy_n(save_->sys.begin() + 0x387C, 4, tape_saved_index_.begin());
+    std::copy_n(save_->sys.begin() + 0x3880, game::kCarRecSize, tape_saved_car_.begin());
+    std::copy(tour_car_.begin(), tour_car_.end(), save_->sys.begin() + 0x3880);
+    save_->select_car(-1);
+    setting::CarData cd;
+    std::string err;
+    if (!setting::read_car(*game_, *save_, cd, err)) log_info("setting: %s", err.c_str());
+    setting_.open(L + setting::kFadeOut + load_waits::frames(32, 1), save_.get(), cd);
+    setting_log_ = {};
+    setting_log_.keep(L - 1, setting_);
+    setting_log_.keep(L, setting_);
+    setting_pad_.reset();
+}
+
+void GarageScene::tick_tour_setting(int64_t L, const PadFrame& in) {
+    using Event = setting::Setting::Event;
+    if (setting_.leave >= 0) {
+        setting_log_.keep(L, setting_);
+        const int64_t back = setting_.leave + setting::kFadeOut + load_waits::frames(22, 1);
+        if (L + 1 < back) return;
+        std::copy_n(save_->sys.begin() + 0x3880, game::kCarRecSize, tour_car_.begin());
+        std::copy(tape_saved_index_.begin(), tape_saved_index_.end(), save_->sys.begin() + 0x387C);
+        std::copy(tape_saved_car_.begin(), tape_saved_car_.end(), save_->sys.begin() + 0x3880);
+        game::set_tour_car(*save_, tour_car_.data());
+        tour_setting_on_ = false;
+        back_to_tour(back);
+        return;
+    }
+    setting_.update(L, save_.get());
+    const Event e = setting_.tick(L, setting_pad_.edges(in), save_.get());
+    setting_log_.keep(L, setting_);
+    if (e != Event::kNone)
+        audio::sound().cue(e == Event::kMove ? audio::kCueMove : e == Event::kBlocked ? audio::kCueBlocked : e == Event::kOk ? audio::kCueOk : audio::kCueCancel);
+}
+
 void GarageScene::tick_tour(int64_t L, const PadFrame& in) {
     using Event = tour::Tour::Event;
     using Page = tour::Tour::Page;
     if (tour_.exit_label() >= 0 && L >= tour_.exit_label()) return;   // the owner calls leave_tour
     const int64_t first = tour_.first;
+    const bool table = tour_.page == Page::kRanking;
     tour_.update(L);
-    if (tour_.first != first && tour_.page == Page::kCar) {   // back from the menu of the groups or from the table
-        make_tour_car();
+    if (tour_.first != first && (tour_.page == Page::kCar || table)) {   // from the menu of the groups or back from the table
+        if (!table) make_tour_car();
         show_tour_car(L, load_waits::frames(34));
     }
     if (dealer_ring_ready_ >= 0) tour_.car_ready = true;
@@ -104,10 +168,48 @@ void GarageScene::tick_tour(int64_t L, const PadFrame& in) {
         break;
     }
     tour_log_.keep(L, tour_);
+    if (e == Event::kOk && tour_.leave == L && tour_.goal == tour::Tour::Goal::kCourse) open_tour_course(L);
+    if (e == Event::kOk && tour_.leave == L && tour_.goal == tour::Tour::Goal::kSetting) open_tour_setting(L);
     if (log_ && e != Event::kNone) log_info("tour: label %lld event %d page %d group %d item %d", static_cast<long long>(L), static_cast<int>(e), static_cast<int>(tour_.page), tour_.group, tour_.item);
 }
 
+tour::Ranking GarageScene::tour_ranking(const tour::Tour& v) const {
+    tour::Ranking out;
+    if (v.page != tour::Tour::Page::kRanking || !save_ || v.stage <= 0) return out;
+    out.stages = std::min(v.stage, game::kTourStages);
+    const std::vector<game::TourTotal> totals = game::tour_totals(*save_, out.stages, nullptr);
+    const int leader = totals.front().id;
+    out.leading = leader == game::kTourPlayer;
+    out.lead_points = totals.front().points;
+    for (const game::TourTotal& t : totals)
+        if (t.id == game::kTourPlayer) out.points = t.points;
+    for (int s = 0; s < out.stages; ++s) {
+        const game::TourStage st = game::read_tour_stage(*save_, s);
+        out.time += game::tour_time(st, false);
+        out.loss += st.loss_ms;
+        for (size_t i = 0; i < st.order.size(); ++i) {
+            if (st.order[i].id == leader) out.lead_time += st.order[i].ms;
+            if (st.order[i].id == game::kTourPlayer) out.got[static_cast<size_t>(s)] = game::tour_points(static_cast<int>(i));
+        }
+    }
+    return out;
+}
+
 void GarageScene::draw_tour(int64_t L, GsBatch& gs) {
+    if (tour_setting_on_ && L >= setting_.first) {
+        std::vector<GsDraw> page;
+        GsDraw clear;
+        clear.clear = true;
+        clear.target = &fb_;
+        page.push_back(clear);
+        setting::SettingArt::draw(art_.kit(), L, setting_log_.at(L), fb_, page, tour_.stage, tour_weather(tour_.stage));
+        for (const GsDraw& d : page) emit_draw(d, gs);
+        return;
+    }
+    if ((tour_course_on_ || tour_setting_on_) && L >= tour_.leave + 40) {
+        gs.clear_target(fb_);
+        return;
+    }
     update_dealer_car(L);
     const tour::Tour& v = tour_log_.at(L);
     std::vector<GsDraw> ui;
@@ -132,9 +234,8 @@ void GarageScene::draw_tour(int64_t L, GsBatch& gs) {
         if (cover > 0.0) tour::TourArt::backdrop(art_.kit(), L, fb_, ui, cover);
         art_.car_select().loading(art_.kit(), L, dealer_ring_from_, dealer_ring_ready_, fb_, ui, false, dealer_ring_first_);
     }
-    int weather = 0;
-    if (save_ && v.stage < game::kTourStages) weather = game::tour_kind(game::tour_course(v.stage), game::read_tour_stage(*save_, v.stage).weather);
-    tour::TourArt::draw(art_.kit(), L, v, weather, dealer_data_, day_shop_lens_, dayshop::DayShopArt::catalogue_stats(art_.kit(), v.car(), dealer_data_), fb_, ui);
+    const int weather = tour_weather(v.stage);
+    tour::TourArt::draw(art_.kit(), L, v, weather, dealer_data_, day_shop_lens_, dayshop::DayShopArt::catalogue_stats(art_.kit(), v.car(), dealer_data_), tour_ranking(v), fb_, ui);
     for (const GsDraw& d : ui) emit_draw(d, gs);
 }
 

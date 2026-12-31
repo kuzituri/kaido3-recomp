@@ -17,7 +17,8 @@ class SettingArt {
 public:
     static bool load(home::HomeArt& kit, const IFileSource& game, std::string& err);
     // Whole screen of label L with fades; black outside its time.
-    static void draw(const home::HomeArt& kit, int64_t L, const Setting& v, const GpuTexture& fb, std::vector<GsDraw>& out);
+    static void draw(const home::HomeArt& kit, int64_t L, const Setting& v, const GpuTexture& fb, std::vector<GsDraw>& out,
+                     int tour_stage = -1, int tour_weather = 0);   // in RECORD TOUR the bar at the top is that of the stage
 
 private:
     static void icons_page(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const Setting& v, bool show_icons, bool out_icons, bool out_title);
