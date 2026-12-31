@@ -70,7 +70,7 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     doll::DollArt::fill_lengths(art_.kit(), doll_lens_);
     if (!plateedit::PlateArt::load(art_.kit(), *game_, err)) return false;
     plateedit::PlateArt::fill_lengths(art_.kit(), plate_lens_);
-    if (!dayshop::DayShopArt::load(art_.kit(), *game_, err) || !tour::TourArt::load(art_.kit(), *game_, err)) return false;
+    if (!dayshop::DayShopArt::load(art_.kit(), *game_, err) || !tour::TourArt::load(art_.kit(), *game_, err) || !tour::EndingArt::load(art_.kit(), *game_, err)) return false;
     dayshop::DayShopArt::fill_lengths(art_.kit(), day_shop_lens_);
     if (!dayshop::UsedDealerArt::load(art_.kit(), *game_, err)) return false;
     dayshop::UsedDealerArt::fill_lengths(art_.kit(), day_shop_lens_);

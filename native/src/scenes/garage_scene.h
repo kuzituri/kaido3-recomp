@@ -63,6 +63,7 @@
 #include "scenes/setting_state.h"
 #include "scenes/test_run_state.h"
 #include "scenes/tour_art.h"
+#include "scenes/tour_end.h"
 #include "scenes/tour_state.h"
 #include "scenes/tune_up_state.h"
 
@@ -117,8 +118,9 @@ public:
     };
     // RECORD TOUR (record_tour.md): a new tour, or on with that of the save at `item` of the menu.
     void start_tour(int64_t first_label, bool resume, int item = 0);
-    int64_t tour_exit() const { return tour_on_ ? tour_.exit_label() : -1; }
-    tour::Tour::Goal tour_goal() const { return tour_.goal; }
+    int64_t tour_exit() const { return !tour_on_ ? -1 : tour_ending_on_ ? tour_ending_.exit_label() : tour_.exit_label(); }
+    tour::Tour::Goal tour_goal() const { return tour_ending_on_ ? tour::Tour::Goal::kSelect : tour_.goal; }
+    bool tour_ended() const { return tour_ending_on_; }   // all stages are run
     void leave_tour(int64_t L);
     void start_record_cars(int64_t first_label, int category, bool exchange = false);
     int64_t record_cars_exit() const { return record_cars_on_ ? day_shop_.exit_label() : -1; }
@@ -581,6 +583,7 @@ private:
     void start_tour_race(int64_t L);
     void set_tour_result();
     void leave_tour_race(int64_t L);
+    void open_tour_ending(int64_t first);
     int tour_weather(int stage) const;
     tour::Ranking tour_ranking(const tour::Tour& v) const;
     void tick_tour(int64_t L, const PadFrame& in);
@@ -592,6 +595,8 @@ private:
     int64_t tour_end_ = -1;   // as record_cars_end_
     tour::Tour tour_;
     tour::TourLog tour_log_;
+    bool tour_ending_on_ = false;   // the end of the tour in place of the menu
+    tour::Ending tour_ending_;
     game::TourTables tour_data_;
     game::Rng tour_rng_;
     std::array<uint8_t, game::kCarRecSize> tour_car_{};

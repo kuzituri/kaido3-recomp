@@ -323,11 +323,18 @@ State 0 table (FUN_003848D0, instance 0x14D): parts 2, 3, 4 = car strings; then 
 stage time (0x3B7), stage points, "TOTAL RESULT" (0xA99), total time so far, total points so far. A retired
 stage shows 12TH and msg 0xA9E "RETIRE".
 
+SEEN (a tour with ten stages run was put into the memory of the original, then the last stage was retired from):
+
+- The last item of the popup after stage 11 reads TOTAL RESULT (0x3A6, 0x6A2) with help 0x6A9 + 7.
+- State 0 is a roll: seq 0x334 moves part 0x8D of 0x14D from y 0 (label 180) to -5376 (label 3300); 0x339 fades the pictures of 0x150.
+  Black over the pictures (part 0x8C) comes in from 3040 on; the column with its texts is drawn over it, the shades of its ends (0x8A, 0x8B) last.
+- The roll ends by itself after 3300 labels, or on START; the page with the place fades in 42 labels later. Its loop (0x336 / 0x338) starts 61 labels after its intro.
+- OK or CANCEL there: mode select with the cursor on the first icon.
+
 ## 11. Open points
 
-1. Popup item 6 to screen 0x22: the code sets the next screen at GO RACE when the stage index is above 9; the
-   transition after the last race was not seen.
-2. Screen 0x22: exact use of pad bit 0x40 and the scrolling of the stage table.
+1. (Settled, SEEN: after the last race the popup leads to screen 0x22.)
+2. (Settled: pad bit 0x40 is START.)
 3. (Settled, SEEN in memory: the tenth rival section is 0 + random; list nodes are {next, entry} with -1 at the end, the heads are {node, -1}.)
 4. BGM of each screen, the countdown words and the result jingles were not traced.
 5. Packages 0x13 and 0x149; the sequences of the RANKING page (instances 0x14B / 0x14C) and of state 1/2.

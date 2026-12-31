@@ -1267,9 +1267,11 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
     kit.walk(cx, pkid, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
     const int type = res.item();
+    const bool over = type == 6 && res.tour() && res.tour_info().stage == game::kTourStages - 1;   // TOTAL RESULT after the last stage
     if (in_input || res.popup_stays()) {
         std::vector<uint32_t> label;
-        if (type == 6) label = format_msg(kit, 0x35F, {plain_msg(kit, 0x390), plain_msg(kit, 0x3A1)});
+        if (over) label = format_msg(kit, 0x35F, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x6A2)});
+        else if (type == 6) label = format_msg(kit, 0x35F, {plain_msg(kit, 0x390), plain_msg(kit, 0x3A1)});
         else if (type == 0) label = plain_msg(kit, 0x36C);
         else if (type == 1) label = plain_msg(kit, 0x39B);
         else if (type == 4) label = plain_msg(kit, 0x37D);
@@ -1314,7 +1316,7 @@ void BattleHud::draw_popup(const home::HomeArt& kit, const BattleResult& res, co
     kit.walk(cx, kTocHelp, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
     if (in_input || res.popup_stays() || res.popup_closes() || res.state() == BattleResult::State::kPopupIntro) {
         double pen = kHelpX;
-        for (uint32_t code : plain_msg(kit, 0x6A9u + static_cast<uint32_t>(type))) {
+        for (uint32_t code : plain_msg(kit, 0x6A9u + static_cast<uint32_t>(over ? 7 : type))) {
             const GpuTexture* t = cell_tex(1, code, 0);
             if (t && t->tex) kit.emit_glyph(cx, t, pen, kHelpY, 128);
             pen += code < 130 ? 11 : 22;

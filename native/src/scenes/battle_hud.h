@@ -170,6 +170,7 @@ private:
 
 class BattleHud {
 public:
+    static uint32_t weather_name(int weather);   // message
     bool load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int course, std::string& err);
     void unload(Renderer& r);
 
@@ -206,7 +207,6 @@ private:
     void draw_map(const home::HomeArt& kit, const BattleHudState& st, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_page_fade(const home::HomeArt& kit, const BattleResult& res, const GpuTexture& fb, std::vector<GsDraw>& out) const;
     void draw_record_result(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const BattleHudState& st, const BattleResult& res) const;
-    static uint32_t weather_name(int weather);   // message
     void draw_tour_result(const home::HomeArt& kit, home::HomeArt::Ctx& cx, const BattleHudState& st, const BattleResult& res) const;
     void draw_result(const home::HomeArt& kit, const BattleHudState& st, const BattleResult& res,
                      const GpuTexture& fb, std::vector<GsDraw>& out) const;

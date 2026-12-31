@@ -481,10 +481,11 @@ void MainScene::flow_tick(uint64_t t) {
             if (ex >= 0 && L >= ex) {
                 using Goal = tour::Tour::Goal;
                 const Goal goal = garage_->tour_goal();
+                const bool ended = garage_->tour_ended();
                 garage_->leave_tour(L);
                 if (goal == Goal::kSelect) {
                     leave(Phase::kSelect, t);
-                    select_->reopen(ex, modesel::kTourEntry);
+                    select_->reopen(ex, ended ? 0 : modesel::kTourEntry);
                 } else {
                     option_from_tour_ = true;
                     option_from_record_ = option_from_select_ = false;
