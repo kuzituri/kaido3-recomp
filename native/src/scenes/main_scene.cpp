@@ -10,6 +10,7 @@
 #include "scenes/vs_race.h"
 #include "game/record_times.h"
 
+#include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <chrono>
 #include <utility>
@@ -564,8 +565,21 @@ void MainScene::flow_tick(uint64_t t) {
             versus_race_->set_pad(p);
             versus_race_->set_second_pad(pad2(), second_pad());
             versus_race_->set_clock(t);
-            versus_race_->tick();
-            const int64_t ex = versus_race_->exit_label();
+            if (net_on_) {
+                const uint64_t from = SDL_GetTicksNS();
+                versus_race_->net_recall();
+                PadFrame f[2];
+                while (versus_race_->exit_label() < 0 && link_->next(f)) {
+                    versus_race_->net_tick(f);
+                    link_->ticked(versus_race_->state_hash());
+                }
+                if (versus_race_->exit_label() < 0) versus_race_->net_show(link_->ahead());
+                link_->shown(SDL_GetTicksNS() - from);
+            } else {
+                versus_race_->tick();
+            }
+            int64_t ex = versus_race_->exit_label();
+            if (ex >= 0 && net_on_) ex = static_cast<int64_t>(t) + modesel::kLabelOfTick;   // the race has a clock of its own
             if (ex >= 0 && static_cast<int64_t>(t) + modesel::kLabelOfTick >= ex) {
                 if (net_on_) {
                     if (versus_race_->failed()) {

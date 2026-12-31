@@ -65,6 +65,11 @@ public:
     uint8_t vibration2() const override { return vibration_[1]; }
     uint8_t local_vibration() const { return rq_.local < 0 ? uint8_t{0} : vibration_[rq_.local]; }
     bool failed() const { return failed_; }   // the race could not be loaded
+    // Over the network (native/docs/netplay.md): in every tick net_recall(), then net_tick() for the ticks whose pads are known from both players,
+    // then net_show() with the ticks after those up to now, for which the pad of the other player is a guess. The race goes on from the former.
+    void net_recall();
+    void net_tick(const PadFrame pads[2]);
+    void net_show(const std::vector<std::array<PadFrame, 2>>& ahead);
     uint32_t state_hash() const;              // of all that decides how the race goes on
 
 private:
@@ -122,9 +127,13 @@ private:
     void draw_local(const Snap& s, GsBatch& gs, int64_t display_tick);
     void add_cars(int i, const Snap& s, GsBatch& gs, int64_t display_tick);
     game::CarInput input_of(int i, const PadFrame& in);
+    void run();                         // one tick of the race and its menus, at label_
     void step(int64_t n);
-    void step_effects(int i);
+    void simulate(int64_t n, const PadFrame pads[2], bool guess);   // all that decides how the race goes on
+    void present(int64_t n);            // picture, dials, sound and vibration of the state after simulate()
+    void step_effects(int i, int64_t n);
     void push(int64_t n);
+    void done(int64_t n);
     const Snap* snap_at(int64_t tick) const;
     void draw_half(int i, const Snap& s, GsBatch& gs, int64_t display_tick);
     void draw_hud(const Snap& s, std::vector<GsDraw>& out) const;
@@ -161,6 +170,23 @@ private:
     uint8_t vibration_[2] = {0, 0};
     std::deque<Snap> hist_;
     int64_t first_ = 0, held_ = 0, exit_ = -1, end_ = -1;
+    int64_t label_ = 0;      // of the tick; over the network the race counts its own
+    struct Step {            // the last simulate()
+        PadFrame pad[2];
+        game::CarInput in[2];
+        bool go = false, ended = false, hold[2] = {};
+    } last_;
+    struct Kept {            // the race as it is known, while a guess is shown
+        bool on = false;
+        game::Battle battle;
+        bool prev[2][3] = {};
+    } kept_;
+    int64_t known_n_ = 0;
+    int64_t guessed_n_ = -1;            // the newest tick shown, and where the other car was in it
+    std::array<float, 3> guessed_at_{};
+    float off_max_ = 0.0f;              // how far the guess was off (for the log)
+    int off_count_[3] = {};             // over 5 cm, 20 cm, 1 m
+    bool to_present_ = false, camera_reset_ = false, heard_ = false;
     bool stepped_ = false;   // a step of this race was run
     bool retired_ = false;
     bool failed_ = false;

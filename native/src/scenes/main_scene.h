@@ -54,7 +54,6 @@ public:
     uint8_t vibration2() const override;
     void report() const override { movie_.report(); }
     void set_link(net::VersusLink* link) { link_ = link; }   // VS BATTLE over the network (native/docs/netplay.md)
-    uint32_t net_state_hash() const { return versus_race_ ? versus_race_->state_hash() : 0; }
 
 private:
     // kMovie: the attract movies play. kSkipFade: black fades in over the still running movie.

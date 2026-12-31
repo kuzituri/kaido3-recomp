@@ -648,8 +648,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         if (std::error_code ec; !std::filesystem::exists(ns.program, ec)) ns.program += ".exe";   // started by its name without the ending
         ns.port = static_cast<uint16_t>(app->opt.net_port);
         ns.local_only = app->opt.net_local;
+        ns.log_ticks = app->opt.net_log;
         ns.quiet = !app->opt.net_keys.empty();
-        std::sscanf(app->opt.net_trouble.c_str(), "%d,%d,%d", &ns.trouble.delay_ms, &ns.trouble.jitter_ms, &ns.trouble.loss_percent);
+        std::sscanf(app->opt.net_trouble.c_str(), "%d,%d,%d,%d", &ns.trouble.delay_ms, &ns.trouble.jitter_ms, &ns.trouble.loss_percent, &ns.trouble.pause_ms);
         app->link.init(ns);
         scene->set_link(&app->link);
         app->main_scene = scene.get();
@@ -704,10 +705,8 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     for (int i = 0; i < due; ++i) {
         // Pad state of this tick (tick index = app->ticks, the first tick is 0).
         const PadInput raw = app->opt.input_script_set ? app->script.at_tick(app->ticks + static_cast<uint64_t>(app->opt.input_vsync_offset)) : app->live.sample();
-        PadFrame both[2];
-        const bool net_race = app->link.racing();
-        if (net_race && !app->link.frames(raw, now, app->ticks, both)) break;   // the pad of the other player is not there yet
-        const PadFrame pad = net_race ? both[0] : app->pad_tracker.advance(app->ticks, raw);
+        if (app->link.racing() && !app->link.clock(raw, now)) break;   // the other player is too far behind
+        const PadFrame pad = app->pad_tracker.advance(app->ticks, raw);
         if (app->opt.input_log && pad.pressed != app->logged_mask) {
             log_info("input: tick %llu t=%.4fs mask=0x%04x (%s)", static_cast<unsigned long long>(pad.tick),
                      static_cast<double>(pad.tick) / 60.0, pad.pressed, pad_mask_names(pad.pressed).c_str());
@@ -715,16 +714,10 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         }
         app->scene->set_pad(pad);
         const bool scripted = app->opt.input_script_set;
-        if (net_race) app->scene->set_second_pad(both[1], true);
-        else app->scene->set_second_pad(
+        app->scene->set_second_pad(
             app->pad2_tracker.advance(app->ticks, scripted ? app->script2.at_tick(app->ticks + static_cast<uint64_t>(app->opt.input_vsync_offset)) : app->live.sample_second()),
             app->link.connected() || (scripted ? !app->opt.input_script2.empty() : app->live.second_connected()));
         app->scene->tick();
-        if (net_race && app->main_scene) {
-            const uint32_t h = app->main_scene->net_state_hash();
-            app->link.ticked(h);
-            if (app->opt.net_log) log_info("nethash %08x", h);
-        }
         audio::sound().tick();
         // Only for a person who plays: automated runs never touch the pad, and a window in the background does not get its input.
         if (!app->opt.fixed_step && !app->opt.input_script_set)

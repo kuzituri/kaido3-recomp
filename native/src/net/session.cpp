@@ -33,7 +33,7 @@ namespace net {
 namespace {
 
 constexpr uint8_t kMagic[4] = {'K', 'D', '3', 'N'};
-constexpr uint8_t kProtocol = 1;
+constexpr uint8_t kProtocol = 2;
 constexpr uint8_t kKindHello = 1;
 constexpr uint8_t kKindData = 2;
 constexpr uint8_t kKindBye = 3;
@@ -64,8 +64,9 @@ constexpr uint64_t kTimeoutNs = 8'000'000'000ULL;
 constexpr uint64_t kRaceStartTimeoutNs = 60'000'000'000ULL;
 constexpr uint64_t kPollGapResetNs = 1'000'000'000ULL;
 constexpr uint64_t kMismatchEchoNs = 1'000'000'000ULL;
-constexpr uint64_t kMinTicksBeforeStall = 60;
-constexpr uint64_t kStallCooldownTicks = 20;
+constexpr uint64_t kMaxAhead = 20;           // ticks that may be shown before the input of the other player is there
+constexpr uint64_t kSettleTicks = 200;       // before GO the two clocks come together faster
+constexpr uint64_t kStallCooldownSettle = 3, kStallCooldownTicks = 20;
 
 constexpr char kBase32[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -520,6 +521,7 @@ struct Session::Impl {
     uint16_t local_port = 0;
     Trouble trouble{};
     uint32_t rng_state = 1;
+    uint64_t pause_at_ns = 0;
 
     State state = State::kOff;
     Lost lost_reason = Lost::kNone;
@@ -565,20 +567,19 @@ struct Session::Impl {
     uint64_t peer_inp_ack = 0;
     uint64_t peer_base_tick = 0;
     std::deque<PadInput> peer_inputs;
+    PadInput peer_last{};
     uint64_t next_tick = 0;
     uint64_t last_taken_tick = 0;
     bool has_last_taken_tick = false;
-    int input_delay = 2;
     bool appended_input_since_poll = false;
 
     // Race & flow control.
     bool in_race = false;
-    bool need_pick_delay = false;
     bool waiting_first_race_input = false;
     uint64_t race_begins_ns = 0;
-    uint64_t race_ticks_taken = 0;
-    uint64_t last_stall_tick = 0;
-    bool has_last_stall_tick = false;
+    double lead_smooth = 0.0;        // ticks before the clock of the other PC
+    uint64_t race_pushed = 0;        // own inputs of this race
+    uint64_t since_stall = 0;        // and since the last tick that was left out for the sake of the other clock
 
     // Timing / RTT.
     bool has_rtt = false;
@@ -641,19 +642,16 @@ struct Session::Impl {
         peer_inp_ack = 0;
         peer_base_tick = 0;
         peer_inputs.clear();
+        peer_last = {};
         next_tick = 0;
         last_taken_tick = 0;
         has_last_taken_tick = false;
-        input_delay = 2;
         appended_input_since_poll = false;
 
         in_race = false;
-        need_pick_delay = false;
         waiting_first_race_input = false;
         race_begins_ns = 0;
-        race_ticks_taken = 0;
-        last_stall_tick = 0;
-        has_last_stall_tick = false;
+        race_pushed = since_stall = 0;
 
         has_rtt = false;
         rtt_smooth = 0.0;
@@ -702,7 +700,7 @@ struct Session::Impl {
 
     void send_packet(const Endpoint& to, std::vector<uint8_t> pkt, uint64_t now_ns, bool bypass_trouble = false) {
         if (sock == INVALID_SOCKET || pkt.empty() || pkt.size() > kMaxPacket) return;
-        if (!bypass_trouble && (trouble.delay_ms > 0 || trouble.jitter_ms > 0 || trouble.loss_percent > 0)) {
+        if (!bypass_trouble && (trouble.delay_ms > 0 || trouble.jitter_ms > 0 || trouble.loss_percent > 0 || trouble.pause_ms > 0)) {
             if (trouble.loss_percent > 0 && static_cast<int>((lcg_next() >> 16) % 100u) < trouble.loss_percent) {
                 return;
             }
@@ -715,6 +713,11 @@ struct Session::Impl {
             if (d < 0) d = 0;
             QueuedPacket q;
             q.release_ns = now_ns + static_cast<uint64_t>(d) * 1'000'000ULL;
+            if (trouble.pause_ms > 0) {
+                const uint64_t length = static_cast<uint64_t>(trouble.pause_ms) * 1'000'000ULL;
+                if (now_ns >= pause_at_ns + length) pause_at_ns = now_ns + (1500 + (lcg_next() >> 16) % 1500) * 1'000'000ULL;
+                else if (now_ns >= pause_at_ns) q.release_ns = std::max(q.release_ns, pause_at_ns + length);
+            }
             q.to = to;
             q.data = std::move(pkt);
             tx_queue.push_back(std::move(q));
@@ -762,7 +765,7 @@ struct Session::Impl {
             (now_ns >= last_peer_data_rx_ns) ? static_cast<double>(now_ns - last_peer_data_rx_ns) / 1'000'000.0 : 0.0;
         const double half_rtt = has_rtt ? rtt_smooth * 0.5 : 0.0;
         const double est_peer_next = static_cast<double>(peer_next_tick) + (half_rtt + age_ms) / kTickMs;
-        return static_cast<double>(next_tick) - est_peer_next;
+        return static_cast<double>(own_end_tick()) - est_peer_next;
     }
 
     int16_t encode_advantage(uint64_t now_ns) const {
@@ -810,8 +813,8 @@ struct Session::Impl {
         }
         pkt[inp_count_pos] = inp_count;
 
-        // Trailer: next_tick, advantage, newest hash, timing.
-        put_u64(pkt, next_tick);
+        // Trailer: own clock, advantage, newest hash, timing.
+        put_u64(pkt, own_end_tick());
         put_i16(pkt, encode_advantage(now_ns));
         if (has_own_hash) {
             put_u64(pkt, latest_own_hash_tick);
@@ -1025,6 +1028,7 @@ struct Session::Impl {
             if (tick == peer_end_tick()) {
                 if (peer_inputs.size() < kMaxPeerQueuedInputs) {
                     peer_inputs.push_back(inputs[i]);
+                    peer_last = inputs[i];
                     received_input = true;
                 }
             }
@@ -1362,45 +1366,41 @@ bool Session::receive(Message& out) {
     return true;
 }
 
-bool Session::prepare(const PadInput& own, uint64_t now_ns) {
-    if (p_->state != State::kConnected) return false;
-    p_->last_now_ns = now_ns;
-
-    if (p_->need_pick_delay) {
-        int d = 2;
-        if (p_->has_rtt) {
-            const double one_way = p_->rtt_smooth * 0.5 + 2.0 * p_->jitter_smooth;
-            d = static_cast<int>(std::ceil(one_way / kTickMs)) + 1;
-        }
-        p_->input_delay = std::clamp(d, 2, 12);
-        p_->need_pick_delay = false;
-    }
-
-    const uint64_t target_end = p_->next_tick + static_cast<uint64_t>(p_->input_delay) + 1;
-    while (p_->own_end_tick() < target_end) {
-        p_->own_inputs.push_back(own);
-        p_->appended_input_since_poll = true;
-    }
-
-    const bool have_own = p_->next_tick >= p_->own_base_tick && p_->next_tick < p_->own_end_tick();
-    const bool have_peer = p_->next_tick >= p_->peer_base_tick && p_->next_tick < p_->peer_end_tick();
-    if (!have_own || !have_peer) return false;
-
-    if (p_->race_ticks_taken >= kMinTicksBeforeStall && p_->has_peer_next_tick) {
-        const bool cooldown_ok = !p_->has_last_stall_tick || (p_->next_tick - p_->last_stall_tick >= kStallCooldownTicks);
-        if (cooldown_ok) {
-            const double my_adv = p_->compute_advantage(now_ns);
-            if ((my_adv - p_->peer_advantage) * 0.5 >= 1.0) {
-                p_->last_stall_tick = p_->next_tick;
-                p_->has_last_stall_tick = true;
-                return false;
-            }
+bool Session::push(const PadInput& own, uint64_t now_ns) {
+    Impl& p = *p_;
+    if (p.state != State::kConnected) return false;
+    p.last_now_ns = now_ns;
+    if (p.own_end_tick() >= p.peer_end_tick() + kMaxAhead) return false;
+    if (p.waiting_first_race_input && p.race_pushed >= 1) return false;   // both start together
+    if (p.has_peer_next_tick) {
+        const bool settle = p.race_pushed < kSettleTicks;
+        const double lead = (p.compute_advantage(now_ns) - p.peer_advantage) * 0.5;
+        p.lead_smooth = settle ? lead : p.lead_smooth + (lead - p.lead_smooth) * 0.02;   // a late packet is no reason to stand still
+        if (p.since_stall >= (settle ? kStallCooldownSettle : kStallCooldownTicks) && p.lead_smooth >= (settle ? 1.0 : 1.5)) {
+            p.since_stall = 0;
+            p.lead_smooth -= 1.0;
+            return false;
         }
     }
+    p.own_inputs.push_back(own);
+    p.appended_input_since_poll = true;
+    ++p.race_pushed;
+    ++p.since_stall;
     return true;
 }
 
-void Session::take(PadInput out[2]) {
+size_t Session::ahead() const { return static_cast<size_t>(p_->own_end_tick() - p_->next_tick); }
+
+void Session::ahead(size_t i, PadInput out[2]) const {
+    const PadInput& mine = p_->own_inputs[static_cast<size_t>(p_->next_tick - p_->own_base_tick) + i];
+    const size_t at = static_cast<size_t>(p_->next_tick - p_->peer_base_tick) + i;
+    const PadInput& theirs = at < p_->peer_inputs.size() ? p_->peer_inputs[at] : p_->peer_last;
+    out[p_->is_host ? 0 : 1] = mine;
+    out[p_->is_host ? 1 : 0] = theirs;
+}
+
+bool Session::take(PadInput out[2]) {
+    if (p_->next_tick >= p_->own_end_tick() || p_->next_tick >= p_->peer_end_tick()) return false;
     const PadInput mine = p_->own_inputs[static_cast<size_t>(p_->next_tick - p_->own_base_tick)];
     const PadInput theirs = p_->peer_inputs[static_cast<size_t>(p_->next_tick - p_->peer_base_tick)];
     if (p_->is_host) {
@@ -1414,7 +1414,6 @@ void Session::take(PadInput out[2]) {
     p_->last_taken_tick = p_->next_tick;
     p_->has_last_taken_tick = true;
     ++p_->next_tick;
-    ++p_->race_ticks_taken;
 
     while (p_->peer_base_tick < p_->next_tick && !p_->peer_inputs.empty()) {
         p_->peer_inputs.pop_front();
@@ -1425,10 +1424,10 @@ void Session::take(PadInput out[2]) {
         p_->own_inputs.pop_front();
         ++p_->own_base_tick;
     }
+    return true;
 }
 
 uint64_t Session::next_tick() const { return p_->next_tick; }
-int Session::delay() const { return p_->input_delay; }
 
 void Session::set_state_hash(uint32_t hash) {
     if (!p_->has_last_taken_tick || p_->state != State::kConnected) return;
@@ -1448,9 +1447,7 @@ void Session::set_state_hash(uint32_t hash) {
 
 void Session::race_begins() {
     p_->in_race = true;
-    p_->need_pick_delay = true;
-    p_->race_ticks_taken = 0;
-    p_->has_last_stall_tick = false;
+    p_->race_pushed = p_->since_stall = 0;
     p_->waiting_first_race_input = true;
     p_->race_begins_ns = p_->last_now_ns;
 }

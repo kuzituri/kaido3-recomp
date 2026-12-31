@@ -277,7 +277,7 @@ void VersusLink::poll(uint64_t now_ns) {
     }
     if (s_->state() == State::kLost && lost_at_ == 0) {
         lost_at_ = now_ns;
-        racing_ = false;
+        race_ends();
         log_info("net: connection ended, reason %d", static_cast<int>(s_->lost()));
     }
 }
@@ -337,8 +337,10 @@ bool VersusLink::take_race(RaceChoice& r, CarChoice& c) {
 }
 
 void VersusLink::race_begins() {
+    if (racing_) race_ends();
     racing_ = true;
     waits_from_ = 0;
+    shown_ = stood_ = guessed_ = longest_ = spent_ = spent_max_ = 0;
     for (PadTracker& t : trackers_) t = PadTracker{};
     if (s_) {
         s_->race_begins();
@@ -346,21 +348,63 @@ void VersusLink::race_begins() {
     }
 }
 
+void VersusLink::report() const {
+    if (shown_ == 0) return;
+    const double n = static_cast<double>(shown_);
+    log_info("net: race: %.0f ticks, clock stood still %llu times (longest %.0f ms), %.1f ticks ahead of the other player, round trip %.0f ms, steps %.2f ms (worst %.1f)", n,
+             static_cast<unsigned long long>(stood_), static_cast<double>(longest_) / 1e6, static_cast<double>(guessed_) / n, s_ ? s_->rtt_ms() : 0.0,
+             static_cast<double>(spent_) / 1e6 / n, static_cast<double>(spent_max_) / 1e6);
+}
+
 void VersusLink::race_ends() {
+    report();
+    shown_ = 0;
     racing_ = false;
     if (s_) s_->race_ends();
 }
 
-bool VersusLink::frames(const PadInput& own, uint64_t now_ns, uint64_t tick, PadFrame out[2]) {
-    if (!s_->prepare(own, now_ns)) {
+bool VersusLink::clock(const PadInput& own, uint64_t now_ns) {
+    if (!s_->push(own, now_ns)) {
         if (waits_from_ == 0) waits_from_ = now_ns;
+        ++stood_;
         return false;
     }
+    if (waits_from_ != 0 && shown_ > 0) longest_ = std::max(longest_, now_ns - waits_from_);
     waits_from_ = 0;
-    PadInput in[2];
-    s_->take(in);
-    for (int i = 0; i < 2; ++i) out[i] = trackers_[i].advance(tick, in[i]);
+    ++shown_;
     return true;
+}
+
+bool VersusLink::next(PadFrame out[2]) {
+    PadInput in[2];
+    if (!s_ || !s_->take(in)) return false;
+    for (int i = 0; i < 2; ++i) out[i] = trackers_[i].advance(s_->next_tick(), in[i]);
+    return true;
+}
+
+std::vector<std::array<PadFrame, 2>> VersusLink::ahead() const {
+    std::vector<std::array<PadFrame, 2>> all(s_ ? s_->ahead() : 0);
+    PadTracker t[2] = {trackers_[0], trackers_[1]};
+    for (size_t k = 0; k < all.size(); ++k) {
+        PadInput in[2];
+        s_->ahead(k, in);
+        for (size_t i = 0; i < 2; ++i) all[k][i] = t[i].advance(s_->next_tick() + k + 1, in[i]);
+    }
+    return all;
+}
+
+void VersusLink::shown(uint64_t ns) {
+    if (!racing()) return;
+    guessed_ += s_->ahead();
+    spent_ += ns;
+    spent_max_ = std::max(spent_max_, ns);
+    if (setup_.log_ticks && shown_ % 600 == 0) report();
+}
+
+void VersusLink::ticked(uint32_t state_hash) {
+    if (!racing()) return;
+    s_->set_state_hash(state_hash);
+    if (setup_.log_ticks) log_info("nethash %08x", state_hash);
 }
 
 }  // namespace net

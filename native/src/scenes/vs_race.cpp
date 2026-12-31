@@ -137,7 +137,11 @@ void VersusRace::begin(int64_t first_label) {
     const saveio::SaveData& save = save_;
     close();
     first_ = first_label;
-    held_ = 0;
+    if (rq_.local >= 0 && !replay_) label_ = first_label;
+    held_ = known_n_ = 0;
+    guessed_n_ = -1;
+    kept_.on = to_present_ = camera_reset_ = heard_ = false;
+    last_ = Step{};
     stepped_ = false;
     exit_ = end_ = -1;
     retired_ = failed_ = false;
@@ -280,8 +284,52 @@ game::CarInput VersusRace::input_of(int i, const PadFrame& in) {
 }
 
 void VersusRace::tick() {
+    label_ = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
+    run();
+}
+
+void VersusRace::net_recall() {
+    if (!kept_.on) return;
+    kept_.on = false;
+    battle_ = kept_.battle;
+    for (int i = 0; i < 2; ++i) player_[i].up_prev = kept_.prev[i][0], player_[i].down_prev = kept_.prev[i][1], player_[i].hold_prev = kept_.prev[i][2];
+    if (camera_reset_) battle_.car_mut(rq_.local).reset_camera_filter();
+    camera_reset_ = false;
+}
+
+void VersusRace::net_tick(const PadFrame pads[2]) {
+    set_pad(pads[0]);
+    set_second_pad(pads[1], true);
+    ++label_;
+    run();
+}
+
+void VersusRace::net_show(const std::vector<std::array<PadFrame, 2>>& ahead) {
+    if (!ready_) return;
+    int64_t n = known_n_;
+    if (!ahead.empty() && !pause_.holds() && !retired_ && !over_ && !replay_) {
+        kept_.on = true;
+        kept_.battle = battle_;
+        for (int i = 0; i < 2; ++i) kept_.prev[i][0] = player_[i].up_prev, kept_.prev[i][1] = player_[i].down_prev, kept_.prev[i][2] = player_[i].hold_prev;
+        if (!stepped_) simulate(0, ahead[0].data(), true);
+        for (const auto& f : ahead) simulate(++n, f.data(), true);
+        to_present_ = true;
+        guessed_n_ = n;
+        const auto at = battle_.car(1 - rq_.local).body_origin();
+        guessed_at_ = {at.x.v, at.y.v, at.z.v};
+    }
+    vibration_[0] = vibration_[1] = 0;
+    if (to_present_) {
+        if (!heard_) present(0);   // starts the sound
+        present(n);
+    }
+    to_present_ = false;
+    push(n);
+}
+
+void VersusRace::run() {
     if (!ready_ || exit_ >= 0) return;
-    const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
+    const int64_t L = label_;
     if (L < first_) return;
     using Event = game::RacePause::Event;
     vibration_[0] = vibration_[1] = 0;
@@ -291,12 +339,12 @@ void VersusRace::tick() {
             if (result_.item() == 2) return start_replay(L + load_waits::frames(1, 1));
             exit_ = L + 1;
         }
-        push(L - first_ - held_);
+        done(L - first_ - held_);
         return;
     }
     if (retired_) {
         ++held_;
-        push(L - first_ - held_);
+        done(L - first_ - held_);
         if (L < end_ + kRetireHold + kFadeOut) return;
         if (!replay_) exit_ = L + 1;   // SEEN: no result page
         else if (pause_.again()) start_replay(L + load_waits::frames(1, 1));
@@ -326,7 +374,7 @@ void VersusRace::tick() {
     }
     if (pause_.holds() || retired_) {
         ++held_;
-        push(L - first_ - held_);
+        done(L - first_ - held_);
         return;
     }
     const int64_t n = L - first_ - held_;
@@ -347,11 +395,12 @@ void VersusRace::tick() {
         end_ = L;
         page_.ended = true;
         result_.set_versus({battle_.sp().player_won ? 1 : battle_.sp().rival_won ? 2 : 3, mode_msg(rq_.mode)});
+        if (log_ && rq_.local >= 0) log_info("versus: other car off its guess: worst %.2f m, over 5 cm %d, 20 cm %d, 1 m %d times", off_max_, off_count_[0], off_count_[1], off_count_[2]);
         if (log_) log_info("versus: end tick=%llu winner=%d time=%lld points=%d/%d sp=%d/%d", static_cast<unsigned long long>(clock_),
                            battle_.sp().player_won ? 1 : battle_.sp().rival_won ? 2 : 3, static_cast<long long>(battle_.sp().clock_ticks), battle_.ca().total(),
                            battle_.ca2().total(), battle_.sp().sp[0], battle_.sp().sp[1]);
     }
-    push(n);
+    done(n);
     if (!was_shown && end_ < 0 && n >= kGo && ((pad().triggered | pad2().triggered) & pad::kStart) != 0) {
         const auto level = [&](size_t at) { return save_.usable() ? static_cast<int>(save_.u8(at)) : 15; };
         if (replay_) pause_.open({level(0x21D6C), level(0x21D6D), vibrate_}, game::RacePause::kVersusReplay);
@@ -361,26 +410,59 @@ void VersusRace::tick() {
     }
 }
 
+void VersusRace::done(int64_t n) {
+    known_n_ = n;
+    if (rq_.local < 0) push(n);   // else net_show() does
+}
+
 void VersusRace::step(int64_t n) {
-    const bool go = n >= kGo, ended = battle_.sp().ended;
-    game::CarInput in[2] = {input_of(0, pad()), input_of(1, pad2())};
-    for (size_t i = 0; i < 2; ++i) {
+    const PadFrame pads[2] = {pad(), pad2()};
+    simulate(n, pads, false);
+    if (rq_.local < 0 || replay_) present(n);
+    else to_present_ = true;
+}
+
+void VersusRace::simulate(int64_t n, const PadFrame pads[2], bool guess) {
+    Step& s = last_;
+    s.go = n >= kGo, s.ended = battle_.sp().ended;
+    for (int i = 0; i < 2; ++i) {
+        s.pad[i] = pads[i];
+        s.in[i] = input_of(i, pads[i]);
+        s.hold[i] = battle_.car(i).state().idle_frames >= 60;
+    }
+    game::CarInput (&in)[2] = s.in;
+    for (size_t i = 0; i < 2 && !guess; ++i) {
         if (replay_) in[i] = replay_at_ < record_[i].size() ? record_[i][replay_at_] : game::CarInput{};
         else if (!result_.result_active()) record_[i].push_back(in[i]);
     }
     if (replay_) ++replay_at_;
-    const bool hold[2] = {battle_.car(0).state().idle_frames >= 60, battle_.car(1).state().idle_frames >= 60};
-    battle_.step(in[0], go, &in[1]);
+    battle_.step(in[0], s.go, &in[1]);
+    if (n == guessed_n_ && rq_.local >= 0 && !replay_) {
+        guessed_n_ = -1;
+        const auto at = battle_.car(1 - rq_.local).body_origin();
+        const float off = std::hypot(at.x.v - guessed_at_[0], at.y.v - guessed_at_[1], at.z.v - guessed_at_[2]);
+        off_max_ = std::max(off_max_, off);
+        off_count_[0] += off > 0.05f, off_count_[1] += off > 0.2f, off_count_[2] += off > 1.0f;
+    }
+}
+
+void VersusRace::present(int64_t n) {
+    heard_ = true;
+    const bool go = last_.go, ended = last_.ended;
+    const bool (&hold)[2] = last_.hold;
+    const game::CarInput (&in)[2] = last_.in;
     for (int i = 0; i < 2; ++i) {
         Player& p = player_[i];
         const game::CarPhysics& car = battle_.car(i);
         const game::CarPhysicsState& st = car.state();
         const auto org = car.body_origin();
-        if (drawn(i)) step_effects(i);
-        const PadFrame& frame = i == 0 ? pad() : pad2();
+        if (drawn(i)) step_effects(i, n);
+        const PadFrame& frame = last_.pad[i];
+        const bool seat = p.view.view().seat();
         if (replay_) p.view.step(false, false, battle_.car_mut(i));
         else if (rq_.local == i) p.view.step(game::held(frame, p.setup, 15), game::edge(frame, p.setup, 6), battle_.car_mut(i));   // only for the picture
         else p.view.step(false, false, battle_.car_mut(i));
+        if (rq_.local == i && seat && !p.view.view().seat()) camera_reset_ = true;
         if (go && vibrate_ && !replay_) vibration_[i] = p.vibration.step(st, org);
         const float kmh = st.speed_ms * 3.6f;
         p.wrong_way.step(kmh, st.vel, p.arrows.direction());
@@ -501,7 +583,7 @@ uint32_t VersusRace::state_hash() const {
 }
 
 // Contact points of the wheels, as GarageScene::step_smoke.
-void VersusRace::step_effects(int i) {
+void VersusRace::step_effects(int i, int64_t n) {
     Player& p = player_[i];
     const game::CarPhysics& car = battle_.car(i);
     const game::CarPhysicsState& st = car.state();
@@ -526,7 +608,7 @@ void VersusRace::step_effects(int i) {
     }
     p.smoke.step(contact, st.wheel_slip_speed, st.wheel_omega, grounded, st.wheel_kind);
     p.flame.step(st.flame_scale);
-    p.skids.step(static_cast<int64_t>(clock_) - held_, contact, st.wheel_slip_speed, grounded, st.wheel_kind, st.rot + 6, st.road_normal);
+    p.skids.step(n + first_ - modesel::kLabelOfTick, contact, st.wheel_slip_speed, grounded, st.wheel_kind, st.rot + 6, st.road_normal);
 }
 
 void VersusRace::push(int64_t n) {
@@ -537,7 +619,7 @@ void VersusRace::push(int64_t n) {
     s.result = result_;
     s.dark = retired_;
     s.clock_ticks = battle_.sp().clock_ticks;
-    s.end = end_ >= 0 ? static_cast<int64_t>(clock_) + modesel::kLabelOfTick - end_ : -1;
+    s.end = end_ >= 0 ? label_ - end_ : -1;
     for (int i = 0; i < 2; ++i) {
         const Player& p = player_[i];
         Half& h = s.half[static_cast<size_t>(i)];

@@ -34,6 +34,7 @@ public:
         std::string program;       // path of this exe
         uint16_t port = kDefaultPort;
         bool local_only = false;   // 127.0.0.1 (tests)
+        bool log_ticks = false;    // the state after every tick (tests)
         bool quiet = false;        // boxes go to the log and are answered with yes (tests)
         Trouble trouble;
     };
@@ -56,12 +57,17 @@ public:
     void send_race(const RaceChoice& r, const CarChoice& c);  // the host starts the race
     bool take_race(RaceChoice& r, CarChoice& c);              // guest
 
-    // The race: between race_begins() and race_ends() a tick of the game runs only when frames() gives the pads of both players.
+    // The race, between race_begins() and race_ends(). clock(): once for every tick of this PC, with its own pad; false = this tick does not run.
+    // next(): pads of the next tick that counts (those of both players are there), then ticked() with the state after it. ahead(): the ticks after
+    // those up to now, with the own pad as it was and a guess for the other player.
     void race_begins();
     void race_ends();
     bool racing() const { return racing_ && connected(); }
-    bool frames(const PadInput& own, uint64_t now_ns, uint64_t tick, PadFrame out[2]);
-    void ticked(uint32_t state_hash) { if (racing()) s_->set_state_hash(state_hash); }
+    bool clock(const PadInput& own, uint64_t now_ns);
+    bool next(PadFrame out[2]);
+    std::vector<std::array<PadFrame, 2>> ahead() const;
+    void ticked(uint32_t state_hash);
+    void shown(uint64_t ns);           // the tick is done; how long all its steps took
 
 private:
     bool open(std::string& err);
@@ -75,6 +81,9 @@ private:
     std::optional<CarChoice> peer_car_;
     std::optional<std::pair<RaceChoice, CarChoice>> race_;
     PadTracker trackers_[2];
+    uint64_t shown_ = 0, stood_ = 0, guessed_ = 0;   // of this race: ticks, times the clock stood still, ticks shown before they counted
+    uint64_t longest_ = 0, spent_ = 0, spent_max_ = 0;   // ns
+    void report() const;
     bool racing_ = false;
     bool was_connected_ = false;
     Endpoint told_;                     // address from outside in the code that was given away

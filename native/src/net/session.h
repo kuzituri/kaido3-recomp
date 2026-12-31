@@ -1,7 +1,7 @@
 #pragma once
 // Direct connection of two PCs for VS BATTLE (native/docs/netplay.md). One UDP socket, no server.
 // Two channels share every packet: small ordered messages that always arrive (send / receive) and the stream of pad inputs of the
-// race (lockstep: a tick runs only when the inputs of both players for it are there). Everything runs on the calling thread and never blocks.
+// race (a tick counts only when the inputs of both players for it are there; what is shown before is a guess). Everything runs on the calling thread and never blocks.
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -51,6 +51,7 @@ struct Message {
 // Bad line for tests, applied to outgoing packets.
 struct Trouble {
     int delay_ms = 0, jitter_ms = 0, loss_percent = 0;
+    int pause_ms = 0;   // every 1.5 to 3 s nothing gets through for so long, then all at once (wireless networks)
 };
 
 enum class State { kOff, kWaiting, kConnected, kLost };
@@ -83,13 +84,15 @@ public:
     bool receive(Message& out);
 
     // Input stream. It never restarts within a session: both sides use up the same number of ticks in every race.
-    // prepare(): call every time a tick is due, with the pad as it is now. Appends it to the own stream until that is `delay` ticks ahead of the
-    // next tick to run (delay from the round trip, 2..12). True = both inputs of the next tick are there and the tick may run now; take() then
-    // hands them out ([0] host, [1] guest). False = do not run a tick this time: the other side is late, or this PC runs ahead of it.
-    bool prepare(const PadInput& own, uint64_t now_ns);
-    void take(PadInput out[2]);
+    // push(): once for every tick of the own clock, with the pad as it is now. False = the clock stands still this time: the other side is too far
+    // behind, or this PC runs ahead of it.
+    // take(): the next tick for which both inputs are there ([0] host, [1] guest), false = none. These are the ticks that count.
+    // ahead(): own inputs that still wait for the other side; ahead(i, out) gives them with a guess for the other player (what was held last).
+    bool push(const PadInput& own, uint64_t now_ns);
+    bool take(PadInput out[2]);
+    size_t ahead() const;
+    void ahead(size_t i, PadInput out[2]) const;
     uint64_t next_tick() const;        // number of ticks taken
-    int delay() const;
     void set_state_hash(uint32_t hash);   // after a tick has run: state of the game after it; a difference between the two PCs ends the session (kDesync)
     void race_begins();                // before loading: the other side may be silent for up to 60 s until its next input
     void race_ends();                  // no more ticks for now

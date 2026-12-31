@@ -162,6 +162,7 @@ bool run_race_segment(Session& host, Session& guest, uint64_t ticks, uint64_t& n
 
     uint64_t wait_steps_host = 0;
     uint64_t wait_steps_guest = 0;
+    double ahead = 0.0;
     int max_steps = static_cast<int>(ticks) * 20;
 
     host.race_begins();
@@ -176,29 +177,27 @@ bool run_race_segment(Session& host, Session& guest, uint64_t ticks, uint64_t& n
 
         if (host.next_tick() < target) {
             const PadInput own = random_pad(rng, false);
-            if (host.prepare(own, now_ns)) {
-                PadInput out[2];
-                host.take(out);
+            if (!host.push(own, now_ns)) ++wait_steps_host;
+            ahead += static_cast<double>(host.ahead());
+            PadInput out[2];
+            while (host.next_tick() < target && host.take(out)) {
                 const uint64_t just_taken = host.next_tick() - 1;
                 host.set_state_hash(tick_hash(just_taken, out));
                 host_pairs[0].push_back(out[0]);
                 host_pairs[1].push_back(out[1]);
-            } else {
-                ++wait_steps_host;
             }
         }
 
         if (guest.next_tick() < target) {
             const PadInput own = random_pad(rng, true);
-            if (guest.prepare(own, now_ns)) {
-                PadInput out[2];
-                guest.take(out);
+            if (!guest.push(own, now_ns)) ++wait_steps_guest;
+            ahead += static_cast<double>(guest.ahead());
+            PadInput out[2];
+            while (guest.next_tick() < target && guest.take(out)) {
                 const uint64_t just_taken = guest.next_tick() - 1;
                 guest.set_state_hash(tick_hash(just_taken, out));
                 guest_pairs[0].push_back(out[0]);
                 guest_pairs[1].push_back(out[1]);
-            } else {
-                ++wait_steps_guest;
             }
         }
 
@@ -218,6 +217,7 @@ bool run_race_segment(Session& host, Session& guest, uint64_t ticks, uint64_t& n
         if ((guest_pairs[1][i].pressed & 1u) != 1) return false;
     }
 
+    log_info("net selftest: %.1f ticks shown ahead", ahead / (2.0 * static_cast<double>(ticks)));
     avg_wait_steps = static_cast<double>(wait_steps_host + wait_steps_guest) / (2.0 * static_cast<double>(ticks));
     return true;
 }
@@ -348,6 +348,7 @@ bool run_selftest() {
     guest.race_begins();
     bool ok5 = false;
     bool injected = false;
+    PadInput o5[2];
     for (int step = 0; step < 600; ++step) {
         now_ns += kStepNs;
         host.poll(now_ns);
@@ -356,9 +357,8 @@ bool run_selftest() {
             ok5 = (host.lost() == Lost::kDesync && guest.lost() == Lost::kDesync);
             break;
         }
-        if (host.state() == State::kConnected && host.prepare(PadInput{}, now_ns)) {
-            PadInput out[2];
-            host.take(out);
+        if (host.state() == State::kConnected && (host.push(PadInput{}, now_ns), host.take(o5))) {
+            PadInput* const out = o5;
             const uint64_t t = host.next_tick() - 1;
             uint32_t h = tick_hash(t, out);
             if (!injected && (t % static_cast<uint64_t>(kHashEvery)) == 0) {
@@ -367,9 +367,8 @@ bool run_selftest() {
             }
             host.set_state_hash(h);
         }
-        if (guest.state() == State::kConnected && guest.prepare(PadInput{}, now_ns)) {
-            PadInput out[2];
-            guest.take(out);
+        if (guest.state() == State::kConnected && (guest.push(PadInput{}, now_ns), guest.take(o5))) {
+            PadInput* const out = o5;
             const uint64_t t = guest.next_tick() - 1;
             guest.set_state_hash(tick_hash(t, out));
         }

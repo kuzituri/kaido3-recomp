@@ -22,8 +22,12 @@ address of the PC, nothing about the game. While the game waits for the other pl
 Without an answer the code holds the addresses the PC itself knows. `--net-ask` tries it. `--net-host`, `--net-join` and `--net-local` ask nobody.
 
 ## How it works
-- **Lockstep.** Only pad inputs travel. A tick of the race runs when the inputs of both players for it are there, so both PCs calculate the same race. The own input is
-  used `delay` ticks late (2 to 12, from the round trip); that hides the way of the packets. When a packet is late the picture stands still for a moment.
+- **Only pad inputs travel, and nobody waits for them.** The own input acts in the tick it is made. A tick counts once the inputs of both players for it are there
+  (`VersusLink::next`, `VersusRace::net_tick`), so both PCs calculate the same race. What is shown goes on from there up to now with the own inputs and, for the other player,
+  what was held last (`VersusLink::ahead`, `VersusRace::net_show`); the next tick starts again from the state that counts (`net_recall`). Only that state has the pause menu, the result page,
+  the recording for REPLAY and the hash. `VersusRace::simulate` therefore holds everything that decides the race, `present` everything that is only seen, heard or felt.
+- The picture stands still only when the other PC is 20 ticks (a third of a second) behind, and for single ticks while the two clocks come together, mostly before GO (`Session::push`).
+- New state that changes the race belongs into `game::Battle`, which is copied and put back, or into `VersusRace::Kept`.
 - The stream of inputs goes on over all races of a session (`net/session.h`): both sides have used up the same number of ticks when a race ends.
 - Only the race is common. The menus run apart, because they depend on the save and on loading times.
 - Host = car 0, guest = car 1 on both PCs. Everything that the physics uses comes from the messages (`net/versus_link.h`): choice of the race, car records, gearbox, key maps
@@ -39,6 +43,17 @@ Without an answer the code holds the addresses the PC itself knows. `--net-ask` 
 - Messages of the other PC are checked for length and range before use.
 
 ## Tests
-`--selftest-net`. `--net-fast N` runs the menus N times faster. Two copies on one PC: `--net-local --net-port N`, a bad line with `--net-trouble DELAY,JITTER,LOSS`, `--net-log` prints the hash after every tick.
+`--selftest-net`. `--net-fast N` runs the menus N times faster. Two copies on one PC: `--net-local --net-port N`, a bad line with `--net-trouble DELAY,JITTER,LOSS[,PAUSE]` (ms, ms, percent; PAUSE: every 1.5 to 3 s nothing gets through for so many ms, as on wireless networks), `--net-log` prints the hash after every tick.
 `--net-keys T,T` presses F8 at these ticks with the boxes in the log only: two copies on one PC share the clipboard, so this runs the way through the codes
 (without `--net-local`; start the second copy some seconds later).
+The log has a line `net: race:` with the times the clock stood still, how far the picture was ahead and what the steps cost, and with `--log-scene` how far the other car was off its guess.
+
+Measured on one PC with the session alone (both sides, 12 s each, before = own input delayed until both are there, 2 to 12 ticks):
+
+| line | own input shown after, before | now | ticks without a picture, before | now | longest stop, before | now |
+|---|---|---|---|---|---|---|
+| 3 ms, jitter 4, loss 1 %, pauses 80 ms | 2.0 ticks | 0 | 3.1 % | 0 % | 67 ms | none |
+| the same, pauses 150 ms | 2.0 ticks | 0 | 7.6 % | 0 % | 132 ms | none |
+| 40 ms, jitter 15, loss 3 % | 5.5 ticks | 0 | 1.0 % | 0 % | 18 ms | none |
+
+In whole races (3 ms with pauses of 80 ms, and 40 ms) the other car was at most 1 cm off its guess from one tick to the next; all steps of a tick took 1 to 2 ms on average.
