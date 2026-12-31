@@ -1097,6 +1097,7 @@ Obb CarPhysics::box_pose() const {
         b.ax[k] = rot.r[k];
         const F d = ee::dot(rot.r[k], b.corner0);        // the six planes of the box, from which the query takes its half extents
         b.h[k] = F(0.5f) * (d + (F(2.0f) * h[k] - d));
+        b.half[k] = h[k];
         b.plane[k] = d;
         b.plane[k + 3] = F(2.0f) * h[k] - d;
     }

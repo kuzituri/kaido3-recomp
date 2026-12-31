@@ -293,20 +293,21 @@ void Battle::world_step(bool pair) {
         ++contacts;
     };
     const auto test_pair = [&] {   // FUN_0015C830
-        if (boxes_kept_apart(before(0), now(0), before(1), now(1))) return false;
+        BoxPair boxes;
+        if (!boxes.start(before(0), now(0), before(1), now(1))) return false;
         BoxContact c;
         const int had = contacts;
-        for (int n = 0; n < 10 && swept_box_contact(before(0), now(0), before(1), now(1), c); ++n) {
+        for (int n = 0; n < 10 && boxes.swept(now(0), now(1), c); ++n) {
             respond(c);
-            if (!boxes_overlap(now(0), now(1))) return true;
+            if (!boxes.moved(now(0), now(1))) return true;
         }
         V3 dir = ee::sub(before(0).c, before(1).c);
         dir.y = dir.y * F(0.0625f);
         const F len2 = ee::dot(dir, dir);
-        dir = len2 < F(0.01f) ? V3{1.0f, 0.0f, 0.0f} : ee::scale(dir, F(1.0f) / ee::vu_sqrt(len2));
-        for (int n = 0; n < 3 && deep_box_contact(now(0), now(1), dir, c); ++n) {
+        dir = len2 < F(0.01f) ? V3{1.0f, 0.0f, 0.0f} : ee::normalize(dir);
+        for (int n = 0; n < 3 && boxes.deep(now(0), now(1), dir, c); ++n) {
             respond(c);
-            if (!boxes_overlap(now(0), now(1))) return true;
+            if (!boxes.moved(now(0), now(1))) return true;
         }
         return contacts != had;
     };

@@ -11,12 +11,26 @@ struct BoxContact {
     float depth = 0.0f;
 };
 
-// The boxes stay apart: one face has all of the other box outside, now and in the frame before.
-bool boxes_kept_apart(const Obb& a_prev, const Obb& a, const Obb& b_prev, const Obb& b);
-bool boxes_overlap(const Obb& a, const Obb& b);
-// A corner that came through a face of the other box since the last frame.
-bool swept_box_contact(const Obb& a_prev, const Obb& a, const Obb& b_prev, const Obb& b, BoxContact& out);
-// Boxes that lie in each other: the way out along `dir` (unit vector from b to a), else the nearest pair of crossing edges.
-bool deep_box_contact(const Obb& a, const Obb& b, const ee::V3& dir, BoxContact& out);
+// Two car boxes, each in the frame of the other one, at the end of the last frame and now (object 0x3F28B0 of the game).
+class BoxPair {
+public:
+    struct Local {
+        ee::F v[3];
+        unsigned out;   // bits 1, 2: beyond +x, -x; 4, 8: y; 16, 32: z
+    };
+    struct Relation {   // a box in the frame of another one whose faces lie at -1 and 1
+        ee::F centre[3], half[3][3];
+        Local corners[8];
+        unsigned faces;   // faces with all of the box outside
+    };
+    bool start(const Obb& a_prev, const Obb& a, const Obb& b_prev, const Obb& b);   // FUN_0015DD90; false: a face keeps them apart
+    bool moved(const Obb& a, const Obb& b);   // FUN_0015DB80, after a push; false: apart now
+    bool swept(const Obb& a, const Obb& b, BoxContact& out) const;   // FUN_0015E280: a corner went through a face in this frame
+    bool deep(const Obb& a, const Obb& b, const ee::V3& dir, BoxContact& out) const;   // FUN_0015E340: the boxes overlap
+
+private:
+    bool apart() const;
+    Relation b_in_a_[2], a_in_b_[2];   // [0] last frame, [1] now
+};
 
 }  // namespace game

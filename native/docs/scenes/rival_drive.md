@@ -429,7 +429,12 @@ through its first 10 frames; in the next 80 frames with some 25 more contacts be
 - the car of a rival (record +0x6A0 bit 1, copied to body+0x10C) rubs along a wall with 0.75 instead of 1.25;
 - before GO only the car of the pad stands on the brake, that of the rival has brake 0;
 - steering gain A+0x94 follows the sideways slip (+0x2B4, +0x424), not the slip along the wheel.
-OPEN: a last-bit difference of the spin after a frame with 3 contacts; it grows to about 1 m some 400 frames later.
+SEEN (2026-12-31, VS BATTLE, HAKONE, both throttles held): both cars (position, velocity, momenta, spin) equal the original to the bit for all 870 steps compared, with some
+10 seconds of contacts between the cars and with the walls. What it took beyond the list above:
+- each box is held in the frame of the other one (object 0x3F28B0): centre = (dot(c, axis) - plane) / half + 1, the corners follow from corner 0 by adding and taking off
+  twice an axis (vector unit), and after a push all corners move by the change of the centre (FUN_0015DB80);
+- the half sizes are those of the box itself, not the ones derived from its planes (error up to 1e-4 m at coordinates around 1400);
+- the depth of a penetration is the length of the way in the world, and directions are normalised by the vector unit (FUN_00142A10), for crossing edges too.
 
 ### 7.3 Slipstream (FUN_0013E090, before the physics of the frame)  [asm]
 For car s and the other car o, if |v_s| != 0 (rb+0xA0, GUESS = speed magnitude):
