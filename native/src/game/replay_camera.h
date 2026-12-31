@@ -40,6 +40,12 @@ public:
     const ReplayShot& step(int64_t n, int64_t goal, const float pos[3], const float rot[9], int idx, float frac);
     const ReplayShot& shot() const { return shot_; }
 
+    // Two cars (VS BATTLE): the part of the road with this place (-1 = none), the one shown last, and a change of the car. pos and rot:
+    // of the new car one frame before.
+    int part_of(int idx) const;
+    int part() const { return part_; }
+    void ride(const float pos[3], const float rot[9]);
+
 private:
     struct Channel {
         uint32_t curve = 0;   // 0 = constant
@@ -78,6 +84,7 @@ private:
     ReplayPick pick_;
     ReplayShot shot_;
     bool have_car_ = false;
+    int part_ = -1;
     float car_pos_[3] = {}, car_rot_[9] = {};   // of the frame before
 };
 

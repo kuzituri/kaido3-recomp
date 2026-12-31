@@ -17,6 +17,7 @@
 #include "game/race_skid.h"
 #include "game/race_smoke.h"
 #include "game/race_vibration.h"
+#include "game/replay_camera.h"
 #include "scenes/battle_hud.h"
 #include "scenes/garage3d.h"
 #include "scenes/home_art.h"
@@ -51,7 +52,7 @@ public:
     VersusRace(bool log, const IFileSource& game, home::HomeArt& kit) : log_(log), game_(&game), kit_(&kit) {}
     bool load(Renderer& r, std::string& err) override;
     void unload(Renderer& r) override;
-    void start(int64_t first_label, const RaceRequest& rq, const saveio::SaveData& save);
+    void start(int64_t first_label, const RaceRequest& rq, const saveio::SaveData& save);   // a new race
     void close();                       // everything of the race goes
     void tick() override;
     void draw(SpriteBatch& batch) override { (void)batch; }
@@ -106,8 +107,16 @@ private:
         int64_t end = -1;      // ticks since the end of the race
         race::HudState hud;    // over the network: the dials of a one-player race
         race::BattleHudState bhud;
+        game::ReplayShot shot;     // replay: the camera at the road
+        int subject = 0;           // and the car that it follows
     };
-    bool drawn(int i) const { return rq_.local < 0 || rq_.local == i; }
+    bool drawn(int i) const { return replay_ || rq_.local < 0 || rq_.local == i; }
+    bool split() const { return rq_.local < 0 && !replay_; }
+    void begin(int64_t first_label);
+    void start_replay(int64_t first_label);
+    void end_replay();
+    void step_replay_camera(int64_t n);
+    PadFrame both_pads() const;
     int ear() const { return rq_.local < 0 ? 0 : rq_.local; }   // whose car is heard
     void step_local_hud();
     void draw_local(const Snap& s, GsBatch& gs, int64_t display_tick);
@@ -155,6 +164,22 @@ private:
     bool stepped_ = false;   // a step of this race was run
     bool retired_ = false;
     bool failed_ = false;
+
+    // REPLAY of the popup (native/docs/scenes/vs_battle.md): the race once more from the recorded controls, as one whole picture.
+    saveio::SaveData save_;
+    std::array<std::vector<game::CarInput>, 2> record_;
+    bool replay_ = false;
+    bool over_ = false;                // back from a replay: only the popup is left
+    size_t replay_at_ = 0;
+    int64_t goal_ = -1;          // of the replay: frames since the end of the race
+    int subject_ = 0;
+    game::CourseInfo course_info_;
+    game::ReplayCamera camera_;
+    game::ReplayPick pick_;
+    bool picked_ = false;
+    struct Place { float pos[3] = {}, rot[9] = {}; } before_[2];
+    race::BattleResult kept_result_;
+    race::BattleHudState kept_page_;
 };
 
 }  // namespace versus

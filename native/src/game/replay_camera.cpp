@@ -136,6 +136,21 @@ void ReplayCamera::reset(const ReplayPick& p) {
     pick_ = p;
     shot_ = ReplayShot{};
     have_car_ = false;
+    part_ = -1;
+}
+
+int ReplayCamera::part_of(int idx) const {
+    for (size_t i = 0; i < parts_.parts.size(); ++i) {
+        const Part& p = parts_.parts[i];
+        if ((p.from <= idx && idx < p.to) || (p.to < idx && idx <= p.from)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+void ReplayCamera::ride(const float pos[3], const float rot[9]) {
+    std::copy(pos, pos + 3, car_pos_);
+    std::copy(rot, rot + 9, car_rot_);
+    have_car_ = true;
 }
 
 // FUN_00156910: Catmull-Rom through four points of the centre line, and the axes there.
@@ -226,15 +241,15 @@ const ReplayShot& ReplayCamera::step(int64_t n, int64_t goal, const float pos[3]
     } else if (go < kStart || parts_.parts.empty()) {
         shoot(fixed_, fixed_.parts[1].cam + static_cast<uint32_t>(pick_.start & 3), std::clamp(static_cast<float>(go) / kStart, 0.0f, 1.0f), line_idx_);
     } else {
-        for (size_t i = 0; i < parts_.parts.size(); ++i) {
+        part_ = part_of(idx);
+        if (part_ >= 0) {
+            const size_t i = static_cast<size_t>(part_);
             const Part& p = parts_.parts[i];
-            if (!(p.from <= idx && idx < p.to) && !(p.to < idx && idx <= p.from)) continue;
             const int lo = std::min(p.from, p.to), len = std::abs(p.to - p.from) + 1;
             const float t = std::clamp((static_cast<float>(idx - lo) + frac) / static_cast<float>(len), 0.0f, 1.0f);
             const uint32_t cam = p.cam + (i < 64 ? pick_.parts[i / 32] >> (i % 32) & 1u : 0u);
             shoot(parts_, cam, t, -1);
             shake(parts_.value(cam, kShake, t), go);
-            break;
         }
     }
     std::copy(pos, pos + 3, car_pos_);

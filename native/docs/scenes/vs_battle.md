@@ -281,8 +281,7 @@ FUN_001EAC50 / FUN_001E8F40 with result type 9, page scene 19238, popup 19224 (F
 ## State of the port
 Menus (states 0 to 13) are ported: `vs_scene.{h,cpp}` (rules, question, kind of car), `record_course` with `versus` (course and conditions),
 `day_shop_*` with `versus` = 1 or 2 (makers, car, colour, shift assist). Still pictures 38 to 52 dB against PCSX2_ref, cancel paths included.
-The race is `vs_race.{h,cpp}` (rules in `game/battle.cpp` with `BattleSetup::versus`), its result page the `versus` part of `battle_hud`. Missing: REPLAY (its
-icon is pale), the words NOW LOADING, replays of a VS race. The second memory card is not read. Standing result page 46 to 52 dB; popup 30.7 dB because of the
+The race is `vs_race.{h,cpp}` (rules in `game/battle.cpp` with `BattleSetup::versus`), its result page the `versus` part of `battle_hud`. Missing: the words NOW LOADING. The second memory card is not read. Standing result page 46 to 52 dB; popup 30.7 dB because of the
 pale icon; road pictures 27 to 30 dB (edges and road texture, as in race_view.md 6). After a contact of the cars the run differs slightly from the original.
 
 Seen in PCSX2_ref:
@@ -301,3 +300,11 @@ Seen in PCSX2_ref:
 - GUESS: both pads move in the menu, whoever opened it.
 - Countdown (19248): its digits are as large as their pictures (80 x 96), like those of 19191 (SEEN). Standing cars before GO, HAKONE day: 30 - 31 dB (rows 2r / 2r+1 of the port against
   the fields); the rest is single pixels at the edges of distant fences, trees and guard rails in the half-height picture. While driving 20 - 29 dB. Open.
+
+## 13. REPLAY (SEEN vsq, vsu; `VersusRace::start_replay`)
+
+- One whole picture from the roadside, the cameras of `replay.md`; Triangle does nothing. The countdown is package 19293 (frames of parts 9 to 11: 20 SPEED KING, 17 CA KING, 18 SP KING / 21 STYLE / 19 READY). No dials.
+- FUN_00134250: 180 frames after GO and later the camera goes over to the other car when that one is ahead (and not yet at the goal), or its own car is at the goal, and the other car is in another part of the road.
+- When the race ends the camera of the end comes; about 90 frames later the picture goes dark and the popup returns with the cursor on REPLAY.
+- START (either pad): package 19246 with CONTINUE, AGAIN, END REPLAY; motion sequences 0x27 / 0x28.
+- The cameras are chosen at random in both programs, so only the pictures of the same camera can be compared (by eye: the same).

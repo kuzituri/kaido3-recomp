@@ -16,6 +16,7 @@ namespace {
 constexpr uint32_t kTocHud = 19190;
 constexpr uint32_t kTocCountdown = 19191;
 constexpr uint32_t kTocLabel = 19272;
+constexpr uint32_t kTocVersusWords = 19293;   // the countdown with the words of VS BATTLE, for a whole picture (its replay)
 constexpr uint32_t kTocPoints = 19291;      // CA ATTACK: TOTAL POINT, REST THE CAP, PLAYER'S TIME
 constexpr uint32_t kTocCap = 19269;         // the counter of a cap, the words beside the car
 constexpr uint32_t kTocBattlePoints = 19195;   // CA battle: TOTAL POINT, CLEAR POINT, REST THE CAP, CLEAR TIME, PLAYER'S TIME
@@ -29,13 +30,13 @@ constexpr uint32_t kTocGymTa = 19202;          // GYMKHANA TA panel
 constexpr uint32_t kTocLabelTime = 19292;   // the same with PLAYER'S TIME
 constexpr uint32_t kTocArrow = 19193;
 constexpr uint32_t kTocHudMotion = 19077;
-constexpr uint32_t kTocWrongWay = 19192, kTocPause = 19243, kTocPauseSix = 19244, kTocPauseVersus = 19245;
+constexpr uint32_t kTocWrongWay = 19192, kTocPause = 19243, kTocPauseSix = 19244, kTocPauseVersus = 19245, kTocPauseVersusReplay = 19246;
 constexpr uint32_t kTocTachFace = 19111, kTocTachFaceLow = 19123;   // type 4..15; type 1..3
 constexpr uint32_t kTocBoostFace = 19101;
 constexpr uint32_t kTocSpeedFace = 19103;
 constexpr uint32_t kTocPlan = 19247, kTocPlanPictures = 19078, kTocGymRouteBase = 19079;
 constexpr int kSeqCountdown = 27;
-constexpr int kSeqWrongWay = 0x1C, kSeqPauseIn = 0x1F, kSeqPauseOut = 0x20, kSeqPauseSix = 3, kSeqPauseVersus = 6, kSeqSquareMusic = 0x21, kSeqSquareEffects = 0x24, kSeqMark = 0x29;
+constexpr int kSeqWrongWay = 0x1C, kSeqPauseIn = 0x1F, kSeqPauseOut = 0x20, kSeqPauseSix = 3, kSeqPauseVersus = 6, kSeqPauseVersusReplay = 8, kSeqSquareMusic = 0x21, kSeqSquareEffects = 0x24, kSeqMark = 0x29;
 
 constexpr int kPropX = 2;
 constexpr int kPropY = 3;
@@ -95,7 +96,7 @@ bool RaceHud::load(Renderer& r, const IFileSource& game, home::HomeArt& kit, int
     if (loaded_) return true;
     BuildToc toc;
     if (!toc.load(game, err)) return false;
-    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocRecordTimes, kTocTourTimes, kTocNextCap, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPauseVersus, kTocPlan}) {
+    for (uint32_t id : {kTocHud, kTocCountdown, kTocLabel, kTocLabelTime, kTocPoints, kTocBattlePoints, kTocBattleTimes, kTocSpTimes, kTocRecordTimes, kTocTourTimes, kTocNextCap, kTocGymCa, kTocGymTa, kTocCap, kTocArrow, kTocWrongWay, kTocPause, kTocPauseSix, kTocPauseVersus, kTocPauseVersusReplay, kTocPlan}) {
         if (id == kTocPlan && !plan) continue;
         if (kit.pk_.count(id) == 0) {
             std::vector<uint8_t> data;
@@ -634,30 +635,38 @@ void RaceHud::draw_wrong_way(const home::HomeArt& kit, int age, const GpuTexture
 void RaceHud::draw_pause(const home::HomeArt& kit, const game::PauseView& v, const GpuTexture& fb, std::vector<GsDraw>& out) const {
     if (!loaded_ || v.state == game::PauseView::kClosed) return;
     using Pause = game::RacePause;
-    if (v.menu == Pause::kVersus) {   // CONTINUE and EXIT
-        constexpr uint32_t kMark = 8, kText = 0, kTexts = 18;
+    const auto two = [&](uint32_t a, uint32_t b) {
+        std::vector<uint32_t> s = kit.msg(a);
+        const std::vector<uint32_t> t = kit.msg(b);
+        s.push_back(0);
+        s.insert(s.end(), t.begin(), t.end());
+        return s;
+    };
+    if (v.menu == Pause::kVersus || v.menu == Pause::kVersusReplay) {   // CONTINUE and EXIT, or CONTINUE, AGAIN and END REPLAY
+        const bool three = v.menu == Pause::kVersusReplay;
+        const uint32_t scene = three ? kTocPauseVersusReplay : kTocPauseVersus, rows = three ? 3 : 2, mark0 = three ? 12 : 8, texts = three ? 27 : 18;
         home::HomeArt::Ctx cx;
         cx.fb = &fb;
         cx.out = &out;
         const bool open = v.state == game::PauseView::kOpen;
-        const modesel::MotionSeq& sq = hud_seqs_.at((v.state == game::PauseView::kClosing ? kSeqPauseOut : kSeqPauseIn) + kSeqPauseVersus);
+        const modesel::MotionSeq& sq = hud_seqs_.at((v.state == game::PauseView::kClosing ? kSeqPauseOut : kSeqPauseIn) + (three ? kSeqPauseVersusReplay : kSeqPauseVersus));
         const int64_t c = open ? static_cast<int64_t>(sq.length) : std::clamp<int64_t>(v.c, 0, sq.length);
         for (const modesel::MotionTrack& tr : sq.tracks) {
             const int prop = static_cast<int>(tr.prop);
-            cx.ov[{kTocPauseVersus, tr.obj}][prop] = std::clamp(sq.value_bezier(tr.obj, tr.prop, c, kit.node_default(kTocPauseVersus, tr.obj, prop)), 0.0, 1.0);
+            cx.ov[{scene, tr.obj}][prop] = std::clamp(sq.value_bezier(tr.obj, tr.prop, c, kit.node_default(scene, tr.obj, prop)), 0.0, 1.0);
         }
         const modesel::MotionSeq& mark = hud_seqs_.at(kSeqMark);
-        for (uint32_t i = 0; i < 2; ++i)
-            cx.ov[{kTocPauseVersus, kMark + i}][kPropAlpha] =
+        for (uint32_t i = 0; i < rows; ++i)
+            cx.ov[{scene, mark0 + i}][kPropAlpha] =
                 open && static_cast<int>(i) == v.row ? std::clamp(mark.value_bezier(0, kPropAlpha, v.row_c % (static_cast<int64_t>(mark.length) + 1), 1.0), 0.0, 1.0) : 0.0;
-        kit.walk(cx, kTocPauseVersus, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        kit.walk(cx, scene, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         if (!open) return;
-        const double gx = kit.node_default(kTocPauseVersus, kTexts, kPropX), gy = kit.node_default(kTocPauseVersus, kTexts, kPropY);
-        for (uint32_t i = 0; i < 2; ++i) {
-            home::HomeArt::Box b = kit.box(kTocPauseVersus, kText + i);
+        const double gx = kit.node_default(scene, texts, kPropX), gy = kit.node_default(scene, texts, kPropY);
+        for (uint32_t i = 0; i < rows; ++i) {
+            home::HomeArt::Box b = kit.box(scene, i);
             b.x += static_cast<int>(gx);
             b.y += static_cast<int>(gy);
-            const std::vector<uint32_t> codes = kit.msg(i == 0 ? 0x36Cu : 0x37Du);
+            const std::vector<uint32_t> codes = i == 0 ? kit.msg(0x36Cu) : !three ? kit.msg(0x37Du) : i == 1 ? again_ : two(0x37Bu, 0x39Au);
             std::vector<int> advs;
             for (uint32_t code : codes) advs.push_back(kit.adv(code));
             kit.line(cx, codes, advs, b, 32, 16, 0, 2, 0);
@@ -722,13 +731,6 @@ void RaceHud::draw_pause(const home::HomeArt& kit, const game::PauseView& v, con
         for (uint32_t c : codes) advs.push_back(kit.adv(c));
         kit.line(cx, codes, advs, b, 32, 16, 0, kLatin, bank);
     };
-    const auto two = [&](uint32_t a, uint32_t b) {
-        std::vector<uint32_t> s = kit.msg(a);
-        const std::vector<uint32_t> t = kit.msg(b);
-        s.push_back(0);
-        s.insert(s.end(), t.begin(), t.end());
-        return s;
-    };
     const auto number = [](int n) {
         std::vector<uint32_t> s;
         if (n >= 10) s.push_back(1u + static_cast<uint32_t>(n / 10));
@@ -761,19 +763,25 @@ void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, Words words, c
     const int64_t c_seq = n - 2;
     if (c_seq > static_cast<int64_t>(sq.length)) return;
 
+    const uint32_t toc = words == Words::kSpeedKing || words == Words::kCaKing || words == Words::kSpKing ? kTocVersusWords : kTocCountdown;
     home::HomeArt::Ctx cx;
     cx.fb = &fb;
     cx.out = &out;
 
     // Words on parts 9 / 10 / 11: RUN / FOR / TRIAL in a test run, PREPARE / FOR / STRUGGLE in a battle,
     // SECTION / PRACTICE / READY in practice, CATEGORY / RACE in category race (frames 23, 24).
-    cx.frame_ov[{kTocCountdown, 9}] = words == Words::kSponsor ? 25u : words == Words::kCategory ? 23u : words == Words::kBattle ? 17u : words == Words::kPractice ? 20u : words == Words::kAttack ? 27u : 30u;
-    cx.frame_ov[{kTocCountdown, 10}] = words == Words::kSponsor ? 26u : words == Words::kCategory ? 24u : words == Words::kPractice ? 21u : 18u;
-    cx.frame_ov[{kTocCountdown, 11}] = words == Words::kBattle ? 19u : 31u;
-    if (words == Words::kTour) cx.frame_ov[{kTocCountdown, 9}] = 33u, cx.frame_ov[{kTocCountdown, 10}] = 34u, cx.frame_ov[{kTocCountdown, 11}] = 22u;   // RECORD / TOUR / READY
-    if (words == Words::kAttack) cx.frame_ov[{kTocCountdown, 11}] = caps ? 28u : 29u;   // ATTACK / FOR / CA STYLE or TA STYLE (SEEN: TA)
-    if (words == Words::kPractice || words == Words::kSponsor) cx.frame_ov[{kTocCountdown, 11}] = 22u;   // READY (SEEN: test of a sponsor)
+    cx.frame_ov[{toc, 9}] = words == Words::kSponsor ? 25u : words == Words::kCategory ? 23u : words == Words::kBattle ? 17u : words == Words::kPractice ? 20u : words == Words::kAttack ? 27u : 30u;
+    cx.frame_ov[{toc, 10}] = words == Words::kSponsor ? 26u : words == Words::kCategory ? 24u : words == Words::kPractice ? 21u : 18u;
+    cx.frame_ov[{toc, 11}] = words == Words::kBattle ? 19u : 31u;
+    if (words == Words::kTour) cx.frame_ov[{toc, 9}] = 33u, cx.frame_ov[{toc, 10}] = 34u, cx.frame_ov[{toc, 11}] = 22u;   // RECORD / TOUR / READY
+    if (words == Words::kAttack) cx.frame_ov[{toc, 11}] = caps ? 28u : 29u;   // ATTACK / FOR / CA STYLE or TA STYLE (SEEN: TA)
+    if (words == Words::kPractice || words == Words::kSponsor) cx.frame_ov[{toc, 11}] = 22u;   // READY (SEEN: test of a sponsor)
 
+    if (toc == kTocVersusWords) {   // SPEED KING, CA KING or SP KING / STYLE / READY (SEEN: SPEED KING)
+        cx.frame_ov[{toc, 9}] = words == Words::kCaKing ? 17u : words == Words::kSpKing ? 18u : 20u;
+        cx.frame_ov[{toc, 10}] = 21u;
+        cx.frame_ov[{toc, 11}] = 19u;
+    }
     // ms counter (part 13 children 1..3): ".000" for n < 32, countdown for 32 <= n <= 210, hold ".016" from n = 211.
     if (n >= 32) {
         const int m = n <= 210 ? static_cast<int>((211 - n) % 60) : 1;
@@ -785,24 +793,24 @@ void RaceHud::draw_countdown(const home::HomeArt& kit, int64_t n, Words words, c
         v = (v - static_cast<float>(d1)) * 10.0f;
         const int d2 = static_cast<int>(v);
         const int d3 = static_cast<int>((v - static_cast<float>(d2)) * 10.0f);
-        cx.frame_ov[{kTocCountdown, 1}] = 6u + static_cast<uint32_t>(d1);
-        cx.frame_ov[{kTocCountdown, 2}] = 6u + static_cast<uint32_t>(d2);
-        cx.frame_ov[{kTocCountdown, 3}] = 6u + static_cast<uint32_t>(d3);
+        cx.frame_ov[{toc, 1}] = 6u + static_cast<uint32_t>(d1);
+        cx.frame_ov[{toc, 2}] = 6u + static_cast<uint32_t>(d2);
+        cx.frame_ov[{toc, 3}] = 6u + static_cast<uint32_t>(d3);
     }
 
     for (const modesel::MotionTrack& tr : sq.tracks) {
-        auto& node = cx.ov[{kTocCountdown, tr.obj}];
+        auto& node = cx.ov[{toc, tr.obj}];
         auto nit = node.find(static_cast<int>(tr.prop));
         const double cur = nit != node.end() ? nit->second
-                                             : kit.node_default(kTocCountdown, tr.obj, static_cast<int>(tr.prop));
+                                             : kit.node_default(toc, tr.obj, static_cast<int>(tr.prop));
         double val = sq.value_bezier(tr.obj, tr.prop, c_seq, cur);
         if (tr.prop == 23) val = std::floor(val);
         else if (tr.prop == 15) val = std::clamp(val, 0.0, 1.0);
         node[static_cast<int>(tr.prop)] = val;
     }
-    if (words == Words::kCategory) cx.ov[{kTocCountdown, 11}][kPropAlpha] = 0.0;
+    if (words == Words::kCategory) cx.ov[{toc, 11}][kPropAlpha] = 0.0;
 
-    kit.walk(cx, kTocCountdown, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
+    kit.walk(cx, toc, -1, 0.0, 0.0, 1.0, 1.0, 1.0, false);
 }
 
 }  // namespace race
