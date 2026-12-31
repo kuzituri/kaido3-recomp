@@ -299,3 +299,5 @@ Seen in PCSX2_ref:
 - CA KING shows the large points of both players all the time, 0 outside the caps.
 - Collision NO: the other car is drawn solid (the guess in 6.1 is wrong).
 - GUESS: both pads move in the menu, whoever opened it.
+- Countdown (19248): its digits are as large as their pictures (80 x 96), like those of 19191 (SEEN). Standing cars before GO, HAKONE day: 30 - 31 dB (rows 2r / 2r+1 of the port against
+  the fields); the rest is single pixels at the edges of distant fences, trees and guard rails in the half-height picture. While driving 20 - 29 dB. Open.

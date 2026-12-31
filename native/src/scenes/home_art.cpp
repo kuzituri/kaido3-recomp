@@ -489,11 +489,11 @@ void HomeArt::emit_sprite(Ctx& cx, uint32_t pkid, uint32_t p, const UiSprite& sp
     const UiPicture& pp = pk.pictures[fr.image];
     const double left = gx + gsx * (x + sp.anchor_x * sx);
     const double top = gy + gsy * (y + sp.anchor_y * sy);
-    // The countdown (19191) shows its digits as large as their pictures (80 x 96), not in the size of the sprite (80 x 104): SEEN in
+    // The countdown (19191; 19248 of the split screen) shows its digits as large as their pictures (80 x 96), not in the size of the sprite (80 x 104): SEEN in
     // PCSX2, reason unknown. Elsewhere the size of the sprite is right (pictures of 16 x 288 stretched to 640 x 288).
-    const bool own = pkid == 19191 && sp.tw && sp.th;
-    const double w = (own ? sp.tw : sp.w) * sx * gsx;
-    double h = (own ? sp.th : sp.h) * sy * gsy;
+    const bool own = (pkid == 19191 || pkid == 19248) && sp.tw && sp.th;
+    const double w = (own ? pp.width : sp.w) * sx * gsx;
+    double h = (own ? pp.height : sp.h) * sy * gsy;
     if (w <= 0 || h <= 0) return;
     // Whole texels: the EE cuts the fraction off, and its products are never rounded up (0.175f * 320 gives 55).
     const auto texel = [](float t, int size) { return std::floor(static_cast<double>(t) * size); };
