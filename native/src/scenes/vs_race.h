@@ -136,6 +136,7 @@ private:
     uint8_t vibration_[2] = {0, 0};
     std::deque<Snap> hist_;
     int64_t first_ = 0, held_ = 0, exit_ = -1, end_ = -1;
+    bool stepped_ = false;   // a step of this race was run
     bool retired_ = false;
 };
 

@@ -639,6 +639,7 @@ private:
     uint8_t vibration_ = 0;
     game::CourseCollision course_col_;
     bool phys_ready_ = false;
+    bool race_stepped_ = false;      // a step of this race was run
     bool phys_go_logged_ = false;
     int input_vsync_offset_ = 16;
     std::string log_phys_path_;

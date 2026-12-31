@@ -256,6 +256,10 @@ Pulse recipe: start = (tick-0.1)/60 (5 decimals), hold = (N-0.4)/60*1000 ms. Ful
 * **Frame**: world step (section 6) on the pose of the previous frame, then ground, suspension, gearbox, steering, tyres and differential, integration, tyre wear.
 * **Tyre wear** (`FUN_00169110`): from the slip speed and the ground, the same value on the four wheels (their mean); the grip falls with its 4th power.
 * **Standstill** (phys+0xB80): a braked car without throttle is held in place. Before GO every car is held (C+0x958).
+* **Steps before GO**: 211 steps from the first one of a race to 1st gear (SEEN: TIME ATTACK with and without a ghost, VS BATTLE; the files of replays have 210 entries before GO). A race that is loaded
+  in the tick of its first label runs step 0 together with step 1, else the rev limiter (period 7 steps) is in another phase at GO and the launch with a held throttle differs by about 8 frames after 2 s.
+* Open: with the tuned COLT of the reference save at the start of HAKONE downhill the pose after the 60 settling steps differs from PCSX2 in the last bit of one component (rot[5] bcc152c8, PCSX2 bcc152c9).
+  With the throttle held through the countdown all values stay equal to 4 digits for 28 steps after 1st gear; then a lock of the differential falls differently and the car points up to 0.3 degrees elsewhere.
 * Checked: with full throttle and full left lock from before the start, every value (position, velocity, spin, wheels, engine, suspension, steering) is equal to PCSX2, bit for bit, on all
   frames of the settling phase, the countdown and the first 43 s of driving, including the frames with wall contact.
 

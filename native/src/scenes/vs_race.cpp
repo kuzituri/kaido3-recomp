@@ -89,6 +89,7 @@ void VersusRace::start(int64_t first_label, const RaceRequest& rq, const saveio:
     rq_ = rq;
     first_ = first_label;
     held_ = 0;
+    stepped_ = false;
     exit_ = end_ = -1;
     retired_ = false;
     pause_.reset();
@@ -243,6 +244,8 @@ void VersusRace::tick() {
         return;
     }
     const int64_t n = L - first_ - held_;
+    if (n == 1 && !stepped_) step(0);   // loaded in the tick of the first label: 210 steps before GO, as GarageScene
+    stepped_ = true;
     step(n);
     if (end_ >= 0) {
         result_.update(pad(), true, battle_.sp().player_won);

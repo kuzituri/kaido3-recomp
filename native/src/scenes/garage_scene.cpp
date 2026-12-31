@@ -779,6 +779,9 @@ void GarageScene::tick_race(int64_t L, const PadFrame& in) {
         push_history(n - 1);   // the state of the tick before
         return;
     }
+    // The race has 210 steps before GO (SEEN: rev limiter, replay files). A race that is loaded in the tick of its first label has no
+    // tick of its own for step 0.
+    if (n == 1 && !race_stepped_) step_race(0, in);
     step_race(n, in);   // also in the tick of the START button
     if (replay_save_.on()) {
         tick_replay_save(L, in);
@@ -1401,6 +1404,7 @@ void GarageScene::leave_race(int64_t L) {
 }
 
 void GarageScene::step_race(int64_t n, const PadFrame& in) {
+    race_stepped_ = true;
     // Release of the car (N -> 1st) at rule counter 210 (= GO). The needle of the PCSX2 recording starts to fall on the
     // frame that matches n = 210.
     const bool go = (n >= 210);
@@ -4182,6 +4186,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
     category_result_set_ = false;
     battle_hud_state_ = race::BattleHudState{};
     race_first_ = first;
+    race_stepped_ = false;
     phys_go_logged_ = false;
     hist_.clear();
     pause_.reset();
