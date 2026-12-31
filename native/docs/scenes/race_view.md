@@ -9,8 +9,9 @@ Every change starts the filters of the new view again (FUN_00132B20). The car it
 
 ## 2. Camera (FUN_001393B0, FUN_001391B0)
 - Eye in the car frame: length / 10 behind the body origin, height / 2 up; target: length / 2 ahead at the same height (lengths in mm from the car data base).
-- The view leads the car in a bend. A quaternion follows the car (0.95 old + 0.05 new per tick, not normalised); the angle is
-  (1 - cos of the lag) * 2 with the sign of the bend, averaged over the last 30 ticks. The eye and the angle agree with PCSX2_ref to mm.
+- The view stays behind the car in a bend (it points where the car came from). A quaternion follows the car (0.95 old + 0.05 new per tick, not normalised); the angle is
+  (1 - cos of the lag) * 2 towards the lagging direction, averaged over the last 30 ticks. SEEN 2026-12-31 (TIME ATTACK and VS BATTLE, traces of camera +0x430):
+  native had it to the other side before.
 - FUN_00137B00 lifts the camera behind the car when its eye goes below the plane of the road. Not in native; it did nothing in any capture.
 
 ## 3. Dials (sheet 19190)

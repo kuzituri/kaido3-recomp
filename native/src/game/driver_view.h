@@ -67,7 +67,7 @@ public:
         const float f[3] = {w * w + x * x - y * y - z * z, 2.0f * (x * y + z * w), 2.0f * (x * z - y * w)};
         float along = 0.0f, side = 0.0f;
         for (int i = 0; i < 3; ++i) along += f[i] * rot[i], side += f[i] * rot[6 + i];
-        ring_[at_] = (1.0f - along) * (side < 0.0f ? 2.0f : -2.0f);
+        ring_[at_] = (1.0f - along) * (side < 0.0f ? -2.0f : 2.0f);   // the view points outwards of the bend, where the car comes from
         at_ = (at_ + 1) % ring_.size();
         float sum = 0.0f;
         for (float r : ring_) sum += r;
