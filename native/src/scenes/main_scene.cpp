@@ -466,6 +466,7 @@ void MainScene::flow_tick(uint64_t t) {
                     leave(Phase::kRecordRace, t);
                     const record::Record& a = record_->attack();
                     garage::GarageScene::RecordRace race;
+                    race.kind = a.item;
                     race.course = a.course;
                     race.dir = a.dir;
                     race.weather = a.weather;
