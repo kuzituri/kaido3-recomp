@@ -383,10 +383,8 @@ void VersusRace::draw_half(int i, const Snap& s, GsBatch& gs, int64_t display_ti
                           a.st.susp_z, &player_[i].skids, display_tick, a.st.wheel_omega, &a.flame, a.view);
         garage::Garage3D::CarLamps lamps = b.lamps;
         lamps.pool = true;
-        const float box[6] = {sb.box_min[0], sb.box_min[1], sb.box_min[2], sb.box_max[0], sb.box_max[1], sb.box_max[2]};
-        const bool ghost = !rq_.collide && rq_.mode != Rules::kSp;
         c.append_rival_car(other_[i], pb.data(), b.st.rot, b.st.wheel_spin, lamps, &b.st.ground_point[0][0], b.st.ground_shade, b.st.steer_vis, b.st.susp_z,
-                           b.st.wheel_omega, ghost ? box : nullptr);
+                           b.st.wheel_omega, nullptr);
     }
     c.emit(gs);
     composite_half(gs, c.target(), fb_, i);   // the game draws the halves without the vertical filter of a one-player race

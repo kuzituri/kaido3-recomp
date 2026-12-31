@@ -297,4 +297,5 @@ Seen in PCSX2_ref:
   as in a one-player race: each field is drawn on its own rows (field 0 is row 2r + 1 of the port, field 1 row 2r).
 - START of either pad opens a menu with CONTINUE and EXIT (19245). EXIT goes to the course page without a result page.
 - CA KING shows the large points of both players all the time, 0 outside the caps.
-- GUESS: both pads move in the menu, whoever opened it; Collision NO shows the other car half through.
+- Collision NO: the other car is drawn solid (the guess in 6.1 is wrong).
+- GUESS: both pads move in the menu, whoever opened it.
