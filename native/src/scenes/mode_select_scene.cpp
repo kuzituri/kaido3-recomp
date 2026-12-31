@@ -109,8 +109,10 @@ void ModeSelectScene::unload(Renderer& r) {
     r.release_texture(fb_);
 }
 
+constexpr int kVersusWait = 163;   // frames in PCSX2_ref: VS BATTLE loads its packages
+
 int64_t ModeSelectScene::next_label() const {
-    return option_press_ >= 0 ? option_press_ + load_waits::frames(to_replays_ ? 50 : to_record_ ? 64 : 57, 41) : -1;
+    return option_press_ >= 0 ? option_press_ + load_waits::frames(to_replays_ ? 50 : to_record_ ? 64 : to_versus_ ? kVersusWait : 57, 41) : -1;
 }
 
 void ModeSelectScene::reopen(int64_t first_label, int cursor) {
@@ -135,6 +137,7 @@ void ModeSelectScene::tick() {
         icon_in.pressed = 0;
         icon_in.triggered = 0;
     }
+    state_.set_second_pad(second_pad());
     const StepResult r = state_.step(icon_in);
     if (!ctor_seen_ && state_.c() == 0) {
         ctor_seen_ = true;
@@ -144,10 +147,11 @@ void ModeSelectScene::tick() {
         timeline_.moves.push_back(Move{static_cast<int64_t>(clock_) + kLabelOfTick, r.old_cursor, r.new_cursor});
     }
     if (r.cursor_moved) audio::sound().cue(audio::kCueMove);
-    if (!leaving && r.cross && (r.target == 0x16 || r.target == 0x23 || r.target == 0x1E)) {
+    if (!leaving && r.cross && (r.target == 0x16 || r.target == 0x23 || r.target == 0x1E || r.target == 0x2F)) {
         option_press_ = L;
         to_replays_ = r.target == 0x23;
         to_record_ = r.target == 0x1E;
+        to_versus_ = r.target == 0x2F;
         timeline_.option_L = L;
         audio::sound().cue(audio::kCueOk);
     }

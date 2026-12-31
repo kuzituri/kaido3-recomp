@@ -16,6 +16,9 @@
 #include "scenes/sponsor_info.h"
 #include "ui/gs_draw.h"
 
+namespace versus {
+class VersusScene;
+}
 namespace record {
 class RecordArt;
 }
@@ -64,6 +67,7 @@ struct InfoView {
 class InfoArt {
     friend class tour::TourArt;
     friend class record::RecordArt;
+    friend class versus::VersusScene;
 public:
     bool load(const IFileSource& game, std::string& err) { return table_.load(game, err) && rivals_.load(game, err) && sponsors_.load(game, err); }
     const RivalTable& rivals() const { return rivals_; }

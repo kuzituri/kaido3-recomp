@@ -17,17 +17,19 @@ struct Course {
     enum class Dialog { kNone, kAsk, kDone, kShort };   // of EXCHANGE COURSE: states 6, 7, 8 of screen 0x20
     enum class Left { kNo, kCancel, kChosen, kGhosts };   // kGhosts: the page of the saved ghosts (0x23)
     static constexpr int kCourses = 19, kLong = 11;   // the icons: 0..10 LONG COURSE, 11..18 SHORT COURSE
-    static constexpr int64_t kFadeOut = 40, kFadeIn = 20, kMoveLen = 11, kGap = 1;
+    static constexpr int64_t kFadeOut = 40, kFadeIn = 20, kMoveLen = 11, kGap = 1, kOutVersus = 22;
     static constexpr int64_t kIn[3] = {70, 45, 25}, kOut[3] = {20, 20, 17}, kDialogIn = 26, kDialogOut = 24;
 
     void open(int64_t from, uint32_t courses);
     // EXCHANGE COURSE of RECORD POINT EXCHANGE (screen 0x20): `courses` can be bought for `prices`.
     void open_exchange(int64_t from, uint32_t courses, const std::array<int, 19>& prices, int points);
     void reopen_ghost(int64_t from);   // the page of the saved ghosts was cancelled
+    void reopen_option(int64_t from);  // VS BATTLE: back from the rules
     void update(int64_t L);
     Event tick(int64_t L, uint16_t edges);
     bool steady(int64_t L) const { return left == Left::kNo && out < 0 && dialog == Dialog::kNone && sold < 0 && L > shown_from && L > page_from + length_in() && (step == 0 || L >= move + kMoveLen); }
     int64_t length_in() const { return page == Page::kGhost && reopened ? 60 : kIn[static_cast<int>(page)]; }   // reopened: with the backdrop (FIT)
+    int64_t length_out() const { return versus && page == Page::kCourse ? kOutVersus : kOut[static_cast<int>(page)]; }
     bool circuit() const { return course >= kLong; }   // neither weather nor night
     int64_t exit_label() const { return left != Left::kNo ? leave + kFadeOut + load_waits::frames(left == Left::kGhosts ? 32 : exchange ? 45 : 35, 1) : -1; }
 
@@ -45,6 +47,7 @@ struct Course {
     Left left = Left::kNo;
     int64_t leave = -1;
     bool exchange = false;
+    bool versus = false;          // the course pages of VS BATTLE (vs_battle.md): no ghost
     std::array<int, 19> prices{};
     int points = 0;               // RP left
     Dialog dialog = Dialog::kNone, dialog_next = Dialog::kNone;

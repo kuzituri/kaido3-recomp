@@ -78,7 +78,7 @@ int32_t DayShop::car_price(const saveio::SaveData* save, const game::DealerData&
 }
 
 int64_t DayShop::exit_label() const {
-    if (record) return record_left != Left::kNo ? fade_out_at + dealer_to_makers_delay() + load_waits::frames(record_left == Left::kChosen ? 31 : 24) : -1;
+    if (record) return record_left != Left::kNo ? fade_out_at + dealer_to_makers_delay() + load_waits::frames(versus ? -1 : record_left == Left::kChosen ? 31 : 24) : -1;
     if (leave_home_cancel && fade_out_at >= 0) return fade_out_at + shop_to_home_delay();
     if (leave_home_first && fade_out_at >= 0) return fade_out_at + dealer_to_home_delay();
     return -1;
@@ -94,8 +94,9 @@ uint32_t DayShop::help_msg() const {
         case DealerState::kMakers: return 0x3BEu;
         case DealerState::kCars:
         case DealerState::kTradeCar: return 0x3BFu;
-        case DealerState::kColours: return 0x3CDu;
-        default: return record_category == 1 ? 0x3BFu : 0x32Eu;
+        case DealerState::kColours: return versus ? 0x2836u : 0x3CDu;
+        default: if (versus) return 0x34Eu + static_cast<uint32_t>(ask_cursor);
+            return record_category == 1 ? 0x3BFu : 0x32Eu;
         }
     }
     switch (state) {
@@ -565,7 +566,7 @@ DayShop::Event DayShop::tick(int64_t L, uint16_t edges, saveio::SaveData* save, 
         }
         if (ok) {
             if (makers.empty()) return Event::kBlocked;
-            start_fade(L, dealer_to_cars_delay(), Mode::kNewCar, DealerState::kCars);
+            start_fade(L, dealer_to_cars_delay() - (versus ? load_waits::frames(2) : 0), Mode::kNewCar, DealerState::kCars);
             return Event::kOk;
         }
         if (cancel && record) {

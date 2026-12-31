@@ -54,6 +54,7 @@ constexpr int kVsEntry = 3;
 constexpr int kOptionEntry = 5;
 constexpr int kReplayEntry = 4;
 constexpr int kRecordEntry = 1;
+constexpr int kVersusEntry = 3;
 constexpr int kTourEntry = 2;
 constexpr uint32_t kEnableMaskOnePad = 0x37;  // bits 0,1,2,4,5 (VS = bit 3 clear: one pad connected)
 constexpr uint32_t kVsEnableBit = 0x08;       // set when a second pad is connected
@@ -137,6 +138,7 @@ public:
     int64_t next_label() const;     // first label of OPTION or REPLAY THEATER (-1 = none)
     bool to_replays() const { return to_replays_; }
     bool to_record() const { return to_record_; }
+    bool to_versus() const { return to_versus_; }
     void set_tour_open(bool open) { tour_open_ = open; }   // CONTINUE of RECORD TOUR
     void reopen(int64_t first_label, int cursor);
 
@@ -152,6 +154,7 @@ private:
     int64_t option_press_ = -1;   // of OPTION or REPLAY THEATER
     bool to_replays_ = false;
     bool to_record_ = false;
+    bool to_versus_ = false;
     bool tour_open_ = false;
     GpuTexture fb_;   // 640x448 frame target of the label draws
     GpuTexture out_;  // the output frame

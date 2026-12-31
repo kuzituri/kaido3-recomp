@@ -43,6 +43,9 @@ constexpr uint32_t kWordMakers = 0x13, kWordCar = 0xB;   // TIME ATTACK
 constexpr int kSeqRecordIn = 0x24, kSeqRecordTitle = 0x25, kSeqRecordLoop = 0x3B2, kSeqRecordList = 0x333, kPointsAt = 0xEC68;
 constexpr uint32_t kTocRpPrice = 19554, kWordExchangeMakers = 0x10, kWordExchangeCar = 7, kMsgRp = 0xA79, kMsgRpValue = 0x3FD, kMsgBuy = 0xA5C, kMsgAdded = 0xA5D, kMsgShort = 0xA60;
 constexpr double kRpX = 520.0, kRpY = 328.0;   // group 2 of 19554
+// VS BATTLE (vs_battle.md 3)
+constexpr uint32_t kTocVsMakers = 19722, kTocVsCar = 19723, kVsMakersPlate = 13, kVsCarPlate = 1, kVsCarList = 2;
+constexpr int kSeqVsMakersIn = 0x384, kSeqVsMakersLoop = 0x385, kSeqVsCarLoop = 0x386;
 constexpr uint32_t kMsgShift = 0x343, kMsgPoints = 0x326;
 
 // Sequences.
@@ -121,7 +124,7 @@ bool DayShopArt::load(home::HomeArt& kit, const IFileSource& game, std::string& 
     const uint32_t pkgs[] = {
         kTocMenuBg, kTocMenuUi, kTocMkBg, kTocMkTitle, kTocMkLogo, kTocMkRow,
         kTocCarBackdrop, kTocCarList, kTocCarName, kTocColours,
-        kTocPayment, kTocTrade, kTocConfirm, kTocPrice, kTocNotice, kTocAsk, kTocRecordMakers, kTocRecordTitle, kTocRecordCar, kTocRecordList, kTocRpPrice,
+        kTocPayment, kTocTrade, kTocConfirm, kTocPrice, kTocNotice, kTocAsk, kTocRecordMakers, kTocRecordTitle, kTocRecordCar, kTocRecordList, kTocRpPrice, kTocVsMakers, kTocVsCar,
     };
     for (uint32_t id : pkgs) {
         if (kit.pk_.count(id) != 0) continue;
@@ -258,7 +261,7 @@ void DayShopArt::put_centred_lines(const home::HomeArt& kit, home::HomeArt::Ctx&
     }
 }
 
-void DayShopArt::backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out, double weight, bool record) {
+void DayShopArt::backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out, double weight, bool record, int versus) {
     const size_t from = out.size();
     home::HomeArt::Ctx cx;
     cx.L = L;
@@ -266,7 +269,11 @@ void DayShopArt::backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture&
     cx.out = &out;
     if (record)
         for (uint32_t p : {kCarPoints, kCarHeader, kCarWord, kCarRp}) cx.ov[{kTocRecordCar, p}][kPropAlpha] = 0.0;
-    kit.walk(cx, record ? kTocRecordCar : kTocCarBackdrop, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (versus) {
+        for (uint32_t p : {0u, kVsCarPlate, kVsCarList}) cx.ov[{kTocVsCar, p}][kPropAlpha] = 0.0;
+        kit.play_seq(cx, kTocVsCar, kSeqVsCarLoop, L, true, true);
+    }
+    kit.walk(cx, versus ? kTocVsCar : record ? kTocRecordCar : kTocCarBackdrop, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (weight >= 1.0) return;
     for (size_t i = from; i < out.size(); ++i)
         for (GsVtx& p : out[i].verts) p.a = static_cast<int32_t>(std::floor(p.a * weight + 0.5));
@@ -330,15 +337,16 @@ void DayShopArt::draw_menu(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int
 void DayShopArt::draw_makers(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,
                              const SeqLens& lens) {
     const int64_t c = std::max<int64_t>(L - v.entry_from, 0);
-    const uint32_t bg = v.record ? kTocRecordMakers : kTocMkBg, title = v.record ? kTocRecordTitle : kTocMkTitle;
-    if (v.record) cx.frame_ov[{bg, kRecordWord}] = v.exchange ? kWordExchangeMakers : kWordMakers;
-    kit.play_seq(cx, bg, v.record ? kSeqRecordIn : kSeqMkBgIn, v.replay_mk_bg ? c : lens.mk_bg_in, false, true);
-    kit.play_seq(cx, bg, v.record ? kSeqRecordLoop : kSeqMkBgLoop, c, true, true);
+    const uint32_t bg = v.versus ? kTocVsMakers : v.record ? kTocRecordMakers : kTocMkBg, title = v.record ? kTocRecordTitle : kTocMkTitle;
+    if (v.versus) cx.frame_ov[{bg, kVsMakersPlate}] = 0xD + static_cast<uint32_t>(v.versus);
+    else if (v.record) cx.frame_ov[{bg, kRecordWord}] = v.exchange ? kWordExchangeMakers : kWordMakers;
+    kit.play_seq(cx, bg, v.versus ? kSeqVsMakersIn : v.record ? kSeqRecordIn : kSeqMkBgIn, v.replay_mk_bg ? c : lens.mk_bg_in, false, true);
+    kit.play_seq(cx, bg, v.versus ? kSeqVsMakersLoop : v.record ? kSeqRecordLoop : kSeqMkBgLoop, c, true, true);
     kit.walk(cx, bg, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
-    if (v.record) record_points(kit, cx, bg, kRecordPoints);
+    if (v.record && !v.versus) record_points(kit, cx, bg, kRecordPoints);
 
     kit.play_seq(cx, title, v.record ? kSeqRecordTitle : kSeqMkTitleIn, c, false, true);
-    if (!v.exchange) kit.walk(cx, title, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    if (!v.exchange && !v.versus) kit.walk(cx, title, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
 
     // Large logo 19446: part 0 = maker (old during 0x27), part 1 = new maker during 0x27.
     const bool changing = v.logo_change_from >= 0 && (L - v.logo_change_from) <= lens.mk_logo_change;
@@ -622,8 +630,12 @@ void DayShopArt::record_points(const home::HomeArt& kit, home::HomeArt::Ctx& cx,
     InfoText::put(kit, cx, pk, part, 0.0, 0.0, InfoText::message(kit, kMsgPoints, {points}), InfoText::font_of(kit, pk, part));
 }
 
-void DayShopArt::record_header(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool with_car, uint32_t help, bool exchange) {
-    if (with_car) {
+void DayShopArt::record_header(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool with_car, uint32_t help, bool exchange, int versus) {
+    if (with_car && versus) {
+        for (uint32_t p = exchange ? 3 : 2; p < 7; ++p) cx.ov[{kTocVsCar, p}][kPropAlpha] = 0.0;
+        cx.frame_ov[{kTocVsCar, kVsCarPlate}] = 3 + static_cast<uint32_t>(versus);
+        kit.walk(cx, kTocVsCar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    } else if (with_car) {
         for (uint32_t p : {0u, 1u, 6u, 7u, 8u, 9u, 10u}) cx.ov[{kTocRecordCar, p}][kPropAlpha] = 0.0;
         cx.frame_ov[{kTocRecordCar, kCarWord}] = exchange ? kWordExchangeCar : kWordCar;
         kit.walk(cx, kTocRecordCar, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
@@ -693,7 +705,7 @@ void DayShopArt::draw(const home::HomeArt& kit, int64_t L, const DayShop& v, con
                          v.colour_count, v.colour_win, data, lens);
         }
 
-        if (v.record && v.state == DealerState::kTradeCar) {   // R1 CAR LIST
+        if (v.record && !v.versus && v.state == DealerState::kTradeCar) {   // R1 CAR LIST
             kit.play_seq(cx, kTocRecordList, kSeqRecordList, std::max<int64_t>(L - v.dots_from, 0), true);
             kit.walk(cx, kTocRecordList, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         }
@@ -742,7 +754,7 @@ void DayShopArt::draw(const home::HomeArt& kit, int64_t L, const DayShop& v, con
     // Header (day) and help bar: SELECT / SHORT CUT MENU greyed in dealers and while no_car_yet in SHOP menu.
     const bool shortcut_greyed = v.mode != Mode::kMenu || game::no_car_yet(kit.save());
     if (v.record && v.record_category == 1 && v.state == DealerState::kShift) kit.help_panel(cx);   // the game draws the bar twice there
-    if (v.record) record_header(kit, cx, v.state != DealerState::kMakers, v.help_msg(), v.exchange);
+    if (v.record) record_header(kit, cx, v.state != DealerState::kMakers, v.help_msg(), v.exchange || (v.versus && v.state == DealerState::kTradeCar), v.versus);
     else draw_header_and_help(kit, cx, v.help_msg(), shortcut_greyed);
 
     // Modal popups / dialogs (19306, 19307) drawn over header and help bar.

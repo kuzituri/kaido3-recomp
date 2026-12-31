@@ -14,6 +14,7 @@
 #include "scenes/garage_scene.h"
 #include "scenes/home_scene.h"
 #include "scenes/mode_select_scene.h"
+#include "scenes/vs_scene.h"
 #include "scenes/movie_scene.h"
 #include "scenes/name_entry.h"
 #include "scenes/option_scene.h"
@@ -62,7 +63,7 @@ private:
     // kDayShop: day HOME SHOP menu (0x27) and NEW CAR DEALER (0x14), hosted by GarageScene.
     // kGoPass: night HOME GO PASS (0x0B) and parking area (0x09), hosted by GarageScene.
     // kSponsorCourse / kSponsorRace: TIE-UP SPONSOR COURSE DATA and test race, hosted by GarageScene.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kSponsorCourse, kSponsorRace, kTheater, kRivalBattle, kReplays, kReplay, kOption, kRecord, kRecordCars, kRecordRace, kTour, kNameEntry, kNewGameFilm, kNewGameBlack };
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kSponsorCourse, kSponsorRace, kTheater, kRivalBattle, kReplays, kReplay, kOption, kRecord, kRecordCars, kRecordRace, kTour, kVersus, kVersusCars, kVersusRace, kNameEntry, kNewGameFilm, kNewGameBlack };
 
     int home_song() const;    // music of HOME and GARAGE
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame
@@ -97,6 +98,8 @@ private:
     std::unique_ptr<theater::ReplayTheaterScene> replays_;
     std::unique_ptr<option::OptionScene> option_;
     std::unique_ptr<record::RecordScene> record_;
+    std::unique_ptr<versus::VersusScene> versus_;
+    std::array<garage::GarageScene::RecordCar, 2> versus_cars_;
     std::unique_ptr<nameentry::NameEntryScene> name_entry_;
     garage::FilmPlayer ng_film_;
     Renderer* renderer_ = nullptr;

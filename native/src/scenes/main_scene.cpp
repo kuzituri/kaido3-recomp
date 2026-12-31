@@ -52,9 +52,10 @@ bool MainScene::load(Renderer& r, std::string& err) {
     replays_ = std::make_unique<theater::ReplayTheaterScene>(flow_.log_events, *game_, home_->kit(), saveio::save_root(flow_.memcard, flow_.memcard_write, flow_.game_dir));
     record_ = std::make_unique<record::RecordScene>(flow_.log_events, *game_, home_->kit(), saveio::save_root(flow_.memcard, flow_.memcard_write, flow_.game_dir));
     record_->set_save(save_);
+    versus_ = std::make_unique<versus::VersusScene>(flow_.log_events, *game_, home_->kit());
     option_ = std::make_unique<option::OptionScene>(flow_.log_events, *game_, home_->kit(), save_, flow_.memcard, flow_.memcard_write, flow_.game_dir);
     name_entry_ = std::make_unique<nameentry::NameEntryScene>(flow_.log_events, *game_, home_->kit());
-    if (!theater_->load(r, err) || !option_->load(r, err) || !record_->load(r, err) || !replays_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;
+    if (!theater_->load(r, err) || !option_->load(r, err) || !record_->load(r, err) || !versus_->load(r, err) || !replays_->load(r, err) || !garage_->load(r, err) || !name_entry_->load(r, err)) return false;
     renderer_ = &r;
     if (flow_.dev_battle >= 0) {
         phase_ = Phase::kGarage;
@@ -77,6 +78,7 @@ void MainScene::unload(Renderer& r) {
     if (theater_) theater_->unload(r);
     if (replays_) replays_->unload(r);
     if (record_) record_->unload(r);
+    if (versus_) versus_->unload(r);
     if (option_) option_->unload(r);
     if (name_entry_) name_entry_->unload(r);
     ng_film_.close(r);
@@ -186,6 +188,9 @@ void MainScene::flow_tick(uint64_t t) {
     case Phase::kRecordCars:
     case Phase::kRecordRace:
     case Phase::kTour:
+    case Phase::kVersus:
+    case Phase::kVersusCars:
+    case Phase::kVersusRace:
     case Phase::kNameEntry:
     case Phase::kNewGameFilm:
     case Phase::kNewGameBlack:
@@ -195,6 +200,7 @@ void MainScene::flow_tick(uint64_t t) {
     if (phase_ != Phase::kSkipFade && phase_ != Phase::kBlack) {
         if (phase_ == Phase::kSelect) {
             select_->set_pad(p);
+            select_->set_second_pad(pad2(), second_pad());
             select_->set_tour_open(save_ && game::tour_open(*save_));
             select_->set_clock(t);
             select_->tick();
@@ -232,6 +238,10 @@ void MainScene::flow_tick(uint64_t t) {
                 leave(Phase::kRecord, t);
                 record_->start(ol);
                 if (flow_.log_events) log_info("flow: RECORD CHALLENGE tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ol));
+            } else if (ol >= 0 && L >= ol && select_->to_versus()) {
+                leave(Phase::kVersus, t);
+                versus_->start(ol);
+                if (flow_.log_events) log_info("flow: VS BATTLE tick=%llu (first draw label %lld)", static_cast<unsigned long long>(t), static_cast<long long>(ol));
             } else if (ol >= 0 && L >= ol) {
                 option_from_select_ = true;
                 leave(Phase::kOption, t);
@@ -494,6 +504,36 @@ void MainScene::flow_tick(uint64_t t) {
                     else option_->start(ex, option::kWaitHome);
                 }
             }
+        } else if (phase_ == Phase::kVersus) {
+            versus_->set_pad(p);
+            versus_->set_second_pad(pad2(), second_pad());
+            versus_->set_clock(t);
+            versus_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t ex = versus_->exit_label();
+            if (ex >= 0 && L >= ex) {
+                if (versus_->goal() == versus::VersusScene::Goal::kSelect) {
+                    leave(Phase::kSelect, t);
+                    select_->reopen(ex, modesel::kVersusEntry);
+                } else {
+                    leave(Phase::kVersusCars, t);
+                    garage_->start_record_cars(ex, versus_->source(), false, versus_->player() + 1);
+                }
+            }
+        } else if (phase_ == Phase::kVersusCars) {
+            const int who = versus_->player();
+            garage_->set_pad(who == 0 ? p : pad2());
+            garage_->set_clock(t);
+            garage_->tick();
+            const int64_t L = static_cast<int64_t>(t) + modesel::kLabelOfTick;
+            const int64_t ex = garage_->record_cars_exit();
+            if (ex >= 0 && L >= ex) {
+                const garage::GarageScene::RecordCar c = garage_->leave_record_cars(L);
+                if (c.chosen) versus_cars_[static_cast<size_t>(who)] = c;
+                leave(Phase::kVersus, t);
+                if (c.chosen && who == 1) versus_->start(ex);   // TODO race
+                else versus_->to_source(ex, c.chosen ? 1 : who);
+            }
         } else if (phase_ == Phase::kRecordCars) {
             garage_->set_pad(p);
             garage_->set_clock(t);
@@ -654,11 +694,12 @@ void MainScene::draw_gs(GsBatch& gs) {
     if (shown == Phase::kSelect) select_->draw_gs(gs, frame);
     if (shown == Phase::kHome) home_->draw_gs(gs, frame);
     if (shown == Phase::kGarage || shown == Phase::kDayShop || shown == Phase::kGoPass ||
-        shown == Phase::kSponsorCourse || shown == Phase::kSponsorRace || shown == Phase::kRivalBattle || shown == Phase::kRecordCars || shown == Phase::kRecordRace || shown == Phase::kTour || shown == Phase::kReplay) garage_->draw_gs(gs, frame);
+        shown == Phase::kSponsorCourse || shown == Phase::kSponsorRace || shown == Phase::kRivalBattle || shown == Phase::kRecordCars || shown == Phase::kRecordRace || shown == Phase::kTour || shown == Phase::kVersusCars || shown == Phase::kVersusRace || shown == Phase::kReplay) garage_->draw_gs(gs, frame);
     if (shown == Phase::kReplays) replays_->draw_gs(gs, frame);
     if (shown == Phase::kTheater) theater_->draw_gs(gs, frame);
     if (shown == Phase::kOption) option_->draw_gs(gs, frame);
     if (shown == Phase::kRecord) record_->draw_gs(gs, frame);
+    if (shown == Phase::kVersus) versus_->draw_gs(gs, frame);
     if (shown == Phase::kNameEntry) name_entry_->draw_gs(gs, frame);
 }
 
@@ -702,6 +743,9 @@ void MainScene::draw(SpriteBatch& batch) {
     case Phase::kRecordCars:
     case Phase::kRecordRace:
     case Phase::kTour:
+    case Phase::kVersus:
+    case Phase::kVersusCars:
+    case Phase::kVersusRace:
         break;  // drawn by draw_gs()
     case Phase::kNameEntry:
         break;  // name entry is drawn by draw_gs()

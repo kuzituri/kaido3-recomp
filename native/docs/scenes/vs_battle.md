@@ -277,3 +277,16 @@ FUN_001EAC50 / FUN_001E8F40 with result type 9, page scene 19238, popup 19224 (F
 7. Widget directions (up/down or left/right) on pages 2 and 4 / 9.
 8. View centre per half, the far-distance parameter of the views, and whether detail or effects differ in split screen.
 9. Which song plays in the menu and race; replay camera of a two-car replay (FUN_00134250 alternates the two cars).
+
+## State of the port
+Menus (states 0 to 13) are ported: `vs_scene.{h,cpp}` (rules, question, kind of car), `record_course` with `versus` (course and conditions),
+`day_shop_*` with `versus` = 1 or 2 (makers, car, colour, shift assist). Still pictures 38 to 52 dB against PCSX2_ref, cancel paths included.
+The race and its result page are missing: after the car of player 2 the port goes back to the course page.
+
+Seen in PCSX2_ref:
+- The question about collisions opens on YES, its help bar is closed (no room for a text line).
+- The plate of the chosen row of the condition page glows from the first frame of the page on, also while the page fades.
+- When player 2 opens the page of the same car as player 1, it is there at once: no ring, it turns from the first black frame on.
+- The label of the kind of car appears about 19 frames later for player 2 than for player 1.
+- The race starts with the countdown and "SPEED KING STYLE READY" in both halves; when the other car reaches the goal, the word CONCLUDE stands in
+  both halves, then fade out and the result page ("1P WIN!!" / "2P WIN!!" blinks) with the popup RETRY, REPLAY, EXIT. EXIT goes to the course page.

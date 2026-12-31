@@ -2515,13 +2515,14 @@ void GarageScene::start_day_shop(int64_t first_label) {
     if (log_) log_info("day_shop: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
-void GarageScene::start_record_cars(int64_t first_label, int category, bool exchange) {
+void GarageScene::start_record_cars(int64_t first_label, int category, bool exchange, int versus) {
     start_day_shop(first_label);
     dealer_silent_load_ = {};   // no car behind the first page
     dealer_ring_from_ = -1;
     record_cars_on_ = true;
     if (exchange) day_shop_.open_exchange(first_label, save_.get(), dealer_data_, day_shop_lens_);
-    else day_shop_.open_record(first_label, category, save_ && save_->usable() && save_->u8(0x21D40) != 0, save_.get(), dealer_data_, day_shop_lens_);
+    else day_shop_.open_record(first_label, category, versus != 0 || (save_ && save_->usable() && save_->u8(0x21D40) != 0), save_.get(), dealer_data_, day_shop_lens_);
+    day_shop_.versus = versus;
     day_shop_log_ = {};
     day_shop_log_.keep(first_label - 1, day_shop_);
     if (category != 0 && !exchange) load_dealer_car(first_label, true, false, dayshop::car_load_first_wait());
@@ -2577,6 +2578,18 @@ void GarageScene::load_dealer_car(int64_t L, bool owned, bool silent, int64_t mi
         if (sv.sys.size() >= 0x3880 + 0xD8) std::copy(rec.begin(), rec.end(), sv.sys.begin() + 0x3880);
         sv.select_car(-1);
     }
+    if (day_shop_.versus) {
+        std::vector<uint8_t> now;
+        if (!owned && sv.sys.size() >= 0x3880 + 0xD8) now.assign(sv.sys.begin() + 0x3880, sv.sys.begin() + 0x3880 + 0xD8);
+        const bool same = day_shop_.versus == 2 && min_wait == dayshop::car_load_first_wait() && !silent && !now.empty() && now == versus_car_;
+        versus_car_ = std::move(now);
+        if (same) {   // the car is still in place: no ring, it turns from here
+            dealer_ring_from_ = dealer_ring_ready_ = -1;
+            dealer_turn_from_ = L;
+            day_shop_.set_car_ready(true);
+            silent = true;
+        }
+    }
     if (silent) {
         dealer_silent_load_ = std::async(std::launch::async, [this, sv = std::move(sv)] {
             std::string err;
@@ -2587,7 +2600,7 @@ void GarageScene::load_dealer_car(int64_t L, bool owned, bool silent, int64_t mi
     dealer_ring_from_ = L;
     dealer_ring_first_ = L <= day_shop_.entry_from;   // it turns already under the black screen
     dealer_ring_ready_ = -1;
-    dealer_car_wait_until_ = L + min_wait + (record_cars_on_ ? load_waits::frames(!owned ? (day_shop_.exchange && min_wait != dayshop::car_load_first_wait() ? 3 : 14) : min_wait == dayshop::car_load_first_wait() ? 37 : 24) : 0);
+    dealer_car_wait_until_ = L + min_wait + (record_cars_on_ ? load_waits::frames(!owned ? (day_shop_.exchange && min_wait != dayshop::car_load_first_wait() ? 3 : day_shop_.versus ? 11 : 14) : min_wait == dayshop::car_load_first_wait() ? 37 : 24) : 0);
     day_shop_.set_car_ready(false);
     dealer_silent_load_ = std::async(std::launch::async, [this, sv = std::move(sv)] {
         std::string err;
@@ -2852,7 +2865,7 @@ void GarageScene::draw_day_shop(int64_t L, GsBatch& gs) {
             else reflect_room(true);
             g3d_.emit(gs, yaw, kStageAll, [&]() {
                 std::vector<GsDraw> bd;
-                dayshop::DayShopArt::backdrop(art_.kit(), L, g3d_.target(), bd, 1.0, v.record);
+                dayshop::DayShopArt::backdrop(art_.kit(), L, g3d_.target(), bd, 1.0, v.record, v.versus);
                 for (const GsDraw& d : bd) emit_draw(d, gs);
             });
             composite_3d(gs);
@@ -2861,12 +2874,12 @@ void GarageScene::draw_day_shop(int64_t L, GsBatch& gs) {
             clear.clear = true;
             clear.target = &fb_;
             ui.push_back(clear);
-            dayshop::DayShopArt::backdrop(art_.kit(), L, fb_, ui, 1.0, v.record);
+            dayshop::DayShopArt::backdrop(art_.kit(), L, fb_, ui, 1.0, v.record, v.versus);
         }
         if (dealer_ring_from_ >= 0) {
             // The cover of the ring is the backdrop of the dealer.
             const double cover = dealer_ring_ready_ >= 0 && L >= dealer_ring_ready_ ? art_.car_select().cover_alpha(art_.kit(), L - dealer_ring_ready_) : 0.0;
-            if (cover > 0.0) dayshop::DayShopArt::backdrop(art_.kit(), L, fb_, ui, cover, v.record);
+            if (cover > 0.0) dayshop::DayShopArt::backdrop(art_.kit(), L, fb_, ui, cover, v.record, v.versus);
             art_.car_select().loading(art_.kit(), L, dealer_ring_from_, dealer_ring_ready_, fb_, ui, false, dealer_ring_first_);
         }
     } else {

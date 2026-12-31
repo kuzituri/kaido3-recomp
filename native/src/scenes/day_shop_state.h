@@ -156,6 +156,7 @@ struct DayShop {
     int rp_price(const game::DealerData& data) const;
 
     bool record = false;
+    int versus = 0;               // VS BATTLE: with record, the player (1, 2) who chooses
     bool exchange = false;
     int bought = -1, bought_rp = 0;
     int record_category = 0;      // 0 NORMAL CAR, 1 PLAYER'S CAR

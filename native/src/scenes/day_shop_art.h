@@ -20,7 +20,7 @@ public:
     static void fill_lengths(const home::HomeArt& kit, SeqLens& lens);
 
     // Backdrop 19334 for the 3D car target and veil cover (states 1..0xB).
-    static void backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out, double weight = 1.0, bool record = false);
+    static void backdrop(const home::HomeArt& kit, int64_t L, const GpuTexture& fb, std::vector<GsDraw>& out, double weight = 1.0, bool record = false, int versus = 0);
     // Backdrop 19331 for the 3D car target and veil cover behind the SHOP menu.
     static void menu_backdrop(const home::HomeArt& kit, int64_t L, const DayShop& v, const SeqLens& lens,
                               const GpuTexture& fb, std::vector<GsDraw>& out, double weight = 1.0);
@@ -72,7 +72,7 @@ public:
 
 private:
     static void help_bar(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t help, bool shortcut_greyed);
-    static void record_header(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool with_car, uint32_t help, bool exchange);
+    static void record_header(const home::HomeArt& kit, home::HomeArt::Ctx& cx, bool with_car, uint32_t help, bool exchange, int versus = 0);
     static void record_points(const home::HomeArt& kit, home::HomeArt::Ctx& cx, uint32_t pk, uint32_t part);
     static uint32_t maker_frame(int maker_id);
     static void draw_menu(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, const DayShop& v,

@@ -17,7 +17,7 @@ void Course::open(int64_t from, uint32_t courses) {
     out = leave = move = -1;
     step = row = 0;
     left = Left::kNo;
-    film_wait = 18;
+    film_wait = versus ? 0 : 18;
     reopened = false;
     exchange = false;
     dialog = Dialog::kNone;
@@ -91,6 +91,17 @@ void Course::reopen_ghost(int64_t from) {
     blink = page_from + length_in() + 1;
 }
 
+void Course::reopen_option(int64_t from) {
+    const int at = course, d = dir, w = weather, n = night;
+    open(from, mask);
+    course = course_was = at;
+    dir = d, weather = w, night = n;
+    page = next = Page::kOption;
+    row = 0;
+    film_wait = 1;
+    blink = page_from + length_in() + 1;
+}
+
 void Course::turn(int64_t L, Page to) {
     next = to;
     out = L;
@@ -113,13 +124,14 @@ void Course::update(int64_t L) {
         blink = dialog_from;
         return;
     }
-    if (out < 0 || L <= out + kOut[static_cast<int>(page)] + kGap - 1) return;
-    page_from = out + kOut[static_cast<int>(page)] + kGap;
+    if (out < 0 || L <= out + length_out() + kGap - 1) return;
+    page_from = out + length_out() + kGap;
     out = -1;
     page = next;
     reopened = false;
     step = 0;
     if (page == Page::kOption) row = 0;
+    if (page == Page::kOption && versus) dir = weather = night = 0;
     if (page == Page::kGhost && ghost < 2 && !ghost_on(ghost)) ghost = 2;
     blink = page_from + kIn[static_cast<int>(page)] + 1;
 }
@@ -148,7 +160,10 @@ Course::Event Course::tick(int64_t L, uint16_t edges) {
         return Event::kOk;
     }
     if (ok) {
-        if (page == Page::kGhost) {
+        if (page == Page::kOption && versus) {
+            left = Left::kChosen;
+            leave = L;
+        } else if (page == Page::kGhost) {
             left = ghost == 0 ? Left::kGhosts : Left::kChosen;
             leave = L;
         } else {
@@ -208,6 +223,9 @@ constexpr uint32_t kMsgPoints = 0x326, kMsgHelpCourse = 0x3C0, kMsgHelpGhost = 0
 constexpr uint32_t kTocPrice = 19553, kWordExchange = 10, kMsgHelpExchange = 0xA63, kMsgPrice = 0xA79, kMsgPriceValue = 0x3FD, kMsgAsk = 0xA5E, kMsgAdded = 0xA5F, kMsgShort = 0xA60,
                    kMsgCourseName = 0x2C9;
 constexpr double kPriceX = 96.0, kPriceY = 240.0;   // group 2 of 19553
+// VS BATTLE: the same pages in packages of its own
+constexpr uint32_t kTocVsBack = 19717, kTocVsOption = 19718, kVsBase = 17;
+constexpr int kSeqVsBackIn = 0x378, kSeqVsTitleOut = 0x379, kSeqVsBackLoop = 0x37A, kSeqVsOptionIn = 0x37B, kSeqVsOptionOut = 0x37C, kSeqVsPlate = 0x37D, kSeqVsTitleIn = 0x38A;
 constexpr uint32_t kMsgHelp[3] = {0x3C1, 0x3C3, 0x3C4};
 }  // namespace
 
@@ -223,7 +241,7 @@ void RecordArt::course(const home::HomeArt& kit, int64_t L, const Course& v, con
     const auto alpha = [&](uint32_t pk, uint32_t part, double a) { cx.ov[{pk, part}][kPropAlpha] = a; };
     const auto loop = [&](int seq, uint32_t obj) {
         const modesel::MotionSeq& sq = kit.seqs_.at(seq);
-        return sq.value(obj, kPropAlpha, std::max<int64_t>(L - v.blink, 0) % (static_cast<int64_t>(sq.length) + 1), 1.0);
+        return sq.value(obj, kPropAlpha, std::max<int64_t>(L - (seq == kSeqVsPlate ? v.page_from : v.blink), 0) % (static_cast<int64_t>(sq.length) + 1), 1.0);
     };
     const bool out_now = v.out >= 0 && L > v.out, open = L > v.page_from + v.length_in() && v.out < 0 && (v.leave < 0 || L <= v.leave);
     const bool shown = open || v.leave >= 0;
@@ -232,25 +250,29 @@ void RecordArt::course(const home::HomeArt& kit, int64_t L, const Course& v, con
     TestRunArt::Boxes boxes;
 
     // Backdrop: base, film, plates.
-    kit.play_seq(cx, kTocBack, kSeqBackIn, L - v.backdrop_from + 1, false, true);
-    kit.play_seq(cx, kTocBack, kSeqBackLoop, L - v.backdrop_from, true, true);
-    cx.frame_ov[{kTocBack, kWord}] = v.exchange ? kWordExchange : kWordTime;
+    const uint32_t back = v.versus ? kTocVsBack : kTocBack, base_part = v.versus ? kVsBase : kBase;
+    kit.play_seq(cx, back, v.versus ? kSeqVsBackIn : kSeqBackIn, L - v.backdrop_from + 1, false, true);
+    kit.play_seq(cx, back, v.versus ? kSeqVsBackLoop : kSeqBackLoop, L - v.backdrop_from, true, true);
+    if (!v.versus) cx.frame_ov[{kTocBack, kWord}] = v.exchange ? kWordExchange : kWordTime;
+    else if (v.page == Page::kOption && !out_now) kit.play_seq(cx, back, kSeqVsTitleOut, 1000, false, true);
+    else if (v.page == Page::kOption) kit.play_seq(cx, back, kSeqVsTitleIn, t, false, true);
+    else if (out_now) kit.play_seq(cx, back, kSeqVsTitleOut, t, false, true);
     if (film != nullptr) {
         home::HomeArt::Ctx base = cx;
-        for (uint32_t p = 8; p < kBase; ++p) base.ov[{kTocBack, p}][kPropAlpha] = 0.0;
-        kit.walk(base, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        for (uint32_t p = 8; p < base_part; ++p) base.ov[{back, p}][kPropAlpha] = 0.0;
+        kit.walk(base, back, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         out.push_back(*film);
-        alpha(kTocBack, kBase, 0.0);
+        alpha(back, base_part, 0.0);
     }
-    kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    kit.walk(cx, back, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     const saveio::SaveData& save = kit.save();
     const int points = v.exchange ? v.points : save.usable() ? static_cast<int16_t>(save.u8(kPointsAt) | save.u8(kPointsAt + 1) << 8) : 0;
-    InfoText::put(kit, cx, kTocBack, kPoints, 0.0, 0.0, InfoText::message(kit, kMsgPoints, {points}), InfoText::font_of(kit, kTocBack, kPoints));
+    if (!v.versus) InfoText::put(kit, cx, kTocBack, kPoints, 0.0, 0.0, InfoText::message(kit, kMsgPoints, {points}), InfoText::font_of(kit, kTocBack, kPoints));
 
     uint32_t help = v.exchange ? kMsgHelpExchange : kMsgHelpCourse;
     const bool free = v.dialog == Course::Dialog::kNone;
     if (v.page == Page::kCourse) {
-        kit.play_seq(cx, kTocNames, out_now ? kSeqNamesOut : kSeqNamesIn, t, false, true);
+        kit.play_seq(cx, kTocNames, out_now && !v.versus ? kSeqNamesOut : kSeqNamesIn, out_now && v.versus ? 1000 : t, false, true);
         const int64_t mc = v.step != 0 ? L - v.move : Course::kMoveLen;
         const bool moving = mc < Course::kMoveLen;
         if (moving) kit.play_seq(cx, kTocNames, v.step > 0 ? kSeqNamesRight : kSeqNamesLeft, mc, false);
@@ -277,27 +299,28 @@ void RecordArt::course(const home::HomeArt& kit, int64_t L, const Course& v, con
             InfoText::put(kit, cx, kTocPrice, 1, kPriceX, kPriceY, InfoText::message(kit, kMsgPriceValue, {0, v.prices[course], 4}), InfoText::font_of(kit, kTocPrice, 1));
         }
     } else if (v.page == Page::kOption) {
+        const uint32_t opt = v.versus ? kTocVsOption : kTocOption, more = v.versus ? 1u : 0u;
         const bool snow = course == 8 || course == 9;
         help = kMsgHelp[v.row];
-        kit.play_seq(cx, kTocOption, out_now ? kSeqOptionOut : kSeqOptionIn, t, false);
-        cx.frame_ov[{kTocOption, 71}] = course;
-        cx.frame_ov[{kTocOption, 13}] = snow ? 0x1Au : 0x19u;
-        cx.frame_ov[{kTocOption, 14}] = snow ? 0x1Bu : 0x1Cu;
-        for (uint32_t i = 0; i < 3; ++i) alpha(kTocOption, 59 + i, open && static_cast<int>(i) == v.row ? loop(kSeqPlate, kPlateObject) : 0.0);
+        kit.play_seq(cx, opt, v.versus ? (out_now ? kSeqVsOptionOut : kSeqVsOptionIn) : out_now ? kSeqOptionOut : kSeqOptionIn, t, false);
+        cx.frame_ov[{opt, 71 + more}] = course;
+        cx.frame_ov[{opt, 13}] = snow ? 0x1Au : 0x19u;
+        cx.frame_ov[{opt, 14}] = snow ? 0x1Bu : 0x1Cu;
+        for (uint32_t i = 0; i < 3; ++i) alpha(opt, 59 + i, (open || v.versus) && static_cast<int>(i) == v.row ? loop(v.versus ? kSeqVsPlate : kSeqPlate, kPlateObject + more) : 0.0);
         const uint32_t chosen[3] = {static_cast<uint32_t>(v.dir), 2 + static_cast<uint32_t>(v.weather), 6 + static_cast<uint32_t>(v.night)};
         for (uint32_t i = 0; i < 8; ++i) {
             const bool on = open && std::find(std::begin(chosen), std::end(chosen), i) != std::end(chosen);
-            alpha(kTocOption, 31 + i, on ? 1.0 : 0.0);
-            alpha(kTocOption, 20 + i, on && i == chosen[v.row] ? loop(kSeqBlink, 0) : 0.0);
+            alpha(opt, 31 + i, on ? 1.0 : 0.0);
+            alpha(opt, 20 + i, on && i == chosen[v.row] ? loop(kSeqBlink, 0) : 0.0);
         }
         if (v.circuit())
-            for (uint32_t p : {12u, 13u, 14u, 16u}) alpha(kTocOption, p, 0.3);
-        kit.walk(cx, kTocOption, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+            for (uint32_t p : {12u, 13u, 14u, 16u}) alpha(opt, p, 0.3);
+        kit.walk(cx, opt, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
         if (open) {
             const uint32_t weather[4] = {0x339, 0x33B, snow ? 0x33Du : 0x33Au, snow ? 0x33Eu : 0x33Cu};
             const uint32_t text[6] = {1000, 0x333 + static_cast<uint32_t>(v.dir), 999, weather[v.weather], 0x3A5, 0x33F + static_cast<uint32_t>(v.night)};
-            TestRunArt::collect_boxes(kit, kTocOption, -1, 0.0, 0.0, boxes);
-            for (uint32_t i = 0; i < 6; ++i) TestRunArt::text_at(kit, cx, kTocOption, boxes, i, text[i], InfoText::kLatin, i % 2 == 0 ? kNavy : -1);
+            TestRunArt::collect_boxes(kit, opt, -1, 0.0, 0.0, boxes);
+            for (uint32_t i = 0; i < 6; ++i) TestRunArt::text_at(kit, cx, opt, boxes, i, text[i], InfoText::kLatin, i % 2 == 0 ? kNavy : -1);
         }
     } else {
         help = kMsgHelpGhost + static_cast<uint32_t>(v.ghost);

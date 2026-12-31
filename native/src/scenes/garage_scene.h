@@ -122,7 +122,7 @@ public:
     tour::Tour::Goal tour_goal() const { return tour_ending_on_ ? tour::Tour::Goal::kSelect : tour_.goal; }
     bool tour_ended() const { return tour_ending_on_; }   // all stages are run
     void leave_tour(int64_t L);
-    void start_record_cars(int64_t first_label, int category, bool exchange = false);
+    void start_record_cars(int64_t first_label, int category, bool exchange = false, int versus = 0);   // versus: the player (1, 2) of VS BATTLE
     int64_t record_cars_exit() const { return record_cars_on_ ? day_shop_.exit_label() : -1; }
     RecordCar leave_record_cars(int64_t L);
     // RECORD CHALLENGE, TIME ATTACK: the race itself (record_challenge.md 7).
@@ -495,6 +495,7 @@ private:
     int64_t dealer_turn_from_ = -1;
     int64_t dealer_ring_from_ = -1;
     bool dealer_ring_first_ = false;
+    std::vector<uint8_t> versus_car_;     // VS BATTLE: record of the last car loaded; player 2 sees the same car at once
     int64_t dealer_ring_ready_ = -1;
     int64_t tune_build_ = -1;  // first TUNE UP draw label (GARAGE OK label + kTuneBuildAfterOk)
     // TEST RUN -> race: the course layer (scenes/race_course.h) and HUD (scenes/race_hud.h) are loaded at the race request
