@@ -306,6 +306,7 @@ private:
     float sun_level_ = 0.0f;                    // light of the sun on the car, this frame
     void set_car_light(garage::Garage3D& g, const float* shade, float glow = 0.0f, const float* from = nullptr);
     static float headlight_glow(const float lit[3], const float lamp[3], const float forward[3], float head, float from[3]);
+    size_t cars_end_ = 0;                       // in car_pass_: the draws of the cars end here, effects follow
     double other_car_[16] = {};                 // rows: forward, up, side, position
     float other_head_ = 0.0f;
     void update_env(const RaceCamera& cam);

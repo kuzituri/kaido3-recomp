@@ -1781,7 +1781,8 @@ void RaceCourse::update_env(const RaceCamera& cam) {
             out[12 + c] = static_cast<float>(-dot(col[c], eye));
         }
     };
-    const double eye[3] = {cam.car[12], cam.car[13] + kEnvEyeUp, cam.car[14]};
+    const double* const at = split_ ? other_car_ + 12 : cam.car + 12;   // a half of VS BATTLE shows the other car only: its surroundings (SEEN)
+    const double eye[3] = {at[0], at[1] + kEnvEyeUp, at[2]};
     double fw[3] = {cam.eye[0] - eye[0], cam.eye[1] - kEnvTargetDown - eye[1], cam.eye[2] - eye[2]};
     normalise(fw);
     double back[3] = {-cam.mvp[3], -cam.mvp[7], -cam.mvp[11]};
@@ -2105,6 +2106,7 @@ void RaceCourse::update_car_pose(garage::Garage3D& g, const double pos[3], const
     cones_.draw_numbers(*r_, v, car_pass_);
     if (skids && !skids->empty()) build_skid_marks(v, *skids, display_tick);
     if (!view.seat()) g.race_draws(v, car_pass_.draws);   // the car is not seen from the seat
+    cars_end_ = car_pass_.draws.size();
     draw_petals(v, display_tick);
     if (!parts.empty() && smoke_tex_.tex) build_smoke(v, parts, to);
     draw_air(v, display_tick);
@@ -2165,8 +2167,13 @@ void RaceCourse::append_rival_car(garage::Garage3D& rival_g, const double pos[3]
     if (last_race_view_.lamps.head > 0.0f) glow = headlight_glow(v.car.m[3], last_race_view_.car.m[3], last_race_view_.car.m[0], last_race_view_.lamps.head, from);
     set_car_light(rival_g, shade, glow, from);
     // The shadow of a ghost is drawn on every row, only the car itself is half through (SEEN).
-    if (ghost_box) rival_g.race_draws(v, ghost_pass_.draws, &car_pass_.draws);
-    else rival_g.race_draws(v, car_pass_.draws);
+    // Before the smoke, the weather and the other effects that lie over all cars.
+    std::vector<ModelDraw> solid;
+    if (ghost_box) rival_g.race_draws(v, ghost_pass_.draws, &solid);
+    else rival_g.race_draws(v, solid);
+    cars_end_ = std::min(cars_end_, car_pass_.draws.size());
+    car_pass_.draws.insert(car_pass_.draws.begin() + static_cast<std::ptrdiff_t>(cars_end_), solid.begin(), solid.end());
+    cars_end_ += solid.size();
     if (mirror_pass_.draws.empty() || ghost_box) return;
     v.view = mirror_view_;
     v.fx = static_cast<float>(kMirrorFocal);

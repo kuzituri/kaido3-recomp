@@ -313,7 +313,8 @@ void VersusRace::step(int64_t n) {
         p.wrong_way.step(kmh, st.vel, p.arrows.direction());
         if (p.wrong_way.beep() && drawn(i)) audio::sound().cue(audio::kCueWrongWay);
         p.arrows.step(org.x.v, org.z.v, kmh, p.wrong_way.on(), p.wrong_way.age() >= 0);
-        p.tach_deg = race::step_meter(p.tach_deg, st.rpm, 0.0, race::tach_max_rpm(car.spec().tach_type), -114.0, 127.0, 10.0);
+        const bool half = rq_.local < 0;   // the dials of the halves go from -90 to 90 degrees (SEEN: trace of the meter record +0x34)
+        p.tach_deg = race::step_meter(p.tach_deg, st.rpm, 0.0, race::tach_max_rpm(car.spec().tach_type), half ? -90.0 : -114.0, half ? 90.0 : 127.0, 10.0);
         const bool brake_on = !go || in[i].brake > 0.0f || hold[i] || ended;
         p.lamps.brake = std::clamp(p.lamps.brake + (brake_on ? 0.2f : -0.2f), 0.0f, 1.0f);
         p.lamps.reverse = std::clamp(p.lamps.reverse + (st.gear < 0 ? 0.2f : -0.2f), 0.0f, 1.0f);
@@ -493,7 +494,9 @@ void VersusRace::add_cars(int i, const Snap& s, GsBatch& gs, int64_t display_tic
         const std::array<double, 3> pa = sa.body_position(a.st.pos, a.st.rot), pb = sb.body_position(b.st.pos, b.st.rot);
         c.attach_car(*r_, own_[i], gs);
         c.set_other_car(pb.data(), b.st.rot, b.lamps.head);
-        c.update_car_pose(own_[i], pa.data(), a.st.rot, a.st.cam_q, a.st.wheel_spin, a.lamps, &a.st.ground_point[0][0], a.st.ground_shade, &a.smoke, a.st.steer_vis,
+        std::vector<game::SmokeParticle> smoke = a.smoke;   // that of both cars; update_car_pose copies it
+        smoke.insert(smoke.end(), b.smoke.begin(), b.smoke.end());
+        c.update_car_pose(own_[i], pa.data(), a.st.rot, a.st.cam_q, a.st.wheel_spin, a.lamps, &a.st.ground_point[0][0], a.st.ground_shade, &smoke, a.st.steer_vis,
                           a.st.susp_z, &player_[i].skids, display_tick, a.st.wheel_omega, &a.flame, a.view);
         garage::Garage3D::CarLamps lamps = b.lamps;
         lamps.pool = true;
