@@ -1640,28 +1640,40 @@ void GarageScene::step_smoke() {
     const game::CarPhysicsState& st = player_car().state();
     if (!st.started) {
         smoke_.reset();
+        rival_smoke_.reset();
         flame_.reset();
         skids_.reset();
         return;
     }
-    const std::array<double, 3> bp = player_car().spec().body_position(st.pos, st.rot);
     float contact[4][3] = {};
     bool grounded[4] = {};
-    for (int w = 0; w < 4; ++w) {
-        float loc[3];
-        const float radius = w < 2 ? player_car().spec().wheel_radius_f : player_car().spec().wheel_radius_r;
-        if (!g3d_.wheel_contact_local(w, radius, loc)) continue;
-        loc[1] += st.susp_z[w];
-        for (int i = 0; i < 3; ++i)
-            contact[w][i] = static_cast<float>(bp[i]) + loc[0] * st.rot[i] + loc[1] * st.rot[3 + i] + loc[2] * st.rot[6 + i];
-        if (course_col_.loaded()) {
-            game::GroundHit gh;
-            if (course_col_.query_ground(contact[w][0], contact[w][1] + radius, contact[w][2], gh) && gh.hit) {
-                contact[w][1] = gh.surface_y;
+    const auto wheels = [&](const game::CarPhysics& car, const garage::Garage3D& body) {
+        const game::CarPhysicsState& st = car.state();
+        const std::array<double, 3> bp = car.spec().body_position(st.pos, st.rot);
+        for (int w = 0; w < 4; ++w) {
+            float loc[3];
+            const float radius = w < 2 ? car.spec().wheel_radius_f : car.spec().wheel_radius_r;
+            if (!body.wheel_contact_local(w, radius, loc)) continue;
+            loc[1] += st.susp_z[w];
+            for (int i = 0; i < 3; ++i)
+                contact[w][i] = static_cast<float>(bp[i]) + loc[0] * st.rot[i] + loc[1] * st.rot[3 + i] + loc[2] * st.rot[6 + i];
+            if (course_col_.loaded()) {
+                game::GroundHit gh;
+                if (course_col_.query_ground(contact[w][0], contact[w][1] + radius, contact[w][2], gh) && gh.hit) {
+                    contact[w][1] = gh.surface_y;
+                }
             }
+            grounded[w] = st.wheel_load[w] > 0.0f;
         }
-        grounded[w] = st.wheel_load[w] > 0.0f;
+    };
+    if (battle_on_ && rival_g3d_ok_ && !battle_.solo()) {
+        const game::CarPhysicsState& rst = battle_.car(1).state();
+        wheels(battle_.car(1), rival_g3d_);
+        rival_smoke_.step(contact, rst.wheel_slip_speed, rst.wheel_omega, grounded, rst.wheel_kind);
+        std::fill(&contact[0][0], &contact[0][0] + 12, 0.0f);
+        std::fill(grounded, grounded + 4, false);
     }
+    wheels(player_car(), g3d_);
     smoke_.step(contact, st.wheel_slip_speed, st.wheel_omega, grounded, st.wheel_kind);
     flame_.step(st.flame_scale);
     skids_.step(static_cast<int64_t>(clock_) - held_ticks_, contact, st.wheel_slip_speed, grounded, st.wheel_kind, st.rot + 6, st.road_normal);
@@ -1684,6 +1696,7 @@ void GarageScene::push_history(int64_t n) {
     if (replay_ && replay_view_ == 2) sn.shot = replay_cam_.shot();
     sn.lens = lens_.drops();
     sn.smoke = smoke_.particles();
+    if (battle_on_ && !battle_.solo()) sn.smoke.insert(sn.smoke.end(), rival_smoke_.particles().begin(), rival_smoke_.particles().end());
     sn.flame = flame_.particles();
     hist_.push_back(sn);
     while (hist_.size() > 64) hist_.pop_front();
@@ -4349,6 +4362,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         rs.car.car_id = car_id;
         if (save.usable()) for (int i = 0; i < 3; ++i) rs.car.part_levels[i] = save.car_s8(static_cast<size_t>(0xB + 2 * i));
         smoke_.set_course(sel.course, sel.weather);
+        rival_smoke_.set_course(sel.course, sel.weather);
         rs.car.weather = sel.weather;
         rs.car.outside_only = save.usable() && save.u32(0x21D70) != 0;
         rs.course = sel.course;

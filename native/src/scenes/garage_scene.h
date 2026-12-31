@@ -539,7 +539,7 @@ private:
     };
     game::DriverView driver_view_;
     game::RaceLens lens_;
-    game::RaceSmoke smoke_;
+    game::RaceSmoke smoke_, rival_smoke_;
     game::RaceFlame flame_;
     game::RaceSkidMarks skids_;
     std::deque<RaceSnap> hist_;
