@@ -324,6 +324,28 @@ void commit_stage(saveio::SaveData& save, const TourTables& tables, const TourSt
     }
 }
 
+void fit_tour_car(const PartList& parts, uint8_t* record, int group, const std::vector<uint8_t>& car_db) {
+    const size_t at = static_cast<size_t>(record[8] | record[9] << 8) * cardb::kCarDbRecBytes;
+    if (at + cardb::kCarDbRecBytes > car_db.size()) return;
+    const auto fit = [&](int id) { parts.fit(record, parts.part(id)); };
+    fit(car_db[at + 0x2C5] == 0 ? 0x169 : 0x168);
+    if (group < 2) {   // R and J: as from the works
+        std::memset(record + 0xA, 0, 0x34);
+        return;
+    }
+    static constexpr int kEngine[4][7] = {{5, 0x83, 0x107, 0x17B, 0x193, 0x1C3, 0x1CF}, {0x53, 0xD1, 0x137, 0x181, 0x199, 0x1B1, 0x1DB},
+                                          {0x2F, 0xA1, 0x125, 0x187, 0x1AB, 0x1BD, 0x1D5}, {0x77, 0xEF, 0x155, 0x18D, 0x1A5, 0x1BD, 0x1E1}};
+    static constexpr int kRow[8] = {0, 0, 0, 1, 1, 2, 2, 3};
+    if (car_db[at + 0x2C4] < 8)
+        for (int id : kEngine[kRow[car_db[at + 0x2C4]]]) fit(id);
+    for (int id : {0x16F, 0x1FF, 0x205, 0x20B, 0x211, 0x215, 0x223, 0x229, 0x22F, 0x235, 0x241}) fit(id);
+}
+
+void fit_tour_tyres(const PartList& parts, uint8_t* record, int course, int kind) {
+    static constexpr int kTyres[6] = {0x23B, 0x247, 0x24D, 0x23B, 0x247, 0x24D};
+    parts.fit(record, parts.part(course == 11 ? kTyres[0] : kTyres[std::clamp(kind, 0, 5)]));
+}
+
 int tour_points(int place) {
     return std::max(6 - place, 0);
 }

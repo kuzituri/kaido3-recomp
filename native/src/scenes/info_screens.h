@@ -62,6 +62,7 @@ struct InfoView {
 };
 
 class InfoArt {
+    friend class tour::TourArt;
     friend class record::RecordArt;
 public:
     bool load(const IFileSource& game, std::string& err) { return table_.load(game, err) && rivals_.load(game, err) && sponsors_.load(game, err); }

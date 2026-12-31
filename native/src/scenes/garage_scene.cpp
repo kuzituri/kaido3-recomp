@@ -25,6 +25,7 @@
 #include "render/model_xform.h"
 #include "scenes/mode_select_scene.h"
 #include "scenes/day_shop_art.h"
+#include "scenes/tour_art.h"
 #include "scenes/tuning_dealer_art.h"
 #include "scenes/used_dealer_art.h"
 #include "scenes/parts_shop_art.h"
@@ -69,7 +70,7 @@ bool GarageScene::load(Renderer& r, std::string& err) {
     doll::DollArt::fill_lengths(art_.kit(), doll_lens_);
     if (!plateedit::PlateArt::load(art_.kit(), *game_, err)) return false;
     plateedit::PlateArt::fill_lengths(art_.kit(), plate_lens_);
-    if (!dayshop::DayShopArt::load(art_.kit(), *game_, err)) return false;
+    if (!dayshop::DayShopArt::load(art_.kit(), *game_, err) || !tour::TourArt::load(art_.kit(), *game_, err)) return false;
     dayshop::DayShopArt::fill_lengths(art_.kit(), day_shop_lens_);
     if (!dayshop::UsedDealerArt::load(art_.kit(), *game_, err)) return false;
     dayshop::UsedDealerArt::fill_lengths(art_.kit(), day_shop_lens_);
@@ -534,6 +535,10 @@ void GarageScene::tick() {
     }
     if (dress_up_on_) {
         tick_dress_up(L, in);
+        return;
+    }
+    if (tour_on_) {
+        tick_tour(L, in);
         return;
     }
     if (day_shop_on_) {
@@ -4569,6 +4574,8 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             draw_sticker_tune(L, gs);
         } else if (dress_up_on_) {
             draw_dress_up(L, gs);
+        } else if (tour_on_ || L < tour_end_) {
+            draw_tour(L, gs);
         } else if (day_shop_on_ || L < record_cars_end_) {
             draw_day_shop(L, gs);
         } else if (practice_race_ && !practice_on_ && practice_load_at_ >= 0) {

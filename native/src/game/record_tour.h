@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "formats/save_data.h"
+#include "game/part_list.h"
 #include "vfs/file_source.h"
 
 namespace game {
@@ -80,6 +81,10 @@ void finish_stage(TourStage& st, const TourTables& tables, int stage, bool finis
 void commit_stage(saveio::SaveData& save, const TourTables& tables, const TourStage& st, Rng& rng);
 
 int tour_points(int place);
+// The parts of a car of the group (0 to 3) when it is chosen. FUN_002D2E70.
+void fit_tour_car(const PartList& parts, uint8_t* record, int group, const std::vector<uint8_t>& car_db);
+// The tyres for the course and the weather kind, just before the race. FUN_002D2CF0.
+void fit_tour_tyres(const PartList& parts, uint8_t* record, int course, int kind);
 std::vector<TourTotal> tour_totals(const saveio::SaveData& save, int stages, const TourStage* extra);
 int64_t tour_time(const TourStage& st, bool with_loss);
 void clear_tour(saveio::SaveData& save);

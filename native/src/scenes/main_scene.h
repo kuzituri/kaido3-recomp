@@ -62,7 +62,7 @@ private:
     // kDayShop: day HOME SHOP menu (0x27) and NEW CAR DEALER (0x14), hosted by GarageScene.
     // kGoPass: night HOME GO PASS (0x0B) and parking area (0x09), hosted by GarageScene.
     // kSponsorCourse / kSponsorRace: TIE-UP SPONSOR COURSE DATA and test race, hosted by GarageScene.
-    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kSponsorCourse, kSponsorRace, kTheater, kRivalBattle, kReplays, kReplay, kOption, kRecord, kRecordCars, kRecordRace, kNameEntry, kNewGameFilm, kNewGameBlack };
+    enum class Phase { kMovie, kSkipFade, kBlack, kSelect, kHome, kGarage, kDayShop, kGoPass, kSponsorCourse, kSponsorRace, kTheater, kRivalBattle, kReplays, kReplay, kOption, kRecord, kRecordCars, kRecordRace, kTour, kNameEntry, kNewGameFilm, kNewGameBlack };
 
     int home_song() const;    // music of HOME and GARAGE
     void jump(int frame);        // the timeline of the boot screens and films goes on at this frame
@@ -85,6 +85,7 @@ private:
     bool skip_seen_ = false;  // the game's skip flag: once set, further presses do nothing
     uint64_t skip_tick_ = 0;  // P, the skip tick
     bool skip_title_ = false; // the skip was pressed on the title (01_TITLE), not on 00_OP
+    bool option_from_tour_ = false;
     bool option_from_record_ = false;   // OPTION or the save screen was opened from RECORD CHALLENGE
     bool option_from_select_ = false;   // where OPTION was opened from (true = mode select, false = HOME)
     bool select_reached_ = false;       // play-time counter sys+0x21E24 runs once mode select has been reached

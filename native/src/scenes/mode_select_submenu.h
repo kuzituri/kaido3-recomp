@@ -37,6 +37,8 @@ struct SubView {
     int cursor = 0;            // sub menu cursor (gold row)
     bool blink_on = false;     // gold highlight of the cursor row blinks (sequence 0 from blink0)
     int64_t blink0 = 0;
+    int items = kSubItems;     // rows of the menu
+    uint32_t mask = kSubEnableMask;
 };
 
 class SubmenuState {
@@ -47,6 +49,9 @@ public:
     SubView view(int64_t L) const;
     // True while the icon row must not see pad input (sub menu open or selected, or the cancel lock).
     bool icon_blocked(int64_t L) const { return state_ != 0 || L < lock_until_; }
+    // RECORD TOUR has two rows, and CONTINUE only with a tour in the save.
+    void set_rows(int items, uint32_t mask) { items_ = items, mask_ = mask; }
+    bool tour() const { return items_ != kSubItems; }
     int state() const { return state_; }      // 0 icon row, 1 sub menu, 2 item selected
     int cursor() const { return cur_; }
     int64_t lock_until() const { return lock_until_; }
@@ -65,6 +70,8 @@ private:
     std::vector<Ev> ev_;
     int state_ = 0;
     int cur_ = 0;
+    int items_ = kSubItems;
+    uint32_t mask_ = kSubEnableMask;
     int64_t lock_until_ = 0;
 };
 

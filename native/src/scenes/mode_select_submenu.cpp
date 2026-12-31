@@ -25,9 +25,9 @@ const SubmenuState::Ev* SubmenuState::last(Kind kind, int64_t L) const {
 
 int SubmenuState::step_cursor(int cur, int d) const {
     // Prev / next over the enabled items with wrap-around (GUESS: wrap; FUN_00216270 / FUN_00216370 follow the mask).
-    for (int i = 0; i < kSubItems; ++i) {
-        cur = ((cur + d) % kSubItems + kSubItems) % kSubItems;
-        if ((kSubEnableMask >> cur) & 1u) return cur;
+    for (int i = 0; i < items_; ++i) {
+        cur = ((cur + d) % items_ + items_) % items_;
+        if ((mask_ >> cur) & 1u) return cur;
     }
     return cur;
 }
@@ -37,9 +37,9 @@ bool SubmenuState::key(SubKey k, int64_t L) {
     switch (state_) {
     case 0:
         if (k != SubKey::kOk) return false;
-        ev_.push_back(Ev{kOpen, L, 0, 0});
         state_ = 1;
-        cur_ = 0;
+        cur_ = (mask_ & 1u) != 0 ? 0 : 1;
+        ev_.push_back(Ev{kOpen, L, cur_, 0});
         lock_until_ = open0_of(L) + kSubOpenLen + 1;  // open sequence + 1 (GUESS from home.md 2.3)
         return true;
     case 1:
@@ -69,6 +69,8 @@ bool SubmenuState::key(SubKey k, int64_t L) {
 
 SubView SubmenuState::view(int64_t L) const {
     SubView v;
+    v.items = items_;
+    v.mask = mask_;
     const Ev* op = last(kOpen, L);
     if (!op) return v;  // icon row only
     const Ev* sel = last(kSelect, L);
@@ -96,7 +98,7 @@ SubView SubmenuState::view(int64_t L) const {
     v.c_open = static_cast<int>(L - open0_of(op->L));
     v.hl_hide = L >= op->L + kSubHlHide;
     v.text = L >= ready_of(op->L);
-    int cursor = 0;
+    int cursor = op->cursor;
     int64_t blink0 = ready_of(op->L);
     const Ev* mv = last(kMove, L);
     if (mv && mv->L > op->L) {

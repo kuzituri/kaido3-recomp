@@ -397,6 +397,13 @@ void DayShopArt::draw_makers(const home::HomeArt& kit, home::HomeArt::Ctx& cx, i
     }
 }
 
+void DayShopArt::draw_name(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int model, int64_t t) {
+    cx.frame_ov[{kTocCarName, 0u}] = static_cast<uint32_t>(model);
+    kit.play_seq(cx, kTocCarName, kSeqName, t, false);
+    cx.ov[{kTocCarName, 1u}][kPropAlpha] = 0.0;
+    kit.walk(cx, kTocCarName, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+}
+
 void DayShopArt::draw_car_list(const home::HomeArt& kit, home::HomeArt::Ctx& cx, int64_t L, int index, int total,
                                int64_t from, int64_t out_from, int64_t blink_from, bool show_arrows,
                                int64_t arrows_from) {
@@ -670,10 +677,7 @@ void DayShopArt::draw(const home::HomeArt& kit, int64_t L, const DayShop& v, con
               }()
             : v.current_model();
 
-        cx.frame_ov[{kTocCarName, 0u}] = static_cast<uint32_t>(shown_model);
-        kit.play_seq(cx, kTocCarName, kSeqName, std::max<int64_t>(L - v.logo_name_from, 0), false);
-        cx.ov[{kTocCarName, 1u}][kPropAlpha] = 0.0;
-        kit.walk(cx, kTocCarName, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+        draw_name(kit, cx, shown_model, std::max<int64_t>(L - v.logo_name_from, 0));
 
         if (v.state == DealerState::kCars) {
             draw_car_list(kit, cx, L, v.model_cursor, static_cast<int>(v.models.size()),

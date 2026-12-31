@@ -19,6 +19,7 @@ constexpr int kSeqOpen = 5, kSeqClose = 6, kSeqPop = 7;          // 19300 open /
 constexpr uint32_t kMenuGold0 = 12;                              // 19300 parts 12..14: gold highlight of rows 0..2
 constexpr uint32_t kMenuText0 = 0;                               // 19300 parts 0..2: item text boxes
 constexpr int kMenuRows = 3;
+constexpr uint32_t kMenuLastRow = 26;                            // the plate of row 2
 constexpr int64_t kSubMsg0 = 1886;                               // CONTINUE message index (19075) = 2595 - 709
 constexpr double kDisabledAlpha = 0.3;                           // FUN_002217C0: rows whose enable bit is clear
 constexpr int64_t kBlinkPeriodSub = 31;
@@ -473,6 +474,7 @@ void ModeSelectArt::submenu_overrides(Ctx& cx) const {
     if (s.c_close >= 0) play_seq(cx, mn, kSeqClose, s.c_close, false);
     // gold highlight: only the cursor row, blink = sequence 0 alpha (restarts at every cursor move)
     for (uint32_t r = 0; r < kMenuRows; ++r) cx.ov[{mn, kMenuGold0 + r}][kPropAlpha] = 0.0;
+    if (s.items < kMenuRows) cx.ov[{mn, kMenuLastRow}][kPropAlpha] = 0.0;
     if (s.blink_on && cx.L >= s.blink0) {
         const int64_t k = (cx.L - s.blink0) % kBlinkPeriodSub;
         cx.ov[{mn, kMenuGold0 + static_cast<uint32_t>(s.cursor)}][kPropAlpha] =
@@ -622,8 +624,8 @@ void ModeSelectArt::emit_glyph(Ctx& cx, uint32_t code, double pen, double y_top,
 // modesel_submenu._item_text: row text of the sub menu, grey (128) at the row's alpha; kind 0x12 boxes are centred
 // (pen = x + (box width - sum of advances) // 2); the group origin (gx, gy) is the walk's.
 void ModeSelectArt::emit_sub_text(Ctx& cx, size_t box_off, uint32_t row, double alpha, double gx, double gy) const {
-    if (row >= static_cast<uint32_t>(kMenuRows) || static_cast<int>(row) >= kSubItems) return;
-    if (!((kSubEnableMask >> row) & 1u)) alpha *= kDisabledAlpha;
+    if (row >= static_cast<uint32_t>(kMenuRows) || !cx.sub || static_cast<int>(row) >= cx.sub->items) return;
+    if (!((cx.sub->mask >> row) & 1u)) alpha *= kDisabledAlpha;
     if (a128(alpha) <= 0) return;
     const auto& d = menu_.data;
     const int bx = static_cast<int>(f32_at(d, box_off + 8)), by = static_cast<int>(f32_at(d, box_off + 12));

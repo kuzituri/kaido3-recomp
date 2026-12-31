@@ -159,7 +159,9 @@ void ModeSelectScene::tick() {
         if (in.triggered & pad::kTriangle) sub_.key(SubKey::kCancel, L);
         if (in.triggered & (pad::kCross | pad::kCircle)) sub_.key(SubKey::kOk, L);
     } else if (!leaving && r.cross && r.target == kTargetSubmenu) {
-        sub_.key(SubKey::kOk, L);  // CONQUEST MODE: opens the sub menu (state 0 -> 1)
+        if (state_.cursor() == kTourEntry) sub_.set_rows(2, tour_open_ ? 3u : 2u);
+        else sub_.set_rows(kSubItems, kSubEnableMask);
+        sub_.key(SubKey::kOk, L);  // opens the sub menu (state 0 -> 1)
     }
     // Sounds: a state change is an OK or a cancel; otherwise the cursor may have moved.
     if (sub_.state() != sub_before) {

@@ -129,6 +129,9 @@ add_executable(kaido_native
     src/scenes/movie_scene.cpp
     src/scenes/record_course.cpp
     src/scenes/record_state.cpp
+    src/scenes/record_tour.cpp
+    src/scenes/tour_art.cpp
+    src/scenes/tour_state.cpp
     src/scenes/record_art.cpp
     src/scenes/record_scene.cpp
     src/scenes/theater_state.cpp

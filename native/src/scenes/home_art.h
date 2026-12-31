@@ -48,6 +48,9 @@ class BattleHud;
 namespace record {
 class RecordArt;
 }
+namespace tour {
+class TourArt;
+}
 namespace theater {
 class TheaterArt;
 class ReplayTheaterArt;
@@ -147,6 +150,7 @@ class HomeArt {
     friend class race::RaceHud;      // race HUD (race_hud.h) too
     friend class race::BattleHud;    // battle HUD (battle_hud.h) too
     friend class record::RecordArt;
+    friend class tour::TourArt;
     friend class theater::TheaterArt;
     friend class theater::ReplayTheaterArt;
     friend class option::OptionArt;

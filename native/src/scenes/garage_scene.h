@@ -13,6 +13,7 @@
 #include "formats/save_data.h"
 #include "formats/toc.h"
 #include "game/record_times.h"
+#include "game/record_tour.h"
 #include "game/battle.h"
 #include "game/car_physics.h"
 #include "game/category.h"
@@ -61,6 +62,7 @@
 #include "scenes/replay_save.h"
 #include "scenes/setting_state.h"
 #include "scenes/test_run_state.h"
+#include "scenes/tour_state.h"
 #include "scenes/tune_up_state.h"
 
 namespace garage {
@@ -112,6 +114,11 @@ public:
         int model = -1, maker = 0, drive = 0;
         std::array<uint8_t, game::kCarRecSize> rec{};
     };
+    // RECORD TOUR (record_tour.md): a new tour, or on with that of the save at `item` of the menu.
+    void start_tour(int64_t first_label, bool resume, int item = 0);
+    int64_t tour_exit() const { return tour_on_ ? tour_.exit_label() : -1; }
+    tour::Tour::Goal tour_goal() const { return tour_.goal; }
+    void leave_tour(int64_t L);
     void start_record_cars(int64_t first_label, int category, bool exchange = false);
     int64_t record_cars_exit() const { return record_cars_on_ ? day_shop_.exit_label() : -1; }
     RecordCar leave_record_cars(int64_t L);
@@ -563,6 +570,18 @@ private:
     bool again_ = false;              // the way out of the menu is RETRY or AGAIN
     // RIVAL BATTLE of KAIDO THEATER: its pages are those of RIVAL INFO, the race is started from there.
     bool record_cars_on_ = false;
+    // RECORD TOUR (record_tour.cpp)
+    void make_tour_car();
+    void show_tour_car(int64_t L, int64_t wait);
+    void tick_tour(int64_t L, const PadFrame& in);
+    void draw_tour(int64_t L, GsBatch& gs);
+    bool tour_on_ = false;
+    int64_t tour_end_ = -1;   // as record_cars_end_
+    tour::Tour tour_;
+    tour::TourLog tour_log_;
+    game::TourTables tour_data_;
+    game::Rng tour_rng_;
+    std::array<uint8_t, game::kCarRecSize> tour_car_{};
     int64_t record_cars_end_ = -1;   // its last pictures are shown after it has been left
     bool theater_on_ = false, theater_race_ = false;
     int64_t theater_exit_ = -1, theater_race_at_ = -1;
