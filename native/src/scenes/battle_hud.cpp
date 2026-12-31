@@ -152,8 +152,8 @@ bool load_pkg_if_needed(const BuildToc& toc, const IFileSource& game, std::map<u
 
 // ------------------------------------------------------------------ BattleResult
 bool BattleResult::icon_on(int i) const {
-    if (versus_on_) return i != 1;   // REPLAY is not ported for this mode
-    if (tour_on_) return i == 2 || (i == 0 && !retired_ && !tour_.retired);   // REPLAY SAVE is not ported for this mode
+    if (versus_on_) return true;
+    if (tour_on_) return i == 2 || (!retired_ && !tour_.retired);
     if (record_on_) return i == 0 || i == 4 || !retired_;
     const bool replay = i == 1;
     const bool save = !category_ && i == 2;

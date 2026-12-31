@@ -207,7 +207,7 @@ void GarageScene::set_tour_result() {
     v.order = tour_run_.order;
     v.totals = game::tour_totals(*save_, stage, &tour_run_);
     battle_result_.set_tour(v);
-    if (log_) log_info("tour: stage %d place %d, %d points, retired %d", stage + 1, v.place + 1, v.points, v.retired ? 1 : 0);
+    if (log_) log_info("tour: tick %lld, stage %d place %d, %d points, retired %d", static_cast<long long>(clock_), stage + 1, v.place + 1, v.points, v.retired ? 1 : 0);
 }
 
 // The run goes into the block of the save (in memory) and the menu of the next stage opens.

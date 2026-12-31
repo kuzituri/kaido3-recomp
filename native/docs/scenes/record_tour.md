@@ -213,7 +213,8 @@ Team names: msg 0x66D + id + group*11 (44 strings, "TEAM ..."; the Latin set is 
 ## 8. Race
 
 FUN_002D3220: tyres first (FUN_002D2CF0): kind 0/3 or course 0xB -> part 0x23B on both axles, 1/4 -> 0x247,
-2/5 -> 0x24D. Game mode (0x3B1E94) = 3; race parameters: course, direction 0, weather kind, night 0, entries, mask,
+2/5 -> 0x24D. These tyres stay on the car: FUN_002C3A50 (tyres of special cars for the weather) is not called (SEEN in a file: type 0, level 5 on HAKONE). With them and the mask a whole stage (15500 steps,
+172 wall hits) of the port has the speeds, sections and LOSS TIME of PCSX2_ref. Game mode (0x3B1E94) = 3; race parameters: course, direction 0, weather kind, night 0, entries, mask,
 +0x0C = -1; descriptor type +0xED0 = 2 (as TIME ATTACK); descriptor +0xF8B = group, and the stage index is stored.
 
 Default parts at car select (FUN_002D2E70): part 0x169 or 0x168 by car DB byte +0x2C5; groups A and B add a set
@@ -338,7 +339,8 @@ SEEN (a tour with ten stages run was put into the memory of the original, then t
 3. (Settled, SEEN in memory: the tenth rival section is 0 + random; list nodes are {next, entry} with -1 at the end, the heads are {node, -1}.)
 4. BGM of each screen, the countdown words and the result jingles were not traced.
 5. Packages 0x13 and 0x149; the sequences of the RANKING page (instances 0x14B / 0x14C) and of state 1/2.
-6. Replay file name and title used by REPLAY SAVE for this mode (tables 0x3C78A0 / 0x3C78E0, `record_challenge.md` section 12).
+6. (Settled, SEEN in a file of the original: name REC, title 4; 0xED1 = 3, 0xEE4 = 0, 0xEE5 = 4, 0xEE8 = 1, 0xF8C and what follows 0, +0xC = stage mask. The port writes the same bytes but for the date,
+   the random cameras, 11 steering values after the goal and four bytes that the original leaves uninitialised.)
 7. Msg 0xA92 / 0xA93 (warning that SETTING is unavailable without saving) has no traced user.
 8. The 3D room/environment: FUN_0020F230(2, 4) is assumed to pick the same car room as the RECORD CHALLENGE car page (GUESS).
-9. Meaning of the stage mask (+0x108) and of descriptor fields beyond those in section 8.
+9. (Settled: the stage mask is the set of open CA areas, race + 0xC: loose ground on the road there.)

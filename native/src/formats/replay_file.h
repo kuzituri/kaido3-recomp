@@ -13,7 +13,7 @@ namespace replayio {
 constexpr int kSlots = 20;
 // RCQ, RTA, RCA: the last two of RECORD CHALLENGE. Ghosts: T or C, then a letter each for course, direction and weather, so every
 // such race has a list of its own; the file is that of a replay.
-enum class Set { kConquest, kTimeAttack, kCaAttack, kGhostTa, kGhostCa };
+enum class Set { kConquest, kTimeAttack, kCaAttack, kGhostTa, kGhostCa, kTour };
 constexpr size_t kPreview = 0xFB0, kPayload = 0x117E0, kFile = 16 + kPayload;
 
 // The controls of one frame as the file keeps them.
@@ -40,6 +40,7 @@ struct Race {
     bool practice = false;
     uint8_t race_type = 2;      // byte 0xEE4: 2 battle, 4 practice
     bool record = false;        // RECORD CHALLENGE, TIME ATTACK: 0xEE4 = 0 and the fields below
+    bool tour = false;          // with `record`: RECORD TOUR, 0xED1 = 3
     int category = 0, hits = 0, points = 0;
     int64_t loss_ms = 0;
     std::vector<int64_t> sections;
@@ -73,7 +74,9 @@ struct Preview {
     int year = 0, month = 0, day = 0;
     int64_t time_ms = 0;
     bool practice() const { return race_type == 4; }
-    bool record() const { return race_type == 0; }
+    int mode = 0;               // 0xED1: 1 CONQUEST, 2 RECORD CHALLENGE, 3 RECORD TOUR
+    bool record() const { return race_type == 0; }   // without a rival and a day: the last two
+    bool tour() const { return record() && mode == 3; }
 };
 
 struct Slot {

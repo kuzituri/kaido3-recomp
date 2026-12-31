@@ -10,7 +10,8 @@ namespace theater {
 namespace {
 
 replayio::Set set_of(int item) {
-    return item == ReplayTheater::kChallengeTa ? replayio::Set::kTimeAttack : item == ReplayTheater::kChallengeCa ? replayio::Set::kCaAttack : replayio::Set::kConquest;
+    return item == ReplayTheater::kChallengeTa ? replayio::Set::kTimeAttack : item == ReplayTheater::kChallengeCa ? replayio::Set::kCaAttack
+           : item == ReplayTheater::kTour ? replayio::Set::kTour : replayio::Set::kConquest;
 }
 
 }  // namespace
@@ -35,8 +36,7 @@ void ReplayTheaterScene::tick() {
     const int64_t L = static_cast<int64_t>(clock_) + modesel::kLabelOfTick;
     now_.update(L);
     if (now_.wants_list()) {
-        // The replays of RECORD TOUR are not ported: none are shown.
-        now_.set_list(now_.item == ReplayTheater::kTour ? std::array<replayio::Slot, replayio::kSlots>{} : replayio::list(root_, set_of(now_.item)));
+        now_.set_list(replayio::list(root_, set_of(now_.item)));
         if (log_) log_info("replays: %zu of mode %d", now_.rows.size(), now_.item);
     }
     if (now_.wants_replay()) {

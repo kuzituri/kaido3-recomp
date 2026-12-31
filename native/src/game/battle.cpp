@@ -464,11 +464,11 @@ void Battle::update_car_view(int i) {
 }
 
 // go_pass.md section 5: SP rules for battle kind 0, the gap for kinds 3 and 4.
-// FUN_001B1900: the touches of one second make one hit.
+// FUN_001B1900: the touches of one second make one hit. Of the touches of one tick the first one counts (SEEN: trace of a stage of RECORD TOUR).
 void Battle::tick_loss() {
     const CarPhysicsState& cs = cars_[0].state();
     if (cs.wall_hit_count > 0) {
-        loss_speed_ += cs.wall_hits[cs.wall_hit_count - 1].impulse / cars_[0].spec().mass;
+        loss_speed_ += cs.wall_hits[0].impulse / cars_[0].spec().mass;
         if (loss_wait_ == 0) loss_wait_ = 60;
     }
     if (loss_wait_ > 0 && --loss_wait_ == 0) take_loss();
@@ -540,7 +540,7 @@ void Battle::update_sp_rules(bool go) {
             const CarPhysicsState& cs = cars_[0].state();
             if (cs.wall_hit_count > 0) {
                 int32_t dmg = 40;
-                const float impulse = cs.wall_hits[cs.wall_hit_count - 1].impulse;
+                const float impulse = cs.wall_hits[0].impulse;
                 if (impulse > 1000.0f) dmg = static_cast<int32_t>(static_cast<float>(dmg) * impulse / 1000.0f);
                 dmg = static_cast<int32_t>(static_cast<float>(dmg) * 1.5f);
                 sp_.sp[0] = std::max<int32_t>(0, sp_.sp[0] - dmg);
@@ -621,13 +621,13 @@ void Battle::update_sp_rules(bool go) {
         return;
     }
 
-    // Contact damage (go_pass.md 5): only the last contact of the frame counts, and the walls come after the other car.
+    // Contact damage (go_pass.md 5): only one contact of the frame counts (the first of the walls), and the walls come after the other car.
     for (int i = 0; i < 2 && !gap_battle; ++i) {
         const CarPhysicsState& cs = cars_[i].state();
         const bool wall = cs.wall_hit_count > 0;
         if (!wall && !(cs.contact_bits & 1u)) continue;
         int32_t dmg = wall ? 40 : sp_.sp[i] > 3000 ? 10 : 0;
-        const float impulse = wall ? cs.wall_hits[cs.wall_hit_count - 1].impulse : pair_impulse_;
+        const float impulse = wall ? cs.wall_hits[0].impulse : pair_impulse_;
         if (impulse > 1000.0f) dmg = static_cast<int32_t>(static_cast<float>(dmg) * impulse / 1000.0f);
         sp_.sp[i] = std::max<int32_t>(0, sp_.sp[i] - dmg);
         sp_.contact_dmg[i] = wall;   // only a wall leaves the trail on the bar (battle_hud.md 1.1)

@@ -17,7 +17,7 @@ namespace {
 constexpr int kLines = 10;
 constexpr int kCheckWait = 30, kWriteWait = 120, kWriteShort = 40;   // frames in PCSX2_ref (SEEN sv4, sv3)
 
-constexpr uint32_t kTocBack = 19214, kTocList = 19274, kTocConquest = 19275, kTocRecordInfo = 19276, kTocCard = 19669, kTocRecord = 19216, kTocHeader = 19301, kTocHelp = 19241;
+constexpr uint32_t kTocBack = 19214, kTocList = 19274, kTocConquest = 19275, kTocRecordInfo = 19276, kTocCard = 19669, kTocRecord = 19216, kTocTour = 19217, kTocHeader = 19301, kTocHelp = 19241;
 constexpr int kSeqBlink = 0x29, kSeqArrows = 0x2A, kSeqListIn = 0x40, kSeqListOut = 0x41, kSeqDown = 0x42, kSeqUp = 0x43, kSeqInfoIn = 0x44,
               kSeqInfoOut = 0x45, kSeqRecordIn = 0x46, kSeqRecordOut = 0x47;
 constexpr int kPropY = 3, kPropSy = 13, kPropAlpha = 15, kPropBank = 23;
@@ -191,11 +191,14 @@ void BattleHud::draw_replay_save(const home::HomeArt& kit, int64_t L, const Repl
     cx.night = kit.save().night();
     // RECORD CHALLENGE: backdrop 19216 with the title and the RP, without the car and its bar.
     cx.ov[{kTocRecord, 13}][kPropAlpha] = 0.0;
-    if (record != nullptr) kit.walk(cx, kTocRecord, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    const bool tour = record != nullptr && record->tour();   // RECORD TOUR: the backdrop of its result pages
+    if (tour) kit.walk(cx, kTocTour, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
+    else if (record != nullptr) kit.walk(cx, kTocRecord, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     else kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     if (v.panel()) draw_replay_panel(kit, cx, v);
     else draw_replay_list(kit, cx, v);
-    if (record != nullptr) {
+    if (tour) {
+    } else if (record != nullptr) {
         garage::TestRunArt::Boxes boxes;
         garage::TestRunArt::collect_boxes(kit, kTocRecord, -1, 0.0, 0.0, boxes);
         const auto it = boxes.find(8);
@@ -383,8 +386,9 @@ void BattleHud::draw_replay_list(const home::HomeArt& kit, home::HomeArt::Ctx& c
     put(11, plain_msg(kit, r.night != 0 ? 0x340u : 0x33Fu));
     if (r.record()) {
         const auto ms = std::max<int64_t>(r.time_ms, 0);
-        put(12, format_msg(kit, kMsgTwo, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x3A5)}), 4);
+        put(12, format_msg(kit, kMsgTwo, {plain_msg(kit, 0x3A6), plain_msg(kit, 0x3A5)}), r.tour() ? 0 : 4);
         put(13, format_msg(kit, 0x3B5, {}, {static_cast<int>(ms / 60000), static_cast<int>(ms / 1000 % 60), static_cast<int>(ms % 1000)}));
+        if (r.tour()) return put(41, plain_msg(kit, 0x6A0));
         put(41, format_msg(kit, kMsgTwo, {plain_msg(kit, 0x69F), plain_msg(kit, 0x3A3)}));
         return;
     }

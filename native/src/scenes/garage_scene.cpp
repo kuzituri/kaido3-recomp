@@ -1221,6 +1221,7 @@ void GarageScene::open_replay_save(int64_t L, bool ghost) {
             file_.sections = run.sections;
             const game::RecordTarget target = game::record_target(*game_, run.course, run.dir);
             std::copy(target.row, target.row + 6, file_.targets);
+            file_.tour = tour_race_;
         }
         const std::time_t now = std::time(nullptr);
         if (const std::tm* t = std::localtime(&now)) {
@@ -4076,6 +4077,7 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         sel.dir = record_request_.dir;
         sel.weather = game::course_weather(sel.course, record_request_.weather);
         sel.night = record_request_.night;
+        if (tour_race_) sel.ca_open = tour_run_.mask;   // the CA areas of the stage: loose ground on the road
     } else if (solo) {
         const saveio::SaveData& save = art_.kit().save();
         sel.course = game::course_of_list(practice_.course);
@@ -4218,10 +4220,11 @@ void GarageScene::start_race(int64_t L, int64_t first) {
         std::string ep;
         const saveio::SaveData& save = art_.kit().save();
         const uint32_t car_id = save.usable() ? static_cast<uint32_t>(static_cast<uint16_t>(save.car_model())) : 247u;
-        const game::CarTune tune = save.usable()
+        game::CarTune tune = save.usable()
             ? game::CarTune{save.car_s8(0x58), save.car_s8(0x59), save.car_s8(0x5A), save.car_s8(0x5B), save.car_s8(0x68), save.car_s8(0x69),
                             save.car_s8(0x1B), save.car_record()}
             : game::CarTune{};
+        tune.keep_tyres = tour_race_ || (tape_on_ && tape_.tour);
         battle_on_ = false;
         if (is_battle) {
             std::string ec;
@@ -4512,7 +4515,7 @@ void GarageScene::draw_gs(GsBatch& gs, uint64_t frame) {
             if (hud_ready_ && show_hud) {
                 std::vector<GsDraw> cd_draws;
                 using Words = race::RaceHud::Words;
-                const Words words = tape_on_ ? (tape_.race_type == 0 ? Words::kAttack : tape_.race_type != 2 ? Words::kPractice : Words::kBattle)
+                const Words words = tape_on_ ? (tape_.tour ? Words::kTour : tape_.race_type == 0 ? Words::kAttack : tape_.race_type != 2 ? Words::kPractice : Words::kBattle)
                                   : category_race_ && category_race_ev_.kind != 5 ? Words::kCategory
                                   : tour_race_ ? Words::kTour
                                   : record_race_ ? Words::kAttack

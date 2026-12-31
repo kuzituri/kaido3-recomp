@@ -54,7 +54,7 @@ int64_t unpack_time(uint32_t v) {
 }
 
 // The block of one car: its record, then the parts of its entry in the car data that the race uses.
-bool put_car(const IFileSource& game, const Bytes& db, const Bytes& wheels, const Car& car, int course, int weather, uint8_t* out, std::string& err) {
+bool put_car(const IFileSource& game, const Bytes& db, const Bytes& wheels, const Car& car, int course, int weather, bool tour, uint8_t* out, std::string& err) {
     const std::vector<uint8_t>& rec = car.record;
     if (rec.size() < 0xD0) {
         err = "car record too short";
@@ -63,7 +63,7 @@ bool put_car(const IFileSource& game, const Bytes& db, const Bytes& wheels, cons
     std::memcpy(out, rec.data(), 0xC4);
     // The cars of rivals race on the tyres for the weather (FUN_002C3A50, car_physics.cpp).
     static constexpr uint8_t kTyres[6] = {1, 2, 3, 0, 2, 3};
-    if (rec[0xC4] == 2 || rec[0xC4] == 3)
+    if (!tour && (rec[0xC4] == 2 || rec[0xC4] == 3))
         for (size_t o : {0x28, 0x2C})
             if (rec[o + 2] != 0 && weather >= 0 && weather < 6) out[o + 1] = course == 11 ? 0 : kTyres[weather];
     const size_t id = rec[8] | static_cast<size_t>(rec[9]) << 8;
@@ -141,7 +141,7 @@ void put_steps(Bytes& p, const std::vector<Step>& steps) {
 }
 
 std::string slot_name(int slot, Set set = Set::kConquest, const Preview& race = {}) {
-    static constexpr const char* kName[5] = {"RCQ", "RTA", "RCA", "T", "C"};   // 0x3C78E0
+    static constexpr const char* kName[6] = {"RCQ", "RTA", "RCA", "T", "C", "REC"};   // 0x3C78E0
     std::string s = std::string("BISLPM-66022-") + kName[static_cast<size_t>(set)];
     if (set == Set::kGhostTa || set == Set::kGhostCa) {   // FUN_00229BE0
         for (int v : {race.course, race.dir, race.weather}) s += static_cast<char>('A' + v);
@@ -224,6 +224,7 @@ bool read(const std::vector<uint8_t>& file, Race& out) {
     }
     r.kind = p[kCondition];
     r.race_type = p[0xEE4];
+    r.tour = r.race_type == 0 && p[kCondition + 1] == 3;
     r.practice = r.race_type == 4;
     r.rival_id = static_cast<int>(get32(file, 16 + 0xEF0));
     r.ability = get32(file, 16 + 0xEF4);
@@ -308,7 +309,7 @@ bool build(const IFileSource& game, const Race& race, std::vector<uint8_t>& out,
     put32(p, 0xC, race.ca_open);
     put32(p, 0x10, 0xFFFFFFFFu);
     for (size_t i = 0; i < race.cars.size(); ++i) {
-        if (!put_car(game, db, wheels, race.cars[i], race.course, race.weather, &p[kCars + i * kCarBytes], err)) return false;
+        if (!put_car(game, db, wheels, race.cars[i], race.course, race.weather, race.record && race.tour, &p[kCars + i * kCarBytes], err)) return false;
         put32(p, kResult + i * kResultCar + 0x38, static_cast<uint32_t>(race.cars[i].sp));
     }
     put32(p, 0xD80, static_cast<uint32_t>(race.cars.size()));
@@ -355,15 +356,17 @@ bool build(const IFileSource& game, const Race& race, std::vector<uint8_t>& out,
         put32(p, kResult + 0x34, static_cast<uint32_t>(race.hits));
         put32(p, kResult + 0x88, static_cast<uint32_t>(race.hits));
         put32(p, 0xEB8, static_cast<uint32_t>(race.points));
-        put8(p, kCondition + 1, 2);
+        put8(p, kCondition + 1, race.tour ? 3 : 2);
         put8(p, 0xEE4, 0);
         put8(p, 0xEE5, 4);
         put32(p, 0xEE8, 1);
         put32(p, 0xEEC, 0);
         put32(p, 0xEFC, 0);
-        put8(p, 0xF8C, static_cast<uint32_t>(race.category));
-        put8(p, 0xF8D, 2);   // no ghost
-        for (size_t i = 0; i < 6; ++i) put32(p, 0xF90 + 4 * i, race.targets[i]);
+        if (!race.tour) {   // SEEN: all 0 in a file of RECORD TOUR
+            put8(p, 0xF8C, static_cast<uint32_t>(race.category));
+            put8(p, 0xF8D, 2);   // no ghost
+            for (size_t i = 0; i < 6; ++i) put32(p, 0xF90 + 4 * i, race.targets[i]);
+        }
     }
     put_steps(p, race.steps);
     for (size_t i = 0; i < 5; ++i) put32(p, kCameras + 4 * i, race.cameras[i]);
@@ -392,6 +395,7 @@ bool parse(const std::vector<uint8_t>& f, Preview& v) {
     v.night = p[7];
     v.kind = p[0xED0];
     v.race_type = p[0xEE4];
+    v.mode = p[0xED1];
     v.rival_id = static_cast<int>(get32(f, 16 + 0xEF0));
     v.gym_level = p[0xF40];
     v.days = static_cast<int32_t>(get32(f, 16 + 0xEE8));
@@ -420,7 +424,7 @@ std::array<Slot, kSlots> list(const std::string& root, Set set, const Preview& r
 
 Set set_of(const Preview& race, bool ghost) {
     if (ghost) return race.kind == 1 ? Set::kGhostCa : Set::kGhostTa;
-    return !race.record() ? Set::kConquest : race.kind == 1 ? Set::kCaAttack : Set::kTimeAttack;
+    return !race.record() ? Set::kConquest : race.tour() ? Set::kTour : race.kind == 1 ? Set::kCaAttack : Set::kTimeAttack;
 }
 
 bool write(const std::string& root, const IFileSource& game, int slot, const std::vector<uint8_t>& file, std::string& backup, std::string& err,
@@ -432,7 +436,7 @@ bool write(const std::string& root, const IFileSource& game, int slot, const std
     }
     std::string tail;
     if (!title_tail(game, v, slot, tail, err)) return false;
-    static constexpr uint32_t kTitle[5] = {1, 2, 3, 5, 6};   // table 0x3C78A0
+    static constexpr uint32_t kTitle[6] = {1, 2, 3, 5, 6, 4};   // table 0x3C78A0
     const Set set = set_of(v, ghost);
     return saveio::write_folder(root, slot_name(slot, set, v), game, kTitle[static_cast<size_t>(set)], tail, file, backup, err);
 }

@@ -190,7 +190,7 @@ void derive_chassis(const uint8_t* rec, const CarTune& tune, const float ride[2]
 // (0.8 + 0.04 * grade) * factor * weather. The grade depends on the weather, the tyre compound (car record +0x29 front, +0x2D rear) and its
 // level (+0x2A, +0x2E, 0..5); the loose kinds 1 and 8 have their own grade table. Only a rival car (record+0xC4 = 2: full level, 3: its own
 // level) gets the compound for the weather at the start (FUN_002C3A50, FUN_00327370); the others keep the tyres they have.
-bool load_surface_mu(const IFileSource& game, int course, int weather, const uint8_t* record, bool rival, CarSpec& s, std::string& err) {
+bool load_surface_mu(const IFileSource& game, int course, int weather, const uint8_t* record, bool rival, bool keep_tyres, CarSpec& s, std::string& err) {
     static constexpr uint32_t kTyres[6] = {1, 2, 3, 0, 2, 3};
     const uint32_t w = static_cast<uint32_t>(std::clamp(weather, 0, 5));
     const int type = record ? record[0xC4] : 2;
@@ -198,7 +198,7 @@ bool load_surface_mu(const IFileSource& game, int course, int weather, const uin
         const int steps = type == 2 ? 5 : record[0x2A + 4 * a];
         const F level = F(static_cast<float>(steps)) / F(5.0f);
         uint32_t compound = record ? std::min<uint32_t>(record[0x29 + 4 * a], 3u) : 0;
-        if ((type == 2 || type == 3) && steps != 0) compound = course == 11 ? 0 : kTyres[w];
+        if (!keep_tyres && (type == 2 || type == 3) && steps != 0) compound = course == 11 ? 0 : kTyres[w];
         uint8_t road[8], loose[8], factor[36], wet[4];
         if (!cardb::elf_read(game, 0x3966F0 + 32 * w + 8 * compound, road, sizeof road, err) ||
             !cardb::elf_read(game, 0x3967B0 + 8 * compound, loose, sizeof loose, err) ||
@@ -371,7 +371,7 @@ bool CarPhysics::load_spec(const IFileSource& game, uint32_t car_id, const CarTu
 
     const float ride[2] = {tuned.ride_f, tuned.ride_r};
     derive_chassis(rec, tune, ride, spec_);
-    if (!load_surface_mu(game, course, weather, tune.record, tune.rival, spec_, err)) return false;
+    if (!load_surface_mu(game, course, weather, tune.record, tune.rival, tune.keep_tyres, spec_, err)) return false;
     if (spec_.drive_layout == 2) {   // spec+0xBC, from the table of the split type (DB+0x168, FUN_00172D40)
         uint8_t ptr[4], gain[4];
         if (!cardb::elf_read(game, 0x396AA0 + 4 * le32(rec + 0x168), ptr, sizeof ptr, err) || !cardb::elf_read(game, le32(ptr) + 8, gain, sizeof gain, err))

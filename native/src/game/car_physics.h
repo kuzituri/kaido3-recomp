@@ -143,6 +143,7 @@ struct CarTune {
     int flame_part = 0;                    // record+0x1B: level of the part behind the exhaust flames
     const uint8_t* record = nullptr;       // the whole record (car_tuning.h): parts and the other settings; null = a stock car
     bool rival = false;                    // race entry +0x6A0 bit 2, the car of a rival: lower centre of mass, the same grip on every road
+    bool keep_tyres = false;               // RECORD TOUR: its own tyres are on the car, FUN_002C3A50 is not called
 };
 
 struct CarInput {

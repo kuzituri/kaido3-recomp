@@ -180,7 +180,7 @@ The car with the higher value gets the first number:
 |---|---|---|---|---|---|
 | higher / lower | 2.0/1.0 | 1.8/1.2 | 1.7/1.3 | 1.6/1.4 | 1.5/1.5 |
 
-**Contact damage** (per car, when *( *(car+0x15C)+0xE4) is non-null = the last contact record of the frame; the walls are done after the cars, so a wall
+**Contact damage** (per car, when *( *(car+0x15C)+0xE4) is non-null = the last contact record of the frame (for walls this is the FIRST contact in the order in which the port solves them, SEEN in a trace of the LOSS TIME sum); the walls are done after the cars, so a wall
 wins over the other car): FUN_001581D0(obj)==0 (no other body = **wall**) → dmg = k1·40; else (**other car**) only if SP > 3000, dmg = k2·10. Then
 dmg = max(dmg, dmg·x/1000), x = obj+0x40 = the impulse along the normal without the restitution (FUN_0016E540 wall, FUN_0016E310 car). SP = max(SP−dmg, 0). k1 = k2 = 1.0, except k1 = 0.5 if car0 descriptor byte +0x6A0 bit 1.
 Only the wall sets the bit for the trail on the bar.
