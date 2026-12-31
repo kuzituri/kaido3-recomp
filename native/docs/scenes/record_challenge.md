@@ -120,6 +120,11 @@ GO ATTACK: state 0xD, race of mode 0 and kind 2 (FUN_002CD0A0) on the full cours
 
 Compared with rc7 (HAKONE, daytime, before the start): 36.9 to 39.8 dB in both fields. **Not ported**: the ghost, the replay file.
 
+**The car just before the race (CODE FUN_003196A0, called by FUN_002C5C40; SEEN in the memory of the game).** A NORMAL CAR gets other tyres than its own: part id 0x23F fine, 0x245 rain or storm, 0x24C snow
+or snowstorm, 0x239 fog and always on the LONG COURSE; the brake pads 0x227 (not for maker 0x11); SPRING RATE at the rear (`+0x5D`) by the drive at DB+0x2F6: 0 -> 5, 1 or 2 -> -2, 4 -> 4; HAND BRAKE WORK
+(`+0x66`) 2. Cars of maker 0x11 in the other categories get 0x241 / 0x247 / 0x24D / 0x23B and the two settings, no pads. Port: `game::fit_record_car`. With it the 140 values of the car that the physics uses equal
+the ones in the memory of the game, and the first 80 frames of a race have the same speed to 0.0001 m/s.
+
 ## 8. Result of TIME ATTACK on a long course (CODE FUN_001E3130, FUN_001E1050, FUN_001EB450; SEEN rc8)
 
 - Page kind 5, popup kind 3 (table 0x3D5BC0): RETRY, REPLAY, REPLAY SAVE, GHOST save, EXIT; after RETIRE only the first and the last can be chosen. `BattleResult::RecordInfo`, `BattleHud::draw_record_result`.

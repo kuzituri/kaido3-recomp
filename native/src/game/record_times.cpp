@@ -155,6 +155,21 @@ void buy_course(saveio::SaveData& save, int course, int price) {
     put32(save, 0xD4E8, save.u32(0xD4E8) | 1u << course);
 }
 
+void fit_record_car(const PartList& parts, uint8_t* record, int course, int weather, bool normal, int maker, int drive) {
+    constexpr int kOwnMaker = 0x11, kLongCourse = 10, kBrakePads = 0x227;
+    if (!normal && maker != kOwnMaker) return;
+    // Tyres: fine, rain and storm, snow and snowstorm, fog and the LONG COURSE.
+    static constexpr int kNormal[4] = {0x23F, 0x245, 0x24C, 0x239}, kOther[4] = {0x241, 0x247, 0x24D, 0x23B};
+    static constexpr int kKind[6] = {0, 1, 2, 3, 1, 2};
+    if (weather >= 0 && weather < 6) parts.fit(record, parts.part((normal ? kNormal : kOther)[course == kLongCourse ? 3 : kKind[weather]]));
+    if (normal && maker != kOwnMaker) parts.fit(record, parts.part(kBrakePads));
+    // SPRING RATE at the rear, HAND BRAKE WORK.
+    if (drive == 4) record[0x5D] = 4;
+    else if (drive == 1 || drive == 2) record[0x5D] = 0xFE;
+    else if (drive == 0) record[0x5D] = 5;
+    record[0x66] = 2;
+}
+
 RecordTarget record_target(const IFileSource& game, int course, int dir) {
     BuildToc toc;
     std::vector<uint8_t> raw;

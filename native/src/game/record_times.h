@@ -6,6 +6,7 @@
 
 #include "formats/save_data.h"
 #include "formats/toc.h"
+#include "game/part_list.h"
 
 namespace game {
 
@@ -30,10 +31,15 @@ int record_points(const saveio::SaveData& save, const RecordRun& run, const Reco
 int record_store(saveio::SaveData& save, const RecordRun& run, int points);
 // The 20 characters of a finished run. FUN_001B0010, FUN_00386920.
 std::string record_password(const RecordRun& run);
-// Target of a course from the disc.
 // RECORD POINT EXCHANGE: a course (index of the list) is paid and can be raced.
 void buy_course(saveio::SaveData& save, int course, int price);
 
+// The tyres of the course and the weather, the brake pads and two settings that the game gives a NORMAL CAR (and, but for the pads, every
+// car of maker 0x11) just before the race. course: index of the list; weather: as course_weather(); maker, drive: car database +0x2F5, +0x2F6.
+// FUN_003196A0.
+void fit_record_car(const PartList& parts, uint8_t* record, int course, int weather, bool normal, int maker, int drive);
+
+// Target of a course from the disc.
 RecordTarget record_target(const IFileSource& game, int course, int dir);
 
 }  // namespace game

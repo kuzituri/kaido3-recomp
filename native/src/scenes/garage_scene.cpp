@@ -325,7 +325,16 @@ void GarageScene::start_record_race(int64_t first_label, const RecordRace& race)
     practice_.course = race.course;
     practice_.kind = 2;
     practice_.assist = race.car.assist ? 0 : 1;
-    borrow_car(race.car.rec.data(), false);
+    game::PartList parts;
+    std::string err;
+    if (parts.load(*game_, err)) {
+        RecordCar& c = record_request_.car;
+        game::fit_record_car(parts, c.rec.data(), race.course, game::course_weather(game::course_of_list(race.course), race.weather),
+                             race.category == 0, c.maker, c.drive);
+    } else {
+        log_error("record: parts of the car: %s", err.c_str());
+    }
+    borrow_car(record_request_.car.rec.data(), false);
     start_race(first_label, first_label);
     if (log_) log_info("record: TIME ATTACK course=%d dir=%d weather=%d night=%d car=%d (first draw label %lld)",
                        race.course, race.dir, race.weather, race.night, race.car.model, static_cast<long long>(first_label));
