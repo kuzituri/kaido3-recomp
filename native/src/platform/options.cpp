@@ -105,6 +105,8 @@ bool parse_options(int argc, char** argv, Options& out, std::string& err) {
         } else if (a == "--input-script") {
             if (!next(out.input_script)) return false;
             out.input_script_set = true;
+        } else if (a == "--input-script-2") {
+            if (!next(out.input_script2)) return false;
         } else if (a == "--input-vsync-offset") {
             std::string v;
             if (!next(v)) return false;

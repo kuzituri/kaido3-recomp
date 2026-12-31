@@ -76,6 +76,8 @@ struct App {
     InputScript script;        // --input-script: the only input source when given
     LiveInput live;            // keyboard and gamepad otherwise
     PadTracker pad_tracker;    // pressed / triggered per tick
+    InputScript script2;       // --input-script-2: the second pad
+    PadTracker pad2_tracker;
     uint16_t logged_mask = 0;  // --input-log: last mask printed
 };
 
@@ -567,6 +569,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         const size_t n = app->script.parse(app->opt.input_script);
         log_info("input: script with %zu entries (tick n = oracle vsync n%+d, script time vsync/60)", n,
                  app->opt.input_vsync_offset);
+        app->script2.parse(app->opt.input_script2);
     } else {
         app->live.init();
     }
@@ -671,11 +674,19 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
             app->logged_mask = pad.pressed;
         }
         app->scene->set_pad(pad);
+        const bool scripted = app->opt.input_script_set;
+        app->scene->set_second_pad(
+            app->pad2_tracker.advance(app->ticks, scripted ? app->script2.at_tick(app->ticks + static_cast<uint64_t>(app->opt.input_vsync_offset)) : app->live.sample_second()),
+            scripted ? !app->opt.input_script2.empty() : app->live.second_connected());
         app->scene->tick();
         audio::sound().tick();
         // Only for a person who plays: automated runs never touch the pad, and a window in the background does not get its input.
         if (!app->opt.fixed_step && !app->opt.input_script_set)
-            app->live.set_vibration(SDL_GetKeyboardFocus() ? app->scene->vibration() : uint8_t{0});
+        {
+            const bool focus = SDL_GetKeyboardFocus() != nullptr;
+            app->live.set_vibration(focus ? app->scene->vibration() : uint8_t{0});
+            app->live.set_vibration_second(focus ? app->scene->vibration2() : uint8_t{0});
+        }
         ++app->ticks;
         ++app->stat_ticks;
     }

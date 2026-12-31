@@ -26,13 +26,20 @@ public:
 
     // Strength of the pad's large motor after the last tick, 0 (off) .. 255.
     virtual uint8_t vibration() const { return 0; }
+    virtual uint8_t vibration2() const { return 0; }   // of the second pad
 
     // Pad state of the tick being run. The main loop calls set_pad() before each tick(). No scene reads it yet.
     void set_pad(const PadFrame& pad) { pad_ = pad; }
     const PadFrame& pad() const { return pad_; }
+    // The second pad (VS BATTLE).
+    void set_second_pad(const PadFrame& pad, bool connected) { pad2_ = pad; pad2_on_ = connected; }
+    const PadFrame& pad2() const { return pad2_; }
+    bool second_pad() const { return pad2_on_; }
 
     bool finished = false;
 
 private:
     PadFrame pad_;
+    PadFrame pad2_;
+    bool pad2_on_ = false;
 };

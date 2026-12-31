@@ -41,6 +41,7 @@ struct Options {
     // oracle's PS2X_INPUT_SCRIPT with PS2X_INPUT_SCRIPT_VSYNC=1, see native/docs/DESIGN.md section 16).
     bool input_script_set = false;
     std::string input_script;
+    std::string input_script2;   // the second pad of scripted runs (empty: not connected)
     // --input-vsync-offset N: native tick t reads the script at oracle vsync t + N. The oracle's presented-frame index
     // runs N vsyncs behind its vsync counter (16 in the frames_modesel reference run, 13 in frames_opskip; it varies per
     // oracle run because the oracle paces vblank on host time).

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "input/pad_state.h"
 #include "platform/log.h"
@@ -44,6 +45,11 @@ void LiveInput::shutdown() {
         SDL_CloseGamepad(gamepad_);
         gamepad_ = nullptr;
     }
+    if (gamepad2_) {
+        set_vibration_second(0);
+        SDL_CloseGamepad(gamepad2_);
+        gamepad2_ = nullptr;
+    }
     if (gamepad_subsystem_) {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
         gamepad_subsystem_ = false;
@@ -51,17 +57,21 @@ void LiveInput::shutdown() {
 }
 
 void LiveInput::open_first_available() {
-    if (gamepad_) return;
+    if (gamepad_ && gamepad2_) return;
     int count = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
-    if (ids) {
-        for (int i = 0; i < count && !gamepad_; ++i) gamepad_ = SDL_OpenGamepad(ids[i]);
-        SDL_free(ids);
+    if (!ids) return;
+    for (int i = 0; i < count; ++i) {
+        if (gamepad_ && SDL_GetGamepadID(gamepad_) == ids[i]) continue;
+        if (gamepad2_ && SDL_GetGamepadID(gamepad2_) == ids[i]) continue;
+        SDL_Gamepad*& slot = !gamepad_ ? gamepad_ : gamepad2_;
+        if (slot) break;
+        slot = SDL_OpenGamepad(ids[i]);
+        if (!slot) continue;
+        const char* name = SDL_GetGamepadName(slot);
+        log_info("input: gamepad \"%s\" connected (player %d)", name ? name : "unnamed", &slot == &gamepad_ ? 1 : 2);
     }
-    if (gamepad_) {
-        const char* name = SDL_GetGamepadName(gamepad_);
-        log_info("input: gamepad \"%s\" connected", name ? name : "unnamed");
-    }
+    SDL_free(ids);
 }
 
 void LiveInput::handle_event(const SDL_Event& event) {
@@ -73,22 +83,31 @@ void LiveInput::handle_event(const SDL_Event& event) {
             log_info("input: gamepad removed");
             SDL_CloseGamepad(gamepad_);
             gamepad_ = nullptr;
-            open_first_available();  // another pad may still be connected
+            std::swap(gamepad_, gamepad2_);  // the other pad takes the first place
+            open_first_available();
+        } else if (gamepad2_ && SDL_GetGamepadID(gamepad2_) == event.gdevice.which) {
+            log_info("input: gamepad of player 2 removed");
+            SDL_CloseGamepad(gamepad2_);
+            gamepad2_ = nullptr;
+            open_first_available();
         }
     }
 }
 
-void LiveInput::set_vibration(uint8_t large) {
+void LiveInput::set_vibration(uint8_t large) { drive_motor(gamepad_, motor_, large); }
+void LiveInput::set_vibration_second(uint8_t large) { drive_motor(gamepad2_, motor2_, large); }
+
+void LiveInput::drive_motor(SDL_Gamepad* gamepad, Motor& motor, uint8_t large) {
     constexpr int kRefreshTicks = 15;       // a constant value is sent again before kDurationMs ends
     constexpr Uint32 kDurationMs = 500;
-    if (!gamepad_) {
-        vibration_ = 0;
+    if (!gamepad) {
+        motor.value = 0;
         return;
     }
-    if (large == vibration_ && (large == 0 || ++vibration_age_ < kRefreshTicks)) return;
-    vibration_ = large;
-    vibration_age_ = 0;
-    SDL_RumbleGamepad(gamepad_, static_cast<Uint16>(large * 257), 0, large ? kDurationMs : 0);
+    if (large == motor.value && (large == 0 || ++motor.age < kRefreshTicks)) return;
+    motor.value = large;
+    motor.age = 0;
+    SDL_RumbleGamepad(gamepad, static_cast<Uint16>(large * 257), 0, large ? kDurationMs : 0);
 }
 
 PadInput LiveInput::sample() const {
@@ -122,37 +141,50 @@ PadInput LiveInput::sample() const {
     if (m & pad::kL2) out.l2 = 0xFF;
     if (m & pad::kR2) out.r2 = 0xFF;
 
-    // Gamepad (SDL's layout: south/east/west/north are the bottom/right/left/top face buttons).
-    if (gamepad_) {
-        auto btn = [this](SDL_GamepadButton b) { return SDL_GetGamepadButton(gamepad_, b); };
-        auto axis = [this](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(gamepad_, a); };
-        const float lx = axis(SDL_GAMEPAD_AXIS_LEFTX) / 32767.0f;
-        const float ly = axis(SDL_GAMEPAD_AXIS_LEFTY) / 32767.0f;
-        on(btn(SDL_GAMEPAD_BUTTON_DPAD_UP) || ly < -kStickThreshold, pad::kUp);
-        on(btn(SDL_GAMEPAD_BUTTON_DPAD_DOWN) || ly > kStickThreshold, pad::kDown);
-        on(btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || lx < -kStickThreshold, pad::kLeft);
-        on(btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx > kStickThreshold, pad::kRight);
-        on(btn(SDL_GAMEPAD_BUTTON_SOUTH), pad::kCross);
-        on(btn(SDL_GAMEPAD_BUTTON_EAST), pad::kCircle);
-        on(btn(SDL_GAMEPAD_BUTTON_WEST), pad::kSquare);
-        on(btn(SDL_GAMEPAD_BUTTON_NORTH), pad::kTriangle);
-        on(btn(SDL_GAMEPAD_BUTTON_START), pad::kStart);
-        on(btn(SDL_GAMEPAD_BUTTON_BACK), pad::kSelect);
-        on(btn(SDL_GAMEPAD_BUTTON_LEFT_STICK), pad::kL3);
-        on(btn(SDL_GAMEPAD_BUTTON_RIGHT_STICK), pad::kR3);
-        on(btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER), pad::kL1);
-        on(btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER), pad::kR1);
-        on(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > kTriggerThreshold, pad::kL2);
-        on(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > kTriggerThreshold, pad::kR2);
-
-        if (btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT)) out.dpad |= pad::kLeft;
-        if (btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) out.dpad |= pad::kRight;
-        out.lx = stick_byte(axis(SDL_GAMEPAD_AXIS_LEFTX));
-        out.rx = stick_byte(axis(SDL_GAMEPAD_AXIS_RIGHTX));
-        out.ry = stick_byte(axis(SDL_GAMEPAD_AXIS_RIGHTY));
-        out.l2 = std::max(out.l2, trigger_byte(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER)));
-        out.r2 = std::max(out.r2, trigger_byte(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)));
-    }
+    if (gamepad_) read_gamepad(gamepad_, out, m);
     out.pressed = m;
     return out;
+}
+
+PadInput LiveInput::sample_second() const {
+    PadInput out;
+    uint16_t m = 0;
+    if (gamepad2_) read_gamepad(gamepad2_, out, m);
+    out.pressed = m;
+    return out;
+}
+
+// Gamepad (SDL's layout: south/east/west/north are the bottom/right/left/top face buttons).
+void LiveInput::read_gamepad(SDL_Gamepad* gamepad, PadInput& out, uint16_t& m) {
+    auto on = [&m](bool down, uint16_t bit) {
+        if (down) m |= bit;
+    };
+    auto btn = [gamepad](SDL_GamepadButton b) { return SDL_GetGamepadButton(gamepad, b); };
+    auto axis = [gamepad](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(gamepad, a); };
+    const float lx = axis(SDL_GAMEPAD_AXIS_LEFTX) / 32767.0f;
+    const float ly = axis(SDL_GAMEPAD_AXIS_LEFTY) / 32767.0f;
+    on(btn(SDL_GAMEPAD_BUTTON_DPAD_UP) || ly < -kStickThreshold, pad::kUp);
+    on(btn(SDL_GAMEPAD_BUTTON_DPAD_DOWN) || ly > kStickThreshold, pad::kDown);
+    on(btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || lx < -kStickThreshold, pad::kLeft);
+    on(btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx > kStickThreshold, pad::kRight);
+    on(btn(SDL_GAMEPAD_BUTTON_SOUTH), pad::kCross);
+    on(btn(SDL_GAMEPAD_BUTTON_EAST), pad::kCircle);
+    on(btn(SDL_GAMEPAD_BUTTON_WEST), pad::kSquare);
+    on(btn(SDL_GAMEPAD_BUTTON_NORTH), pad::kTriangle);
+    on(btn(SDL_GAMEPAD_BUTTON_START), pad::kStart);
+    on(btn(SDL_GAMEPAD_BUTTON_BACK), pad::kSelect);
+    on(btn(SDL_GAMEPAD_BUTTON_LEFT_STICK), pad::kL3);
+    on(btn(SDL_GAMEPAD_BUTTON_RIGHT_STICK), pad::kR3);
+    on(btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER), pad::kL1);
+    on(btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER), pad::kR1);
+    on(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > kTriggerThreshold, pad::kL2);
+    on(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > kTriggerThreshold, pad::kR2);
+
+    if (btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT)) out.dpad |= pad::kLeft;
+    if (btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) out.dpad |= pad::kRight;
+    out.lx = stick_byte(axis(SDL_GAMEPAD_AXIS_LEFTX));
+    out.rx = stick_byte(axis(SDL_GAMEPAD_AXIS_RIGHTX));
+    out.ry = stick_byte(axis(SDL_GAMEPAD_AXIS_RIGHTY));
+    out.l2 = std::max(out.l2, trigger_byte(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER)));
+    out.r2 = std::max(out.r2, trigger_byte(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)));
 }
