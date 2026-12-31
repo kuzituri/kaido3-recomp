@@ -14,6 +14,8 @@
 namespace game {
 namespace {
 
+constexpr uint32_t kTocRpPrice = 3137;
+constexpr size_t kRecordPoints = 0xEC68;     // s16
 constexpr uint32_t kTocPartPrice = 3134;       // u32 price per part id (782 ids)
 constexpr uint32_t kUsedTableVa = 0x3C74E0;    // 21 floats, mode 2 mileage depreciation
 constexpr uint32_t kUsedK23TableVa = 0x3C7540; // 21 floats, mode 3 mileage depreciation
@@ -146,6 +148,7 @@ bool load_dealer_data(const IFileSource& game, DealerData& out, std::string& err
     for (size_t i = 0; i < out.part_price.size(); ++i) {
         out.part_price[i] = rd_u32(prices_raw, i * 4);
     }
+    out.rp_price = rp_prices(game);
     auto read_tbl = [&](uint32_t va, std::array<float, 21>& dst) {
         uint8_t raw[21 * 4];
         if (!cardb::elf_read(game, va, raw, sizeof(raw), err)) return false;
@@ -256,6 +259,44 @@ std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std
         if (e && e[cardb::kCarDbMakerOff] == static_cast<uint8_t>(maker)) out.push_back(m);
     }
     return out;
+}
+
+std::vector<int32_t> rp_prices(const IFileSource& game) {
+    BuildToc toc;
+    std::vector<uint8_t> raw;
+    std::string err;
+    if (!toc.load(game, err) || !toc.read_entry(game, kTocRpPrice, raw, err)) return {};
+    std::vector<int32_t> out(raw.size() / 4);
+    for (size_t i = 0; i < out.size(); ++i) out[i] = static_cast<int32_t>(rd_u32(raw, i * 4));
+    return out;
+}
+
+std::vector<int> cars_to_exchange(const saveio::SaveData& save, const std::vector<int32_t>& prices, int maker, const std::vector<uint8_t>& car_db) {
+    std::vector<int> out;
+    if (!save.usable()) return out;
+    const int n = std::min(kDealerMaxModels, static_cast<int>(prices.size()));
+    for (int m = 0; m < n; ++m) {
+        if (prices[static_cast<size_t>(m)] < 0 || bit_is_set(save, kPoolRecord, m)) continue;
+        if (maker >= 0) {
+            const uint8_t* e = db_entry(car_db, m);
+            if (!e || e[cardb::kCarDbMakerOff] != static_cast<uint8_t>(maker)) continue;
+        }
+        out.push_back(m);
+    }
+    return out;
+}
+
+std::vector<int> makers_to_exchange(const saveio::SaveData& save, const DealerData& data) {
+    std::vector<int> out;
+    for (int mk = 0; mk < kDealerMaxMakers; ++mk)
+        if (!cars_to_exchange(save, data.rp_price, mk, data.car_db).empty()) out.push_back(mk);
+    return out;
+}
+
+void exchange_car(saveio::SaveData& save, int model, int price) {
+    if (!save.usable()) return;
+    set_bit(save, kPoolRecord, model, true);
+    wr_s16(save.sys, kRecordPoints, static_cast<int16_t>(rd_s16(save.sys, kRecordPoints) - price));
 }
 
 std::vector<int> makers_on_sale(const saveio::SaveData& save, const std::vector<uint8_t>& car_db, size_t pool) {

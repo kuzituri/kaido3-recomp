@@ -50,6 +50,7 @@ struct Record {
     bool confirming() const { return page == Page::kConfirm || page == Page::kCategory || page == Page::kNotice; }
     int64_t leave = -1;        // press that leaves the screen
     Goal goal = Goal::kNone;
+    bool formed = false;   // the backdrop does not come in again (back from RECORD POINT EXCHANGE)
 
 private:
     void turn(int64_t L, Page to);

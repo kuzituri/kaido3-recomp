@@ -56,6 +56,11 @@ Course::Event Course::tick_dialog(int64_t L, uint16_t edges) {
     if (dialog_out >= 0 || L <= dialog_from + kDialogIn) return Event::kNone;
     const auto pressed = [&](uint16_t b) { return (edges & b) != 0; };
     const bool ok = pressed(pad::kCross) || pressed(pad::kCircle), cancel = pressed(pad::kTriangle) || pressed(pad::kSquare);
+    if (cancel && dialog == Dialog::kAsk) {   // only moves to NO (FUN_00355290)
+        ask = 1;
+        blink = L;
+        return Event::kCancel;
+    }
     if (ok || cancel) {
         if (dialog == Dialog::kDone) {   // the notice stays while the picture fades
             if ((mask & (mask - 1)) == 0) {
@@ -67,7 +72,7 @@ Course::Event Course::tick_dialog(int64_t L, uint16_t edges) {
             }
             return ok ? Event::kOk : Event::kCancel;
         }
-        const bool yes = dialog == Dialog::kAsk && ok && ask == 0;
+        const bool yes = dialog == Dialog::kAsk && ask == 0;
         dialog_next = !yes ? Dialog::kNone : points < prices[static_cast<size_t>(course)] ? Dialog::kShort : Dialog::kDone;
         dialog_out = L;
         return ok && (dialog != Dialog::kAsk || yes) ? Event::kOk : Event::kCancel;

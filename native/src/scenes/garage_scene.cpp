@@ -2489,19 +2489,21 @@ void GarageScene::start_day_shop(int64_t first_label) {
     if (log_) log_info("day_shop: start, first draw label %lld", static_cast<long long>(first_label));
 }
 
-void GarageScene::start_record_cars(int64_t first_label, int category) {
+void GarageScene::start_record_cars(int64_t first_label, int category, bool exchange) {
     start_day_shop(first_label);
     dealer_silent_load_ = {};   // no car behind the first page
     dealer_ring_from_ = -1;
     record_cars_on_ = true;
-    day_shop_.open_record(first_label, category, save_ && save_->usable() && save_->u8(0x21D40) != 0, save_.get(), dealer_data_, day_shop_lens_);
+    if (exchange) day_shop_.open_exchange(first_label, save_.get(), dealer_data_, day_shop_lens_);
+    else day_shop_.open_record(first_label, category, save_ && save_->usable() && save_->u8(0x21D40) != 0, save_.get(), dealer_data_, day_shop_lens_);
     day_shop_log_ = {};
     day_shop_log_.keep(first_label - 1, day_shop_);
-    if (category != 0) load_dealer_car(first_label, true, false, dayshop::car_load_first_wait());
+    if (category != 0 && !exchange) load_dealer_car(first_label, true, false, dayshop::car_load_first_wait());
 }
 
 GarageScene::RecordCar GarageScene::leave_record_cars(int64_t L) {
     RecordCar c;
+    day_shop_.take_car(save_.get());
     if (day_shop_.record_left == dayshop::DayShop::Left::kChosen && save_) {
         c.chosen = true;
         c.assist = day_shop_.ask_cursor == 0;
@@ -2559,7 +2561,7 @@ void GarageScene::load_dealer_car(int64_t L, bool owned, bool silent, int64_t mi
     dealer_ring_from_ = L;
     dealer_ring_first_ = L <= day_shop_.entry_from;   // it turns already under the black screen
     dealer_ring_ready_ = -1;
-    dealer_car_wait_until_ = L + min_wait + (record_cars_on_ ? load_waits::frames(!owned ? 14 : min_wait == dayshop::car_load_first_wait() ? 37 : 24) : 0);
+    dealer_car_wait_until_ = L + min_wait + (record_cars_on_ ? load_waits::frames(!owned ? (day_shop_.exchange && min_wait != dayshop::car_load_first_wait() ? 3 : 14) : min_wait == dayshop::car_load_first_wait() ? 37 : 24) : 0);
     day_shop_.set_car_ready(false);
     dealer_silent_load_ = std::async(std::launch::async, [this, sv = std::move(sv)] {
         std::string err;
@@ -2715,7 +2717,7 @@ void GarageScene::tick_day_shop(int64_t L, const PadFrame& in) {
     }
     // Trigger 3D car load when entering state 1 or state 6 via fade/panel transition.
     if ((day_shop_.mode == Mode::kNewCar && day_shop_.state == St::kCars) &&
-        (prev_mode != Mode::kNewCar || (prev_state != St::kCars && prev_state != St::kColours && prev_state != St::kPayment && prev_state != St::kShift))) {
+        (prev_mode != Mode::kNewCar || (prev_state != St::kCars && prev_state != St::kColours && prev_state != St::kPayment && prev_state != St::kShift && prev_state != St::kBuyCar && prev_state != St::kCarShort))) {
         load_dealer_car(L, false, false, dayshop::car_load_first_wait());
     } else if (day_shop_.mode == Mode::kNewCar && day_shop_.state == St::kTradeCar && prev_state != St::kTradeCar &&
                prev_state != St::kTradeChoice && prev_state != St::kShift) {
@@ -2820,7 +2822,7 @@ void GarageScene::draw_day_shop(int64_t L, GsBatch& gs) {
         const bool loading = dealer_ring_from_ >= 0 && L >= dealer_ring_from_ && (dealer_ring_ready_ < 0 || L < dealer_ring_ready_);
         if (g3d_ok_ && car_ok_ && !loading) {
             const double yaw = modelxf::turntable_yaw_deg(dealer_turn_from_ >= 0 ? static_cast<int>(L - dealer_turn_from_) : 0);
-            if (v.record) use_reflection(Garage3D::kRoomNotice);
+            if (v.record && !v.exchange) use_reflection(Garage3D::kRoomNotice);
             else reflect_room(true);
             g3d_.emit(gs, yaw, kStageAll, [&]() {
                 std::vector<GsDraw> bd;

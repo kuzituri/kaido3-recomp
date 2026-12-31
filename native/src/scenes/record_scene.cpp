@@ -2,6 +2,7 @@
 
 #include "audio/sound_system.h"
 #include "game/course_table.h"
+#include "game/dealer.h"
 #include "game/record_times.h"
 #include "input/pad_state.h"
 #include "platform/log.h"
@@ -163,7 +164,8 @@ void RecordScene::tick() {
         return;
     }
     course_from_ = -1;
-    now_.left_to_buy[0] = true;
+    if (rp_prices_.empty()) rp_prices_ = game::rp_prices(*game_);
+    now_.left_to_buy[0] = !game::cars_to_exchange(kit_->save(), rp_prices_).empty();
     now_.left_to_buy[1] = !kit_->save().usable() || (~kit_->save().u32(0xD4E8) & 0x7FFFFu) != 0;
     now_.update(L);
     const Event e = now_.tick(L, pad().triggered);

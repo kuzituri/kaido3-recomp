@@ -112,7 +112,7 @@ public:
         int model = -1, maker = 0, drive = 0;
         std::array<uint8_t, game::kCarRecSize> rec{};
     };
-    void start_record_cars(int64_t first_label, int category);
+    void start_record_cars(int64_t first_label, int category, bool exchange = false);
     int64_t record_cars_exit() const { return record_cars_on_ ? day_shop_.exit_label() : -1; }
     RecordCar leave_record_cars(int64_t L);
     // RECORD CHALLENGE, TIME ATTACK: the race itself (record_challenge.md 7).

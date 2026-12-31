@@ -200,9 +200,15 @@ Screen 0x20: constructor FUN_00353520, vtable 0x3E3000, drawing FUN_00353B00 (co
 | 6, 7, 8 | courses: question 0xA5E, added 0xA5F, RP missing 0xA60 | 7, 6, 6 |
 
 - Courses: bits 0 to 18 that are not in the mask save + 0xD4E8; price = word 0 of BUILD.TOC 3138. Cars: those with a price >= 0 in the table `*0x500440 + 0x9C` (s32 a car, 0x108 cars) and not in
-  save + 0xD4C4 (9 words).
+  save + 0xD4C4 (9 words). The table is BUILD.TOC 3137 (0 = offered from the start).
 - The question opens on YES, up and down go round. YES with too few RP: notice, then the page again. After "added" the picture goes black, RP and mask change, and the next course that is left is shown;
   with none left the screen closes.
-- Ported: the courses (`Course::open_exchange`), in memory only. Guess: CANCEL on "added" acts as OK; the last course and the notice "all added" were not seen.
+- CANCEL on a question only moves to NO (FUN_00355290), on a notice it acts as OK.
+- Cars (SEEN xeh, xei): no title MAKER SELECT, no arrows with 7 makers or fewer, the backdrop of the makers comes in every time; no choice of the colour; environment 3 (the shops), not 4 as in the choice
+  of the car. After "added" the picture goes black (the notice stays): the maker's next car, else the makers that are left, else the menu. The frame of the maker stays lit while the page leaves.
+- Back in the sub menu the backdrop is in place from the first picture, only the two names come in.
+- Ported: courses `Course::open_exchange`, cars `DayShop::open_exchange`, in memory only. Not seen: the last course or car, the notices "all added", RP missing for a car, makers after a car that was
+  not the first maker's (guess: the cursor starts at the first one).
+- Measured, cars (xeh, xei): makers 40 to 48 dB, car 37 to 39, question and notice 36 to 48; 23 to 34 dB while a window opens or closes (fields of a moving window) and one frame while the ring starts 29.4.
 - Compared (both fields): sub menu 35.1 to 52 dB, the left part (names, price, questions, notices) 44 to 54 dB. The film is a few frames off and has no field phase of its own: whole frames 23 to 38 dB
   in the odd rows and while a window opens over a moving film. Change of the sub menu after the exit 34.7 and 35.2 dB at best in one frame (6700).

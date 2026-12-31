@@ -98,6 +98,7 @@ enum class DealerState {
     kChangeCar = 0xA,
     kNumberPlate = 0xB,
     kShift = 0x20,   // RECORD CHALLENGE only: the question SHIFT ASSIST
+    kBuyCar = 0x21, kCarAdded, kCarShort,   // RECORD POINT EXCHANGE: states 2, 3, 4 of screen 0x20
 };
 
 struct DayShop {
@@ -149,7 +150,14 @@ struct DayShop {
     bool exit_to_home_first_car() const { return bought_first_car; }
     bool exit_to_home_cancel() const { return leave_home_cancel; }
 
+    // The cars of RECORD POINT EXCHANGE (screen 0x20, record_challenge.md 16).
+    void open_exchange(int64_t from, const saveio::SaveData* save, const game::DealerData& data, const SeqLens& lens);
+    void take_car(saveio::SaveData* save);   // the car is paid once the picture is black
+    int rp_price(const game::DealerData& data) const;
+
     bool record = false;
+    bool exchange = false;
+    int bought = -1, bought_rp = 0;
     int record_category = 0;      // 0 NORMAL CAR, 1 PLAYER'S CAR
     bool record_assist = false;   // the setting of OPTION: where the question opens
     bool manual_ok = true;        // NO can be chosen (not for a car without a clutch, car database +0x1A0)

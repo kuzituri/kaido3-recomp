@@ -30,6 +30,7 @@ public:
     void start(int64_t first_label, int item = 0);
     void back(int64_t first_label, bool cancelled);   // the attack goes on
     void after_race(int64_t first_label);
+    void after_exchange(int64_t first_label);
     void set_save(std::shared_ptr<saveio::SaveData> save) { save_ = std::move(save); }   // RECORD POINT EXCHANGE changes it in memory
     Record& attack() { return now_; }
     void set_last_run(const std::array<int, 4>& race) { last_run_ = race; }   // can be raced again as a ghost
@@ -37,7 +38,7 @@ public:
     Record::Goal goal() const { return now_.goal; }
     int64_t best_ms() const;   // BEST TIME of the chosen course, -1 = none
     std::vector<int64_t> best_parts() const;   // LOSS TIME, then the sections of the record; empty = none
-    int64_t exit_label() const { return now_.leave >= 0 && now_.goal != Record::Goal::kCourse ? now_.leave + kFadeOut + load_waits::frames(now_.goal == Record::Goal::kRace ? 368 : 14, 1) : -1; }   // first label of the next screen
+    int64_t exit_label() const { return now_.leave >= 0 && now_.goal != Record::Goal::kCourse ? now_.leave + kFadeOut + load_waits::frames(now_.goal == Record::Goal::kRace ? 368 : now_.goal == Record::Goal::kCars && now_.item == Record::kExchange ? 44 : 14, 1) : -1; }   // first label of the next screen
 
 private:
     bool log_;
@@ -52,7 +53,7 @@ private:
     void tick_ghosts(int64_t L);
     std::string root_;
     std::shared_ptr<saveio::SaveData> save_;
-    void after_exchange(int64_t first_label);
+    std::vector<int32_t> rp_prices_;
     theater::ReplayTheater ghosts_;                          // screen 0x23
     theater::ReplayTheaterLog ghosts_log_;
     replayio::Race ghost_run_;

@@ -24,6 +24,7 @@ struct DealerData {
     bool valid = false;
     std::vector<uint8_t> car_db;           // BUILD.TOC 2870 (264 * 0x1C00 bytes)
     std::vector<uint32_t> part_price;      // BUILD.TOC 3134 (u32 per part id, units of 1,000 CP)
+    std::vector<int32_t> rp_price;         // BUILD.TOC 3137: RP of a car in RECORD POINT EXCHANGE, below 0 not offered
     std::array<float, 21> used_tbl{};      // ELF 0x3C74E0 (mode 2 mileage depreciation)
     std::array<float, 21> used_k23_tbl{};  // ELF 0x3C7540 (mode 3 mileage depreciation, kind 2/3)
     std::array<float, 21> trade_tbl{};     // ELF 0x3C75A0 (mode 5 mileage depreciation)
@@ -54,6 +55,12 @@ int32_t tuning_price(const std::array<uint8_t, kCarRecSize>& record, const Deale
 
 // Cars on sale for `maker` (bit set sys+0x3BE0, cardb+0x2F5 == maker), ascending model id.
 std::vector<int> cars_on_sale(const saveio::SaveData& save, int maker, const std::vector<uint8_t>& car_db, size_t pool = kPoolMain);
+
+// RECORD POINT EXCHANGE (record_challenge.md 16): the cars that are offered and not bought yet, of one maker or of all (-1).
+std::vector<int32_t> rp_prices(const IFileSource& game);
+std::vector<int> cars_to_exchange(const saveio::SaveData& save, const std::vector<int32_t>& prices, int maker = -1, const std::vector<uint8_t>& car_db = {});
+std::vector<int> makers_to_exchange(const saveio::SaveData& save, const DealerData& data);
+void exchange_car(saveio::SaveData& save, int model, int price);
 
 // Makers (0..17) with at least one car on sale in sys+0x3BE0, ascending maker id.
 std::vector<int> makers_on_sale(const saveio::SaveData& save, const std::vector<uint8_t>& car_db, size_t pool = kPoolMain);

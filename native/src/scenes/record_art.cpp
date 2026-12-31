@@ -83,11 +83,11 @@ void RecordArt::draw(const home::HomeArt& kit, int64_t L, const Record& v, const
         return;
     }
     const int64_t since = L - v.first;   // the backdrop starts with the screen
-    kit.play_seq(cx, kTocBack, kSeqBackIn, since, false, true);
+    kit.play_seq(cx, kTocBack, kSeqBackIn, v.formed ? kOver : since, false, true);
     kit.play_seq(cx, kTocBack, kSeqBack, since - 1, true, true);
     kit.walk(cx, kTocBack, -1, 0.0, 0.0, 1.0, 1.0, 1.0, true);
     const int points = kit.save().usable() ? static_cast<int16_t>(kit.save().u8(kPointsAt) | kit.save().u8(kPointsAt + 1) << 8) : 0;
-    if (since > 60) put(kTocBack, kPoints, InfoText::message(kit, kMsgPoints, {points}));
+    if (since > 60 || v.formed) put(kTocBack, kPoints, InfoText::message(kit, kMsgPoints, {points}));
 
     // The menu; under the sub menu only its name plate is left.
     const bool menu_in = v.page == Page::kMenu && !v.still && !out_now;

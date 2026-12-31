@@ -14,6 +14,7 @@ void Record::open(int64_t from, int at) {
 
 void Record::back(int64_t from, bool cancelled) {
     first = from;
+    formed = false;
     page = cancelled ? Page::kCategory : Page::kConfirm;
     page_from = confirm_from = from + 1;
     out = leave = -1;
@@ -25,6 +26,7 @@ void Record::back(int64_t from, bool cancelled) {
 void Record::after_exchange(int64_t from) {
     back(from, false);
     page = Page::kSub;
+    formed = true;
     blink = page_from + length_in() + 1;
 }
 
@@ -109,9 +111,8 @@ Record::Event Record::tick(int64_t L, uint16_t edges) {
                     turn(L, Page::kSold);
                     return Event::kOk;
                 }
-                if (sub == 0) return Event::kBlocked;   // EXCHANGE CAR is not ported yet
                 leave = L;
-                goal = Goal::kCourse;
+                goal = sub == 0 ? Goal::kCars : Goal::kCourse;
                 return Event::kOk;
             }
             if (item != kTime || sub != 0) return Event::kBlocked;   // not ported yet
